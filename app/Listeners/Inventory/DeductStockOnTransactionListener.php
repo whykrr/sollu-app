@@ -8,6 +8,8 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 
 class DeductStockOnTransactionListener implements ShouldQueue
 {
+    public string $queue = 'inventory';
+
     public int $tries = 3;
 
     public bool $afterCommit = true;

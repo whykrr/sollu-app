@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models\Sales;
 
+use App\Models\Business;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
@@ -36,6 +37,8 @@ class TransactionItem extends Model
             'unit_cogs' => 'decimal:4',
             'cogs_amount' => 'decimal:4',
             'modifiers' => 'array',
+            'metadata' => 'array',
+            'transaction_date' => 'datetime',
         ];
     }
 
@@ -45,6 +48,14 @@ class TransactionItem extends Model
     public function transaction(): BelongsTo
     {
         return $this->belongsTo(Transaction::class);
+    }
+
+    /**
+     * @return BelongsTo<Business, $this>
+     */
+    public function business(): BelongsTo
+    {
+        return $this->belongsTo(Business::class);
     }
 
     /**

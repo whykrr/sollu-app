@@ -46,6 +46,7 @@ class NotificationControllerTest extends TestCase
         $this->user = $this->business->users()->create([
             'name' => 'Owner User',
             'email' => 'owner@example.com',
+            'email_verified_at' => now(),
             'password' => 'password',
             'is_root_user' => true,
         ]);
@@ -151,6 +152,7 @@ class NotificationControllerTest extends TestCase
         $otherUser = $this->business->users()->create([
             'name' => 'Other User',
             'email' => 'other@example.com',
+            'email_verified_at' => now(),
             'password' => 'password',
         ]);
         $otherUser->notify(new WelcomeUser);

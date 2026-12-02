@@ -348,6 +348,29 @@
                         Batalkan Faktur
                     </button>
 
+                    <!-- Pending Approval Actions -->
+                    <template
+                        v-if="
+                            transaction.status === 'pending_approval' &&
+                            can('transaction.validation_supervision')
+                        "
+                    >
+                        <button
+                            type="button"
+                            class="btn btn-outline-danger btn-sm h-[30px]"
+                            @click="rejectPendingTransaction"
+                        >
+                            Tolak Pesanan
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-main btn-sm h-[30px]"
+                            @click="approvePendingTransaction"
+                        >
+                            Setujui & Terbitkan Faktur
+                        </button>
+                    </template>
+
                     <button
                         v-if="
                             (can('transaction.update') || can('transaction.create')) &&
@@ -502,6 +525,51 @@ const cancelTransaction = () => {
             router.post(
                 route('transactions.sales.cancel', props.transactionId),
                 { reason: 'Dibatalkan oleh pengguna via backoffice' },
+                {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        fetchDetail()
+                    },
+                }
+            )
+        },
+    })
+}
+
+const approvePendingTransaction = () => {
+    modalStore.confirm({
+        title: 'Konfirmasi Persetujuan Pesanan',
+        message:
+            'Apakah Anda yakin ingin menyetujui pesanan ini? Faktur resmi akan diterbitkan dan pesanan diselesaikan.',
+        type: 'warning',
+        confirmText: 'Ya, Setujui & Terbitkan',
+        cancelText: 'Batal',
+        onConfirm: () => {
+            router.post(
+                route('transactions.sales.approve', props.transactionId),
+                {},
+                {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        fetchDetail()
+                    },
+                }
+            )
+        },
+    })
+}
+
+const rejectPendingTransaction = () => {
+    modalStore.confirm({
+        title: 'Konfirmasi Tolak Pesanan',
+        message: 'Apakah Anda yakin ingin menolak pesanan penjualan ini?',
+        type: 'danger',
+        confirmText: 'Ya, Tolak',
+        cancelText: 'Batal',
+        onConfirm: () => {
+            router.post(
+                route('transactions.sales.reject', props.transactionId),
+                { reason: 'Ditolak via detail transaksi oleh supervisor' },
                 {
                     preserveScroll: true,
                     onSuccess: () => {

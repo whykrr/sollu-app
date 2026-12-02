@@ -18,7 +18,7 @@
         <Table
             :headers="headers"
             :data="transactions.data"
-            :action="false"
+            :action="true"
             :sort="filters.sort || params?.sort"
             :sort-direction="filters.direction || params?.direction"
             @row-click="handleRowClick"
@@ -84,6 +84,36 @@
                     {{ getLabel('TransactionStatus', item.status) }}
                 </span>
             </template>
+
+            <template #actions="{ item }">
+                <div class="flex items-center gap-1.5" @click.stop>
+                    <template
+                        v-if="
+                            item.status === 'pending_approval' &&
+                            can('transaction.validation_supervision')
+                        "
+                    >
+                        <button
+                            type="button"
+                            class="btn btn-outline-success btn-sm !h-[26px] !px-2 text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                            title="Setujui Pesanan"
+                            @click="handleApprove(item)"
+                        >
+                            <FontAwesomeIcon :icon="faCheck" />
+                            <span>Setujui</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-outline-danger btn-sm !h-[26px] !px-2 text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                            title="Tolak Pesanan"
+                            @click="handleReject(item)"
+                        >
+                            <FontAwesomeIcon :icon="faXmark" />
+                            <span>Tolak</span>
+                        </button>
+                    </template>
+                </div>
+            </template>
         </Table>
 
         <template #footer>
@@ -99,6 +129,9 @@
 
 <script setup>
 import { computed } from 'vue'
+import { router } from '@inertiajs/vue3'
+import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import { faCheck, faXmark } from '@fortawesome/free-solid-svg-icons'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import Table from '@/Components/Tables/Table.vue'
@@ -111,10 +144,13 @@ import { formatIDR as formatCurrency } from '@/Composable/currency-format.js'
 import { useAuth } from '@/Composable/useAuth.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { usePopUpStore } from '@/store/popup'
+import { useModalStore, useToastStore } from '@/store/notification'
 
 const { can, outlets: userOutlets } = useAuth()
 const { getLabel, getColor } = useEnum()
 const popUpStore = usePopUpStore()
+const modalStore = useModalStore()
+const toastStore = useToastStore()
 
 const getStatusBadgeClass = status => {
     const color = getColor('TransactionStatus', status)
@@ -211,6 +247,50 @@ const openCreate = () => {
         component: SalesFormPopUp,
         size: 'xl',
         props: {},
+    })
+}
+
+const handleApprove = row => {
+    modalStore.confirm({
+        title: 'Konfirmasi Persetujuan Pesanan',
+        message: `Apakah Anda yakin ingin menyetujui pesanan ${row.transaction_number}? Faktur resmi akan diterbitkan dan pesanan diselesaikan.`,
+        type: 'warning',
+        confirmText: 'Ya, Setujui & Terbitkan',
+        cancelText: 'Batal',
+        onConfirm: () => {
+            router.post(
+                route('transactions.sales.approve', row.id),
+                {},
+                {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        toastStore.success('Pesanan berhasil disetujui.')
+                    },
+                }
+            )
+        },
+    })
+}
+
+const handleReject = row => {
+    modalStore.confirm({
+        title: 'Konfirmasi Tolak Pesanan',
+        message: `Apakah Anda yakin ingin menolak pesanan ${row.transaction_number}?`,
+        type: 'danger',
+        confirmText: 'Ya, Tolak',
+        cancelText: 'Batal',
+        onConfirm: () => {
+            router.post(
+                route('transactions.sales.reject', row.id),
+                { reason: 'Ditolak via antrean persetujuan' },
+                {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        toastStore.success('Pesanan telah ditolak.')
+                    },
+                }
+            )
+        },
     })
 }
 </script>

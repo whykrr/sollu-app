@@ -86,6 +86,7 @@ class OutletFreezeControllerTest extends TestCase
             'name' => 'Opname Validator',
             'email' => 'opname_val_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->validatorAdjust = User::create([
@@ -93,6 +94,7 @@ class OutletFreezeControllerTest extends TestCase
             'name' => 'Adjust Validator',
             'email' => 'adj_val_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->staffWithoutPerm = User::create([
@@ -100,6 +102,7 @@ class OutletFreezeControllerTest extends TestCase
             'name' => 'Regular Staff',
             'email' => 'staff_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->validatorOpname->outlets()->attach($this->outlet->id);

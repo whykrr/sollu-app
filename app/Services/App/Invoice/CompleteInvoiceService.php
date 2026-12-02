@@ -81,6 +81,10 @@ class CompleteInvoiceService
                             'status' => SubscriptionStatus::Active,
                         ]);
 
+                        if (! $business->has_used_trial) {
+                            $business->update(['has_used_trial' => true]);
+                        }
+
                         try {
                             app(NotificationDispatcherService::class)->sendToRootUser(
                                 $business,
@@ -109,6 +113,10 @@ class CompleteInvoiceService
                     $subscription->update([
                         'status' => SubscriptionStatus::Active,
                     ]);
+                }
+
+                if (! $business->has_used_trial) {
+                    $business->update(['has_used_trial' => true]);
                 }
 
                 // Send notification to the business root user

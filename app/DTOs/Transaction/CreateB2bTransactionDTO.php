@@ -29,5 +29,8 @@ readonly class CreateB2bTransactionDTO
         public float $serviceChargeAmount = 0.0,
         public ?string $paymentTermCode = 'custom',
         public ?string $promoCode = null,
+        public bool $submitForApproval = false,
+        public ?string $supervisorId = null,
+        public ?string $supervisorPin = null,
     ) {}
 }

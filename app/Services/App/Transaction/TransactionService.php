@@ -5,9 +5,14 @@ declare(strict_types=1);
 namespace App\Services\App\Transaction;
 
 use App\Contracts\Audit\ActivityLoggerInterface;
+use App\Contracts\Transaction\TransactionChannelDriverInterface;
+use App\DTOs\Transaction\CalculatedTransactionDTO;
+use App\DTOs\Transaction\CreateTransactionDTO;
+use App\DTOs\Transaction\CreateTransactionItemDTO;
 use App\Enums\AuditModuleEnum;
 use App\Enums\InventoryMovementType;
 use App\Enums\SalesChannelEnum;
+use App\Enums\TransactionPaymentStatus;
 use App\Enums\TransactionStatus;
 use App\Enums\TransactionTypeEnum;
 use App\Models\Inventory\InventoryBalance;
@@ -26,6 +31,8 @@ use App\Models\Sales\Shift;
 use App\Models\Sales\Transaction;
 use App\Models\User;
 use App\Services\App\Inventory\InventoryCostingService;
+use App\Services\App\Transaction\Drivers\PosChannelDriver;
+use App\Services\App\Transaction\Drivers\WholesaleChannelDriver;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -36,7 +43,159 @@ class TransactionService
     public function __construct(
         private readonly InventoryCostingService $costingService,
         private readonly ?ActivityLoggerInterface $auditLogger = null,
+        private readonly ?DynamicInvoiceNumberService $invoiceNumberService = null,
+        private readonly ?TransactionSodService $sodService = null,
     ) {}
+
+    /**
+     * Resolve Strategy Driver for sales channel.
+     */
+    public function driverFor(SalesChannelEnum $channel): TransactionChannelDriverInterface
+    {
+        return match ($channel) {
+            SalesChannelEnum::POS => app(PosChannelDriver::class),
+            SalesChannelEnum::Wholesale => app(WholesaleChannelDriver::class),
+            default => app(PosChannelDriver::class),
+        };
+    }
+
+    /**
+     * Create transaction using Strategy Driver with strict idempotency guard.
+     */
+    public function createTransaction(CreateTransactionDTO $dto, Outlet $outlet, User $actor): Transaction
+    {
+        // 1. Strict Idempotency Guard via offline_id and transaction_number
+        if (! empty($dto->offlineId) || ! empty($dto->transactionNumber)) {
+            $existing = Transaction::with(['items', 'payments', 'invoice'])
+                ->where('outlet_id', $outlet->id)
+                ->where(function ($q) use ($dto) {
+                    if (! empty($dto->transactionNumber)) {
+                        $q->where('transaction_number', $dto->transactionNumber);
+                    }
+                    if (! empty($dto->offlineId) && Str::isUuid((string) $dto->offlineId)) {
+                        $q->orWhere('id', $dto->offlineId);
+                    }
+                })
+                ->first();
+
+            if ($existing) {
+                return $existing;
+            }
+        }
+
+        $driver = $this->driverFor($dto->channel);
+
+        return DB::transaction(function () use ($driver, $dto, $outlet, $actor) {
+            // Step 1: Validate
+            $driver->validate($dto, $outlet, $actor);
+
+            // Step 2: Calculate
+            $calculated = $driver->calculate($dto, $outlet);
+            if (is_array($calculated)) {
+                $calculated = new CalculatedTransactionDTO(
+                    subtotal: (float) ($calculated['subtotal'] ?? 0),
+                    discountAmount: (float) ($calculated['discount_amount'] ?? 0),
+                    taxAmount: (float) ($calculated['tax_amount'] ?? 0),
+                    shippingFee: (float) ($calculated['shipping_fee'] ?? 0),
+                    serviceChargeAmount: (float) ($calculated['service_charge_amount'] ?? $calculated['service_charge'] ?? 0),
+                    total: (float) ($calculated['total'] ?? 0),
+                    totalPaid: (float) ($calculated['total_paid'] ?? 0),
+                    balanceDue: (float) ($calculated['balance_due'] ?? 0),
+                    paymentStatus: $calculated['payment_status'] instanceof TransactionPaymentStatus
+                        ? $calculated['payment_status']
+                        : TransactionPaymentStatus::tryFrom((string) ($calculated['payment_status'] ?? '')) ?? TransactionPaymentStatus::Unpaid,
+                    items: $calculated['items'] ?? [],
+                );
+            }
+
+            $txNumber = $dto->transactionNumber ?? $this->generateTransactionNumber(
+                $outlet,
+                $dto->transactionDate ?? now(),
+                $dto->channel
+            );
+
+            $defaultStatus = $calculated->paymentStatus === TransactionPaymentStatus::Paid
+                ? TransactionStatus::Completed
+                : TransactionStatus::Draft;
+
+            $transaction = new Transaction([
+                'business_id' => $outlet->business_id,
+                'outlet_id' => $outlet->id,
+                'customer_id' => $dto->customerId,
+                'shift_id' => $dto->shiftId,
+                'channel' => $dto->channel,
+                'type' => $dto->type,
+                'transaction_number' => $txNumber,
+                'transaction_date' => $dto->transactionDate ?? now(),
+                'subtotal' => $calculated->subtotal,
+                'discount_amount' => $calculated->discountAmount,
+                'discount_type' => $dto->discountType,
+                'discount_value' => $dto->discountValue,
+                'promo_name' => $dto->promoName,
+                'tax_amount' => $calculated->taxAmount,
+                'shipping_fee' => $calculated->shippingFee,
+                'service_charge_amount' => $calculated->serviceChargeAmount,
+                'total' => $calculated->total,
+                'total_paid' => $calculated->totalPaid,
+                'balance_due' => $calculated->balanceDue,
+                'payment_status' => $calculated->paymentStatus,
+                'status' => $dto->status ?? $defaultStatus,
+                'notes' => $dto->notes,
+                'created_by' => $actor->id,
+                'updated_by' => $actor->id,
+            ]);
+
+            if (! empty($dto->offlineId) && Str::isUuid((string) $dto->offlineId)) {
+                $transaction->id = $dto->offlineId;
+            }
+
+            $transaction->save();
+
+            // Step 3: Store items
+            foreach ($calculated->items as $item) {
+                $itemDto = $item instanceof CreateTransactionItemDTO ? $item : CreateTransactionItemDTO::fromArray((array) $item);
+                $transaction->items()->create([
+                    'business_id' => $outlet->business_id,
+                    'product_id' => $itemDto->productId,
+                    'product_item_id' => $itemDto->productItemId,
+                    'inventory_item_id' => $itemDto->inventoryItemId,
+                    'product_name' => $itemDto->productName ?? 'Item',
+                    'sku' => $itemDto->sku,
+                    'uom_name' => $itemDto->uomName,
+                    'price' => $itemDto->price,
+                    'qty' => $itemDto->qty,
+                    'discount_amount' => $itemDto->discountAmount,
+                    'subtotal' => $itemDto->subtotal,
+                    'unit_cogs' => $itemDto->unitCogs ?? 0,
+                    'cogs_amount' => $itemDto->unitCogs ? round($itemDto->unitCogs * $itemDto->qty, 4) : 0,
+                    'promo_name' => $itemDto->promoName,
+                    'notes' => $itemDto->notes,
+                    'modifiers' => $itemDto->metadata['modifiers'] ?? null,
+                    'metadata' => $itemDto->metadata,
+                ]);
+            }
+
+            // Step 4: Store payments
+            if (! empty($dto->payments)) {
+                foreach ($dto->payments as $payment) {
+                    $transaction->payments()->create([
+                        'payment_method_id' => $payment['payment_method_id'] ?? null,
+                        'amount' => $payment['amount'] ?? 0,
+                        'change_amount' => $payment['change_amount'] ?? 0,
+                        'payment_reference' => $payment['payment_reference'] ?? null,
+                        'payment_date' => $payment['payment_date'] ?? now(),
+                        'notes' => $payment['notes'] ?? null,
+                        'created_by' => $actor->id,
+                    ]);
+                }
+            }
+
+            // Step 5: Fulfill via Driver
+            $transaction = $driver->fulfill($transaction, $dto, $outlet, $actor);
+
+            return $transaction;
+        });
+    }
 
     /**
     /**
@@ -91,39 +250,13 @@ class TransactionService
     }
 
     /**
-     * Generate Nomor Faktur B2B ({Prefix}/YYYY.MM.DD/{Inisial Outlet}/{Increament 4 digit})
+     * Generate Nomor Faktur B2B via DynamicInvoiceNumberService.
      */
     public function generateInvoiceNumber(Outlet $outlet, \DateTimeInterface $date): string
     {
-        $outletInit = $this->resolveOutletInitial($outlet);
-        $dateFormatted = $date->format('Y.m.d');
+        $invoiceService = $this->invoiceNumberService ?? app(DynamicInvoiceNumberService::class);
 
-        $prefixSetting = $outlet->settings()
-            ->where('category', 'sales')
-            ->where('key', 'b2b_invoice_prefix')
-            ->value('value');
-
-        $rawPrefix = is_string($prefixSetting) && ! empty(trim($prefixSetting)) ? trim($prefixSetting) : 'INV';
-        $prefixCode = strtoupper(substr(preg_replace('/[^a-zA-Z0-9\-_]/', '', $rawPrefix) ?: 'INV', 0, 5));
-
-        $prefix = "{$prefixCode}/{$dateFormatted}/{$outletInit}/";
-
-        $lastInvoice = DB::table('transaction_invoices')
-            ->join('transactions', 'transaction_invoices.transaction_id', '=', 'transactions.id')
-            ->where('transactions.outlet_id', $outlet->id)
-            ->where('transaction_invoices.invoice_number', 'like', $prefix.'%')
-            ->orderBy('transaction_invoices.invoice_number', 'desc')
-            ->lockForUpdate()
-            ->select('transaction_invoices.invoice_number')
-            ->first();
-
-        $sequence = 1;
-        if ($lastInvoice) {
-            $lastSequence = (int) substr($lastInvoice->invoice_number, -4);
-            $sequence = $lastSequence + 1;
-        }
-
-        return $prefix.str_pad((string) $sequence, 4, '0', STR_PAD_LEFT);
+        return $invoiceService->generate($outlet, $date);
     }
 
     /**
@@ -843,9 +976,11 @@ class TransactionService
         Transaction $transaction,
         User $user,
         string $reason,
-        ?string $notes = null
+        ?string $notes = null,
+        ?User $supervisor = null,
+        ?string $supervisorPin = null
     ): Transaction {
-        return DB::transaction(function () use ($transaction, $user, $reason, $notes) {
+        return DB::transaction(function () use ($transaction, $user, $reason, $notes, $supervisor, $supervisorPin) {
             $tx = Transaction::with(['items.inventoryItem', 'outlet.business'])
                 ->where('id', $transaction->id)
                 ->lockForUpdate()
@@ -855,14 +990,18 @@ class TransactionService
                 throw new InvalidArgumentException('Transaksi sudah dibatalkan sebelumnya.');
             }
 
+            // Validasi otorisasi SoD (Maker-Checker, permissions, supervisor PIN, root bypass)
+            $sodService = $this->sodService ?? app(TransactionSodService::class);
+            $authorizedUser = $sodService->assertCanVoid($tx, $user, $supervisor, $supervisorPin);
+
             // 1. Reversal stok & layer FIFO
-            $this->reverseStockForTransaction($tx, $user);
+            $this->reverseStockForTransaction($tx, $authorizedUser);
 
             // 2. Update status & metadata void
             $tx->status = TransactionStatus::Void;
             $tx->voided_at = now();
             $tx->void_reason = $reason;
-            $tx->voided_by = $user->id;
+            $tx->voided_by = $authorizedUser->id;
             $tx->updated_by = $user->id;
             if (! empty($notes)) {
                 $tx->notes = trim(($tx->notes ? $tx->notes."\n" : '').'Catatan Void: '.$notes);
@@ -876,7 +1015,7 @@ class TransactionService
                 action: 'transaction.voided',
                 description: "Void transaksi POS #{$tx->transaction_number}. Alasan: {$reason}",
                 subject: $tx,
-                causer: $user,
+                causer: $authorizedUser,
                 businessId: $tx->outlet->business_id,
                 outletId: $tx->outlet_id,
                 properties: [

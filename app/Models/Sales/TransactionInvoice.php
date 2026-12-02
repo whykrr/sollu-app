@@ -32,6 +32,7 @@ class TransactionInvoice extends Model
             'payment_term' => PaymentTermEnum::class,
             'status' => TransactionStatus::class,
             'sent_at' => 'datetime',
+            'transaction_date' => 'datetime',
         ];
     }
 

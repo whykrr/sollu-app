@@ -120,6 +120,7 @@ class SubscriptionPlanSeeder extends Seeder
                     'multi_device',
                     'split_payment',
                     'transaction_invoice',
+                    'invoice_debt',
                     'product_price_matrix',
                     'product_modifier',
                     'product_bom',

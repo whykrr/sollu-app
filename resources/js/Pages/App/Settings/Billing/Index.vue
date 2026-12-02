@@ -170,20 +170,45 @@
                 >
                     <div class="flex items-center gap-3">
                         <div
-                            class="w-10 h-10 bg-rose-50 rounded-xl flex items-center justify-center text-rose-500 shrink-0"
+                            class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                            :class="
+                                auth.business?.has_used_trial
+                                    ? 'bg-rose-50 text-rose-500'
+                                    : 'bg-blue-50 text-main'
+                            "
                         >
                             <FontAwesomeIcon :icon="faBolt" class="text-base" />
                         </div>
                         <div>
                             <div class="flex items-center gap-2">
                                 <h2 class="text-base font-bold text-gray-900">
-                                    Tidak Ada Paket Aktif
+                                    {{
+                                        auth.business?.has_used_trial
+                                            ? 'Tidak Ada Paket Aktif'
+                                            : 'Belum Ada Paket Aktif'
+                                    }}
                                 </h2>
-                                <span class="badge badge-danger text-xs">Kedaluwarsa</span>
+                                <span
+                                    class="badge text-xs"
+                                    :class="
+                                        auth.business?.has_used_trial
+                                            ? 'badge-danger'
+                                            : 'badge-info'
+                                    "
+                                >
+                                    {{
+                                        auth.business?.has_used_trial
+                                            ? 'Kedaluwarsa'
+                                            : 'Belum Aktif'
+                                    }}
+                                </span>
                             </div>
                             <p class="text-xs text-gray-500 mt-0.5">
-                                Masa langganan atau masa uji coba bisnismu telah berakhir. Pilih
-                                paket langganan untuk melanjutkan operasional.
+                                {{
+                                    auth.business?.has_used_trial
+                                        ? 'Masa langganan atau masa uji coba bisnismu telah berakhir. Pilih paket langganan untuk melanjutkan operasional.'
+                                        : 'Pilih paket langganan atau mulai uji coba gratis untuk mengaktifkan fitur operasional tokomu.'
+                                }}
                             </p>
                         </div>
                     </div>

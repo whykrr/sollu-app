@@ -59,6 +59,15 @@ class FeatureSeeder extends Seeder
                 'group_label' => 'Penjualan & Kasir',
                 'sort_order' => 40,
             ],
+            [
+                'code' => 'invoice_debt',
+                'name' => 'Faktur & Piutang Wholesale',
+                'description' => 'Penerbitan faktur tagihan tempo B2B, penagihan piutang pelanggan, dan antrean persetujuan supervisi.',
+                'module' => 'sales',
+                'group' => 'pos_and_transactions',
+                'group_label' => 'Penjualan & Kasir',
+                'sort_order' => 45,
+            ],
 
             // Produk & Menu
             [

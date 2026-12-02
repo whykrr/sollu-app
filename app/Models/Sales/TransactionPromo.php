@@ -27,6 +27,7 @@ class TransactionPromo extends Model
         return [
             'discount_value' => 'decimal:4',
             'discount_amount' => 'decimal:4',
+            'transaction_date' => 'datetime',
         ];
     }
 

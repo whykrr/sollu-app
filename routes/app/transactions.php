@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('transactions')->name('transactions.')->group(function () {
     Route::prefix('sales')
         ->name('sales.')
-        ->middleware(['plan.feature:'.FeatureEnum::TRANSACTION_INVOICE->value])
+        ->middleware(['plan.feature:'.FeatureEnum::INVOICE_DEBT->value])
         ->group(function () {
             Route::get('/', [SalesTransactionController::class, 'index'])
                 ->middleware('permission:transaction.view')
@@ -28,6 +28,14 @@ Route::prefix('transactions')->name('transactions.')->group(function () {
 
             Route::delete('/{transaction}', [SalesTransactionController::class, 'destroy'])
                 ->name('destroy');
+
+            Route::post('/{transaction}/approve', [SalesTransactionController::class, 'approve'])
+                ->middleware('permission:transaction.validation_supervision')
+                ->name('approve');
+
+            Route::post('/{transaction}/reject', [SalesTransactionController::class, 'reject'])
+                ->middleware('permission:transaction.validation_supervision')
+                ->name('reject');
 
             Route::post('/{transaction}/issue', [SalesTransactionController::class, 'issue'])
                 ->middleware('permission:transaction.issue_invoice')

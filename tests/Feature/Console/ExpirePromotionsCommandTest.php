@@ -52,6 +52,7 @@ class ExpirePromotionsCommandTest extends TestCase
             'name' => 'Owner',
             'email' => 'user_expire_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
         $this->user = $user;
     }

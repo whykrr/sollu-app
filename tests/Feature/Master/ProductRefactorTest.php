@@ -99,6 +99,7 @@ class ProductRefactorTest extends TestCase
             'name' => 'Product Master Admin',
             'email' => 'admin_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         setPermissionsTeamId($this->business->id);
@@ -397,6 +398,7 @@ class ProductRefactorTest extends TestCase
             'name' => 'Limited User',
             'email' => 'limited_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         Storage::fake('local');

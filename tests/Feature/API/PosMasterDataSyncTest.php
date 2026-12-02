@@ -118,6 +118,7 @@ class PosMasterDataSyncTest extends TestCase
             'email' => 'budi_kemang_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('123456'),
+            'email_verified_at' => now(),
         ]);
         $this->outletA->users()->attach($this->employeeA->id);
         $this->employeeA->givePermissionTo(PermissionEnum::TRANSACTION_CREATE->value);
@@ -131,6 +132,7 @@ class PosMasterDataSyncTest extends TestCase
             'email' => 'siti_senopati_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('654321'),
+            'email_verified_at' => now(),
         ]);
         $this->outletB->users()->attach($this->employeeB->id);
     }
@@ -382,6 +384,7 @@ class PosMasterDataSyncTest extends TestCase
             'password' => bcrypt('password'),
             'pin' => Hash::make('112233'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
         $this->outletA->users()->attach($rootUser->id);
 

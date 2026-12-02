@@ -586,6 +586,8 @@ const fetchItems = async () => {
     try {
         const params = {
             limit: 100,
+            sellable: true,
+            channel: 'wholesale',
         }
 
         if (searchQuery.value?.trim()) {

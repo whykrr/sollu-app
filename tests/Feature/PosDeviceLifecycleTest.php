@@ -86,6 +86,7 @@ class PosDeviceLifecycleTest extends TestCase
             'email' => 'admin_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('123456'),
+            'email_verified_at' => now(),
         ]);
         setPermissionsTeamId($this->business->id);
         $this->user->givePermissionTo(PermissionEnum::SETTING_DEVICE->value);
@@ -98,6 +99,7 @@ class PosDeviceLifecycleTest extends TestCase
             'email' => 'cashier_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('654321'),
+            'email_verified_at' => now(),
         ]);
 
         $this->device = OutletDevice::create([

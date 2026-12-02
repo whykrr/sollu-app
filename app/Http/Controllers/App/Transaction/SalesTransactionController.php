@@ -6,7 +6,12 @@ namespace App\Http\Controllers\App\Transaction;
 
 use App\Constants\AuthorizationMessage;
 use App\Constants\FlashDataVariable;
+use App\Contracts\Audit\ActivityLoggerInterface;
+use App\Enums\AuditModuleEnum;
 use App\Enums\DatePresetEnum;
+use App\Enums\PermissionEnum;
+use App\Enums\TransactionStatus;
+use App\Events\Transaction\TransactionCompleted;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Transaction\Sales\CancelSalesTransactionRequest;
@@ -16,12 +21,16 @@ use App\Http\Requests\App\Transaction\Sales\RecordPaymentTransactionRequest;
 use App\Http\Requests\App\Transaction\Sales\StoreSalesTransactionRequest;
 use App\Http\Requests\App\Transaction\Sales\UpdateDueDateRequest;
 use App\Http\Requests\App\Transaction\Sales\UpdateSalesTransactionRequest;
+use App\Models\Outlet;
 use App\Models\Sales\Transaction;
 use App\Services\App\Transaction\Contracts\B2bTransactionServiceInterface;
+use App\Services\App\Transaction\DynamicInvoiceNumberService;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Response;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
@@ -151,8 +160,10 @@ class SalesTransactionController extends Controller
 
         $transaction = $this->b2bTransactionService->createTransaction($dto, $user);
 
-        // Jika user memilih untuk langsung menerbitkan faktur
-        if ($request->boolean('issue_now')) {
+        // Jika diajukan untuk persetujuan supervisor
+        if ($dto->submitForApproval) {
+            $message = 'Pesanan penjualan berhasil diajukan untuk persetujuan supervisor.';
+        } elseif ($request->boolean('issue_now')) {
             $paymentData = $request->input('payment', []);
             $transaction = $this->b2bTransactionService->issueInvoice($transaction, $user, $paymentData);
             $message = 'Faktur penjualan berhasil diterbitkan.';
@@ -163,13 +174,183 @@ class SalesTransactionController extends Controller
         if ($request->wantsJson()) {
             return Response::json([
                 'message' => $message,
-                'data' => $transaction,
+                'data' => $transaction->fresh(['invoice', 'items', 'customer']),
             ], 201);
         }
 
         return redirect()
             ->back()
             ->with(FlashDataVariable::SUCCESS->value, $message);
+    }
+
+    /**
+     * Approve a pending sales transaction and issue official invoice.
+     */
+    public function approve(Request $request, Transaction $transaction): JsonResponse|RedirectResponse
+    {
+        $user = $request->user();
+
+        // 1. Tenant Isolation
+        if ($transaction->outlet?->business_id !== $user?->business_id) {
+            abort(403, AuthorizationMessage::CANT_ACCESS_DATA);
+        }
+
+        // 2. Supervisor Authorization check
+        if (! $user->is_root_user && ! $user->can(PermissionEnum::TRANSACTION_VALIDATION_SUPERVISION->value)) {
+            abort(403, 'Anda tidak memiliki wewenang supervisi untuk menyetujui transaksi.');
+        }
+
+        // 3. Maker-Checker constraint: Maker cannot approve their own transaction
+        if (! $user->is_root_user && $transaction->created_by === $user->id) {
+            abort(403, 'Pelanggaran SoD: Pembuat pesanan tidak dapat menyetujui transaksinya sendiri.');
+        }
+
+        // 4. Validate status
+        $currentStatus = $transaction->status instanceof TransactionStatus
+            ? $transaction->status->value
+            : (string) $transaction->status;
+
+        if (! in_array($currentStatus, ['pending_approval', 'draft'], true)) {
+            abort(422, 'Hanya transaksi dengan status menunggu persetujuan yang dapat disetujui.');
+        }
+
+        return DB::transaction(function () use ($transaction, $user, $request) {
+            $outlet = $transaction->outlet ?? Outlet::findOrFail($transaction->outlet_id);
+
+            // Update transaction status
+            $transaction->status = TransactionStatus::Completed;
+            $transaction->updated_by = $user->id;
+            $transaction->save();
+
+            // Generate official invoice number via DynamicInvoiceNumberService
+            $invoiceNumber = app(DynamicInvoiceNumberService::class)->generate(
+                $outlet,
+                $transaction->transaction_date
+            );
+
+            // Due date calculation
+            $dueDate = $transaction->invoice?->due_date;
+            if (! $dueDate) {
+                $dueDate = Carbon::parse($transaction->transaction_date)->addDays(30);
+            }
+
+            if ($transaction->invoice) {
+                $transaction->invoice->update([
+                    'invoice_number' => $invoiceNumber,
+                    'status' => TransactionStatus::Completed,
+                    'due_date' => $dueDate,
+                    'notes' => $transaction->notes,
+                ]);
+            } else {
+                $transaction->invoice()->create([
+                    'invoice_number' => $invoiceNumber,
+                    'invoice_date' => $transaction->transaction_date,
+                    'due_date' => $dueDate,
+                    'payment_term' => 'credit',
+                    'payment_term_code' => 'custom',
+                    'status' => TransactionStatus::Completed,
+                    'notes' => $transaction->notes,
+                    'created_by' => $user->id,
+                ]);
+            }
+
+            // Dispatch TransactionCompleted event
+            TransactionCompleted::dispatch($transaction);
+
+            // Audit log
+            app(ActivityLoggerInterface::class)->log(
+                module: AuditModuleEnum::POS->value,
+                action: 'transaction.approved',
+                description: "Pesanan penjualan {$transaction->transaction_number} disetujui oleh supervisor {$user->name} dan faktur {$invoiceNumber} diterbitkan.",
+                subject: $transaction,
+                causer: $user,
+                businessId: $user->business_id,
+                outletId: $outlet->id,
+            );
+
+            $message = 'Pesanan penjualan berhasil disetujui dan faktur resmi telah diterbitkan.';
+
+            if ($request->wantsJson()) {
+                return Response::json([
+                    'message' => $message,
+                    'data' => $transaction->fresh(['invoice', 'items', 'customer']),
+                ]);
+            }
+
+            return redirect()
+                ->back()
+                ->with(FlashDataVariable::SUCCESS->value, $message);
+        });
+    }
+
+    /**
+     * Reject a pending sales transaction.
+     */
+    public function reject(Request $request, Transaction $transaction): JsonResponse|RedirectResponse
+    {
+        $user = $request->user();
+
+        // 1. Tenant Isolation
+        if ($transaction->outlet?->business_id !== $user?->business_id) {
+            abort(403, AuthorizationMessage::CANT_ACCESS_DATA);
+        }
+
+        // 2. Supervisor Authorization check
+        if (! $user->is_root_user && ! $user->can(PermissionEnum::TRANSACTION_VALIDATION_SUPERVISION->value)) {
+            abort(403, 'Anda tidak memiliki wewenang supervisi untuk menolak transaksi.');
+        }
+
+        // 3. Maker-Checker constraint
+        if (! $user->is_root_user && $transaction->created_by === $user->id) {
+            abort(403, 'Pelanggaran SoD: Pembuat pesanan tidak dapat memproses persetujuan transaksinya sendiri.');
+        }
+
+        // 4. Validate status
+        $currentStatus = $transaction->status instanceof TransactionStatus
+            ? $transaction->status->value
+            : (string) $transaction->status;
+
+        if ($currentStatus !== 'pending_approval') {
+            abort(422, 'Hanya transaksi yang menunggu persetujuan yang dapat ditolak.');
+        }
+
+        $reason = $request->input('reason', 'Ditolak oleh supervisor.');
+
+        return DB::transaction(function () use ($transaction, $user, $reason, $request) {
+            $transaction->status = TransactionStatus::Cancelled;
+            $transaction->notes = trim(($transaction->notes ? $transaction->notes."\n" : '')."[Ditolak Supervisor]: {$reason}");
+            $transaction->updated_by = $user->id;
+            $transaction->save();
+
+            if ($transaction->invoice) {
+                $transaction->invoice->update([
+                    'status' => TransactionStatus::Cancelled,
+                ]);
+            }
+
+            app(ActivityLoggerInterface::class)->log(
+                module: AuditModuleEnum::POS->value,
+                action: 'transaction.rejected',
+                description: "Pesanan penjualan {$transaction->transaction_number} ditolak oleh supervisor {$user->name}. Alasan: {$reason}",
+                subject: $transaction,
+                causer: $user,
+                businessId: $user->business_id,
+                outletId: $transaction->outlet_id,
+            );
+
+            $message = 'Pesanan penjualan telah ditolak.';
+
+            if ($request->wantsJson()) {
+                return Response::json([
+                    'message' => $message,
+                    'data' => $transaction->fresh(),
+                ]);
+            }
+
+            return redirect()
+                ->back()
+                ->with(FlashDataVariable::SUCCESS->value, $message);
+        });
     }
 
     /**

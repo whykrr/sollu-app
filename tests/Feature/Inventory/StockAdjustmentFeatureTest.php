@@ -106,6 +106,7 @@ class StockAdjustmentFeatureTest extends TestCase
             'name' => 'Business Owner',
             'email' => 'owner_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->supervisor = User::create([
@@ -113,6 +114,7 @@ class StockAdjustmentFeatureTest extends TestCase
             'name' => 'Supervisor Staff',
             'email' => 'supervisor_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->owner->outlets()->attach($this->outlet->id);
@@ -285,6 +287,7 @@ class StockAdjustmentFeatureTest extends TestCase
             'name' => 'Operator Staff',
             'email' => 'operator_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
         $staff->outlets()->attach($this->outlet->id);
         $staff->givePermissionTo(PermissionEnum::INVENTORY_ADJUST_UPDATE->value);
@@ -328,6 +331,7 @@ class StockAdjustmentFeatureTest extends TestCase
             'name' => 'Staff Without Validate',
             'email' => 'staff_noval_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
         $staff->outlets()->attach($this->outlet->id);
         $staff->givePermissionTo(PermissionEnum::INVENTORY_ADJUST_UPDATE->value);

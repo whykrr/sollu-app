@@ -1,13 +1,15 @@
 <template>
     <MainPage>
         <div class="max-w-4xl mx-auto">
-            <h2 class="text-xl font-bold text-gray-900 mb-3">Selesaikan Pembayaran</h2>
+            <h2 class="text-xl font-bold text-gray-900 mb-3">
+                {{ useTrial ? 'Aktivasi Uji Coba Gratis' : 'Selesaikan Pembayaran' }}
+            </h2>
 
             <div class="grid grid-cols-1 md:grid-cols-5 gap-3">
                 <!-- Main Content -->
                 <div class="md:col-span-3 space-y-3">
                     <!-- Plan Info -->
-                    <div class="bg-white border rounded-xl p-3">
+                    <div class="bg-white border border-slate-200 rounded-xl p-3">
                         <div class="flex justify-between items-start">
                             <div>
                                 <div class="text-xs text-gray-500 font-medium">Paket Terpilih</div>
@@ -23,7 +25,7 @@
                             </div>
                         </div>
                         <div
-                            v-if="plan.yearly_discount_percent > 0"
+                            v-if="!useTrial && plan.yearly_discount_percent > 0"
                             class="mt-3 bg-blue-50 text-blue-700 text-xs p-2.5 rounded-lg border border-blue-100 flex items-start gap-2"
                         >
                             <FontAwesomeIcon :icon="faInfoCircle" class="mt-0.5 shrink-0" />
@@ -35,10 +37,84 @@
                         </div>
                     </div>
 
+                    <!-- Activation Mode Selector (Trial vs Paid) -->
+                    <div
+                        v-if="canUseTrial"
+                        class="bg-white border border-slate-200 rounded-xl p-3 space-y-2.5"
+                    >
+                        <h4 class="font-bold text-gray-900 text-xs">Pilih Mode Aktivasi</h4>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <!-- Option 1: Free Trial (Default) -->
+                            <button
+                                type="button"
+                                class="border rounded-xl p-3 text-left cursor-pointer transition-colors duration-200 relative outline-none focus:outline-none"
+                                :class="
+                                    useTrial
+                                        ? 'border-main bg-main/5 ring-2 ring-inset ring-main/20'
+                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                                "
+                                @click="useTrial = true"
+                            >
+                                <div class="flex items-center justify-between gap-2 mb-1">
+                                    <span
+                                        class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-800"
+                                    >
+                                        <FontAwesomeIcon :icon="faBolt" class="text-[9px]" />
+                                        Gratis
+                                    </span>
+                                    <FontAwesomeIcon
+                                        v-if="useTrial"
+                                        :icon="faCheckCircle"
+                                        class="text-main text-sm"
+                                    />
+                                </div>
+                                <div class="font-bold text-slate-900 text-xs sm:text-sm">
+                                    Uji Coba Gratis ({{ resolvedTrialDays }} Hari)
+                                </div>
+                                <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                                    Langsung aktif tanpa tagihan invoice di muka. Bebas biaya selama
+                                    {{ resolvedTrialDays }} hari penuh.
+                                </p>
+                            </button>
+
+                            <!-- Option 2: Direct Paid -->
+                            <button
+                                type="button"
+                                class="border rounded-xl p-3 text-left cursor-pointer transition-colors duration-200 relative outline-none focus:outline-none"
+                                :class="
+                                    !useTrial
+                                        ? 'border-main bg-main/5 ring-2 ring-inset ring-main/20'
+                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                                "
+                                @click="useTrial = false"
+                            >
+                                <div class="flex items-center justify-between gap-2 mb-1">
+                                    <span
+                                        class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-100 text-blue-800"
+                                    >
+                                        Berbayar
+                                    </span>
+                                    <FontAwesomeIcon
+                                        v-if="!useTrial"
+                                        :icon="faCheckCircle"
+                                        class="text-main text-sm"
+                                    />
+                                </div>
+                                <div class="font-bold text-slate-900 text-xs sm:text-sm">
+                                    Langsung Berlangganan
+                                </div>
+                                <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                                    Mulai langsung dengan siklus bulanan atau hemat dengan paket
+                                    tahunan.
+                                </p>
+                            </button>
+                        </div>
+                    </div>
+
                     <!-- Downgrade Conflict Resolution Wizard -->
                     <div
                         v-if="isDowngradeConflict"
-                        class="bg-white border-2 border-amber-300 rounded-xl p-3.5 space-y-3"
+                        class="bg-white border-2 border-amber-300 rounded-xl p-3 space-y-3"
                     >
                         <div class="flex items-start gap-2.5">
                             <div class="p-2 bg-amber-100 text-amber-700 rounded-lg shrink-0 mt-0.5">
@@ -71,19 +147,23 @@
                             <div
                                 v-for="outlet in allActiveOutlets"
                                 :key="outlet.id"
-                                class="flex items-center justify-between p-2.5 rounded-lg border transition-all cursor-pointer"
+                                class="flex items-center justify-between p-2.5 rounded-lg border transition-colors duration-200 cursor-pointer"
                                 :class="
                                     selectedOutletIds.includes(outlet.id)
-                                        ? 'border-main bg-main/5'
+                                        ? 'border-main bg-main/5 ring-1 ring-inset ring-main/20'
                                         : 'border-gray-200 bg-gray-50 opacity-75'
                                 "
                                 @click="toggleOutletSelection(outlet.id)"
                             >
                                 <div class="flex items-center gap-2.5">
-                                    <input
-                                        type="checkbox"
-                                        :checked="selectedOutletIds.includes(outlet.id)"
-                                        class="rounded text-main focus:ring-main h-4 w-4 pointer-events-none"
+                                    <FontAwesomeIcon
+                                        v-if="selectedOutletIds.includes(outlet.id)"
+                                        :icon="faCheckCircle"
+                                        class="text-main h-4 w-4 shrink-0"
+                                    />
+                                    <div
+                                        v-else
+                                        class="h-4 w-4 rounded border border-slate-300 bg-white shrink-0"
                                     />
                                     <div>
                                         <div
@@ -127,16 +207,38 @@
                         </div>
                     </div>
 
-                    <!-- Billing Cycle Selector -->
-                    <div class="bg-white border rounded-xl p-3">
+                    <!-- Trial Info Notice (When Trial Mode Active) -->
+                    <div
+                        v-if="useTrial"
+                        class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 flex items-start gap-2.5"
+                    >
+                        <div class="p-2 bg-emerald-100 text-emerald-700 rounded-lg shrink-0 mt-0.5">
+                            <FontAwesomeIcon :icon="faBolt" class="w-4 h-4" />
+                        </div>
+                        <div class="text-xs text-emerald-900 leading-relaxed">
+                            <div class="font-bold mb-0.5">
+                                Siap Langsung Jualan Tanpa Tagihan Awal
+                            </div>
+                            <p class="text-emerald-800 text-[11px]">
+                                Tokomu akan langsung aktif menikmati seluruh fitur
+                                <strong>{{ plan.name }}</strong> selama
+                                <strong>{{ resolvedTrialDays }} hari</strong> tanpa diterbitkan
+                                invoice. Kamu bebas beralih ke paket berbayar kapan saja sebelum
+                                masa uji coba berakhir.
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Billing Cycle Selector (Paid Mode Only) -->
+                    <div v-if="!useTrial" class="bg-white border border-slate-200 rounded-xl p-3">
                         <h4 class="font-bold text-gray-900 text-xs mb-3">Pilih Siklus Tagihan</h4>
                         <div class="grid grid-cols-2 gap-3">
                             <!-- Monthly -->
                             <div
-                                class="border-2 rounded-lg p-3 cursor-pointer transition-colors relative"
+                                class="border rounded-lg p-3 cursor-pointer transition-colors duration-200 relative"
                                 :class="
                                     billingCycle === 'monthly'
-                                        ? 'border-main bg-main/5'
+                                        ? 'border-main bg-main/5 ring-2 ring-inset ring-main/20'
                                         : 'border-gray-200 hover:border-gray-300'
                                 "
                                 @click="billingCycle = 'monthly'"
@@ -160,10 +262,10 @@
 
                             <!-- Yearly -->
                             <div
-                                class="border-2 rounded-lg p-3 cursor-pointer transition-colors relative"
+                                class="border rounded-lg p-3 cursor-pointer transition-colors duration-200 relative"
                                 :class="
                                     billingCycle === 'yearly'
-                                        ? 'border-main bg-main/5'
+                                        ? 'border-main bg-main/5 ring-2 ring-inset ring-main/20'
                                         : 'border-gray-200 hover:border-gray-300'
                                 "
                                 @click="billingCycle = 'yearly'"
@@ -193,8 +295,8 @@
                         </div>
                     </div>
 
-                    <!-- Payment Method Selector -->
-                    <div class="bg-white border rounded-xl p-3">
+                    <!-- Payment Method Selector (Paid Mode Only) -->
+                    <div v-if="!useTrial" class="bg-white border border-slate-200 rounded-xl p-3">
                         <h4 class="font-bold text-gray-900 text-xs mb-3">
                             Pilih Metode Pembayaran
                         </h4>
@@ -202,10 +304,10 @@
                             <!-- Midtrans -->
                             <div
                                 v-if="isMidtransEnabled"
-                                class="border-2 rounded-lg p-3 cursor-pointer transition-all relative flex items-start gap-3"
+                                class="border rounded-lg p-3 cursor-pointer transition-colors duration-200 relative flex items-start gap-3"
                                 :class="
                                     paymentMethod === 'midtrans'
-                                        ? 'border-main bg-main/5'
+                                        ? 'border-main bg-main/5 ring-2 ring-inset ring-main/20'
                                         : 'border-gray-200 hover:border-gray-300'
                                 "
                                 @click="paymentMethod = 'midtrans'"
@@ -217,9 +319,9 @@
                                 </div>
                                 <div class="flex-1 pr-5">
                                     <div class="flex items-center gap-2">
-                                        <span class="font-bold text-gray-900 text-xs"
-                                            >Pembayaran Online Otomatis</span
-                                        >
+                                        <span class="font-bold text-gray-900 text-xs">
+                                            Pembayaran Online Otomatis
+                                        </span>
                                         <span
                                             class="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-1.5 py-0.5 rounded border border-emerald-100"
                                         >
@@ -241,10 +343,10 @@
 
                             <!-- Manual Bank Transfer -->
                             <div
-                                class="border-2 rounded-lg p-3 cursor-pointer transition-all relative flex items-start gap-3"
+                                class="border rounded-lg p-3 cursor-pointer transition-colors duration-200 relative flex items-start gap-3"
                                 :class="
                                     paymentMethod === 'manual'
-                                        ? 'border-main bg-main/5'
+                                        ? 'border-main bg-main/5 ring-2 ring-inset ring-main/20'
                                         : 'border-gray-200 hover:border-gray-300'
                                 "
                                 @click="paymentMethod = 'manual'"
@@ -283,13 +385,13 @@
                                             class="flex flex-col sm:flex-row sm:items-center justify-between bg-white border border-slate-100 p-2 rounded-lg"
                                         >
                                             <div class="flex flex-col">
-                                                <span class="text-xs font-bold text-gray-800">{{
-                                                    bank.bank_name
-                                                }}</span>
-                                                <span class="text-[11px] text-gray-500"
-                                                    >{{ bank.account_number }} (a/n
-                                                    {{ bank.account_name }})</span
-                                                >
+                                                <span class="text-xs font-bold text-gray-800">
+                                                    {{ bank.bank_name }}
+                                                </span>
+                                                <span class="text-[11px] text-gray-500">
+                                                    {{ bank.account_number }} (a/n
+                                                    {{ bank.account_name }})
+                                                </span>
                                             </div>
                                         </div>
                                     </div>
@@ -307,21 +409,37 @@
 
                 <!-- Order Summary -->
                 <div class="md:col-span-2">
-                    <div class="bg-white border rounded-xl p-3 sticky top-4 space-y-3">
-                        <h4 class="font-bold text-gray-900 text-xs border-b pb-2">
-                            Ringkasan Pembayaran
+                    <div
+                        class="bg-white border border-slate-200 rounded-xl p-3 sticky top-4 space-y-3"
+                    >
+                        <h4 class="font-bold text-gray-900 text-xs border-b border-slate-100 pb-2">
+                            {{ useTrial ? 'Ringkasan Aktivasi' : 'Ringkasan Pembayaran' }}
                         </h4>
 
                         <div class="space-y-2 text-xs">
                             <div class="flex justify-between">
-                                <span class="text-gray-600">Siklus Tagihan</span>
-                                <span class="font-medium capitalize">{{
-                                    billingCycle === 'monthly' ? 'Bulanan' : 'Tahunan'
-                                }}</span>
+                                <span class="text-gray-600">
+                                    {{ useTrial ? 'Mode Aktivasi' : 'Siklus Tagihan' }}
+                                </span>
+                                <span class="font-medium">
+                                    <template v-if="useTrial">
+                                        Uji Coba ({{ resolvedTrialDays }} Hari)
+                                    </template>
+                                    <template v-else>
+                                        {{ billingCycle === 'monthly' ? 'Bulanan' : 'Tahunan' }}
+                                    </template>
+                                </span>
                             </div>
+
                             <div class="flex flex-col">
                                 <div class="flex justify-between">
-                                    <span class="text-gray-600">Jumlah Outlet Ditagihkan</span>
+                                    <span class="text-gray-600">
+                                        {{
+                                            useTrial
+                                                ? 'Jumlah Outlet Diaktifkan'
+                                                : 'Jumlah Outlet Ditagihkan'
+                                        }}
+                                    </span>
                                     <span class="font-medium">{{ activeOutlets }} Outlet</span>
                                 </div>
                                 <div
@@ -334,66 +452,65 @@
                                 </div>
                             </div>
 
-                            <div class="border-t pt-2"></div>
+                            <div class="border-t border-slate-100 pt-2"></div>
 
-                            <div class="flex justify-between">
-                                <span class="text-gray-600">Subtotal</span>
-                                <span class="font-medium text-gray-800">{{
-                                    formatIDR(subtotal)
-                                }}</span>
-                            </div>
+                            <template v-if="useTrial">
+                                <div class="flex justify-between">
+                                    <span class="text-gray-600">Biaya Uji Coba</span>
+                                    <span class="font-semibold text-emerald-600">Gratis</span>
+                                </div>
+                                <div class="border-t border-slate-100 pt-2"></div>
+                                <div class="flex justify-between items-center">
+                                    <span class="font-bold text-gray-900">Total Pembayaran</span>
+                                    <span class="font-bold text-base text-emerald-600">
+                                        {{ formatIDR(0) }}
+                                    </span>
+                                </div>
+                            </template>
 
-                            <div
-                                v-if="billingCycle === 'yearly' && plan.yearly_discount_percent > 0"
-                                class="flex justify-between text-success font-medium"
-                            >
-                                <span>Diskon ({{ plan.yearly_discount_percent }}%)</span>
-                                <span>-{{ formatIDR(discountAmount) }}</span>
-                            </div>
+                            <template v-else>
+                                <div class="flex justify-between">
+                                    <span class="text-gray-600">Subtotal</span>
+                                    <span class="font-medium text-gray-800">
+                                        {{ formatIDR(subtotal) }}
+                                    </span>
+                                </div>
 
-                            <div class="border-t pt-2"></div>
+                                <div
+                                    v-if="
+                                        billingCycle === 'yearly' &&
+                                        plan.yearly_discount_percent > 0
+                                    "
+                                    class="flex justify-between text-success font-medium"
+                                >
+                                    <span>Diskon ({{ plan.yearly_discount_percent }}%)</span>
+                                    <span>-{{ formatIDR(discountAmount) }}</span>
+                                </div>
 
-                            <div class="flex justify-between items-center">
-                                <span class="font-bold text-gray-900">Total Pembayaran</span>
-                                <span class="font-bold text-base text-main">{{
-                                    formatIDR(finalTotal)
-                                }}</span>
-                            </div>
+                                <div class="border-t border-slate-100 pt-2"></div>
+
+                                <div class="flex justify-between items-center">
+                                    <span class="font-bold text-gray-900">Total Pembayaran</span>
+                                    <span class="font-bold text-base text-main">
+                                        {{ formatIDR(finalTotal) }}
+                                    </span>
+                                </div>
+                            </template>
                         </div>
 
                         <div class="pt-2">
                             <Link
-                                :href="
-                                    isRenewal
-                                        ? route('settings.subscriptions.renew')
-                                        : subscription
-                                          ? route('settings.subscriptions.change-plan')
-                                          : route('settings.subscriptions.subscribe')
-                                "
+                                :href="checkoutTargetUrl"
                                 method="post"
                                 as="button"
-                                :data="{
-                                    plan_id: plan.id,
-                                    billing_cycle: billingCycle,
-                                    payment_method: paymentMethod,
-                                    selected_outlet_ids: isDowngradeConflict
-                                        ? selectedOutletIds
-                                        : null,
-                                }"
-                                :disabled="
-                                    isDowngradeConflict &&
-                                    (selectedOutletIds.length === 0 ||
-                                        selectedOutletIds.length > plan.max_outlets)
-                                "
-                                class="btn btn-main w-full py-2.5 text-center flex justify-center items-center rounded-lg font-bold text-xs transition-all"
+                                :data="checkoutPayload"
+                                :disabled="isSubmitDisabled"
+                                class="btn btn-main w-full py-2.5 text-center flex justify-center items-center rounded-lg font-bold text-xs min-h-[40px]"
                                 :class="{
-                                    'opacity-50 cursor-not-allowed':
-                                        isDowngradeConflict &&
-                                        (selectedOutletIds.length === 0 ||
-                                            selectedOutletIds.length > plan.max_outlets),
+                                    'opacity-50 cursor-not-allowed': isSubmitDisabled,
                                 }"
                             >
-                                Lanjutkan Pembayaran
+                                {{ useTrial ? 'Aktifkan Uji Coba Gratis' : 'Lanjutkan Pembayaran' }}
                             </Link>
                             <p class="text-[11px] text-center text-gray-500 mt-2">
                                 Dengan melanjutkan, Anda menyetujui syarat & ketentuan berlangganan.
@@ -411,13 +528,13 @@ import { computed, ref } from 'vue'
 import { Link, usePage } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
+    faBolt,
     faBuildingColumns,
     faCheckCircle,
     faCreditCard,
     faInfoCircle,
     faTriangleExclamation,
 } from '@fortawesome/free-solid-svg-icons'
-
 import MainPage from '@/Components/UI/MainPage.vue'
 import { formatIDR } from '@/Composable/currency-format'
 
@@ -427,6 +544,14 @@ const props = defineProps({
     isRenewal: {
         type: Boolean,
         default: false,
+    },
+    canUseTrial: {
+        type: Boolean,
+        default: false,
+    },
+    trialDurationDays: {
+        type: Number,
+        default: 14,
     },
     manualPaymentMethods: {
         type: Array,
@@ -443,10 +568,15 @@ const props = defineProps({
 })
 
 const page = usePage()
-const auth = computed(() => page.props.auth)
 
+const useTrial = ref(Boolean(props.canUseTrial))
 const billingCycle = ref(props.subscription ? props.subscription.billing_cycle : 'monthly')
 const paymentMethod = ref(props.isMidtransEnabled ? 'midtrans' : 'manual')
+
+const auth = computed(() => page.props.auth)
+const resolvedTrialDays = computed(
+    () => props.trialDurationDays || props.plan?.trial_duration_days || 14
+)
 
 const allActiveOutlets = computed(() => {
     if (props.activeOutletsList && props.activeOutletsList.length > 0) {
@@ -459,7 +589,6 @@ const isDowngradeConflict = computed(() => {
     return props.plan.max_outlets !== null && allActiveOutlets.value.length > props.plan.max_outlets
 })
 
-// Initialize selected outlets: priority to main outlet, up to max_outlets
 const initializeSelectedOutlets = () => {
     if (!isDowngradeConflict.value) {
         return allActiveOutlets.value.map(o => o.id)
@@ -502,7 +631,6 @@ const activeOutlets = computed(() => {
     return allActiveOutlets.value.length > 0 ? allActiveOutlets.value.length : 1
 })
 
-// Calculations
 const subtotal = computed(() => {
     const basePrice = props.plan.price_per_outlet * activeOutlets.value
     if (billingCycle.value === 'yearly') {
@@ -526,5 +654,44 @@ const yearlyTotal = computed(() => {
 
 const finalTotal = computed(() => {
     return subtotal.value - discountAmount.value
+})
+
+const isSubmitDisabled = computed(() => {
+    return (
+        isDowngradeConflict.value &&
+        (selectedOutletIds.value.length === 0 ||
+            selectedOutletIds.value.length > props.plan.max_outlets)
+    )
+})
+
+const checkoutTargetUrl = computed(() => {
+    if (useTrial.value) {
+        return route('settings.subscriptions.subscribe')
+    }
+    if (props.isRenewal) {
+        return route('settings.subscriptions.renew')
+    }
+    if (props.subscription) {
+        return route('settings.subscriptions.change-plan')
+    }
+    return route('settings.subscriptions.subscribe')
+})
+
+const checkoutPayload = computed(() => {
+    if (useTrial.value) {
+        return {
+            plan_id: props.plan.id,
+            use_trial: true,
+            selected_outlet_ids: isDowngradeConflict.value ? selectedOutletIds.value : null,
+        }
+    }
+
+    return {
+        plan_id: props.plan.id,
+        use_trial: false,
+        billing_cycle: billingCycle.value,
+        payment_method: paymentMethod.value,
+        selected_outlet_ids: isDowngradeConflict.value ? selectedOutletIds.value : null,
+    }
 })
 </script>

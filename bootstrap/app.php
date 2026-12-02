@@ -5,6 +5,7 @@ use App\Http\Middleware\AttachApiDeprecationHeader;
 use App\Http\Middleware\AttachApiVersionHeader;
 use App\Http\Middleware\CheckPlanFeature;
 use App\Http\Middleware\ConfigureDomainSession;
+use App\Http\Middleware\EnsureBusinessEmailIsVerified;
 use App\Http\Middleware\EnsureStockNotFrozen;
 use App\Http\Middleware\HandleAppInertiaRequests;
 use App\Http\Middleware\HandleCockpitInertiaRequests;
@@ -85,6 +86,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'api.version' => AttachApiVersionHeader::class,
             'api.deprecation' => AttachApiDeprecationHeader::class,
+            'business.verified' => EnsureBusinessEmailIsVerified::class,
             'stock.not.frozen' => EnsureStockNotFrozen::class,
             'pos.device' => VerifyPosDevice::class,
             'plan.feature' => CheckPlanFeature::class,

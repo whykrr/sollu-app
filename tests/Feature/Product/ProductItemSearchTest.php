@@ -111,6 +111,7 @@ class ProductItemSearchTest extends TestCase
             'name' => 'Sales Staff',
             'email' => 'staff_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->user->outlets()->attach([$this->outlet->id, $this->secondaryOutlet->id]);

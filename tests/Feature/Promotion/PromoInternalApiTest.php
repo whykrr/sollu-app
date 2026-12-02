@@ -97,6 +97,7 @@ class PromoInternalApiTest extends TestCase
             'name' => 'Promo Staff',
             'email' => 'promostaff_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->user->outlets()->attach($this->outlet->id);

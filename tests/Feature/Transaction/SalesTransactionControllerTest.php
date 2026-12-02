@@ -119,6 +119,7 @@ class SalesTransactionControllerTest extends TestCase
             'name' => 'Sales Person',
             'email' => 'salesperson_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->user->outlets()->attach($this->outlet->id);

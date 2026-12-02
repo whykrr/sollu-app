@@ -97,6 +97,12 @@
                                 >
                                     Khusus Bisnis Anda
                                 </span>
+                                <span
+                                    v-if="canUseTrial && plan.has_trial"
+                                    class="px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 text-[10px] rounded-md font-bold"
+                                >
+                                    Trial Gratis {{ plan.trial_duration_days || 14 }} Hari
+                                </span>
                             </div>
                             <h2 class="text-xl font-bold text-neutral-800">
                                 {{ plan.name }}
@@ -228,6 +234,10 @@ const props = defineProps({
     plans: Array,
     invoice: Object,
     isCustomCatalog: {
+        type: Boolean,
+        default: false,
+    },
+    canUseTrial: {
         type: Boolean,
         default: false,
     },

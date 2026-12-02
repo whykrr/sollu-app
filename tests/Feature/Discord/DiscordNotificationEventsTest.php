@@ -175,6 +175,7 @@ class DiscordNotificationEventsTest extends TestCase
         $user = $business->users()->create([
             'name' => 'Siti Rahma',
             'email' => 'siti@resto.test',
+            'email_verified_at' => now(),
             'password' => 'password123',
             'is_root_user' => true,
         ]);

@@ -121,6 +121,7 @@ class PosTransactionSyncTest extends TestCase
             'email' => 'kasir_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('112233'),
+            'email_verified_at' => now(),
         ]);
         $this->outlet->users()->attach($this->cashier->id);
         $this->cashier->givePermissionTo(PermissionEnum::TRANSACTION_CREATE->value);
@@ -134,6 +135,7 @@ class PosTransactionSyncTest extends TestCase
             'email' => 'spv_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('998877'),
+            'email_verified_at' => now(),
         ]);
         $this->outlet->users()->attach($this->supervisor->id);
         $this->supervisor->givePermissionTo(PermissionEnum::TRANSACTION_VALIDATION_SUPERVISION->value);

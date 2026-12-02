@@ -53,6 +53,7 @@ class LoginTest extends TestCase
             'email' => $email,
             'password' => $password,
             'is_root_user' => $isRoot,
+            'email_verified_at' => now(),
         ]);
 
         return [$business, $user];
@@ -119,6 +120,7 @@ class LoginTest extends TestCase
             'password' => null,
             'pin' => '123456',
             'is_root_user' => false,
+            'email_verified_at' => now(),
         ]);
 
         $response = $this->post(route('login.attempt'), [
@@ -210,6 +212,7 @@ class LoginTest extends TestCase
             'email' => $sharedEmail,
             'password' => null,
             'is_root_user' => false,
+            'email_verified_at' => now(),
         ]);
 
         // 2. Business B: user is owner with password

@@ -11,6 +11,7 @@ use App\DTOs\Transaction\CreateB2bTransactionDTO;
 use App\DTOs\Transaction\CreateTransactionItemDTO;
 use App\DTOs\Transaction\RecordPaymentDTO;
 use App\Enums\AuditModuleEnum;
+use App\Enums\PermissionEnum;
 use App\Enums\TransactionPaymentStatus;
 use App\Enums\TransactionStatus;
 use App\Enums\TransactionTypeEnum;
@@ -28,6 +29,7 @@ use App\Services\App\Transaction\Contracts\B2bTransactionServiceInterface;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 class B2bTransactionService implements B2bTransactionServiceInterface
@@ -171,6 +173,28 @@ class B2bTransactionService implements B2bTransactionServiceInterface
             // Grand Total = Subtotal Net Item - Diskon Dokumen + Pajak + Ongkir + Layanan
             $total = max(0.0, $computedSubtotal - $txDiscountAmount + ($dto->taxAmount ?? 0.0) + $dto->shippingFee + $dto->serviceChargeAmount);
 
+            // COGS & Supervisor Authorization Guard
+            $hasBelowCogs = false;
+            foreach ($itemsData as $itemData) {
+                $itemDto = $itemData['dto'];
+                if ($itemDto->unitCogs !== null && $itemData['price'] < $itemDto->unitCogs) {
+                    $hasBelowCogs = true;
+                    break;
+                }
+            }
+
+            if ($hasBelowCogs && ! $dto->submitForApproval) {
+                if ($dto->supervisorId && $dto->supervisorPin) {
+                    $sodService = app(TransactionSodService::class);
+                    $supervisor = User::where('id', $dto->supervisorId)->where('business_id', $outlet->business_id)->first();
+                    $sodService->assertCanAuthorize($user, $supervisor, $dto->supervisorPin, 'override harga di bawah modal');
+                } elseif (! $user->is_root_user && ! $user->can(PermissionEnum::TRANSACTION_VALIDATION_SUPERVISION->value)) {
+                    throw ValidationException::withMessages([
+                        'items' => 'Harga item berada di bawah modal (COGS). Otorisasi supervisor atau simpan menunggu persetujuan diperlukan.',
+                    ]);
+                }
+            }
+
             // 5. Buat Header Transaksi
             $transaction = new Transaction;
             $transaction->outlet_id = $outlet->id;
@@ -192,25 +216,33 @@ class B2bTransactionService implements B2bTransactionServiceInterface
             $transaction->total = $total;
             $transaction->balance_due = $total;
 
-            $transaction->status = TransactionStatus::Draft;
-            $transaction->payment_status = TransactionPaymentStatus::Draft;
+            if ($dto->submitForApproval) {
+                $transaction->status = TransactionStatus::PendingApproval;
+                $transaction->payment_status = TransactionPaymentStatus::Unpaid;
+            } else {
+                $transaction->status = TransactionStatus::Draft;
+                $transaction->payment_status = TransactionPaymentStatus::Draft;
+            }
             $transaction->notes = $dto->notes;
             $transaction->created_by = $user->id;
             $transaction->updated_by = $user->id;
             $transaction->save();
 
-            // 6. Simpan Invoice (Extension)
-            $invoiceNumber = $this->transactionService->generateInvoiceNumber($outlet, $dto->transactionDate);
-            $invoice = new TransactionInvoice;
-            $invoice->transaction_id = $transaction->id;
-            $invoice->invoice_number = $invoiceNumber;
-            $invoice->invoice_date = $dto->transactionDate;
-            $invoice->due_date = $dto->dueDate;
-            $invoice->payment_term = $dto->paymentTerm;
-            $invoice->payment_term_code = $dto->paymentTermCode;
-            $invoice->status = TransactionStatus::Draft;
-            $invoice->created_by = $user->id;
-            $invoice->save();
+            // 6. Simpan Invoice (Extension) jika bukan pending_approval
+            $invoice = null;
+            if (! $dto->submitForApproval) {
+                $invoiceNumber = $this->transactionService->generateInvoiceNumber($outlet, $dto->transactionDate);
+                $invoice = new TransactionInvoice;
+                $invoice->transaction_id = $transaction->id;
+                $invoice->invoice_number = $invoiceNumber;
+                $invoice->invoice_date = $dto->transactionDate;
+                $invoice->due_date = $dto->dueDate;
+                $invoice->payment_term = $dto->paymentTerm;
+                $invoice->payment_term_code = $dto->paymentTermCode;
+                $invoice->status = TransactionStatus::Draft;
+                $invoice->created_by = $user->id;
+                $invoice->save();
+            }
 
             // 7. Simpan Baris Item Penjualan & Snapshot Promo Per-Item
             $createdItems = [];
@@ -266,6 +298,8 @@ class B2bTransactionService implements B2bTransactionServiceInterface
                 $item->subtotal = $itemData['subtotal'];
                 $item->promo_name = $itemPromoName;
                 $item->notes = $itemDto->notes;
+                $item->unit_cogs = $itemDto->unitCogs ?? 0;
+                $item->cogs_amount = ($itemDto->unitCogs ?? 0) * (float) $itemDto->qty;
                 $item->save();
 
                 if ($resolvedInvModel) {
@@ -639,6 +673,8 @@ class B2bTransactionService implements B2bTransactionServiceInterface
                 $item->subtotal = $itemData['subtotal'];
                 $item->promo_name = $itemPromoName;
                 $item->notes = $itemDto->notes;
+                $item->unit_cogs = $itemDto->unitCogs ?? 0;
+                $item->cogs_amount = ($itemDto->unitCogs ?? 0) * (float) $itemDto->qty;
                 $item->save();
 
                 if ($appliedPromo) {

@@ -39,6 +39,7 @@ class RememberMeTest extends TestCase
             'name' => 'Merchant Owner',
             'email' => 'merchant_rem@sollu.test',
             'password' => bcrypt('password123'),
+            'email_verified_at' => now(),
         ]);
 
         $response = $this->withServerVariables(['HTTP_HOST' => $appHost])
@@ -91,6 +92,7 @@ class RememberMeTest extends TestCase
             'name' => 'Merchant Owner 2',
             'email' => 'merchant_no_rem@sollu.test',
             'password' => bcrypt('password123'),
+            'email_verified_at' => now(),
         ]);
 
         $response = $this->withServerVariables(['HTTP_HOST' => $appHost])
@@ -193,6 +195,7 @@ class RememberMeTest extends TestCase
             'name' => 'Merchant Owner 3',
             'email' => 'merchant_reauth@sollu.test',
             'password' => bcrypt('password123'),
+            'email_verified_at' => now(),
         ]);
 
         // Login with remember: true

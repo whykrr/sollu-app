@@ -91,6 +91,7 @@ class EmployeeControllerTest extends TestCase
             'email' => 'user_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
 
         $this->outlet = Outlet::create([
@@ -403,6 +404,7 @@ class EmployeeControllerTest extends TestCase
             'email' => 'owner_b_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
 
         $outletB = Outlet::create([
@@ -519,6 +521,7 @@ class EmployeeControllerTest extends TestCase
             'email' => 'staf.other@test.test',
             'password' => 'pass123',
             'is_root_user' => false,
+            'email_verified_at' => now(),
         ]);
 
         $response = $this->actingAs($this->user, 'business')

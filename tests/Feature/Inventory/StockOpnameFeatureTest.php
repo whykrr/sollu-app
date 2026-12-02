@@ -104,6 +104,7 @@ class StockOpnameFeatureTest extends TestCase
             'name' => 'Business Owner',
             'email' => 'owner_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->supervisor = User::create([
@@ -111,6 +112,7 @@ class StockOpnameFeatureTest extends TestCase
             'name' => 'Supervisor Staff',
             'email' => 'supervisor_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->owner->outlets()->attach($this->outlet->id);
@@ -537,6 +539,7 @@ class StockOpnameFeatureTest extends TestCase
             'name' => 'Restricted Staff',
             'email' => 'restricted_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
         $staff->outlets()->attach($this->outlet->id);
 

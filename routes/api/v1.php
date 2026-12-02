@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\API\ProductController;
 use App\Http\Controllers\API\V1\Midtrans\NotificationController;
 use App\Http\Controllers\API\V1\POS\DeviceController;
 use App\Http\Controllers\API\V1\POS\EmployeeController;
@@ -22,6 +23,11 @@ use Illuminate\Support\Facades\Route;
 
 // Webhooks
 Route::post('webhooks/midtrans', NotificationController::class)->name('webhooks.midtrans');
+
+// Catalog & Products (Wholesale / Shared)
+Route::middleware(['auth:sanctum,web'])->group(function () {
+    Route::get('/products', [ProductController::class, 'searchItems'])->name('products.index');
+});
 
 // POS Endpoints
 Route::prefix('pos')->name('pos.')->group(function () {

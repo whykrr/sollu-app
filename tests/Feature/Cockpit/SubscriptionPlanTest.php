@@ -321,6 +321,7 @@ class SubscriptionPlanTest extends TestCase
             'name' => 'Merchant User',
             'email' => 'merchant_user@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         setPermissionsTeamId($business->id);

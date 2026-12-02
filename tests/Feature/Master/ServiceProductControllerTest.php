@@ -86,6 +86,7 @@ class ServiceProductControllerTest extends TestCase
             'name' => 'Service Manager',
             'email' => 'manager_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         setPermissionsTeamId($this->business->id);
@@ -116,6 +117,7 @@ class ServiceProductControllerTest extends TestCase
             'name' => 'No Perm Staff',
             'email' => 'noperm_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $response = $this->actingAs($unauthorizedUser, 'business')
@@ -150,6 +152,7 @@ class ServiceProductControllerTest extends TestCase
             'name' => 'User No Feature',
             'email' => 'user_nofeature_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         setPermissionsTeamId($businessNoFeature->id);

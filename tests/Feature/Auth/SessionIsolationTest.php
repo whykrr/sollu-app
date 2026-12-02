@@ -71,6 +71,7 @@ class SessionIsolationTest extends TestCase
             'name' => 'Merchant Owner',
             'email' => 'owner@sollu.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $cockpitHost = config('domain.cockpit', 'cockpit.sollu.test');
@@ -120,6 +121,7 @@ class SessionIsolationTest extends TestCase
             'name' => 'Merchant Owner 2',
             'email' => 'owner2@sollu.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $token = Str::random(64);
@@ -201,6 +203,7 @@ class SessionIsolationTest extends TestCase
             'name' => 'Merchant Owner Logout',
             'email' => 'owner_logout@sollu.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $appHost = config('domain.app', 'app.sollu.test');

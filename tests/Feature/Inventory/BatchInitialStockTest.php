@@ -75,6 +75,7 @@ class BatchInitialStockTest extends TestCase
             'email' => 'mgr_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
 
         $this->uom = Uom::whereRaw('LOWER(code) = ?', ['pcs'])->first()

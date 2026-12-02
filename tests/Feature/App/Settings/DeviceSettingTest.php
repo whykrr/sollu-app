@@ -60,6 +60,7 @@ class DeviceSettingTest extends TestCase
             'email' => 'user_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
 
         // Assign permissions

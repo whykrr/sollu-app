@@ -95,6 +95,8 @@ class ProductController extends Controller
         $limit = min((int) $request->get('limit', 50), 100);
         $businessId = $request->user()->business_id;
 
+        $isWholesale = $request->boolean('sellable') || $request->get('channel') === 'wholesale';
+
         $products = Product::currentBusiness($businessId)
             ->select([
                 'id',
@@ -107,8 +109,16 @@ class ProductController extends Controller
                 'is_show',
                 'sellable',
             ])
-            ->where('is_show', true)
+            ->when(! $isWholesale, fn ($q) => $q->where('is_show', true))
             ->where('sellable', true)
+            ->where(function ($q) use ($isWholesale) {
+                $q->whereDoesntHave('productItems')
+                    ->orWhereHas('productItems', function ($pi) use ($isWholesale) {
+                        $pi->where('sellable', true)
+                            ->where('is_active', true)
+                            ->when(! $isWholesale, fn ($sq) => $sq->where('is_show', true));
+                    });
+            })
             ->when($outletId, function ($query, $outletId) {
                 $query->where(function ($q) use ($outletId) {
                     $q->whereDoesntHave('outlets')
@@ -140,7 +150,7 @@ class ProductController extends Controller
                         });
                     }
                 },
-                'productItems' => function ($q) use ($outletId) {
+                'productItems' => function ($q) use ($outletId, $isWholesale) {
                     $q->select([
                         'id',
                         'product_id',
@@ -152,9 +162,11 @@ class ProductController extends Controller
                         'variant_combination',
                         'is_active',
                         'sellable',
+                        'is_show',
                     ])
                         ->where('is_active', true)
                         ->where('sellable', true)
+                        ->when(! $isWholesale, fn ($sq) => $sq->where('is_show', true))
                         ->with([
                             'uom:id,name',
                             'prices' => function ($pq) use ($outletId) {

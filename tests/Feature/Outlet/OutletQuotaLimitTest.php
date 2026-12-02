@@ -49,6 +49,7 @@ class OutletQuotaLimitTest extends TestCase
             'name' => 'Merchant User',
             'email' => 'user_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         setPermissionsTeamId($business->id);

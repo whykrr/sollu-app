@@ -110,6 +110,7 @@ class StockTransferFeatureTest extends TestCase
             'name' => 'Business Owner',
             'email' => 'owner_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->supervisor = User::create([
@@ -117,6 +118,7 @@ class StockTransferFeatureTest extends TestCase
             'name' => 'Supervisor Staff',
             'email' => 'supervisor_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->owner->outlets()->attach([$this->outletA->id, $this->outletB->id]);

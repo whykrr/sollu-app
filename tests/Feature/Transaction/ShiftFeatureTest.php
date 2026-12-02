@@ -90,6 +90,7 @@ class ShiftFeatureTest extends TestCase
             'name' => 'Kasir Utama',
             'email' => 'kasir_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->user->outlets()->sync([$this->outlet->id]);
@@ -115,6 +116,7 @@ class ShiftFeatureTest extends TestCase
             'name' => 'No Perm User',
             'email' => 'noperm_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $response = $this->actingAs($unauthorizedUser, 'business')
@@ -236,6 +238,7 @@ class ShiftFeatureTest extends TestCase
             'name' => 'Kasir Lain',
             'email' => 'other_kasir_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $otherShift = Shift::create([

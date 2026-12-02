@@ -7,25 +7,19 @@ namespace App\Enums;
 enum TransactionStatus: string
 {
     case Draft = 'draft';
-    case Hold = 'hold';
+    case PendingApproval = 'pending_approval'; // Antrean SoD Maker-Checker
     case Completed = 'completed';
+    case Cancelled = 'cancelled';
     case Void = 'void';
-    case Cancel = 'cancel';
-    case Paid = 'paid';
-    case Unpaid = 'unpaid';
-    case Partial = 'partial';
 
     public function label(): string
     {
         return match ($this) {
             self::Draft => 'Draf',
-            self::Hold => 'Ditahan',
+            self::PendingApproval => 'Menunggu Persetujuan',
             self::Completed => 'Selesai',
-            self::Void => 'Dibatalkan (Void)',
-            self::Cancel => 'Batal',
-            self::Paid => 'Lunas',
-            self::Unpaid => 'Belum Dibayar',
-            self::Partial => 'Dibayar Sebagian',
+            self::Cancelled => 'Dibatalkan',
+            self::Void => 'Void',
         };
     }
 
@@ -33,11 +27,9 @@ enum TransactionStatus: string
     {
         return match ($this) {
             self::Draft => 'neutral',
-            self::Hold => 'warning',
-            self::Completed, self::Paid => 'success',
-            self::Void, self::Cancel => 'danger',
-            self::Unpaid => 'neutral',
-            self::Partial => 'info',
+            self::PendingApproval => 'warning',
+            self::Completed => 'success',
+            self::Cancelled, self::Void => 'danger',
         };
     }
 }

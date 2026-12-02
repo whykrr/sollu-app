@@ -40,15 +40,19 @@ class TransactionEnumsTest extends TestCase
     {
         $this->assertSame('pos', SalesChannelEnum::POS->value);
         $this->assertSame('wholesale', SalesChannelEnum::Wholesale->value);
+        $this->assertSame('online', SalesChannelEnum::Online->value);
+        $this->assertSame('marketplace', SalesChannelEnum::Marketplace->value);
 
         $this->assertSame('Kasir POS', SalesChannelEnum::POS->label());
-        $this->assertSame('Wholesale (Penjualan)', SalesChannelEnum::Wholesale->label());
+        $this->assertSame('Wholesale (Penjualan B2B)', SalesChannelEnum::Wholesale->label());
 
         $this->assertSame('primary', SalesChannelEnum::POS->color());
         $this->assertSame('purple', SalesChannelEnum::Wholesale->color());
 
         $this->assertSame('POS', SalesChannelEnum::POS->initial());
         $this->assertSame('WS', SalesChannelEnum::Wholesale->initial());
+        $this->assertSame('ONL', SalesChannelEnum::Online->initial());
+        $this->assertSame('MKT', SalesChannelEnum::Marketplace->initial());
     }
 
     public function test_payment_term_enum_cases_and_labels(): void
@@ -64,13 +68,10 @@ class TransactionEnumsTest extends TestCase
     {
         $cases = [
             ['status' => TransactionStatus::Draft, 'label' => 'Draf', 'color' => 'neutral'],
-            ['status' => TransactionStatus::Hold, 'label' => 'Ditahan', 'color' => 'warning'],
+            ['status' => TransactionStatus::PendingApproval, 'label' => 'Menunggu Persetujuan', 'color' => 'warning'],
             ['status' => TransactionStatus::Completed, 'label' => 'Selesai', 'color' => 'success'],
-            ['status' => TransactionStatus::Void, 'label' => 'Dibatalkan (Void)', 'color' => 'danger'],
-            ['status' => TransactionStatus::Cancel, 'label' => 'Batal', 'color' => 'danger'],
-            ['status' => TransactionStatus::Paid, 'label' => 'Lunas', 'color' => 'success'],
-            ['status' => TransactionStatus::Unpaid, 'label' => 'Belum Dibayar', 'color' => 'neutral'],
-            ['status' => TransactionStatus::Partial, 'label' => 'Dibayar Sebagian', 'color' => 'info'],
+            ['status' => TransactionStatus::Cancelled, 'label' => 'Dibatalkan', 'color' => 'danger'],
+            ['status' => TransactionStatus::Void, 'label' => 'Void', 'color' => 'danger'],
         ];
 
         foreach ($cases as $case) {

@@ -45,6 +45,9 @@ class StoreSalesTransactionRequest extends BaseInertiaFormRequest
             'service_charge_amount' => ['nullable', 'numeric', 'min:0'],
             'payment_term_code' => ['nullable', 'string'],
             'issue_now' => ['nullable', 'boolean'],
+            'submit_for_approval' => ['nullable', 'boolean'],
+            'supervisor_id' => ['nullable', 'uuid', 'exists:users,id'],
+            'supervisor_pin' => ['nullable', 'string', 'max:20'],
             'payment' => ['nullable', 'array'],
             'payment.payment_method_id' => ['nullable', 'required_with:payment.amount', 'uuid', 'exists:payment_methods,id'],
             'payment.amount' => ['nullable', 'numeric', 'min:0'],
@@ -58,6 +61,7 @@ class StoreSalesTransactionRequest extends BaseInertiaFormRequest
             'items.*.inventory_item_id' => ['nullable', 'uuid'],
             'items.*.qty' => ['required', 'numeric', 'min:0.01'],
             'items.*.price' => ['required', 'numeric', 'min:0'],
+            'items.*.unit_cogs' => ['nullable', 'numeric', 'min:0'],
             'items.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
             'items.*.notes' => ['nullable', 'string', 'max:500'],
         ];
@@ -158,6 +162,7 @@ class StoreSalesTransactionRequest extends BaseInertiaFormRequest
                 inventoryItemId: $item['inventory_item_id'] ?? null,
                 discountAmount: (float) ($item['discount_amount'] ?? 0.0),
                 notes: $item['notes'] ?? null,
+                unitCogs: isset($item['unit_cogs']) ? (float) $item['unit_cogs'] : null,
             );
         }
 
@@ -179,7 +184,10 @@ class StoreSalesTransactionRequest extends BaseInertiaFormRequest
             shippingFee: (float) $this->validated('shipping_fee', 0.0),
             serviceChargeAmount: (float) $this->validated('service_charge_amount', 0.0),
             paymentTermCode: $this->validated('payment_term_code', 'custom'),
-            promoCode: $this->validated('promo_code') ? (string) $this->validated('promo_code') : null
+            promoCode: $this->validated('promo_code') ? (string) $this->validated('promo_code') : null,
+            submitForApproval: $this->boolean('submit_for_approval'),
+            supervisorId: $this->validated('supervisor_id'),
+            supervisorPin: $this->validated('supervisor_pin'),
         );
     }
 }

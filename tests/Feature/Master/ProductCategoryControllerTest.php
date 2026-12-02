@@ -78,6 +78,7 @@ class ProductCategoryControllerTest extends TestCase
             'name' => 'Category Manager',
             'email' => 'user_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         setPermissionsTeamId($this->business->id);
@@ -109,6 +110,7 @@ class ProductCategoryControllerTest extends TestCase
             'name' => 'No Perm User',
             'email' => 'noperm_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $response = $this->actingAs($unauthorizedUser, 'business')
@@ -125,6 +127,7 @@ class ProductCategoryControllerTest extends TestCase
             'name' => 'No Perm User',
             'email' => 'noperm_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $response = $this->actingAs($unauthorizedUser, 'business')

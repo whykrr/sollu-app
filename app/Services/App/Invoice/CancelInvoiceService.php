@@ -1,8 +1,13 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Services\App\Invoice;
 
 use App\Enums\SubscriptionInvoice\Status;
+use App\Enums\SubscriptionStatus;
+use App\Helpers\SummaryUser;
+use App\Models\Business;
 use App\Models\Invoice;
 use App\Models\Outlet;
 use App\Models\User;
@@ -54,13 +59,25 @@ class CancelInvoiceService
                 $subscriptionId = $recurringPlanItem->metadata['subscription_id'] ?? null;
                 if ($subscriptionId) {
                     $subscription = $business->subscriptions()->find($subscriptionId);
-                    if ($subscription && $subscription->status === 'inactive') {
+                    $statusValue = $subscription?->status instanceof SubscriptionStatus
+                        ? $subscription->status->value
+                        : (string) ($subscription?->status ?? '');
+
+                    if ($subscription && in_array($statusValue, [SubscriptionStatus::Pending->value, 'inactive'], true)) {
                         $subscription->update([
-                            'status' => 'canceled',
+                            'status' => SubscriptionStatus::Canceled,
                             'canceled_at' => Carbon::now(),
                         ]);
                     }
                 }
+            }
+
+            if (! empty($business?->id)) {
+                Business::clearCache((string) $business->id);
+            }
+
+            if (! empty($user->id)) {
+                SummaryUser::cacheDelete((string) $user->id);
             }
 
             return [

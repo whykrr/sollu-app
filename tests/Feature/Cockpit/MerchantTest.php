@@ -195,6 +195,7 @@ class MerchantTest extends TestCase
             'email' => 'hendra@bahari.test',
             'password' => bcrypt('secret123'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
 
         // Create a Plan and Subscribe
@@ -345,6 +346,7 @@ class MerchantTest extends TestCase
             'email' => 'maya@sehat.test',
             'password' => bcrypt('secret123'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
 
         $response = $this->actingAs($this->admin, 'cockpit')

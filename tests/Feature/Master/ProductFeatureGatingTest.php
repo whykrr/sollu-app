@@ -76,6 +76,7 @@ class ProductFeatureGatingTest extends TestCase
             'name' => 'User '.$planEnum->value,
             'email' => 'user_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         setPermissionsTeamId($business->id);

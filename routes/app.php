@@ -20,18 +20,14 @@ use App\Http\Controllers\App\Notification\NotificationController;
 use App\Http\Controllers\App\Outlet\SwitchOutletController;
 use App\Http\Controllers\App\Overview\OverviewController;
 use App\Http\Controllers\App\Reports\ExportDownloadController;
+use App\Http\Controllers\App\User\EmailVerificationController;
 use App\Http\Controllers\App\User\ForgotPasswordController;
 use App\Http\Controllers\App\User\ImpersonateController;
 use App\Http\Controllers\App\User\LoginController;
 use App\Http\Controllers\App\User\RegisterController;
 use App\Http\Controllers\Support\CsrfTokenController;
 use App\Models\User;
-use App\Notifications\EmailVerifiedNotification;
-use Illuminate\Foundation\Auth\EmailVerificationRequest;
-use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/csrf-token', [CsrfTokenController::class, 'show'])->name('csrf.token');
@@ -50,68 +46,66 @@ Route::middleware('guest')->group(function () {
     Route::post('/register', [RegisterController::class, 'store'])->name('register.store')->middleware('throttle:5,5');
 });
 
+Route::get('/email/verify/{id}/{hash}', [EmailVerificationController::class, 'verify'])
+    ->middleware(['signed', 'throttle:6,1'])
+    ->name('verification.verify');
+
 Route::middleware('auth:business')->group(function () {
-    Route::get('/email/verify/{id}/{hash}', function (EmailVerificationRequest $request) {
-        /** @var FormRequest $request */
-        Cache::forgetPattern("auth:user:{$request->user()->id}:*");
-        $request->fulfill();
-
-        $request->user()->notify(new EmailVerifiedNotification);
-
-        return redirect()->route('overview')->with('success', 'Email berhasil di verifikasi!');
-    })->middleware(['signed'])->name('verification.verify');
-
-    Route::post('/email/verification-notification', function (Request $request) {
-        $request->user()->sendEmailVerificationNotification();
-
-        return back()->with('success', 'Link verifikasi telah dikirim ulang!');
-    })->middleware(['throttle:6,5'])->name('verification.send');
-
-    Route::prefix('switch-outlet')->name('switch.')->group(function () {
-        Route::post('/all', [SwitchOutletController::class, 'all'])->name('all');
-        Route::post('/{id}', [SwitchOutletController::class, 'switch'])
-            ->where('id', '[0-9a-fA-F\-]{36}')
-            ->name('outlet');
-    });
-
-    // Internal APIs
-    Route::prefix('api/internal')->name('api.internal.')->group(function () {
-        Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
-        Route::patch('/notifications/{id}/read', [NotificationController::class, 'markAsRead'])->name('notifications.markAsRead');
-        Route::post('/notifications/read-all', [NotificationController::class, 'markAllAsRead'])->name('notifications.markAllAsRead');
-        Route::delete('/notifications/{id}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
-
-        // For reusable components that need to search for products or inventory items
-        Route::get('/products/search', [ProductController::class, 'search'])->name('products.search');
-        Route::get('/products/items', [ProductController::class, 'searchItems'])->name('products.items');
-        Route::get('/products/search-by-inventory', [ProductController::class, 'searchByInventoryItem'])->name('products.search-by-inventory');
-        Route::get('/categories/search', [CategoryController::class, 'search'])->name('categories.search');
-        Route::get('/inventory-items/search', [InventoryItemController::class, 'search'])->name('inventory-items.search');
-        Route::get('/inventory-items/partial', [InventoryItemController::class, 'getPartialItems'])->name('inventory-items.partial');
-        Route::get('/outlets', [OutletController::class, 'index'])->name('outlets.index');
-        Route::get('/outlets/sales-settings', [OutletController::class, 'salesSettings'])->name('outlets.sales-settings');
-        Route::get('/customers/search', [CustomerController::class, 'search'])->name('customers.search');
-        Route::get('/promos/search', [PromoController::class, 'search'])->name('promos.search');
-        Route::get('/promos/available', [PromoController::class, 'available'])->name('promos.available');
-        Route::post('/promos/evaluate', [PromoController::class, 'evaluate'])->name('promos.evaluate');
-        Route::get('/payment-methods', [PaymentMethodController::class, 'index'])->name('payment-methods.index');
-        Route::get('/business-info', [BusinessInfoController::class, 'index'])->name('business-info');
-    });
-
-    Route::get('/exports/download', [ExportDownloadController::class, 'download'])->name('exports.download');
-
-    Route::get('/', OverviewController::class)->name('overview');
-
-    require __DIR__.'/app/masters.php';
-    require __DIR__.'/app/inventories.php';
-    require __DIR__.'/app/employees.php';
-    require __DIR__.'/app/settings.php';
-    require __DIR__.'/app/transactions.php';
-    require __DIR__.'/app/customers.php';
-    require __DIR__.'/app/promotions.php';
-    require __DIR__.'/app/reports.php';
+    Route::get('/email/verify', [EmailVerificationController::class, 'notice'])
+        ->name('verification.notice');
+    Route::get('/email/verify/status', [EmailVerificationController::class, 'status'])
+        ->name('verification.status');
+    Route::post('/email/verification-notification', [EmailVerificationController::class, 'send'])
+        ->middleware(['throttle:6,5'])
+        ->name('verification.send');
 
     Route::delete('/logout', [LoginController::class, 'destroy'])->name('logout');
+
+    Route::middleware('business.verified')->group(function () {
+        Route::prefix('switch-outlet')->name('switch.')->group(function () {
+            Route::post('/all', [SwitchOutletController::class, 'all'])->name('all');
+            Route::post('/{id}', [SwitchOutletController::class, 'switch'])
+                ->where('id', '[0-9a-fA-F\-]{36}')
+                ->name('outlet');
+        });
+
+        // Internal APIs
+        Route::prefix('api/internal')->name('api.internal.')->group(function () {
+            Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
+            Route::patch('/notifications/{id}/read', [NotificationController::class, 'markAsRead'])->name('notifications.markAsRead');
+            Route::post('/notifications/read-all', [NotificationController::class, 'markAllAsRead'])->name('notifications.markAllAsRead');
+            Route::delete('/notifications/{id}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
+
+            // For reusable components that need to search for products or inventory items
+            Route::get('/products/search', [ProductController::class, 'search'])->name('products.search');
+            Route::get('/products/items', [ProductController::class, 'searchItems'])->name('products.items');
+            Route::get('/products/search-by-inventory', [ProductController::class, 'searchByInventoryItem'])->name('products.search-by-inventory');
+            Route::get('/categories/search', [CategoryController::class, 'search'])->name('categories.search');
+            Route::get('/inventory-items/search', [InventoryItemController::class, 'search'])->name('inventory-items.search');
+            Route::get('/inventory-items/partial', [InventoryItemController::class, 'getPartialItems'])->name('inventory-items.partial');
+            Route::get('/outlets', [OutletController::class, 'index'])->name('outlets.index');
+            Route::get('/outlets/sales-settings', [OutletController::class, 'salesSettings'])->name('outlets.sales-settings');
+            Route::get('/customers/search', [CustomerController::class, 'search'])->name('customers.search');
+            Route::get('/promos/search', [PromoController::class, 'search'])->name('promos.search');
+            Route::get('/promos/available', [PromoController::class, 'available'])->name('promos.available');
+            Route::post('/promos/evaluate', [PromoController::class, 'evaluate'])->name('promos.evaluate');
+            Route::get('/payment-methods', [PaymentMethodController::class, 'index'])->name('payment-methods.index');
+            Route::get('/business-info', [BusinessInfoController::class, 'index'])->name('business-info');
+        });
+
+        Route::get('/exports/download', [ExportDownloadController::class, 'download'])->name('exports.download');
+
+        Route::get('/', OverviewController::class)->name('overview');
+
+        require __DIR__.'/app/masters.php';
+        require __DIR__.'/app/inventories.php';
+        require __DIR__.'/app/employees.php';
+        require __DIR__.'/app/settings.php';
+        require __DIR__.'/app/transactions.php';
+        require __DIR__.'/app/customers.php';
+        require __DIR__.'/app/promotions.php';
+        require __DIR__.'/app/reports.php';
+    });
 });
 
 if (app()->environment('local', 'development')) {

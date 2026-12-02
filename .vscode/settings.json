@@ -64,8 +64,11 @@
         "routes",
         "tests"
     ],
-    "intelephense.files.maxSize": 5000000,
     "intelephense.files.exclude": ["**/node_modules/**", "**/storage/**", "**/cache/**"],
+    "php.validate.enable": false,
+    "php.suggest.basic": false,
+    "intelephense.files.maxSize": 2000000,
+    "intelephense.telemetry.enabled": false,
 
     // === Editor & General Suggestions ===
     "editor.parameterHints.enabled": true,

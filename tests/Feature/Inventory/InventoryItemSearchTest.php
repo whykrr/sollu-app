@@ -136,6 +136,7 @@ class InventoryItemSearchTest extends TestCase
             'name' => 'Inventory Manager',
             'email' => 'inv_mgr_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->user->outlets()->attach([$this->outlet->id, $this->secondaryOutlet->id]);

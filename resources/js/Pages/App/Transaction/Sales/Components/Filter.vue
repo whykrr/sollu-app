@@ -82,11 +82,12 @@ const { getOptions } = useEnum()
 
 const statusOptions = [
     { value: '', label: 'Semua Status' },
+    { value: 'pending_approval', label: 'Menunggu Persetujuan' },
     { value: 'draft', label: 'Draf' },
     { value: 'unpaid', label: 'Belum Dibayar' },
     { value: 'partial', label: 'Dibayar Sebagian' },
     { value: 'paid', label: 'Lunas' },
-    { value: 'cancel', label: 'Batal' },
+    { value: 'cancelled', label: 'Batal' },
 ]
 
 const channelOptions = computed(() => {

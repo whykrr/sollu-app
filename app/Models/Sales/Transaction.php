@@ -8,6 +8,7 @@ use App\Enums\SalesChannelEnum;
 use App\Enums\TransactionPaymentStatus;
 use App\Enums\TransactionStatus;
 use App\Enums\TransactionTypeEnum;
+use App\Models\Business;
 use App\Models\Master\Customer;
 use App\Models\Outlet;
 use App\Models\Shift;
@@ -29,6 +30,7 @@ class Transaction extends Model
 
     protected $fillable = [
         'id',
+        'business_id',
         'outlet_id',
         'customer_id',
         'shift_id',
@@ -122,6 +124,14 @@ class Transaction extends Model
     public function outlet(): BelongsTo
     {
         return $this->belongsTo(Outlet::class);
+    }
+
+    /**
+     * @return BelongsTo<Business, $this>
+     */
+    public function business(): BelongsTo
+    {
+        return $this->belongsTo(Business::class);
     }
 
     /**

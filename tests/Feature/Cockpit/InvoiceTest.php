@@ -338,6 +338,7 @@ class InvoiceTest extends TestCase
             'name' => 'Owner Bisnis',
             'email' => 'owner@bisnis.test',
             'password' => bcrypt('secret123'),
+            'email_verified_at' => now(),
         ]);
 
         $invoice = Invoice::create([

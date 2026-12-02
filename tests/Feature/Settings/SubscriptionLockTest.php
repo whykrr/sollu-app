@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Tests\Feature\Settings;
 
 use App\Enums\SubscriptionInvoice\Status as InvoiceStatus;
@@ -29,6 +31,9 @@ class SubscriptionLockTest extends TestCase
         $this->appDomain = config('domain.app', 'app.sollu.test');
     }
 
+    /**
+     * @return array{0: User, 1: Business}
+     */
     protected function createMerchantUser(): array
     {
         $type = BusinessType::firstOrCreate(
@@ -42,6 +47,7 @@ class SubscriptionLockTest extends TestCase
             'email' => 'lock_'.uniqid().'@test.test',
             'phone' => '081234567890',
             'status' => 'active',
+            'has_used_trial' => false,
             'business_type_id' => $type->id,
         ]);
 
@@ -49,6 +55,7 @@ class SubscriptionLockTest extends TestCase
             'business_id' => $business->id,
             'name' => 'Lock User',
             'email' => 'user_'.uniqid().'@test.test',
+            'email_verified_at' => now(),
             'password' => bcrypt('password'),
             'is_root_user' => true,
         ]);
@@ -56,6 +63,24 @@ class SubscriptionLockTest extends TestCase
         setPermissionsTeamId($business->id);
 
         return [$user, $business];
+    }
+
+    public function test_new_verified_merchant_without_subscription_triggers_no_subscription_picker_payload(): void
+    {
+        [$user] = $this->createMerchantUser();
+        SubscriptionPlan::clearCache();
+
+        $response = $this->actingAs($user, 'business')
+            ->get(route('overview'));
+
+        $response->assertStatus(200);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->where('subscription_lock.is_locked', true)
+            ->where('subscription_lock.lock_reason', 'no_subscription')
+            ->where('subscription_lock.can_use_trial', true)
+            ->where('subscription_lock.plans_url', route('settings.billing.plans'))
+            ->has('subscription_lock.available_plans')
+        );
     }
 
     public function test_active_subscription_has_is_locked_false(): void
@@ -152,7 +177,7 @@ class SubscriptionLockTest extends TestCase
             'billing_cycle' => 'monthly',
             'is_trial' => true,
             'started_at' => now()->subDays(20),
-            'expired_at' => now()->subDays(6), // Trial expired
+            'expired_at' => now()->subDays(6),
         ]);
 
         $response = $this->actingAs($user, 'business')
@@ -163,6 +188,39 @@ class SubscriptionLockTest extends TestCase
             ->where('subscription_lock.is_locked', true)
             ->where('subscription_lock.lock_reason', 'trial_expired')
             ->where('subscription_lock.plans_url', route('settings.billing.plans'))
+        );
+    }
+
+    public function test_expired_paid_subscription_triggers_subscription_expired_reason(): void
+    {
+        [$user, $business] = $this->createMerchantUser();
+        $business->update(['has_used_trial' => true]);
+
+        $plan = SubscriptionPlan::create([
+            'code' => 'paid-expired-plan',
+            'name' => 'Paket Paid',
+            'price_per_outlet' => 99000,
+            'yearly_discount_percent' => 0,
+            'is_active' => true,
+        ]);
+
+        Subscription::create([
+            'business_id' => $business->id,
+            'plan_id' => $plan->id,
+            'status' => SubscriptionStatus::Active,
+            'billing_cycle' => 'monthly',
+            'is_trial' => false,
+            'started_at' => now()->subDays(40),
+            'expired_at' => now()->subDays(10), // Past 3-day grace period
+        ]);
+
+        $response = $this->actingAs($user, 'business')
+            ->get(route('overview'));
+
+        $response->assertStatus(200);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->where('subscription_lock.is_locked', true)
+            ->where('subscription_lock.lock_reason', 'subscription_expired')
         );
     }
 }

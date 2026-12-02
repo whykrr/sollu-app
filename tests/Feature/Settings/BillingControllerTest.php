@@ -51,6 +51,7 @@ class BillingControllerTest extends TestCase
             'business_id' => $business->id,
             'name' => 'Merchant User',
             'email' => 'user_'.uniqid().'@test.test',
+            'email_verified_at' => now(),
             'password' => bcrypt('password'),
         ]);
 
@@ -264,5 +265,33 @@ class BillingControllerTest extends TestCase
 
         $response->assertRedirect(route('settings.billing.plans'));
         $response->assertSessionHas(FlashDataVariable::WARNING->value, 'Bisnis Anda terikat pada paket kustom khusus. Silakan pilih paket yang tersedia untuk akun Anda.');
+    }
+
+    public function test_checkout_page_exposes_trial_eligibility_props_for_new_merchant(): void
+    {
+        $user = $this->createMerchantUser();
+        $user->givePermissionTo(PermissionEnum::BUSINESS_BILLING->value);
+
+        $trialPlan = SubscriptionPlan::create([
+            'code' => 'checkout-trial-prop',
+            'name' => 'Paket Trial Prop',
+            'price_per_outlet' => 59000,
+            'yearly_discount_percent' => 20,
+            'has_trial' => true,
+            'trial_duration_days' => 14,
+            'is_active' => true,
+            'is_public' => true,
+        ]);
+        SubscriptionPlan::clearCache();
+
+        $response = $this->actingAs($user, 'business')
+            ->get("http://{$this->appDomain}/settings/billing/checkout/{$trialPlan->id}");
+
+        $response->assertStatus(200);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Settings/Billing/Checkout')
+            ->where('canUseTrial', true)
+            ->where('trialDurationDays', 14)
+        );
     }
 }

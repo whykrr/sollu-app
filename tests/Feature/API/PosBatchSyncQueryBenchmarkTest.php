@@ -119,6 +119,7 @@ class PosBatchSyncQueryBenchmarkTest extends TestCase
             'email' => 'kasir_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('112233'),
+            'email_verified_at' => now(),
         ]);
         $this->outlet->users()->attach($this->cashier->id);
         $this->cashier->givePermissionTo(PermissionEnum::TRANSACTION_CREATE->value);

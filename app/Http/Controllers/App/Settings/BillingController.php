@@ -92,6 +92,7 @@ class BillingController extends Controller
             'plans' => $plans,
             'invoice' => $invoice,
             'isCustomCatalog' => $isCustomCatalog,
+            'canUseTrial' => ! $business->has_used_trial && ! $subscription,
         ]);
     }
 
@@ -148,10 +149,15 @@ class BillingController extends Controller
             ->orderBy('created_at')
             ->get(['id', 'name', 'slug', 'is_active', 'is_main_outlet']);
 
+        $isRenewal = $request->boolean('is_renewal');
+        $canUseTrial = ! $business->has_used_trial && (bool) $plan->has_trial && ! $isRenewal && ! $subscription;
+
         return Inertia::render('Settings/Billing/Checkout', [
             'subscription' => $subscription,
             'plan' => $plan,
-            'isRenewal' => $request->boolean('is_renewal'),
+            'isRenewal' => $isRenewal,
+            'canUseTrial' => $canUseTrial,
+            'trialDurationDays' => $plan->getTrialDays(),
             'manualPaymentMethods' => $manualPaymentMethods,
             'isMidtransEnabled' => SystemSetting::isMidtransEnabled(),
             'activeOutletsList' => $activeOutletsList,

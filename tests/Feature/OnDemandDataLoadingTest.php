@@ -59,6 +59,7 @@ class OnDemandDataLoadingTest extends TestCase
             'name' => 'Test User',
             'email' => 'test_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
     }
 

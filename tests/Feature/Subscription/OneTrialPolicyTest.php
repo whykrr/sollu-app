@@ -52,6 +52,7 @@ class OneTrialPolicyTest extends TestCase
             'name' => 'Trial User',
             'email' => 'trial_user_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         setPermissionsTeamId($business->id);

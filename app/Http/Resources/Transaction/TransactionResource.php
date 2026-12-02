@@ -80,13 +80,27 @@ class TransactionResource extends JsonResource
                         'id' => $item->id,
                         'product_id' => $item->product_id,
                         'product_name' => $item->product_name,
+                        'sku' => $item->sku,
                         'price' => (float) $item->price,
                         'qty' => (float) $item->qty,
                         'qty_formatted' => $item->qty_formatted ?? $item->qty,
                         'discount_amount' => (float) $item->discount_amount,
                         'subtotal' => (float) $item->subtotal,
+                        'modifiers' => $item->modifiers,
+                        'metadata' => $item->metadata,
                     ];
                 });
+            }),
+            'invoice' => $this->whenLoaded('invoice', function () {
+                return $this->invoice ? [
+                    'id' => $this->invoice->id,
+                    'invoice_number' => $this->invoice->invoice_number,
+                    'invoice_date' => $this->invoice->invoice_date?->format('Y-m-d'),
+                    'due_date' => $this->invoice->due_date?->format('Y-m-d'),
+                    'payment_term' => is_object($this->invoice->payment_term) ? $this->invoice->payment_term->value : $this->invoice->payment_term,
+                    'payment_term_code' => $this->invoice->payment_term_code,
+                    'status' => is_object($this->invoice->status) ? $this->invoice->status->value : $this->invoice->status,
+                ] : null;
             }),
             'payments' => $this->whenLoaded('payments', function () {
                 return $this->payments->map(function ($payment) {

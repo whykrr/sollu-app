@@ -51,6 +51,7 @@ trait InteractsWithBaseData
             'business_id' => $business->id,
             'name' => 'Test User',
             'email' => 'user_'.uniqid().'@test.com',
+            'email_verified_at' => now(),
             'password' => $this->getTestHashedPassword(),
         ]);
 

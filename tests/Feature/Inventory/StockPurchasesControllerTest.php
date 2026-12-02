@@ -120,6 +120,7 @@ class StockPurchasesControllerTest extends TestCase
             'name' => 'Purchasing Manager',
             'email' => 'purchasing_mgr_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->user->outlets()->attach($this->outlet->id);

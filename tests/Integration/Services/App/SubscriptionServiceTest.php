@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Tests\Integration\Services\App;
 
 use App\Enums\SubscriptionStatus;
@@ -26,7 +28,58 @@ class SubscriptionServiceTest extends TestCase
         $this->service = new SubscriptionService;
     }
 
-    public function test_it_subscribes_business_to_plan()
+    public function test_it_activates_trial_subscription_without_invoice_and_marks_has_used_trial(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $type = BusinessType::firstOrCreate(
+            ['code' => 'retail'],
+            ['name' => 'Retail', 'sort_order' => 1, 'is_visible' => true]
+        );
+
+        $business = Business::create([
+            'name' => 'Trial Activation Business',
+            'owner_name' => 'Owner Trial',
+            'email' => 'activate_trial@test.test',
+            'phone' => '08123456700',
+            'status' => 'active',
+            'has_used_trial' => false,
+            'business_type_id' => $type->id,
+        ]);
+
+        $outlet = Outlet::create([
+            'business_id' => $business->id,
+            'name' => 'Outlet Utama',
+            'is_active' => true,
+        ]);
+
+        $plan = SubscriptionPlan::create([
+            'name' => 'Trial Ready Plan',
+            'code' => 'trial_ready_svc',
+            'price_per_outlet' => 79000,
+            'yearly_discount_percent' => 15,
+            'has_trial' => true,
+            'trial_duration_days' => 14,
+            'is_active' => true,
+            'is_public' => true,
+        ]);
+
+        $now = Carbon::now()->startOfDay();
+        Carbon::setTestNow($now);
+
+        $subscription = $this->service->activateTrial($business, $plan);
+
+        $this->assertEquals(SubscriptionStatus::Active, $subscription->status);
+        $this->assertTrue($subscription->is_trial);
+        $this->assertEquals($now->copy()->addDays(14), $subscription->expired_at);
+        $this->assertTrue($business->fresh()->has_used_trial);
+        $this->assertDatabaseHas('subscription_outlets', [
+            'subscription_id' => $subscription->id,
+            'outlet_id' => $outlet->id,
+        ]);
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
+    public function test_it_subscribes_business_to_plan_without_burning_trial_while_pending(): void
     {
         $this->seed(DatabaseSeeder::class);
         $type = BusinessType::firstOrCreate(
@@ -40,10 +93,10 @@ class SubscriptionServiceTest extends TestCase
             'email' => 'test@test.test',
             'phone' => '08123456789',
             'status' => 'active',
+            'has_used_trial' => false,
             'business_type_id' => $type->id,
         ]);
 
-        // Create an existing active subscription
         $plan1 = SubscriptionPlan::first();
         $currentSubscription = Subscription::create([
             'business_id' => $business->id,
@@ -54,8 +107,8 @@ class SubscriptionServiceTest extends TestCase
             'expired_at' => Carbon::now()->addDays(20),
         ]);
 
-        $outlet1 = Outlet::create(['business_id' => $business->id, 'name' => 'Outlet 1', 'is_active' => true]);
-        $outlet2 = Outlet::create(['business_id' => $business->id, 'name' => 'Outlet 2', 'is_active' => false]);
+        Outlet::create(['business_id' => $business->id, 'name' => 'Outlet 1', 'is_active' => true]);
+        Outlet::create(['business_id' => $business->id, 'name' => 'Outlet 2', 'is_active' => false]);
 
         $plan2 = SubscriptionPlan::create([
             'name' => 'Pro Plan',
@@ -76,16 +129,19 @@ class SubscriptionServiceTest extends TestCase
         $this->assertEquals($now, $newSubscription->started_at);
         $this->assertEquals($now->copy()->addDays(365), $newSubscription->expired_at);
 
+        // Trial flag stays false while paid subscription is still Pending
+        $this->assertFalse($business->fresh()->has_used_trial);
+
         $activeCount = $business->outlets()->where('is_active', true)->count();
         $this->assertCount($activeCount, $newSubscription->subscriptionOutlets);
 
-        // Check old subscription remains active
+        // Non-trial active subscription remains active until invoice payment completes
         $currentSubscription->refresh();
         $this->assertEquals(SubscriptionStatus::Active, $currentSubscription->status);
         $this->assertNull($currentSubscription->canceled_at);
     }
 
-    public function test_it_cancels_subscription()
+    public function test_it_cancels_subscription(): void
     {
         $this->seed(DatabaseSeeder::class);
         $type = BusinessType::firstOrCreate(
@@ -143,7 +199,6 @@ class SubscriptionServiceTest extends TestCase
 
         $trialPlan = SubscriptionPlan::first();
 
-        // Active trial subscription with remaining days
         $trialSubscription = Subscription::create([
             'business_id' => $business->id,
             'plan_id' => $trialPlan->id,
@@ -165,12 +220,10 @@ class SubscriptionServiceTest extends TestCase
 
         $newSubscription = $this->service->subscribe($business, $paidPlan, 'monthly');
 
-        // Verify trial was canceled immediately
+        // Trial remains active while paid upgrade invoice is pending (canceled on CompleteInvoiceService)
         $trialSubscription->refresh();
-        $this->assertEquals(SubscriptionStatus::Canceled, $trialSubscription->status);
-        $this->assertNotNull($trialSubscription->canceled_at);
+        $this->assertEquals(SubscriptionStatus::Active, $trialSubscription->status);
 
-        // Verify new subscription is NOT trial and pending
         $this->assertInstanceOf(Subscription::class, $newSubscription);
         $this->assertFalse($newSubscription->is_trial);
         $this->assertEquals(SubscriptionStatus::Pending, $newSubscription->status);

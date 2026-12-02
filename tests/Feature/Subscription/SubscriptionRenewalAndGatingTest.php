@@ -59,6 +59,7 @@ class SubscriptionRenewalAndGatingTest extends TestCase
             'email' => 'root_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
 
         $staffUser = User::create([
@@ -67,6 +68,7 @@ class SubscriptionRenewalAndGatingTest extends TestCase
             'email' => 'staff_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'is_root_user' => false,
+            'email_verified_at' => now(),
         ]);
 
         return [$business, $rootUser, $staffUser];

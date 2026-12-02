@@ -1,9 +1,13 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Middleware;
 
+use App\Enums\SubscriptionStatus;
 use App\Helpers\SelectedOutlet;
 use App\Helpers\SummaryUser;
+use App\Models\SubscriptionPlan;
 use App\Models\SystemSetting;
 use App\Support\Breadcrumbs\BreadcrumbManager;
 use App\Support\Enums\FrontendEnumProvider;
@@ -86,6 +90,8 @@ class HandleAppInertiaRequests extends Middleware
                         'lock_reason' => null,
                         'invoice_url' => null,
                         'plans_url' => null,
+                        'can_use_trial' => false,
+                        'available_plans' => [],
                     ];
                 }
 
@@ -97,17 +103,73 @@ class HandleAppInertiaRequests extends Middleware
                         'lock_reason' => null,
                         'invoice_url' => null,
                         'plans_url' => null,
+                        'can_use_trial' => false,
+                        'available_plans' => [],
                     ];
                 }
 
-                $pendingInvoice = $business->invoices()->where('status', 'open')->latest()->first();
-                $latestSub = $business->subscriptions()->latest()->first();
+                $pendingInvoice = $business->invoices()
+                    ->where('status', 'open')
+                    ->latest()
+                    ->first();
 
-                $lockReason = 'subscription_expired';
+                $latestNonCanceledSub = $business->subscriptions()
+                    ->where('status', '!=', SubscriptionStatus::Canceled->value)
+                    ->latest()
+                    ->first();
+
                 if ($pendingInvoice) {
                     $lockReason = 'payment_pending';
-                } elseif ($latestSub && $latestSub->is_trial) {
+                } elseif ($latestNonCanceledSub && $latestNonCanceledSub->is_trial) {
                     $lockReason = 'trial_expired';
+                } elseif ($latestNonCanceledSub || $business->has_used_trial) {
+                    $lockReason = 'subscription_expired';
+                } else {
+                    $lockReason = 'no_subscription';
+                }
+
+                $availablePlans = [];
+                if ($lockReason === 'no_subscription') {
+                    $allCachedPlans = SubscriptionPlan::getAllCached();
+                    $businessId = $business->id;
+
+                    $customPlans = $allCachedPlans
+                        ->filter(fn (SubscriptionPlan $plan) => $plan->is_active && $plan->business_id === $businessId)
+                        ->values();
+
+                    $filteredPlans = $customPlans->isNotEmpty()
+                        ? $customPlans
+                        : $allCachedPlans
+                            ->filter(fn (SubscriptionPlan $plan) => $plan->is_active && $plan->business_id === null && $plan->is_public)
+                            ->values();
+
+                    $availablePlans = $filteredPlans
+                        ->map(function (SubscriptionPlan $plan): array {
+                            $uiFeatures = is_array($plan->features) && count($plan->features) > 0
+                                ? collect($plan->features)->map(fn ($feat) => [
+                                    'title' => is_array($feat) ? ($feat['title'] ?? $feat['name'] ?? '') : (string) $feat,
+                                    'detail' => is_array($feat) ? ($feat['detail'] ?? null) : null,
+                                ])->filter(fn ($f) => $f['title'] !== '')->values()->all()
+                                : $plan->systemFeatures->map(fn ($f) => [
+                                    'title' => $f->name,
+                                    'detail' => null,
+                                ])->values()->all();
+
+                            return [
+                                'id' => $plan->id,
+                                'code' => $plan->code,
+                                'name' => $plan->name,
+                                'price_per_outlet' => (float) $plan->price_per_outlet,
+                                'yearly_discount_percent' => (int) $plan->yearly_discount_percent,
+                                'max_outlets' => $plan->max_outlets,
+                                'is_unlimited_outlets' => $plan->isUnlimitedOutlets(),
+                                'has_trial' => (bool) $plan->has_trial,
+                                'trial_duration_days' => $plan->getTrialDays(),
+                                'is_custom' => $plan->isCustomForMerchant(),
+                                'features' => $uiFeatures,
+                            ];
+                        })
+                        ->all();
                 }
 
                 return [
@@ -115,6 +177,8 @@ class HandleAppInertiaRequests extends Middleware
                     'lock_reason' => $lockReason,
                     'invoice_url' => $pendingInvoice ? route('settings.billing.invoices.show', $pendingInvoice->invoice_number) : null,
                     'plans_url' => route('settings.billing.plans'),
+                    'can_use_trial' => ! $business->has_used_trial,
+                    'available_plans' => $availablePlans,
                 ];
             },
         ]);

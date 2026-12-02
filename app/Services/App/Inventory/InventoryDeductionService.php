@@ -18,10 +18,10 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
     public function deductFromTransaction(Transaction $transaction): void
     {
         DB::transaction(function () use ($transaction) {
-            $transaction->load([
+            $transaction->loadMissing([
+                'items.inventoryItem',
                 'items.product.inventoryItems',
-                'items.product.activeRecipeVersion.recipeItems.inventoryItem',
-                'items.modifiers.modifierOption.modifierRecipeItems.inventoryItem',
+                'items.product.activeRecipe.items.productItem.inventoryItem',
                 'outlet.business',
             ]);
 
@@ -34,18 +34,34 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
             }
 
             foreach ($transaction->items as $item) {
-                // Pengecekan produk Jasa / Non-inventory secara dini (short-circuit)
+                // 1. Pengecekan metadata item (jasa track_inventory == false -> short-circuit instan)
+                $metadata = is_array($item->metadata) ? $item->metadata : (json_decode((string) $item->metadata, true) ?? []);
+                if (isset($metadata['track_inventory']) && ! $metadata['track_inventory']) {
+                    continue;
+                }
+
                 if ($item->product && ! $item->product->track_inventory && ! $item->product->has_recipe) {
+                    continue;
+                }
+
+                if ($item->product && method_exists($item->product, 'isService') && $item->product->isService()) {
                     continue;
                 }
 
                 $itemTotalCogs = 0.0;
                 $itemQty = (float) $item->qty;
 
-                // 1. Skenario F&B: Produk Ber-Resep (BOM - Bill of Materials)
-                if ($item->product && $item->product->has_recipe && $item->product->activeRecipeVersion) {
-                    foreach ($item->product->activeRecipeVersion->recipeItems as $recipeItem) {
-                        $rawItem = $recipeItem->inventoryItem;
+                // 2. Skenario F&B: Produk Ber-Resep (BOM - Bill of Materials)
+                $activeRecipe = $item->product?->activeRecipeVersion ?? $item->product?->activeRecipe;
+                $recipeItems = $activeRecipe ? ($activeRecipe->items ?? $activeRecipe->recipeItems ?? null) : null;
+
+                if ($activeRecipe && $recipeItems && $recipeItems->isNotEmpty()) {
+                    foreach ($recipeItems as $recipeItem) {
+                        $rawItem = $recipeItem->inventoryItem
+                            ?? $recipeItem->productItem?->inventoryItem
+                            ?? ($recipeItem->product_item_id ? InventoryItem::where('product_item_id', $recipeItem->product_item_id)->first() : null)
+                            ?? ($recipeItem->inventory_item_id ? InventoryItem::find($recipeItem->inventory_item_id) : null);
+
                         if ($rawItem && $rawItem->track_inventory) {
                             $rawQtyToDeduct = ((float) $recipeItem->qty) * $itemQty;
                             if ($rawQtyToDeduct > 0) {
@@ -56,7 +72,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                                     qty: $rawQtyToDeduct,
                                     movementType: InventoryMovementType::RecipeDeduction,
                                     reference: $transaction,
-                                    description: 'Bahan Resep: '.$item->product_name.' ('.($transaction->receipt_number ?? $transaction->id).')',
+                                    description: 'Bahan Resep: '.$item->product_name.' ('.($transaction->receipt_number ?? $transaction->transaction_number ?? $transaction->id).')',
                                     user: $actor
                                 );
                                 $itemTotalCogs += $result['total_cogs'];
@@ -69,7 +85,10 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                         foreach ($item->modifiers as $itemModifier) {
                             if ($itemModifier->modifierOption && $itemModifier->modifierOption->modifierRecipeItems) {
                                 foreach ($itemModifier->modifierOption->modifierRecipeItems as $modRecipeItem) {
-                                    $rawModItem = $modRecipeItem->inventoryItem;
+                                    $rawModItem = $modRecipeItem->inventoryItem
+                                        ?? $modRecipeItem->productItem?->inventoryItem
+                                        ?? ($modRecipeItem->product_item_id ? InventoryItem::where('product_item_id', $modRecipeItem->product_item_id)->first() : null);
+
                                     if ($rawModItem && $rawModItem->track_inventory) {
                                         $modQtyToDeduct = ((float) $modRecipeItem->qty) * $itemQty * ((float) $itemModifier->qty);
                                         if ($modQtyToDeduct > 0) {
@@ -80,7 +99,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                                                 qty: $modQtyToDeduct,
                                                 movementType: InventoryMovementType::RecipeDeduction,
                                                 reference: $transaction,
-                                                description: 'Topping Resep: '.$itemModifier->modifierOption->name.' ('.($transaction->receipt_number ?? $transaction->id).')',
+                                                description: 'Topping Resep: '.$itemModifier->modifierOption->name.' ('.($transaction->receipt_number ?? $transaction->transaction_number ?? $transaction->id).')',
                                                 user: $actor
                                             );
                                             $itemTotalCogs += $result['total_cogs'];
@@ -91,11 +110,11 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                         }
                     }
                 } else {
-                    // 2. Skenario Retail: Produk Langsung (Direct Variant SKU / Basic Inventory Item)
+                    // 3. Skenario Retail: Produk Langsung (Direct Variant SKU / Basic Inventory Item)
                     $inventoryItems = collect();
 
                     if ($item->inventory_item_id) {
-                        $invItem = InventoryItem::find($item->inventory_item_id);
+                        $invItem = $item->inventoryItem ?? InventoryItem::find($item->inventory_item_id);
                         if ($invItem) {
                             $inventoryItems->push($invItem);
                         }
@@ -136,7 +155,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                                 qty: $itemQty,
                                 movementType: InventoryMovementType::Sale,
                                 reference: $transaction,
-                                description: 'Penjualan: '.$item->product_name.' ('.($transaction->receipt_number ?? $transaction->id).')',
+                                description: 'Penjualan: '.$item->product_name.' ('.($transaction->receipt_number ?? $transaction->transaction_number ?? $transaction->id).')',
                                 user: $actor
                             );
                             $itemTotalCogs += $result['total_cogs'];
@@ -156,10 +175,10 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
     public function restoreFromTransaction(Transaction $transaction): void
     {
         DB::transaction(function () use ($transaction) {
-            $transaction->load([
+            $transaction->loadMissing([
+                'items.inventoryItem',
                 'items.product.inventoryItems',
-                'items.product.activeRecipeVersion.recipeItems.inventoryItem',
-                'items.modifiers.modifierOption.modifierRecipeItems.inventoryItem',
+                'items.product.activeRecipe.items.productItem.inventoryItem',
                 'outlet.business',
             ]);
 
@@ -173,16 +192,32 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
 
             foreach ($transaction->items as $item) {
                 // Pengabaian Cerdas
+                $metadata = is_array($item->metadata) ? $item->metadata : (json_decode((string) $item->metadata, true) ?? []);
+                if (isset($metadata['track_inventory']) && ! $metadata['track_inventory']) {
+                    continue;
+                }
+
                 if ($item->product && ! $item->product->track_inventory && ! $item->product->has_recipe) {
+                    continue;
+                }
+
+                if ($item->product && method_exists($item->product, 'isService') && $item->product->isService()) {
                     continue;
                 }
 
                 $itemQty = (float) $item->qty;
 
                 // Skenario Resep F&B
-                if ($item->product && $item->product->has_recipe && $item->product->activeRecipeVersion) {
-                    foreach ($item->product->activeRecipeVersion->recipeItems as $recipeItem) {
-                        $rawItem = $recipeItem->inventoryItem;
+                $activeRecipe = $item->product?->activeRecipeVersion ?? $item->product?->activeRecipe;
+                $recipeItems = $activeRecipe ? ($activeRecipe->items ?? $activeRecipe->recipeItems ?? null) : null;
+
+                if ($activeRecipe && $recipeItems && $recipeItems->isNotEmpty()) {
+                    foreach ($recipeItems as $recipeItem) {
+                        $rawItem = $recipeItem->inventoryItem
+                            ?? $recipeItem->productItem?->inventoryItem
+                            ?? ($recipeItem->product_item_id ? InventoryItem::where('product_item_id', $recipeItem->product_item_id)->first() : null)
+                            ?? ($recipeItem->inventory_item_id ? InventoryItem::find($recipeItem->inventory_item_id) : null);
+
                         if ($rawItem && $rawItem->track_inventory) {
                             $rawQty = ((float) $recipeItem->qty) * $itemQty;
                             if ($rawQty > 0) {
@@ -195,7 +230,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                                     unitCost: $unitCost,
                                     movementType: InventoryMovementType::RecipeReturn,
                                     reference: $transaction,
-                                    description: 'Pembatalan Resep: '.$item->product_name.' ('.($transaction->receipt_number ?? $transaction->id).')',
+                                    description: 'Pembatalan Resep: '.$item->product_name.' ('.($transaction->receipt_number ?? $transaction->transaction_number ?? $transaction->id).')',
                                     user: $actor
                                 );
                             }
@@ -234,7 +269,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                     $inventoryItems = collect();
 
                     if ($item->inventory_item_id) {
-                        $invItem = InventoryItem::find($item->inventory_item_id);
+                        $invItem = $item->inventoryItem ?? InventoryItem::find($item->inventory_item_id);
                         if ($invItem) {
                             $inventoryItems->push($invItem);
                         }

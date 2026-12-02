@@ -113,6 +113,7 @@ class ConfigControllerTest extends TestCase
             'name' => 'Test User',
             'email' => 'user@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $appHost = config('domain.app', 'app.sollu.test');

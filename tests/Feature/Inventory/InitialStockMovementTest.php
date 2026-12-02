@@ -86,6 +86,7 @@ class InitialStockMovementTest extends TestCase
             'name' => 'Inventory Staff',
             'email' => 'staff_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $uom = Uom::where('code', 'PCS')->orWhere('code', 'Pcs')->orWhere('code', 'pcs')->first()

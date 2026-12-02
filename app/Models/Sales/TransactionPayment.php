@@ -29,6 +29,7 @@ class TransactionPayment extends Model
             'amount' => 'decimal:4',
             'change_amount' => 'decimal:4',
             'payment_date' => 'datetime',
+            'transaction_date' => 'datetime',
         ];
     }
 

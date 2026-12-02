@@ -158,6 +158,7 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'email' => 'cashier_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('123123'),
+            'email_verified_at' => now(),
         ]);
         $this->outlet->users()->attach($this->cashier->id);
         $this->cashier->givePermissionTo(PermissionEnum::TRANSACTION_CREATE->value);
@@ -170,6 +171,7 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'email' => 'supervisor_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('987654'),
+            'email_verified_at' => now(),
         ]);
         $this->outlet->users()->attach($this->supervisor->id);
         $this->supervisor->givePermissionTo(PermissionEnum::TRANSACTION_CREATE->value);
@@ -1098,6 +1100,7 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'email' => 'foreign_spv_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('987654'),
+            'email_verified_at' => now(),
         ]);
 
         $crossTenantSpvResponse = $this->withHeaders([

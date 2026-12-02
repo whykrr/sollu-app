@@ -64,6 +64,16 @@
                 />
 
                 <template v-if="form.payment_term === 'credit'">
+                    <DropdownField
+                        v-model="form.payment_term_code"
+                        label="Tenor / Jatuh Tempo"
+                        :options="paymentTermPresetOptions"
+                        :error="form.errors.payment_term_code"
+                        size="sm"
+                        required
+                        @update:model-value="onPaymentTermPresetChange"
+                    />
+
                     <div>
                         <TextField
                             v-model="form.due_date"
@@ -71,12 +81,15 @@
                             type="date"
                             :error="form.errors.due_date"
                             size="sm"
-                            :disabled="true"
+                            :disabled="form.payment_term_code !== 'custom'"
                             required
                         />
                         <span class="text-[11px] text-slate-500 mt-1 block">
-                            Terkunci otomatis sesuai pengaturan outlet (Tenor
-                            {{ outletDueDays }} hari).
+                            {{
+                                form.payment_term_code === 'custom'
+                                    ? 'Pilih tanggal jatuh tempo kustom.'
+                                    : 'Dihitung otomatis berdasarkan preset termin.'
+                            }}
                         </span>
                     </div>
                 </template>
@@ -124,7 +137,7 @@
                         <tr>
                             <th class="w-8 text-center py-2 px-2">No</th>
                             <th class="py-2 px-3">Deskripsi Produk</th>
-                            <th class="w-32 py-2 px-2">Harga Satuan (Rp)</th>
+                            <th class="w-36 py-2 px-2">Harga Satuan (Rp)</th>
                             <th class="w-20 py-2 px-2 text-center">Qty</th>
                             <th class="w-36 py-2 px-2 text-center">Diskon Baris</th>
                             <th class="w-32 py-2 px-3 text-right">Subtotal</th>
@@ -184,10 +197,27 @@
                                     </span>
                                 </div>
                             </td>
-                            <td class="px-3 py-2 text-right whitespace-nowrap">
-                                <span class="font-semibold text-slate-800 text-xs">
-                                    {{ formatCurrency(item.price) }}
-                                </span>
+                            <td class="px-2 py-1.5 w-36">
+                                <NumberField
+                                    v-model="item.price"
+                                    size="sm"
+                                    class="w-full text-right"
+                                    @update:model-value="onItemFinancialChange"
+                                />
+                                <div
+                                    v-if="
+                                        item.unit_cogs !== null &&
+                                        item.unit_cogs !== undefined &&
+                                        Number(item.price) < Number(item.unit_cogs)
+                                    "
+                                    class="mt-1"
+                                >
+                                    <span
+                                        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                                    >
+                                        Modal: {{ formatCurrency(item.unit_cogs) }}
+                                    </span>
+                                </div>
                             </td>
                             <td class="px-2 py-1.5">
                                 <NumberField
@@ -467,6 +497,44 @@
             </div>
         </div>
 
+        <!-- COGS Warning Banner & Dual Action -->
+        <div
+            v-if="hasPriceBelowCogs && !isSupervisorAuthorized"
+            class="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 gap-3"
+        >
+            <div class="flex items-center gap-2">
+                <FontAwesomeIcon :icon="faShieldHalved" class="text-amber-600 text-sm shrink-0" />
+                <span>
+                    Terdapat harga jual di bawah modal (COGS). Otorisasi supervisor atau simpan ke
+                    antrean persetujuan.
+                </span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <button
+                    type="button"
+                    class="btn btn-outline-warning btn-sm h-[28px] text-[11px] cursor-pointer"
+                    @click="showSupervisorModal = true"
+                >
+                    Otorisasi PIN Instan
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-warning btn-sm h-[28px] text-[11px] cursor-pointer"
+                    @click="submitForApproval"
+                >
+                    Simpan Menunggu Persetujuan
+                </button>
+            </div>
+        </div>
+
+        <div
+            v-else-if="hasPriceBelowCogs && isSupervisorAuthorized"
+            class="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2"
+        >
+            <FontAwesomeIcon :icon="faShieldHalved" class="text-emerald-600 shrink-0" />
+            <span>Otorisasi supervisor aktif untuk override harga modal.</span>
+        </div>
+
         <!-- Teleport Action Footer -->
         <Teleport v-if="isMounted" to="#popUpFooter">
             <div class="flex items-center justify-between w-full">
@@ -544,6 +612,13 @@
             @close="showTransactionDiscountModal = false"
             @apply="onTransactionDiscountApplied"
         />
+
+        <!-- Supervisor PIN Modal for Instant Authorization -->
+        <SupervisorPinModal
+            :show="showSupervisorModal"
+            @close="showSupervisorModal = false"
+            @authorized="onSupervisorAuthorized"
+        />
     </form>
 </template>
 
@@ -563,6 +638,7 @@ import {
     faTags,
     faLock,
     faFileInvoice,
+    faShieldHalved,
 } from '@fortawesome/free-solid-svg-icons'
 import AsyncOutletDropdown from '@/Components/Form/AsyncOutletDropdown.vue'
 import AsyncSelectField from '@/Components/Form/AsyncSelectField.vue'
@@ -574,6 +650,7 @@ import ProductPickerModal from './ProductPickerModal.vue'
 import ItemDiscountModal from './ItemDiscountModal.vue'
 import TransactionDiscountModal from './TransactionDiscountModal.vue'
 import SalesIssueReviewContent from './SalesIssueReviewContent.vue'
+import SupervisorPinModal from './SupervisorPinModal.vue'
 import { formatIDR as formatCurrency } from '@/Composable/currency-format.js'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard.js'
 import { useToastStore, useModalStore } from '@/store/notification'
@@ -596,6 +673,8 @@ const isLoadingDraft = ref(false)
 const showItemPicker = ref(false)
 const showItemDiscountModal = ref(false)
 const showTransactionDiscountModal = ref(false)
+const showSupervisorModal = ref(false)
+const isSupervisorAuthorized = ref(false)
 const selectedCustomerName = ref('')
 const activeItemIndex = ref(null)
 const isManualOverride = ref(false)
@@ -604,6 +683,14 @@ const isEditMode = computed(() => !!props.transactionId)
 const outletDueDays = ref(14)
 const taxRate = ref(0)
 const paymentMethodOptions = ref([])
+
+const paymentTermPresetOptions = [
+    { label: 'Net 7 Hari', value: 'net_7' },
+    { label: 'Net 14 Hari', value: 'net_14' },
+    { label: 'Net 30 Hari', value: 'net_30' },
+    { label: 'Akhir Bulan (EOM)', value: 'eom' },
+    { label: 'Kustom Tanggal', value: 'custom' },
+]
 
 const defaultChannelLabels = {
     wholesale: 'Grosir (Wholesale)',
@@ -632,7 +719,7 @@ const form = useForm({
     channel: 'wholesale',
     transaction_date: formatISODate(new Date()),
     payment_term: 'cash',
-    payment_term_code: 'custom',
+    payment_term_code: 'net_30',
     due_date: null,
     notes: '',
     discount_type: 'manual',
@@ -643,11 +730,37 @@ const form = useForm({
     service_charge_amount: 0,
     items: [],
     issue_now: false,
+    submit_for_approval: false,
+    supervisor_id: null,
+    supervisor_pin: null,
     payment: {
         amount: 0,
         payment_method_id: null,
     },
 })
+
+const hasPriceBelowCogs = computed(() => {
+    return form.items.some(
+        item =>
+            item.unit_cogs !== null &&
+            item.unit_cogs !== undefined &&
+            Number(item.price) < Number(item.unit_cogs)
+    )
+})
+
+const onSupervisorAuthorized = ({ supervisor_id, supervisor_pin }) => {
+    form.supervisor_id = supervisor_id
+    form.supervisor_pin = supervisor_pin
+    isSupervisorAuthorized.value = true
+    toastStore.success('Otorisasi supervisor berhasil diverifikasi.')
+}
+
+const submitForApproval = () => {
+    if (!validateFormBasic()) return
+    form.submit_for_approval = true
+    form.issue_now = false
+    executeSubmit()
+}
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 
@@ -711,6 +824,14 @@ const onItemsSelected = selectedItems => {
             uom_name: item.uom || 'Pcs',
             qty: 1,
             price: Number(item.price) || 0,
+            unit_cogs:
+                item.unit_cogs !== undefined && item.unit_cogs !== null
+                    ? Number(item.unit_cogs)
+                    : item.cost !== undefined
+                      ? Number(item.cost)
+                      : item.cost_price !== undefined
+                        ? Number(item.cost_price)
+                        : null,
             discount_amount: 0,
             discount_type: 'fixed',
             discount_rate: 0,
@@ -924,14 +1045,35 @@ const evaluatePromotionsAndRecalculate = debounce(async () => {
     }
 }, 300)
 
+const onPaymentTermPresetChange = () => {
+    calculateDueDate()
+}
+
 const calculateDueDate = () => {
     if (form.payment_term !== 'credit' || !form.transaction_date) {
         form.due_date = null
         return
     }
 
-    const days = Number(outletDueDays.value || 14)
-    form.due_date = formatISODate(addDays(new Date(form.transaction_date), days))
+    const txDate = new Date(form.transaction_date)
+    const code = form.payment_term_code || 'net_14'
+
+    if (code === 'net_7') {
+        form.due_date = formatISODate(addDays(txDate, 7))
+    } else if (code === 'net_14') {
+        form.due_date = formatISODate(addDays(txDate, 14))
+    } else if (code === 'net_30') {
+        form.due_date = formatISODate(addDays(txDate, 30))
+    } else if (code === 'eom') {
+        const y = txDate.getFullYear()
+        const m = txDate.getMonth()
+        const lastDay = new Date(y, m + 1, 0)
+        form.due_date = formatISODate(lastDay)
+    } else if (code === 'custom') {
+        if (!form.due_date) {
+            form.due_date = formatISODate(addDays(txDate, 30))
+        }
+    }
 }
 
 const fetchOutletSettings = async outletId => {

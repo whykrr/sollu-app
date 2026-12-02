@@ -111,6 +111,7 @@ class ProductInventoryMultiOutletTest extends TestCase
             'name' => 'Manager All Outlets',
             'email' => 'manager_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'email_verified_at' => now(),
         ]);
 
         $this->user->outlets()->sync([

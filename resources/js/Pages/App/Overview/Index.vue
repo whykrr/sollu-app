@@ -29,29 +29,6 @@
             </MainPageHeader>
         </template>
 
-        <!-- Email Verification Banner -->
-        <div v-if="auth?.email_verified_at === null" class="alert alert-warning mb-2">
-            <div
-                class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2"
-            >
-                <div>
-                    <strong class="block">Verifikasi Email</strong>
-                    <span class="text-xs sm:text-sm text-neutral-700">
-                        Cek email Anda untuk verifikasi sebelum menggunakan fitur lengkap aplikasi.
-                    </span>
-                </div>
-                <Link
-                    as="button"
-                    method="post"
-                    :href="route('verification.send')"
-                    class="btn btn-highlight-warning btn-sm shrink-0"
-                >
-                    <FontAwesomeIcon :icon="faRotateRight" />
-                    Kirim Ulang Email
-                </Link>
-            </div>
-        </div>
-
         <template #widgets>
             <AppDashboardKpiWidgets
                 :total-sales="totalSales"
@@ -98,9 +75,8 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Link, router } from '@inertiajs/vue3'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faRotateRight, faStore } from '@fortawesome/free-solid-svg-icons'
+import { router } from '@inertiajs/vue3'
+import { faStore } from '@fortawesome/free-solid-svg-icons'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
@@ -114,8 +90,7 @@ import TableProductNotSold from './Components/TableProductNotSold.vue'
 import TableProductLowStock from './Components/TableProductLowStock.vue'
 import { useAuth } from '@/Composable/useAuth'
 
-const { user, outlets: userOutlets, selectedOutlet } = useAuth()
-const auth = user
+const { outlets: userOutlets, selectedOutlet } = useAuth()
 
 const outletOptions = computed(() => {
     if (!userOutlets.value || !Array.isArray(userOutlets.value)) return []

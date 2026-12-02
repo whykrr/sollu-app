@@ -17,4 +17,8 @@ class AuthorizationMessage
     public const DELETE_DATA_NOT_ALLOWED = 'Anda tidak diperbolehkan menghapus data ini!';
 
     public const IMPERSONATE_INVALID = 'Tautan impersonasi tidak valid atau telah kedaluwarsa!';
+
+    public const EMAIL_UNVERIFIED = 'Alamat email Anda belum diverifikasi.';
+
+    public const EMAIL_VERIFICATION_INVALID = 'Tautan verifikasi email tidak valid atau telah kedaluwarsa.';
 }

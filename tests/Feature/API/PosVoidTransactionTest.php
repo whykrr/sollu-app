@@ -123,6 +123,7 @@ class PosVoidTransactionTest extends TestCase
             'email' => 'kasir_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('112233'),
+            'email_verified_at' => now(),
         ]);
         $this->outlet->users()->attach($this->cashier->id);
         $this->cashier->givePermissionTo(PermissionEnum::TRANSACTION_CREATE->value);
@@ -135,6 +136,7 @@ class PosVoidTransactionTest extends TestCase
             'email' => 'spv_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('998877'),
+            'email_verified_at' => now(),
         ]);
         $this->outlet->users()->attach($this->supervisor->id);
         $this->supervisor->givePermissionTo(PermissionEnum::TRANSACTION_VALIDATION_SUPERVISION->value);
@@ -367,6 +369,7 @@ class PosVoidTransactionTest extends TestCase
             'email' => 'foreign_spv_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'pin' => Hash::make('123456'),
+            'email_verified_at' => now(),
         ]);
 
         $payload = [
@@ -462,6 +465,7 @@ class PosVoidTransactionTest extends TestCase
             'email' => 'owner_root_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
         $this->outlet->users()->attach($owner->id);
 
@@ -498,6 +502,7 @@ class PosVoidTransactionTest extends TestCase
             'password' => bcrypt('password'),
             'pin' => Hash::make('654321'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
         $this->outlet->users()->attach($owner->id);
 
@@ -535,6 +540,7 @@ class PosVoidTransactionTest extends TestCase
             'password' => bcrypt('password'),
             'pin' => Hash::make('654321'),
             'is_root_user' => true,
+            'email_verified_at' => now(),
         ]);
         $this->outlet->users()->attach($owner->id);
 
