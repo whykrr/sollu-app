@@ -263,4 +263,50 @@ class ProductCategoryControllerTest extends TestCase
             ->has('categories', 0)
         );
     }
+
+    public function test_user_can_quick_create_category_via_json_without_reload(): void
+    {
+        $response = $this->actingAs($this->user, 'business')
+            ->postJson("http://{$this->appDomain}/master/categories", [
+                'name' => 'Minuman Dingin',
+            ]);
+
+        $response->assertStatus(201);
+        $response->assertJsonPath('data.name', 'Minuman Dingin');
+        $response->assertJsonPath('message', ResourceMessage::CREATE_SUCCESS);
+
+        $this->assertDatabaseHas('product_categories', [
+            'business_id' => $this->business->id,
+            'name' => 'Minuman Dingin',
+        ]);
+    }
+
+    public function test_quick_create_category_validates_empty_name_as_json(): void
+    {
+        $response = $this->actingAs($this->user, 'business')
+            ->postJson("http://{$this->appDomain}/master/categories", [
+                'name' => '',
+            ]);
+
+        $response->assertStatus(422);
+        $response->assertJsonValidationErrors(['name']);
+    }
+
+    public function test_user_without_permission_cannot_quick_create_category_via_json(): void
+    {
+        $unauthorizedUser = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'No Perm User',
+            'email' => 'noperm_'.uniqid().'@test.test',
+            'password' => bcrypt('password'),
+            'email_verified_at' => now(),
+        ]);
+
+        $response = $this->actingAs($unauthorizedUser, 'business')
+            ->postJson("http://{$this->appDomain}/master/categories", [
+                'name' => 'Kategori Ilegal',
+            ]);
+
+        $response->assertStatus(403);
+    }
 }

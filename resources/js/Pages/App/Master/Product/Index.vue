@@ -106,6 +106,7 @@
             module-name="Produk"
             :template-url="route('master.products.importTemplate')"
             :import-url="route('master.products.import')"
+            note="Catatan Impor Ulang: Jika produk atau varian yang diimpor sudah terdaftar dan sudah memiliki stok, kolom Stok Awal dan Harga Beli akan diabaikan secara otomatis agar saldo stok tidak berubah."
             @close="showImportModal = false"
         />
     </MainPage>
@@ -200,7 +201,7 @@ const headers = [
     { label: 'Nama Produk', field: 'name', sortable: true },
     { label: 'Kategori', field: 'category', slot: 'category', sortable: false },
     {
-        label: 'Harga Dasar',
+        label: 'Harga Jual',
         field: 'base_price',
         slot: 'base_price',
         sortable: false,

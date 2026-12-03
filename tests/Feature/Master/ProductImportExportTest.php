@@ -1,0 +1,351 @@
+<?php
+
+namespace Tests\Feature\Master;
+
+use App\Enums\FeatureEnum;
+use App\Enums\InventoryMovementType;
+use App\Enums\PermissionEnum;
+use App\Enums\PlanEnum;
+use App\Jobs\Master\ExportProductJob;
+use App\Jobs\Master\ImportProductJob;
+use App\Models\Business;
+use App\Models\BusinessType;
+use App\Models\Inventory\InventoryBalance;
+use App\Models\Inventory\InventoryItem;
+use App\Models\Master\Product;
+use App\Models\Master\ProductItem;
+use App\Models\Outlet;
+use App\Models\Subscription;
+use App\Models\SubscriptionPlan;
+use App\Models\Uom;
+use App\Models\User;
+use App\Services\App\Inventory\InventoryCostingService;
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use Maatwebsite\Excel\Facades\Excel;
+use Spatie\Permission\Models\Permission;
+use Tests\TestCase;
+
+class ProductImportExportTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected User $user;
+
+    protected Business $business;
+
+    protected Outlet $outletA;
+
+    protected Outlet $outletB;
+
+    protected Uom $uomPcs;
+
+    protected Uom $uomKg;
+
+    protected string $appDomain;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(DatabaseSeeder::class);
+        $this->appDomain = config('domain.app', 'app.sollu.test');
+
+        $type = BusinessType::firstOrCreate(
+            ['code' => 'retail'],
+            ['name' => 'Retail', 'sort_order' => 1, 'is_visible' => true, 'features' => array_column(FeatureEnum::cases(), 'value')]
+        );
+
+        $this->business = Business::create([
+            'name' => 'Import Export Test Merchant',
+            'owner_name' => 'Merchant Owner',
+            'email' => 'impexp_'.uniqid().'@test.test',
+            'phone' => '081234567890',
+            'status' => 'active',
+            'trial_end_at' => now()->addDays(14),
+            'business_type_id' => $type->id,
+            'settings' => [
+                'active_features' => array_column(FeatureEnum::cases(), 'value'),
+            ],
+        ]);
+
+        $proPlan = SubscriptionPlan::where('code', PlanEnum::PRO->value)->first();
+        if ($proPlan) {
+            Subscription::create([
+                'business_id' => $this->business->id,
+                'plan_id' => $proPlan->id,
+                'status' => 'active',
+                'billing_cycle' => 'monthly',
+                'started_at' => now()->subDay(),
+                'expired_at' => now()->addMonth(),
+            ]);
+        }
+        $this->business->clearMemoizedFeatures();
+
+        $this->outletA = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Cabang Alpha',
+            'code' => 'OUT-A',
+            'is_active' => true,
+        ]);
+
+        $this->outletB = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Cabang Beta',
+            'code' => 'OUT-B',
+            'is_active' => true,
+        ]);
+
+        $this->uomPcs = Uom::whereRaw('LOWER(code) = ?', ['pcs'])->first()
+            ?? Uom::create(['code' => 'Pcs', 'name' => 'Pieces', 'category' => 'quantity', 'status' => 'active']);
+        $this->uomKg = Uom::whereRaw('LOWER(code) = ?', ['kg'])->first()
+            ?? Uom::create(['code' => 'Kg', 'name' => 'Kilogram', 'category' => 'weight', 'status' => 'active']);
+
+        $this->user = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Product Manager',
+            'email' => 'pm_'.uniqid().'@test.test',
+            'password' => bcrypt('password'),
+            'email_verified_at' => now(),
+        ]);
+
+        $this->user->outlets()->sync([$this->outletA->id, $this->outletB->id]);
+
+        setPermissionsTeamId($this->business->id);
+        foreach ([
+            PermissionEnum::PRODUCT_VIEW->value,
+            PermissionEnum::PRODUCT_CREATE->value,
+            PermissionEnum::PRODUCT_UPDATE->value,
+        ] as $perm) {
+            Permission::firstOrCreate(['name' => $perm, 'guard_name' => 'business']);
+            $this->user->givePermissionTo($perm);
+        }
+    }
+
+    public function test_import_template_and_export_headers_are_identical_and_exclude_product_type(): void
+    {
+        $templateResponse = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/master/products/import-template");
+
+        $templateResponse->assertStatus(200);
+        $templateSheets = Excel::toArray(new class {}, $templateResponse->getFile()->getPathname());
+        $templateHeaders = $templateSheets[0][0] ?? [];
+
+        $exportJob = new ExportProductJob($this->user, $this->business->id, ['product_type' => 'basic']);
+        $exportHeaders = $exportJob->getHeaders();
+
+        $this->assertEquals($templateHeaders, $exportHeaders);
+        $this->assertNotContains('Tipe Produk', $templateHeaders);
+        $this->assertNotContains('Harga Dasar', $templateHeaders);
+        $this->assertContains('Harga Jual', $templateHeaders);
+        $this->assertContains('Stok Awal', $templateHeaders);
+        $this->assertContains('Harga Beli', $templateHeaders);
+    }
+
+    public function test_import_supports_uom_by_name_and_symbol_case_insensitively(): void
+    {
+        Storage::fake('local');
+
+        $csvContent = implode("\n", [
+            'SKU,Barcode,Nama Produk,Kategori,Deskripsi,Nama Varian 1,Opsi Varian 1,Nama Varian 2,Opsi Varian 2,Harga Jual,Satuan,Lacak Stok,Minimum Stok,Stok Awal,Harga Beli,Status Tampil,Outlet: Cabang Alpha,Outlet: Cabang Beta',
+            'SKU-SYM-1,8990001001,Gula Aren Cair,Bahan,Gula aren,,,,,25000,pcs,Ya,5,10,12000,Ya,Ya,Ya',
+            'SKU-NAM-1,8990001002,Biji Kopi House,Kopi,Biji kopi,,,,,150000,kilogram,Ya,2,5,80000,Ya,Ya,Ya',
+        ]);
+
+        $filePath = 'imports/test_uom_name_symbol.csv';
+        Storage::disk('local')->put($filePath, $csvContent);
+
+        $job = new ImportProductJob($this->user, $filePath, $this->business->id);
+        $job->handle();
+
+        $item1 = ProductItem::where('business_id', $this->business->id)->where('sku', 'SKU-SYM-1')->first();
+        $item2 = ProductItem::where('business_id', $this->business->id)->where('sku', 'SKU-NAM-1')->first();
+
+        $this->assertNotNull($item1);
+        $this->assertNotNull($item2);
+        $this->assertEquals($this->uomPcs->id, $item1->uom_id);
+        $this->assertEquals($this->uomKg->id, $item2->uom_id);
+    }
+
+    public function test_import_outlet_activation_syncs_both_product_outlets_and_inventory_balances(): void
+    {
+        Storage::fake('local');
+
+        $csvContent = implode("\n", [
+            'SKU,Barcode,Nama Produk,Kategori,Deskripsi,Nama Varian 1,Opsi Varian 1,Nama Varian 2,Opsi Varian 2,Harga Jual,Satuan,Lacak Stok,Minimum Stok,Stok Awal,Harga Beli,Status Tampil,Outlet: Cabang Alpha,Outlet: Cabang Beta',
+            'SKU-OUT-1,8990002001,Matcha Premium,Minuman,Matcha,,,,,32000,Pcs,Ya,4,15,18000,Ya,Ya,Tidak',
+            'SKU-OUT-2,8990002002,Produk Nonaktif Semua,Minuman,Draft,,,,,10000,Pcs,Ya,2,0,0,Ya,Tidak,Tidak',
+        ]);
+
+        $filePath = 'imports/test_outlet_sync.csv';
+        Storage::disk('local')->put($filePath, $csvContent);
+
+        $job = new ImportProductJob($this->user, $filePath, $this->business->id);
+        $job->handle();
+
+        $product1 = Product::where('business_id', $this->business->id)->where('code', 'SKU-OUT-1')->firstOrFail();
+        $this->assertDatabaseHas('outlet_product', [
+            'product_id' => $product1->id,
+            'outlet_id' => $this->outletA->id,
+            'is_enabled' => true,
+        ]);
+        $this->assertDatabaseHas('outlet_product', [
+            'product_id' => $product1->id,
+            'outlet_id' => $this->outletB->id,
+            'is_enabled' => false,
+        ]);
+
+        $invItem1 = InventoryItem::where('product_item_id', $product1->productItems()->firstOrFail()->id)->firstOrFail();
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $invItem1->id,
+            'outlet_id' => $this->outletA->id,
+            'current_stock' => 15,
+            'average_cost' => 18000,
+        ]);
+        $this->assertDatabaseMissing('inventory_balances', [
+            'inventory_item_id' => $invItem1->id,
+            'outlet_id' => $this->outletB->id,
+        ]);
+
+        // All outlets marked "Tidak" must keep both disabled in outlet_product
+        $product2 = Product::where('business_id', $this->business->id)->where('code', 'SKU-OUT-2')->firstOrFail();
+        $this->assertDatabaseHas('outlet_product', [
+            'product_id' => $product2->id,
+            'outlet_id' => $this->outletA->id,
+            'is_enabled' => false,
+        ]);
+        $this->assertDatabaseHas('outlet_product', [
+            'product_id' => $product2->id,
+            'outlet_id' => $this->outletB->id,
+            'is_enabled' => false,
+        ]);
+    }
+
+    public function test_import_initial_stock_and_purchase_price_for_variants_and_ignore_on_reimport_when_stock_exists(): void
+    {
+        Storage::fake('local');
+
+        $csvCreate = implode("\n", [
+            'SKU,Barcode,Nama Produk,Kategori,Deskripsi,Nama Varian 1,Opsi Varian 1,Nama Varian 2,Opsi Varian 2,Harga Jual,Satuan,Lacak Stok,Minimum Stok,Stok Awal,Harga Beli,Status Tampil,Outlet: Cabang Alpha,Outlet: Cabang Beta',
+            'KAOS-01,,Kaos Polos Import,Pakaian,Katun,,,,,75000,Pcs,Ya,,,,,Ya,Ya,Tidak',
+            'KAOS-01-M,8990003001,,,,Ukuran,M,,,75000,,,5,20,35000,,,',
+            'KAOS-01-L,8990003002,,,,Ukuran,L,,,80000,,,3,10,38000,,,',
+        ]);
+
+        Storage::disk('local')->put('imports/variant_initial.csv', $csvCreate);
+        (new ImportProductJob($this->user, 'imports/variant_initial.csv', $this->business->id))->handle();
+
+        $itemM = ProductItem::where('business_id', $this->business->id)->where('sku', 'KAOS-01-M')->firstOrFail();
+        $invItemM = InventoryItem::where('product_item_id', $itemM->id)->firstOrFail();
+        $this->assertEquals(5.0, (float) $invItemM->minimum_stock);
+
+        $balanceM = InventoryBalance::where('inventory_item_id', $invItemM->id)
+            ->where('outlet_id', $this->outletA->id)
+            ->firstOrFail();
+        $this->assertEquals(20.0, (float) $balanceM->current_stock);
+        $this->assertEquals(35000.0, (float) $balanceM->average_cost);
+        $this->assertEquals(700000.0, (float) $balanceM->total_value);
+
+        // Simulate an operational stock movement on KAOS-01-L as well
+        $itemL = ProductItem::where('business_id', $this->business->id)->where('sku', 'KAOS-01-L')->firstOrFail();
+        $invItemL = InventoryItem::where('product_item_id', $itemL->id)->firstOrFail();
+        app(InventoryCostingService::class)->recordOutgoingStock(
+            business: $this->business,
+            outlet: $this->outletA,
+            item: $invItemL,
+            qty: 2,
+            movementType: InventoryMovementType::Sale,
+            user: $this->user
+        );
+
+        // Re-import the same product with updated selling price and DIFFERENT Stok Awal / Harga Beli
+        // Both KAOS-01-M (has initial stock) and KAOS-01-L (has operational stock) MUST ignore Stok Awal & Harga Beli
+        $csvReimport = implode("\n", [
+            'SKU,Barcode,Nama Produk,Kategori,Deskripsi,Nama Varian 1,Opsi Varian 1,Nama Varian 2,Opsi Varian 2,Harga Jual,Satuan,Lacak Stok,Minimum Stok,Stok Awal,Harga Beli,Status Tampil,Outlet: Cabang Alpha,Outlet: Cabang Beta',
+            'KAOS-01,,Kaos Polos Import,Pakaian,Katun Premium,,,,,85000,Pcs,Ya,,,,,Ya,Ya,Tidak',
+            'KAOS-01-M,8990003001,,,,Ukuran,M,,,85000,,,8,999,1000,,,',
+            'KAOS-01-L,8990003002,,,,Ukuran,L,,,90000,,,6,888,2000,,,',
+        ]);
+
+        Storage::disk('local')->put('imports/variant_reimport.csv', $csvReimport);
+        (new ImportProductJob($this->user, 'imports/variant_reimport.csv', $this->business->id))->handle();
+
+        // Price & minimum stock updated, but stock & average cost MUST remain untouched
+        $balanceM->refresh();
+        $this->assertEquals(20.0, (float) $balanceM->current_stock);
+        $this->assertEquals(35000.0, (float) $balanceM->average_cost);
+        $this->assertEquals(8.0, (float) $invItemM->fresh()->minimum_stock);
+
+        $balanceL = InventoryBalance::where('inventory_item_id', $invItemL->id)
+            ->where('outlet_id', $this->outletA->id)
+            ->firstOrFail();
+        $this->assertEquals(8.0, (float) $balanceL->current_stock);
+        $this->assertEquals(38000.0, (float) $balanceL->average_cost);
+        $this->assertDatabaseHas('product_prices', [
+            'product_item_id' => $itemM->id,
+            'outlet_id' => null,
+            'amount' => 85000,
+        ]);
+    }
+
+    public function test_export_output_matches_import_template_and_supports_clean_reimport(): void
+    {
+        Storage::fake('public');
+        Storage::fake('local');
+
+        $csvContent = implode("\n", [
+            'SKU,Barcode,Nama Produk,Kategori,Deskripsi,Nama Varian 1,Opsi Varian 1,Nama Varian 2,Opsi Varian 2,Harga Jual,Satuan,Lacak Stok,Minimum Stok,Stok Awal,Harga Beli,Status Tampil,Outlet: Cabang Alpha,Outlet: Cabang Beta',
+            'EXP-001,8990004001,Teh Tarik Export,Minuman,Teh tarik,,,,,18000,Pcs,Ya,6,12,9000,Ya,Ya,Tidak',
+        ]);
+
+        Storage::disk('local')->put('imports/for_export.csv', $csvContent);
+        (new ImportProductJob($this->user, 'imports/for_export.csv', $this->business->id))->handle();
+
+        $exportJob = new ExportProductJob($this->user, $this->business->id, ['product_type' => 'basic']);
+        $exportJob->handle();
+
+        $exportedFiles = Storage::disk('public')->files('exports');
+        $this->assertNotEmpty($exportedFiles);
+
+        $fullExportPath = Storage::disk('public')->path($exportedFiles[0]);
+        $sheets = Excel::toArray(new class {}, $fullExportPath);
+        $rows = $sheets[0] ?? [];
+
+        $this->assertCount(2, $rows); // header + 1 product row
+        $headers = $rows[0];
+        $row = $rows[1];
+
+        $this->assertCount(count($headers), $row);
+        $mapped = array_combine($headers, $row);
+
+        $this->assertEquals('EXP-001', $mapped['SKU']);
+        $this->assertEquals('Teh Tarik Export', $mapped['Nama Produk']);
+        $this->assertEquals(18000, (float) $mapped['Harga Jual']);
+        $this->assertEquals('Pieces', $mapped['Satuan']);
+        $this->assertEquals(6, (float) $mapped['Minimum Stok']);
+        $this->assertSame('', (string) ($mapped['Stok Awal'] ?? ''));
+        $this->assertSame('', (string) ($mapped['Harga Beli'] ?? ''));
+        $this->assertEquals('Ya', $mapped['Outlet: Cabang Alpha']);
+        $this->assertEquals('Tidak', $mapped['Outlet: Cabang Beta']);
+    }
+
+    public function test_import_rejects_negative_initial_stock_or_purchase_price(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $csvContent = implode("\n", [
+            'SKU,Barcode,Nama Produk,Kategori,Deskripsi,Nama Varian 1,Opsi Varian 1,Nama Varian 2,Opsi Varian 2,Harga Jual,Satuan,Lacak Stok,Minimum Stok,Stok Awal,Harga Beli,Status Tampil,Outlet: Cabang Alpha,Outlet: Cabang Beta',
+            'BAD-001,8990005001,Produk Invalid,Minuman,,,,,,15000,Pcs,Ya,2,-5,5000,Ya,Ya,Ya',
+        ]);
+
+        Storage::disk('local')->put('imports/bad_stock.csv', $csvContent);
+        (new ImportProductJob($this->user, 'imports/bad_stock.csv', $this->business->id))->handle();
+
+        $this->assertDatabaseMissing('products', [
+            'business_id' => $this->business->id,
+            'code' => 'BAD-001',
+        ]);
+    }
+}

@@ -123,7 +123,11 @@ class ImportProductJob extends AbstractExcelImportJob
             return;
         }
 
-        $headers = array_map('trim', $sheet[0] ?? []);
+        $headers = array_map(function ($h) {
+            $clean = trim((string) $h);
+
+            return (string) preg_replace('/^\xEF\xBB\xBF/', '', $clean);
+        }, $sheet[0] ?? []);
         $dataRows = array_slice($sheet, 1);
 
         // Preload tenant SaaS features
@@ -132,12 +136,35 @@ class ImportProductJob extends AbstractExcelImportJob
         $this->hasMultiOutletFeature = $business ? $business->hasFeature(FeatureEnum::MULTI_OUTLET) : true;
 
         // In-memory preloading of lookups for O(1) loop operations without DB queries
-        $this->activeOutletsCache = Outlet::where('business_id', $this->businessId)->active()->get();
-        $this->uomsCache = Uom::pluck('id', 'name')->all();
+        $this->activeOutletsCache = Outlet::where('business_id', $this->businessId)->active()->orderBy('name')->get();
+
+        $this->uomsCache = [];
+        foreach (Uom::where('status', 'active')->select(['id', 'name', 'code'])->get() as $uom) {
+            if (! empty($uom->name)) {
+                $this->uomsCache[mb_strtolower(trim($uom->name))] = $uom->id;
+            }
+            if (! empty($uom->code)) {
+                $this->uomsCache[mb_strtolower(trim($uom->code))] = $uom->id;
+            }
+        }
+
         $this->categoriesCache = ProductCategory::where('business_id', $this->businessId)->pluck('id', 'name')->all();
 
         $this->existingProductsCache = Product::where('business_id', $this->businessId)
-            ->select(['id', 'business_id', 'name', 'code', 'has_variant', 'product_type'])
+            ->select([
+                'id',
+                'business_id',
+                'name',
+                'code',
+                'has_variant',
+                'product_type',
+                'sellable',
+                'has_modifier',
+                'has_recipe',
+                'purchasable',
+                'track_inventory',
+                'is_show',
+            ])
             ->get()
             ->keyBy('name')
             ->all();
@@ -272,6 +299,7 @@ class ImportProductJob extends AbstractExcelImportJob
 
     protected function saveParentProduct(array $data): void
     {
+        unset($data['_target_outlet_ids']);
         $existingProduct = $this->existingProductsCache[$data['name']] ?? null;
 
         if ($existingProduct) {
@@ -309,20 +337,27 @@ class ImportProductJob extends AbstractExcelImportJob
 
     protected function buildParentData(array $row): array
     {
-        $kode = trim($row['SKU'] ?? $row['Kode Layanan'] ?? $row['Kode Layanan / SKU'] ?? '');
-        $barcode = trim($row['Barcode'] ?? '');
-        $nama = trim($row['Nama Produk'] ?? $row['Nama Layanan'] ?? '');
-        $kategori = trim($row['Kategori'] ?? '');
-        $deskripsi = trim($row['Deskripsi'] ?? '');
-        $tipeInput = strtolower(trim($row['Tipe Produk'] ?? ''));
-        $tipe = $tipeInput ?: (isset($row['Nama Layanan']) || isset($row['Tarif Dasar']) ? 'service' : 'basic');
-        $v1Name = trim($row['Nama Varian 1'] ?? '');
-        $v1Opt = trim($row['Opsi Varian 1'] ?? '');
-        $harga = (float) ($row['Harga Dasar'] ?? $row['Tarif Dasar'] ?? 0);
-        $satuan = trim($row['Satuan'] ?? '');
-        $lacakStok = ($tipe === 'service' || isset($row['Nama Layanan'])) ? false : (strtolower(trim($row['Lacak Stok'] ?? 'ya')) === 'ya');
-        $minStok = (float) ($row['Minimum Stok'] ?? 0);
-        $statusTampil = strtolower(trim($row['Status Tampil'] ?? 'ya')) === 'ya';
+        $normalizedRow = $this->normalizeRow($row);
+
+        $kode = trim((string) ($this->getRowField($normalizedRow, ['sku', 'kode layanan', 'kode layanan / sku']) ?? ''));
+        $barcode = trim((string) ($this->getRowField($normalizedRow, ['barcode']) ?? ''));
+        $nama = trim((string) ($this->getRowField($normalizedRow, ['nama produk', 'nama layanan']) ?? ''));
+        $kategori = trim((string) ($this->getRowField($normalizedRow, ['kategori']) ?? ''));
+        $deskripsi = trim((string) ($this->getRowField($normalizedRow, ['deskripsi']) ?? ''));
+        $tipeInput = mb_strtolower(trim((string) ($this->getRowField($normalizedRow, ['tipe produk']) ?? '')));
+        $hasServiceHeaders = $this->hasAnyRowKey($normalizedRow, ['nama layanan', 'tarif dasar']);
+        $tipe = $tipeInput ?: ($hasServiceHeaders ? 'service' : 'basic');
+        $v1Name = trim((string) ($this->getRowField($normalizedRow, ['nama varian 1']) ?? ''));
+        $v1Opt = trim((string) ($this->getRowField($normalizedRow, ['opsi varian 1']) ?? ''));
+        $harga = (float) ($this->getRowField($normalizedRow, ['harga jual', 'harga dasar', 'tarif dasar']) ?? 0);
+        $satuan = trim((string) ($this->getRowField($normalizedRow, ['satuan']) ?? ''));
+        $lacakStok = ($tipe === 'service' || $this->hasAnyRowKey($normalizedRow, ['nama layanan']))
+            ? false
+            : (mb_strtolower(trim((string) ($this->getRowField($normalizedRow, ['lacak stok']) ?? 'ya'))) === 'ya');
+        $minStok = (float) ($this->getRowField($normalizedRow, ['minimum stok']) ?? 0);
+        $stokAwal = $this->parseNonNegativeFloat($this->getRowField($normalizedRow, ['stok awal']), 'Stok Awal');
+        $hargaBeli = $this->parseNonNegativeFloat($this->getRowField($normalizedRow, ['harga beli']), 'Harga Beli');
+        $statusTampil = mb_strtolower(trim((string) ($this->getRowField($normalizedRow, ['status tampil']) ?? 'ya'))) === 'ya';
 
         // Check SKU & Barcode cross-field collisions and uniqueness
         $existingProduct = $this->existingProductsCache[$nama] ?? null;
@@ -375,18 +410,67 @@ class ImportProductJob extends AbstractExcelImportJob
             $categoryId = $this->categoriesCache[$kategori];
         }
 
-        // UOM lookup (in-memory)
+        // UOM lookup (in-memory, supports both name and symbol/code case-insensitively)
         $uomId = null;
         if (! empty($satuan) && $lacakStok) {
-            if (isset($this->uomsCache[$satuan])) {
-                $uomId = $this->uomsCache[$satuan];
+            $satuanKey = mb_strtolower($satuan);
+            if (isset($this->uomsCache[$satuanKey])) {
+                $uomId = $this->uomsCache[$satuanKey];
             } else {
                 throw new Exception("Satuan '{$satuan}' tidak ditemukan pada sistem.");
             }
         }
 
+        // Process Outlets explicitly so both Ya and Tidak are synced to outlet_product & inventory balances
+        $outletsPayload = null;
+        $hasOutletColumns = false;
+        $targetOutletIds = [];
+
+        if ($this->hasMultiOutletFeature && $this->activeOutletsCache && $this->activeOutletsCache->count() > 1) {
+            $collectedOutlets = [];
+            foreach ($this->activeOutletsCache as $outlet) {
+                $colKey = 'outlet: '.mb_strtolower(trim($outlet->name));
+                if (array_key_exists($colKey, $normalizedRow)) {
+                    $hasOutletColumns = true;
+                    $val = mb_strtolower(trim((string) ($normalizedRow[$colKey] ?? '')));
+                    $isEnabled = in_array($val, ['ya', 'yes', '1', 'true'], true);
+                    $collectedOutlets[] = [
+                        'outlet_id' => $outlet->id,
+                        'is_enabled' => $isEnabled,
+                        'is_available' => $isEnabled,
+                    ];
+                    if ($isEnabled) {
+                        $targetOutletIds[] = $outlet->id;
+                    }
+                }
+            }
+
+            if ($hasOutletColumns) {
+                $outletsPayload = $collectedOutlets;
+            }
+        }
+
+        if (! $hasOutletColumns) {
+            $targetOutletIds = $this->activeOutletsCache ? $this->activeOutletsCache->pluck('id')->all() : [];
+        }
+
+        $initialStocks = [];
+        if (! $hasVariantInRow && $lacakStok && $stokAwal > 0) {
+            foreach ($targetOutletIds as $outletId) {
+                $initialStocks[] = [
+                    'outlet_id' => $outletId,
+                    'qty' => $stokAwal,
+                    'initial_stock' => $stokAwal,
+                    'purchase_price' => $hargaBeli,
+                    'unit_cost' => $hargaBeli,
+                ];
+            }
+        }
+
         $data = [
             'business_id' => $this->businessId,
+            'user' => $this->user,
+            'skip_initial_stock_if_has_stock' => true,
             'code' => $kode,
             'barcode' => $barcode,
             'name' => $nama,
@@ -396,31 +480,21 @@ class ImportProductJob extends AbstractExcelImportJob
             'base_price' => $harga,
             'track_inventory' => $lacakStok,
             'minimum_stock' => $minStok,
+            'initial_stock' => ! $hasVariantInRow ? $stokAwal : 0.0,
+            'purchase_price' => ! $hasVariantInRow ? $hargaBeli : 0.0,
+            'initial_stocks' => $initialStocks,
             'uom_id' => $uomId,
             'is_show' => $statusTampil,
             'has_variant' => false,
-            'has_modifier' => false,
-            'has_recipe' => false,
-            'sellable' => true,
-            'purchasable' => false,
+            'has_modifier' => $existingProduct ? (bool) $existingProduct->has_modifier : false,
+            'has_recipe' => $existingProduct ? (bool) $existingProduct->has_recipe : false,
+            'sellable' => $existingProduct ? (bool) $existingProduct->sellable : true,
+            'purchasable' => $existingProduct ? (bool) $existingProduct->purchasable : false,
             'variants' => [],
             'variant_combinations' => [],
-            'outlets' => [],
+            'outlets' => $outletsPayload,
+            '_target_outlet_ids' => $targetOutletIds,
         ];
-
-        // Process Outlets
-        if ($this->hasMultiOutletFeature && $this->activeOutletsCache) {
-            foreach ($this->activeOutletsCache as $outlet) {
-                $colName = 'Outlet: '.$outlet->name;
-                if (isset($row[$colName]) && strtolower($row[$colName]) === 'ya') {
-                    $data['outlets'][] = [
-                        'outlet_id' => $outlet->id,
-                        'is_enabled' => true,
-                        'is_available' => true,
-                    ];
-                }
-            }
-        }
 
         // If parent has variant info, process it
         if ($hasVariantInRow) {
@@ -436,18 +510,23 @@ class ImportProductJob extends AbstractExcelImportJob
             throw new Exception('Fitur varian produk tidak tersedia pada paket langganan Anda. Silakan upgrade paket untuk mengimpor produk dengan varian.');
         }
 
-        $kode = trim($row['SKU'] ?? '');
-        $barcode = trim($row['Barcode'] ?? '');
-        $v1Name = trim($row['Nama Varian 1'] ?? '');
-        $v1Opt = trim($row['Opsi Varian 1'] ?? '');
-        $v2Name = trim($row['Nama Varian 2'] ?? '');
-        $v2Opt = trim($row['Opsi Varian 2'] ?? '');
+        $normalizedRow = $this->normalizeRow($row);
 
-        $hargaStr = trim((string) ($row['Harga Dasar'] ?? ''));
+        $kode = trim((string) ($this->getRowField($normalizedRow, ['sku']) ?? ''));
+        $barcode = trim((string) ($this->getRowField($normalizedRow, ['barcode']) ?? ''));
+        $v1Name = trim((string) ($this->getRowField($normalizedRow, ['nama varian 1']) ?? ''));
+        $v1Opt = trim((string) ($this->getRowField($normalizedRow, ['opsi varian 1']) ?? ''));
+        $v2Name = trim((string) ($this->getRowField($normalizedRow, ['nama varian 2']) ?? ''));
+        $v2Opt = trim((string) ($this->getRowField($normalizedRow, ['opsi varian 2']) ?? ''));
+
+        $hargaStr = trim((string) ($this->getRowField($normalizedRow, ['harga jual', 'harga dasar']) ?? ''));
         $harga = $hargaStr !== '' ? (float) $hargaStr : $data['base_price'];
 
-        $minStokStr = trim((string) ($row['Minimum Stok'] ?? ''));
+        $minStokStr = trim((string) ($this->getRowField($normalizedRow, ['minimum stok']) ?? ''));
         $minStok = $minStokStr !== '' ? (float) $minStokStr : ($data['minimum_stock'] ?? 0);
+
+        $stokAwal = $this->parseNonNegativeFloat($this->getRowField($normalizedRow, ['stok awal']), 'Stok Awal');
+        $hargaBeli = $this->parseNonNegativeFloat($this->getRowField($normalizedRow, ['harga beli']), 'Harga Beli');
 
         if (empty($v1Name) || empty($v1Opt)) {
             throw new Exception('Varian 1 (Nama & Opsi) harus diisi untuk baris anak.');
@@ -514,12 +593,95 @@ class ImportProductJob extends AbstractExcelImportJob
             }
         }
 
+        $comboInitialStocks = [];
+        if (($data['track_inventory'] ?? false) && $stokAwal > 0) {
+            foreach ($data['_target_outlet_ids'] ?? [] as $outletId) {
+                $comboInitialStocks[] = [
+                    'outlet_id' => $outletId,
+                    'qty' => $stokAwal,
+                    'initial_stock' => $stokAwal,
+                    'purchase_price' => $hargaBeli,
+                    'unit_cost' => $hargaBeli,
+                ];
+            }
+        }
+
         $data['variant_combinations'][] = [
             'options' => $options,
             'sku' => $kode,
             'barcode' => $barcode,
             'price' => $harga,
             'minimum_stock' => $minStok,
+            'initial_stock' => $stokAwal,
+            'purchase_price' => $hargaBeli,
+            'initial_stocks' => $comboInitialStocks,
         ];
+    }
+
+    /**
+     * Normalize row keys to lowercase trimmed strings for resilient header matching.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    protected function normalizeRow(array $row): array
+    {
+        $normalized = [];
+        foreach ($row as $key => $value) {
+            $normalized[mb_strtolower(trim((string) $key))] = $value;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Retrieve the first non-null value matching any candidate lowercase header keys.
+     *
+     * @param  array<string, mixed>  $normalizedRow
+     * @param  array<int, string>  $keys
+     */
+    protected function getRowField(array $normalizedRow, array $keys): mixed
+    {
+        foreach ($keys as $key) {
+            if (array_key_exists($key, $normalizedRow) && $normalizedRow[$key] !== null && $normalizedRow[$key] !== '') {
+                return $normalizedRow[$key];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Check whether any candidate lowercase header key exists in the normalized row.
+     *
+     * @param  array<string, mixed>  $normalizedRow
+     * @param  array<int, string>  $keys
+     */
+    protected function hasAnyRowKey(array $normalizedRow, array $keys): bool
+    {
+        foreach ($keys as $key) {
+            if (array_key_exists($key, $normalizedRow)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Parse an optional numeric value ensuring it is non-negative.
+     */
+    protected function parseNonNegativeFloat(mixed $raw, string $fieldLabel): float
+    {
+        if ($raw === null || trim((string) $raw) === '') {
+            return 0.0;
+        }
+
+        $str = trim((string) $raw);
+        if (! is_numeric($str) || (float) $str < 0) {
+            throw new Exception("{$fieldLabel} harus berupa angka 0 atau lebih.");
+        }
+
+        return (float) $str;
     }
 }

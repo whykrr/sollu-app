@@ -153,5 +153,15 @@ class WholesaleProductCatalogFilterTest extends TestCase
 
         // Memverifikasi Product C (is_active=false) TIDAK ada
         $this->assertNotContains($productC->id, $returnedProductIds, 'Product C (is_active=false) must NOT be returned in wholesale catalog');
+
+        // Panggil endpoint katalog POS (tanpa parameter sellable=true / wholesale)
+        $posResponse = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/api/internal/products/items");
+
+        $posResponse->assertOk();
+        $posProductIds = array_column($posResponse->json(), 'product_id');
+
+        $this->assertContains($productB->id, $posProductIds, 'Product B (is_show=true, sellable=false) MUST be returned in cashier/POS catalog');
+        $this->assertNotContains($productA->id, $posProductIds, 'Product A (is_show=false, sellable=true) must NOT be returned in cashier/POS catalog');
     }
 }

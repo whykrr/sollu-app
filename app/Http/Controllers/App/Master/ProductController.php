@@ -310,7 +310,7 @@ class ProductController extends Controller
         $hasMultiOutlet = $business ? $business->hasFeature(FeatureEnum::MULTI_OUTLET) : true;
 
         $headers = [
-            'SKU', 'Barcode', 'Nama Produk', 'Kategori', 'Deskripsi', 'Tipe Produk',
+            'SKU', 'Barcode', 'Nama Produk', 'Kategori', 'Deskripsi',
         ];
 
         if ($hasVariant) {
@@ -320,10 +320,10 @@ class ProductController extends Controller
         }
 
         $headers = array_merge($headers, [
-            'Harga Dasar', 'Satuan', 'Lacak Stok', 'Minimum Stok', 'Status Tampil',
+            'Harga Jual', 'Satuan', 'Lacak Stok', 'Minimum Stok', 'Stok Awal', 'Harga Beli', 'Status Tampil',
         ]);
 
-        $outlets = Outlet::currentBusiness()->active()->get();
+        $outlets = Outlet::currentBusiness()->active()->orderBy('name')->get();
         if ($hasMultiOutlet && $outlets->count() > 1) {
             foreach ($outlets as $outlet) {
                 $headers[] = 'Outlet: '.$outlet->name;
@@ -332,11 +332,11 @@ class ProductController extends Controller
 
         $dummyData = [];
         if ($hasVariant) {
-            $d1 = ['PRD-001', '899123456001', 'Kopi Susu', 'Minuman', 'Kopi susu gula aren', 'basic', '', '', '', '', '15000', 'Cup', 'Ya', '10', 'Ya'];
-            $d2 = ['PRD-002', '', 'Kaos Polos', 'Pakaian', 'Kaos katun premium', 'basic', '', '', '', '', '50000', 'Pcs', 'Ya', '', 'Ya'];
-            $d3 = ['PRD-002-S-M', '899123456002', '', '', '', '', 'Ukuran', 'S', 'Warna', 'Merah', '50000', '', '', '5', ''];
-            $d4 = ['PRD-002-M-M', '899123456003', '', '', '', '', 'Ukuran', 'M', 'Warna', 'Merah', '55000', '', '', '5', ''];
-            $d5 = ['PRD-002-L-B', '899123456004', '', '', '', '', 'Ukuran', 'L', 'Warna', 'Biru', '60000', '', '', '5', ''];
+            $d1 = ['PRD-001', '899123456001', 'Kopi Susu', 'Minuman', 'Kopi susu gula aren', '', '', '', '', '15000', 'Pcs', 'Ya', '10', '50', '8000', 'Ya'];
+            $d2 = ['PRD-002', '', 'Kaos Polos', 'Pakaian', 'Kaos katun premium', '', '', '', '', '50000', 'Pcs', 'Ya', '', '', '', 'Ya'];
+            $d3 = ['PRD-002-S-M', '899123456002', '', '', '', 'Ukuran', 'S', 'Warna', 'Merah', '50000', '', '', '5', '20', '30000', ''];
+            $d4 = ['PRD-002-M-M', '899123456003', '', '', '', 'Ukuran', 'M', 'Warna', 'Merah', '55000', '', '', '5', '20', '30000', ''];
+            $d5 = ['PRD-002-L-B', '899123456004', '', '', '', 'Ukuran', 'L', 'Warna', 'Biru', '60000', '', '', '5', '15', '32000', ''];
 
             if ($hasMultiOutlet && $outlets->count() > 1) {
                 foreach ($outlets as $outlet) {
@@ -349,8 +349,8 @@ class ProductController extends Controller
             }
             $dummyData = [$d1, $d2, $d3, $d4, $d5];
         } else {
-            $d1 = ['PRD-001', '899123456001', 'Kopi Susu', 'Minuman', 'Kopi susu gula aren', 'basic', '15000', 'Cup', 'Ya', '10', 'Ya'];
-            $d2 = ['PRD-002', '899123456002', 'Roti Bakar', 'Makanan', 'Roti bakar coklat', 'basic', '20000', 'Pcs', 'Ya', '5', 'Ya'];
+            $d1 = ['PRD-001', '899123456001', 'Kopi Susu', 'Minuman', 'Kopi susu gula aren', '15000', 'Pcs', 'Ya', '10', '50', '8000', 'Ya'];
+            $d2 = ['PRD-002', '899123456002', 'Roti Bakar', 'Makanan', 'Roti bakar coklat', '20000', 'Pcs', 'Ya', '5', '25', '10000', 'Ya'];
             if ($hasMultiOutlet && $outlets->count() > 1) {
                 foreach ($outlets as $outlet) {
                     $d1[] = 'Ya';
@@ -367,7 +367,6 @@ class ProductController extends Controller
             ['Nama Produk', 'Teks (Wajib utk Induk)', 'Nama barang produk. Pada baris varian anak, kosongkan kolom ini.'],
             ['Kategori', 'Teks (Opsional)', 'Nama kategori produk. Jika belum terdaftar, sistem akan otomatis menambahkannya.'],
             ['Deskripsi', 'Teks (Opsional)', 'Keterangan detail atau deskripsi produk.'],
-            ['Tipe Produk', 'Teks (Opsional)', 'Pilihan: basic (Barang Fisik), service (Layanan). Default: basic.'],
         ];
 
         if ($hasVariant) {
@@ -377,14 +376,16 @@ class ProductController extends Controller
             $instructions[] = ['Opsi Varian 2', 'Teks (Khusus Varian)', 'Nilai opsi varian 2 (contoh: Merah, Pedas).'];
         }
 
-        $instructions[] = ['Harga Dasar', 'Angka (Wajib)', 'Harga jual produk dalam format angka tanpa titik/koma (contoh: 15000).'];
-        $instructions[] = ['Satuan', 'Teks (Opsional)', 'Satuan produk (contoh: Pcs, Cup, Botol). Harus terdaftar pada menu Satuan master.'];
+        $instructions[] = ['Harga Jual', 'Angka (Wajib)', 'Harga jual produk dalam format angka tanpa titik/koma (contoh: 15000).'];
+        $instructions[] = ['Satuan', 'Teks (Opsional)', 'Satuan produk menggunakan nama atau simbol (contoh: Pieces, Pcs, Kilogram, Kg). Harus terdaftar pada menu Satuan master.'];
         $instructions[] = ['Lacak Stok', 'Teks (Ya / Tidak)', 'Ketik Ya untuk mengaktifkan pelacakan inventori, atau Tidak.'];
         $instructions[] = ['Minimum Stok', 'Angka (Opsional)', 'Batas minimum stok untuk memicu peringatan persediaan menipis.'];
+        $instructions[] = ['Stok Awal', 'Angka (Opsional)', 'Jumlah stok awal saat pertama kali dibuat (berlaku jika Lacak Stok = Ya). Untuk produk varian, isi pada baris varian. Diabaikan otomatis saat impor ulang jika produk sudah memiliki stok.'];
+        $instructions[] = ['Harga Beli', 'Angka (Opsional)', 'Harga beli / modal per satuan (HPP) untuk stok awal dalam format angka tanpa titik/koma (contoh: 8000). Diabaikan saat impor ulang jika produk sudah memiliki stok.'];
         $instructions[] = ['Status Tampil', 'Teks (Ya / Tidak)', 'Ketik Ya agar produk muncul di katalog kasir, atau Tidak untuk menyembunyikannya.'];
 
         if ($hasMultiOutlet && $outlets->count() > 1) {
-            $instructions[] = ['Outlet: [Nama Outlet]', 'Teks (Ya / Tidak)', 'Ketik Ya jika produk tersedia untuk dijual di outlet tersebut.'];
+            $instructions[] = ['Outlet: [Nama Outlet]', 'Teks (Ya / Tidak)', 'Ketik Ya jika produk aktif & tersedia di outlet tersebut, atau Tidak untuk menonaktifkannya.'];
         }
 
         $export = new class($headers, $dummyData, $instructions) implements WithMultipleSheets

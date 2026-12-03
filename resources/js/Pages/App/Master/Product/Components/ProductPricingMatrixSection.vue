@@ -17,7 +17,7 @@
             <div v-if="!form.has_variant" class="space-y-2">
                 <p class="text-[11px] text-slate-500">
                     Tentukan harga jual khusus untuk cabang tertentu. Jika dikosongkan, cabang
-                    tersebut akan menggunakan Harga Jual Dasar (Rp {{ form.base_price || 0 }}).
+                    tersebut akan menggunakan Harga Jual (Rp {{ form.base_price || 0 }}).
                 </p>
 
                 <div class="space-y-2">
@@ -33,7 +33,7 @@
                         <div class="sm:w-2/3">
                             <NumberField
                                 v-model="outletPriceMap[outlet.id]"
-                                placeholder="Gunakan harga dasar"
+                                placeholder="Gunakan harga jual"
                                 prefix="Rp"
                                 size="sm"
                             />
@@ -45,7 +45,7 @@
             <!-- Variant Pricing Matrix -->
             <div v-else class="space-y-2.5">
                 <p class="text-[11px] text-slate-500">
-                    Atur harga dasar untuk setiap varian atau tentukan harga khusus per cabang
+                    Atur harga jual untuk setiap varian atau tentukan harga khusus per cabang
                     outlet.
                 </p>
 
@@ -77,7 +77,7 @@
                         <div class="col-span-1">
                             <NumberField
                                 v-model="combo.price"
-                                label="Harga Dasar Varian"
+                                label="Harga Jual Varian"
                                 prefix="Rp"
                                 size="sm"
                                 required

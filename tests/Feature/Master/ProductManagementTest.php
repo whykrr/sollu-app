@@ -299,18 +299,18 @@ class ProductManagementTest extends TestCase
         ]);
     }
 
-    public function test_causality_enforcement_sellable_false_strictly_sets_is_show_false_on_create_and_update(): void
+    public function test_sellable_and_is_show_work_independently_on_create_and_update(): void
     {
-        // 1. Create with sellable = false and is_show = true
+        // 1. Create with sellable = false (not shown in Faktur Penjualan) and is_show = true (shown in Kasir)
         $createPayload = [
-            'name' => 'Bahan Setengah Jadi Kopi',
+            'name' => 'Produk Khusus Kasir',
             'code' => 'BSJ-001',
             'product_type' => 'basic',
             'base_price' => 10000,
             'track_inventory' => false,
             'has_variant' => false,
             'sellable' => false,
-            'is_show' => true, // Attempt to show, system must override to false
+            'is_show' => true,
             'uom_id' => $this->uom->id,
         ];
 
@@ -321,25 +321,25 @@ class ProductManagementTest extends TestCase
 
         $product = Product::where('code', 'BSJ-001')->first();
         $this->assertFalse((bool) $product->sellable);
-        $this->assertFalse((bool) $product->is_show, 'Kausalitas gagal: sellable=false harus memaksa is_show=false');
+        $this->assertTrue((bool) $product->is_show, 'Toggle Kasir (is_show) harus independen dari Faktur Penjualan (sellable)');
 
         $item = ProductItem::where('product_id', $product->id)->first();
         $this->assertFalse((bool) $item->sellable);
-        $this->assertFalse((bool) $item->is_show);
+        $this->assertTrue((bool) $item->is_show);
 
-        // 2. Update existing sellable product to unsellable
+        // 2. Update existing product: sellable = false, is_show = true remains true
         $product->update(['sellable' => true, 'is_show' => true]);
         $item->update(['sellable' => true, 'is_show' => true]);
 
         $updatePayload = [
-            'name' => 'Bahan Setengah Jadi Kopi Renamed',
+            'name' => 'Produk Khusus Kasir Renamed',
             'code' => 'BSJ-001',
             'product_type' => 'basic',
             'base_price' => 12000,
             'track_inventory' => false,
             'has_variant' => false,
             'sellable' => false,
-            'is_show' => true, // Attempt to keep is_show = true
+            'is_show' => true,
             'uom_id' => $this->uom->id,
         ];
 
@@ -351,9 +351,9 @@ class ProductManagementTest extends TestCase
         $product->refresh();
         $item->refresh();
         $this->assertFalse((bool) $product->sellable);
-        $this->assertFalse((bool) $product->is_show);
+        $this->assertTrue((bool) $product->is_show);
         $this->assertFalse((bool) $item->sellable);
-        $this->assertFalse((bool) $item->is_show);
+        $this->assertTrue((bool) $item->is_show);
     }
 
     public function test_creates_service_product_without_inventory(): void
@@ -468,14 +468,14 @@ class ProductManagementTest extends TestCase
 
         $product->refresh();
         $this->assertFalse((bool) $product->sellable);
-        $this->assertFalse((bool) $product->is_show);
+        $this->assertTrue((bool) $product->is_show);
 
         $this->assertFalse((bool) $item1->fresh()->sellable, 'Child item 1 must be sellable = false');
-        $this->assertFalse((bool) $item1->fresh()->is_show, 'Child item 1 must be is_show = false');
+        $this->assertTrue((bool) $item1->fresh()->is_show, 'Child item 1 is_show must remain independent');
         $this->assertFalse((bool) $item2->fresh()->sellable, 'Child item 2 must be sellable = false');
-        $this->assertFalse((bool) $item2->fresh()->is_show, 'Child item 2 must be is_show = false');
+        $this->assertTrue((bool) $item2->fresh()->is_show, 'Child item 2 is_show must remain independent');
 
-        // Test direct Eloquent update also cascades via static::saved hook
+        // Test direct Eloquent update cascades sellable independently without altering is_show
         $product->update([
             'sellable' => true,
             'is_show' => true,
@@ -485,9 +485,9 @@ class ProductManagementTest extends TestCase
 
         $product->update(['sellable' => false]);
         $this->assertFalse((bool) $item1->fresh()->sellable);
-        $this->assertFalse((bool) $item1->fresh()->is_show);
+        $this->assertTrue((bool) $item1->fresh()->is_show);
         $this->assertFalse((bool) $item2->fresh()->sellable);
-        $this->assertFalse((bool) $item2->fresh()->is_show);
+        $this->assertTrue((bool) $item2->fresh()->is_show);
     }
 
     public function test_modifier_group_controller_tenant_isolation_rejects_cross_tenant_access(): void

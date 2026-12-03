@@ -124,6 +124,8 @@
   - **Kewajiban Kontrak `ShouldRescue` pada `ShouldBroadcastNow`:** Setiap broadcast event yang mengimplementasikan `ShouldBroadcastNow` (eksekusi sinkron dalam lifecycle request HTTP) **WAJIB** mengimplementasikan `Illuminate\Contracts\Broadcasting\ShouldRescue`. Hal ini memastikan Laravel otomatis membungkus dispatch dalam fungsi `rescue()`.
   - **Defensive Error Handling pada Flusher & Observers:** Setiap service, observer, atau queue flusher (misal `PosNudgeQueueService`) yang men-dispatch event broadcast di dalam siklus request, callback `DB::afterCommit`, atau hook `terminating` **WAJIB** membungkus pemanggilan `event(...)` atau `broadcast(...)` dalam blok `try { ... } catch (\Throwable $e)` dan mencatat log pada level `Log::warning(...)`.
   - **Preferensi Asinkron (`ShouldBroadcast`):** Untuk broadcast umum (notifikasi pengguna, update status invoice, export/import), prioritaskan implementasi `ShouldBroadcast` (asinkron via antrean Redis/Horizon). Gunakan `ShouldBroadcastNow` hanya jika latensi instan mutlak dibutuhkan (misal sinyal nudge kasir lokal), dan wajib disertai `ShouldRescue`.
+- **Dual-Response Quick-Create pada `store()` (`RespondsWithQuickCreate`):**
+  Controller `store()` yang melayani Inertia form dan AJAX *quick-create* dropdown **WAJIB** memakai `App\Http\Controllers\Concerns\RespondsWithQuickCreate` (`quickCreateSuccessResponse()` / `quickCreateErrorResponse()`): mengembalikan JSON `201`/`422` saat `$request->expectsJson()`, dan `redirect()->back()` untuk Inertia standar.
 
 ---
 

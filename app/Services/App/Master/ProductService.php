@@ -6,11 +6,13 @@ use App\Enums\FeatureEnum;
 use App\Enums\InventoryMovementType;
 use App\Enums\ProductTypeEnum;
 use App\Models\Business;
+use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Outlet;
+use App\Models\User;
 use App\Services\App\Inventory\InventoryCostingService;
 use App\Services\Core\ImageOptimizerService;
 use Illuminate\Http\UploadedFile;
@@ -48,9 +50,9 @@ class ProductService
                 $data['has_recipe'] = false;
             }
 
-            // 1. Causality Rule: sellable = false => is_show = false
+            // 1. Visibility flags (independent: sellable controls Faktur Penjualan, is_show controls Kasir)
             $sellable = (bool) ($data['sellable'] ?? true);
-            $isShow = $sellable ? (bool) ($data['is_show'] ?? true) : false;
+            $isShow = (bool) ($data['is_show'] ?? true);
 
             // 2. Feature Gating Resolution
             $business = Business::findCached($data['business_id']) ?? Business::find($data['business_id']);
@@ -228,7 +230,7 @@ class ProductService
                 $isShow = array_key_exists('is_show', $combo)
                     ? (bool) $combo['is_show']
                     : (bool) $product->is_show;
-                if (! $isSellable || ! $product->is_show) {
+                if (! $product->is_show) {
                     $isShow = false;
                 }
 
@@ -260,11 +262,7 @@ class ProductService
 
                 // Decoupled Inventory: ONLY link when track_inventory AND is_active
                 if ($isTrackInventory && $isActive) {
-                    $invItem = $this->inventoryService->linkInventoryItem($variantItem, [
-                        'uom_id' => $data['uom_id'] ?? null,
-                    ], $activeOutletIds);
-
-                    $this->recordInitialStocksForProductItem($product, $invItem, $combo, $activeOutletIds);
+                    $this->linkVariantInventoryAndInitialStock($product, $variantItem, $data, $combo, $activeOutletIds);
                 }
 
                 // Combination Base Price
@@ -310,7 +308,7 @@ class ProductService
                 $data['has_recipe'] = false;
             }
 
-            // Causality Rule
+            // Visibility flags (independent: sellable controls Faktur Penjualan, is_show controls Kasir)
             $sellable = array_key_exists('sellable', $data)
                 ? (bool) $data['sellable']
                 : (bool) $product->sellable;
@@ -318,10 +316,6 @@ class ProductService
             $isShow = array_key_exists('is_show', $data)
                 ? (bool) $data['is_show']
                 : (bool) $product->is_show;
-
-            if (! $sellable) {
-                $isShow = false;
-            }
 
             // Feature Gating Evaluation
             $business = Business::findCached($product->business_id) ?? Business::find($product->business_id);
@@ -454,9 +448,9 @@ class ProductService
                 if (! $product->sellable) {
                     $product->productItems()->update([
                         'sellable' => false,
-                        'is_show' => false,
                     ]);
-                } elseif (! $product->is_show) {
+                }
+                if (! $product->is_show) {
                     $product->productItems()->update([
                         'is_show' => false,
                     ]);
@@ -577,7 +571,7 @@ class ProductService
                 $isShow = array_key_exists('is_show', $combo)
                     ? (bool) $combo['is_show']
                     : (bool) $product->is_show;
-                if (! $isSellable || ! $product->is_show) {
+                if (! $product->is_show) {
                     $isShow = false;
                 }
 
@@ -629,11 +623,7 @@ class ProductService
                 }
 
                 if ($isTrackInventory && $isActive) {
-                    $variantInvItem = $this->inventoryService->linkInventoryItem($invItem, [
-                        'uom_id' => $data['uom_id'] ?? null,
-                    ], $activeOutletIds);
-
-                    $this->recordInitialStocksForProductItem($product, $variantInvItem, $combo, $activeOutletIds);
+                    $this->linkVariantInventoryAndInitialStock($product, $invItem, $data, $combo, $activeOutletIds);
                 } elseif ($invItem->inventoryItem) {
                     $invItem->inventoryItem->update([
                         'name' => $invItem->name,
@@ -687,7 +677,7 @@ class ProductService
     {
         return DB::transaction(function () use ($data) {
             $sellable = (bool) ($data['sellable'] ?? true);
-            $isShow = $sellable ? (bool) ($data['is_show'] ?? true) : false;
+            $isShow = (bool) ($data['is_show'] ?? true);
 
             $product = Product::create([
                 'business_id' => $data['business_id'],
@@ -763,9 +753,6 @@ class ProductService
 
             $sellable = array_key_exists('sellable', $data) ? (bool) $data['sellable'] : (bool) $service->sellable;
             $isShow = array_key_exists('is_show', $data) ? (bool) $data['is_show'] : (bool) $service->is_show;
-            if (! $sellable) {
-                $isShow = false;
-            }
 
             $service->update([
                 'product_category_id' => $data['product_category_id'] ?? $service->product_category_id,
@@ -993,6 +980,36 @@ class ProductService
     }
 
     /**
+     * Link a variant ProductItem to InventoryItem (preserving existing minimum_stock if omitted)
+     * and record initial stock entries when applicable.
+     */
+    protected function linkVariantInventoryAndInitialStock(
+        Product $product,
+        ProductItem $variantItem,
+        array $data,
+        array $combo,
+        array $activeOutletIds
+    ): void {
+        $invItemData = ['uom_id' => $data['uom_id'] ?? null];
+        if (array_key_exists('minimum_stock', $combo)) {
+            $invItemData['minimum_stock'] = $combo['minimum_stock'];
+        } elseif (array_key_exists('minimum_stock', $data)) {
+            $invItemData['minimum_stock'] = $data['minimum_stock'];
+        } elseif (array_key_exists('min_stock', $data)) {
+            $invItemData['minimum_stock'] = $data['min_stock'];
+        }
+
+        $invItem = $this->inventoryService->linkInventoryItem($variantItem, $invItemData, $activeOutletIds);
+
+        $stockPayload = array_merge($combo, [
+            'user' => $data['user'] ?? null,
+            'skip_initial_stock_if_has_stock' => $data['skip_initial_stock_if_has_stock'] ?? false,
+        ]);
+
+        $this->recordInitialStocksForProductItem($product, $invItem, $stockPayload, $activeOutletIds);
+    }
+
+    /**
      * Catat atau perbarui stok awal per outlet untuk item inventori produk.
      */
     protected function recordInitialStocksForProductItem(
@@ -1005,6 +1022,9 @@ class ProductService
         if (! $business) {
             return;
         }
+
+        $actor = $data['user'] ?? auth()->user();
+        $skipIfHasStock = (bool) ($data['skip_initial_stock_if_has_stock'] ?? false);
 
         // 1. Jika ada alokasi per-outlet khusus (misal array initial_stocks)
         if (! empty($data['initial_stocks']) && is_array($data['initial_stocks'])) {
@@ -1021,7 +1041,7 @@ class ProductService
                 if ($outletId && $qty > 0) {
                     $outlet = $outletCache[$outletId] ??= Outlet::find($outletId);
                     if ($outlet && $outlet->business_id === $product->business_id) {
-                        $this->applyInitialStockForOutlet($business, $outlet, $invItem, $product, $qty, $cost);
+                        $this->applyInitialStockForOutlet($business, $outlet, $invItem, $product, $qty, $cost, $actor, $skipIfHasStock);
                     }
                 }
             }
@@ -1044,7 +1064,7 @@ class ProductService
             if ($targetOutletId) {
                 $outlet = Outlet::find($targetOutletId);
                 if ($outlet) {
-                    $this->applyInitialStockForOutlet($business, $outlet, $invItem, $product, $qty, $cost);
+                    $this->applyInitialStockForOutlet($business, $outlet, $invItem, $product, $qty, $cost, $actor, $skipIfHasStock);
                 }
             }
         }
@@ -1059,19 +1079,36 @@ class ProductService
         InventoryItem $invItem,
         Product $product,
         float $qty,
-        float $cost
+        float $cost,
+        ?User $actor = null,
+        bool $skipIfHasStock = false
     ): void {
+        if ($skipIfHasStock) {
+            $hasExistingBalance = InventoryBalance::where('inventory_item_id', $invItem->id)
+                ->where('outlet_id', $outlet->id)
+                ->where('current_stock', '>', 0)
+                ->exists();
+
+            $hasAnyMovement = InventoryMovement::where('inventory_item_id', $invItem->id)
+                ->where('outlet_id', $outlet->id)
+                ->exists();
+
+            if ($hasExistingBalance || $hasAnyMovement) {
+                return;
+            }
+        }
+
         $initialMovement = InventoryMovement::where('inventory_item_id', $invItem->id)
             ->where('outlet_id', $outlet->id)
             ->where('movement_type', InventoryMovementType::InitialStock)
             ->first();
 
-        if ($initialMovement) {
-            $hasOtherMovements = InventoryMovement::where('inventory_item_id', $invItem->id)
-                ->where('outlet_id', $outlet->id)
-                ->where('movement_type', '!=', InventoryMovementType::InitialStock)
-                ->exists();
+        $hasOtherMovements = InventoryMovement::where('inventory_item_id', $invItem->id)
+            ->where('outlet_id', $outlet->id)
+            ->where('movement_type', '!=', InventoryMovementType::InitialStock)
+            ->exists();
 
+        if ($initialMovement) {
             if (! $hasOtherMovements) {
                 $this->costingService->updateInitialStock(
                     business: $business,
@@ -1079,10 +1116,10 @@ class ProductService
                     item: $invItem,
                     newQty: $qty,
                     newUnitCost: $cost,
-                    user: auth()->user()
+                    user: $actor
                 );
             }
-        } else {
+        } elseif (! $hasOtherMovements) {
             $this->costingService->recordIncomingStock(
                 business: $business,
                 outlet: $outlet,
@@ -1092,7 +1129,7 @@ class ProductService
                 movementType: InventoryMovementType::InitialStock,
                 reference: $product,
                 description: 'Stok Awal Produk',
-                user: auth()->user()
+                user: $actor
             );
         }
     }

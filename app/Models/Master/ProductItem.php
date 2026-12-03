@@ -45,15 +45,6 @@ class ProductItem extends Model
         ];
     }
 
-    protected static function booted(): void
-    {
-        static::saving(function (ProductItem $item) {
-            if (! $item->sellable) {
-                $item->is_show = false;
-            }
-        });
-    }
-
     // ── Relationships ────────────────────────────────────────────
 
     public function product(): BelongsTo

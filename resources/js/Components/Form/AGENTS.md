@@ -114,3 +114,25 @@ Gunakan `AsyncSelectField` untuk lookup data masif yang tidak mungkin dimuat sel
     size="sm"
 />
 ```
+
+---
+
+## 6. ⚡ Inline Quick-Create (`SearchableDropdownField` + `useQuickCreate`)
+
+`usePopUpStore` hanya mendukung satu `PopUpPage` aktif. **DILARANG** membuka `PopUpPage` baru dari dalam form untuk membuat master data (mis. Kategori) karena akan menimpa form dan menghapus input user.
+
+- **Dropdown:** Gunakan `SearchableDropdownField` dengan `:searchable="true"` (wajib agar tetap muncul jika opsi `< 5`), `:creatable="can(...)"` (terikat RBAC), `:creating="isCreating"`, `create-label`, dan `@create`.
+- **AJAX & Toast:** Gunakan `@/Composable/useQuickCreate` (`createItem`, `isCreating`) yang mengirim `Accept: application/json`, menangani toast sukses/error, dan mengekstrak error `422`/`403`.
+- **State Lokal:** Simpan opsi di `ref` lokal (sinkron dengan props), tambahkan item baru hasil `onSuccess(created)` ke list lokal, lalu auto-pilih ke `v-model` dan `form.clearErrors(...)`.
+
+```vue
+<SearchableDropdownField
+    v-model="form.product_category_id"
+    :options="categoryOptions"
+    :searchable="true"
+    :creatable="canCreateCategory"
+    :creating="isCreatingCategory"
+    create-label="Tambah kategori"
+    @create="name => createCategory({ name })"
+/>
+```

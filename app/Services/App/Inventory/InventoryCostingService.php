@@ -188,7 +188,7 @@ class InventoryCostingService
         InventoryItem $item,
         float $newQty,
         float $newUnitCost,
-        User $user
+        ?User $user = null
     ): InventoryMovement {
         if ($newQty <= 0) {
             throw new \InvalidArgumentException('Kuantitas stok awal harus lebih besar dari 0.');
@@ -248,7 +248,7 @@ class InventoryCostingService
                 $movement->total_cost = $totalValueAfter;
                 $movement->balance_value_after = $totalValueAfter;
                 $movement->description = 'Input Stok Awal (Diperbarui)';
-                $movement->created_by = $user->id;
+                $movement->created_by = $user?->id;
                 $movement->save();
             } else {
                 $movement = InventoryMovement::create([
@@ -264,7 +264,7 @@ class InventoryCostingService
                     'total_cost' => $totalValueAfter,
                     'balance_value_after' => $totalValueAfter,
                     'description' => 'Input Stok Awal '.$item->name,
-                    'created_by' => $user->id,
+                    'created_by' => $user?->id,
                     'created_at' => now(),
                 ]);
             }

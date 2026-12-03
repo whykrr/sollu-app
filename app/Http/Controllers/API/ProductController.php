@@ -109,13 +109,13 @@ class ProductController extends Controller
                 'is_show',
                 'sellable',
             ])
+            ->when($isWholesale, fn ($q) => $q->where('sellable', true))
             ->when(! $isWholesale, fn ($q) => $q->where('is_show', true))
-            ->where('sellable', true)
             ->where(function ($q) use ($isWholesale) {
                 $q->whereDoesntHave('productItems')
                     ->orWhereHas('productItems', function ($pi) use ($isWholesale) {
-                        $pi->where('sellable', true)
-                            ->where('is_active', true)
+                        $pi->where('is_active', true)
+                            ->when($isWholesale, fn ($sq) => $sq->where('sellable', true))
                             ->when(! $isWholesale, fn ($sq) => $sq->where('is_show', true));
                     });
             })
@@ -165,7 +165,7 @@ class ProductController extends Controller
                         'is_show',
                     ])
                         ->where('is_active', true)
-                        ->where('sellable', true)
+                        ->when($isWholesale, fn ($sq) => $sq->where('sellable', true))
                         ->when(! $isWholesale, fn ($sq) => $sq->where('is_show', true))
                         ->with([
                             'uom:id,name',
@@ -384,9 +384,11 @@ class ProductController extends Controller
             ->get();
 
         // 2. Fetch products without inventory items (Services, Bundles, Non-inventory basic products)
+        $isWholesale = $request->boolean('sellable') || $request->get('channel') === 'wholesale';
+
         $nonInventoryProducts = Product::currentBusiness($businessId)
-            ->where('is_show', true)
-            ->where('sellable', true)
+            ->when($isWholesale, fn ($q) => $q->where('sellable', true))
+            ->when(! $isWholesale, fn ($q) => $q->where('is_show', true))
             ->where(function ($q) {
                 $q->where('product_type', 'service')
                     ->orWhere('product_type', 'bundle')

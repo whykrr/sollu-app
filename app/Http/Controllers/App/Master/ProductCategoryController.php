@@ -5,6 +5,7 @@ namespace App\Http\Controllers\App\Master;
 use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\PermissionEnum;
+use App\Http\Controllers\Concerns\RespondsWithQuickCreate;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Master\Category\ReorderCategoryRequest;
 use App\Http\Requests\App\Master\Category\StoreCategoryRequest;
@@ -19,6 +20,8 @@ use Inertia\Response;
 
 class ProductCategoryController extends Controller
 {
+    use RespondsWithQuickCreate;
+
     public function __construct(
         protected CategoryService $categoryService
     ) {}
@@ -40,22 +43,16 @@ class ProductCategoryController extends Controller
     /**
      * Store a newly created resource in storage.
      */
-    public function store(StoreCategoryRequest $request): RedirectResponse
+    public function store(StoreCategoryRequest $request): JsonResponse|RedirectResponse
     {
         $this->authorize(PermissionEnum::PRODUCT_CATEGORY_CREATE->value);
 
         try {
-            $this->categoryService->create($request->validated());
+            $category = $this->categoryService->create($request->validated());
 
-            return redirect()->back()->with(
-                FlashDataVariable::SUCCESS->value,
-                ResourceMessage::CREATE_SUCCESS
-            );
+            return $this->quickCreateSuccessResponse($request, $category);
         } catch (Exception $e) {
-            return redirect()->back()->with(
-                FlashDataVariable::FAILED->value,
-                'Terjadi kesalahan: '.$e->getMessage()
-            );
+            return $this->quickCreateErrorResponse($request, $e->getMessage());
         }
     }
 

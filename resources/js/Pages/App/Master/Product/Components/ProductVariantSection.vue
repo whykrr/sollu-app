@@ -141,7 +141,12 @@
                                 >
                                     Lacak Stok
                                 </th>
-                                <th class="p-2 font-semibold w-24 text-center">Dapat Dijual</th>
+                                <th
+                                    class="p-2 font-semibold w-28 text-center"
+                                    title="Tampilkan di Faktur Penjualan"
+                                >
+                                    Faktur Penjualan
+                                </th>
                                 <th class="p-2 font-semibold w-20 text-center">Status</th>
                             </tr>
                         </thead>

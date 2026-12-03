@@ -1,9 +1,16 @@
 <template>
     <Modal :show="show" :title="`Impor ${moduleName}`" @close="close">
-        <p class="text-sm text-gray-600 mb-6">
+        <p class="text-sm text-gray-600 mb-4">
             Unduh template Excel, isi data Anda, lalu unggah kembali file tersebut ke sini. Pastikan
             nama kolom pada baris pertama tidak diubah agar sistem dapat membaca data dengan benar.
         </p>
+
+        <div
+            v-if="note"
+            class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 leading-relaxed"
+        >
+            {{ note }}
+        </div>
 
         <div class="flex gap-2 mb-6">
             <a :href="templateUrl" class="btn btn-outline-main btn-sm w-full text-center">
@@ -84,6 +91,10 @@ const props = defineProps({
     importUrl: {
         type: String,
         required: true,
+    },
+    note: {
+        type: String,
+        default: '',
     },
 })
 

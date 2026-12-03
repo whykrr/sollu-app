@@ -252,6 +252,7 @@ const autoGenerateAllSkus = () => {
 
 if (isEdit.value && props.product) {
     let hasCustomOutletPrices = false
+    const hasPivotOutlets = Array.isArray(props.product.outlets) && props.product.outlets.length > 0
     props.outlets.forEach(o => {
         const p = props.product.prices.find(pr => pr.outlet_id === o.id)
         if (p) {
@@ -259,7 +260,7 @@ if (isEdit.value && props.product) {
             hasCustomOutletPrices = true
         }
         const out = props.product.outlets?.find(out => out.id === o.id)
-        outletStatusMap.value[o.id] = out ? out.pivot.is_enabled : true
+        outletStatusMap.value[o.id] = out ? Boolean(out.pivot.is_enabled) : !hasPivotOutlets
     })
     if (hasCustomOutletPrices) customizeOutletPrices.value = true
 
@@ -428,13 +429,30 @@ const isProductFormDirty = computed(() => {
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form, isDirty: isProductFormDirty })
 
+const localCategories = ref([...props.categories])
+
+watch(
+    () => props.categories,
+    newCategories => {
+        localCategories.value = [...newCategories]
+    }
+)
+
+const addCategory = category => {
+    if (!category || !category.id) return
+    const exists = localCategories.value.some(c => String(c.id) === String(category.id))
+    if (!exists) {
+        localCategories.value = [...localCategories.value, category].sort((a, b) =>
+            String(a.name || '').localeCompare(String(b.name || ''))
+        )
+    }
+}
+
 provide('productForm', form)
 provide('isEdit', isEdit)
 provide('originalProduct', props.product)
-provide(
-    'categories',
-    computed(() => props.categories)
-)
+provide('categories', localCategories)
+provide('addCategory', addCategory)
 provide(
     'outlets',
     computed(() => props.outlets)
@@ -475,32 +493,6 @@ watch(
                     item.purchase_price = firstPrice
                 }
             })
-        }
-    }
-)
-
-watch(
-    () => form.sellable,
-    isSellable => {
-        if (!isReady.value) return
-        if (!isSellable) {
-            form.is_show = false
-            if (Array.isArray(form.variant_combinations)) {
-                form.variant_combinations.forEach(combo => {
-                    combo.sellable = false
-                    combo.is_show = false
-                })
-            }
-        }
-    }
-)
-
-watch(
-    () => form.is_show,
-    isShow => {
-        if (!isReady.value) return
-        if (isShow && !form.sellable) {
-            form.is_show = false
         }
     }
 )

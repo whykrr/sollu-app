@@ -91,6 +91,7 @@
                                 class="form sm w-full pr-7"
                                 :placeholder="searchPlaceholder"
                                 @keydown.esc.stop="close"
+                                @keydown.enter.prevent="handleEnterKey"
                             />
                             <button
                                 v-if="searchQuery"
@@ -171,9 +172,25 @@
 
                         <div
                             v-if="filteredOptions.length === 0"
-                            class="px-3 py-3 text-center text-xs text-neutral-400"
+                            class="px-2 py-2 text-center text-xs text-neutral-400"
                         >
-                            Pencarian tidak ditemukan
+                            <button
+                                v-if="canShowCreate"
+                                type="button"
+                                class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-primary-700 bg-primary-50/70 hover:bg-primary-100 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                                :disabled="creating"
+                                @click.stop="handleCreate"
+                            >
+                                <FontAwesomeIcon
+                                    :icon="creating ? faSpinner : faPlus"
+                                    :class="{ 'animate-spin': creating }"
+                                    class="text-xs shrink-0"
+                                />
+                                <span class="truncate">
+                                    {{ createLabel }} "{{ searchQuery.trim() }}"
+                                </span>
+                            </button>
+                            <span v-else class="block py-1">Pencarian tidak ditemukan</span>
                         </div>
                     </div>
                 </div>
@@ -183,9 +200,9 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faChevronDown, faCheck } from '@fortawesome/free-solid-svg-icons'
+import { faChevronDown, faCheck, faPlus, faSpinner } from '@fortawesome/free-solid-svg-icons'
 
 defineOptions({
     inheritAttrs: false,
@@ -265,9 +282,21 @@ const props = defineProps({
         default: 'base',
         validator: v => ['sm', 'base', 'adaptive', 'lg'].includes(v),
     },
+    creatable: {
+        type: Boolean,
+        default: false,
+    },
+    creating: {
+        type: Boolean,
+        default: false,
+    },
+    createLabel: {
+        type: String,
+        default: 'Tambah',
+    },
 })
 
-const emit = defineEmits(['update:modelValue', 'change', 'clear'])
+const emit = defineEmits(['update:modelValue', 'change', 'clear', 'create'])
 
 const inputId = computed(() => props.id)
 const isOpen = ref(false)
@@ -330,6 +359,10 @@ const filteredOptions = computed(() => {
             : false
         return matchLabel || matchDesc
     })
+})
+
+const canShowCreate = computed(() => {
+    return props.creatable && searchQuery.value.trim() !== '' && filteredOptions.value.length === 0
 })
 
 const isSelected = val => {
@@ -405,6 +438,26 @@ const clearSelection = () => {
     emit('change', '')
     emit('clear')
 }
+
+const handleCreate = () => {
+    if (!canShowCreate.value || props.creating) return
+    emit('create', searchQuery.value.trim())
+}
+
+const handleEnterKey = () => {
+    if (canShowCreate.value) {
+        handleCreate()
+    }
+}
+
+watch(
+    () => props.creating,
+    (newVal, oldVal) => {
+        if (oldVal === true && newVal === false && isOpen.value) {
+            close()
+        }
+    }
+)
 
 const handleClickOutside = event => {
     if (!isOpen.value) return

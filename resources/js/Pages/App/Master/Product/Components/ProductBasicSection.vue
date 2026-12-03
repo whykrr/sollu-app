@@ -30,7 +30,12 @@
                     placeholder="Pilih Kategori"
                     search-placeholder="Cari kategori produk..."
                     :error="form.errors.product_category_id"
+                    :searchable="true"
+                    :creatable="canCreateCategory"
+                    :creating="isCreatingCategory"
+                    create-label="Tambah kategori"
                     clearable
+                    @create="handleQuickCreateCategory"
                 />
             </div>
 
@@ -80,40 +85,33 @@
                     :error="form.errors.description"
                 />
 
-                <!-- Switch Visibilitas POS & Jual -->
+                <!-- Switch Visibilitas Faktur Penjualan & Kasir (Independen) -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     <div
                         class="flex items-center justify-between border border-slate-200 p-2.5 rounded-xl hover:bg-slate-50 transition"
                     >
-                        <div>
-                            <div class="font-semibold text-xs text-slate-800">Dapat Dijual</div>
+                        <div class="pr-2">
+                            <div class="font-semibold text-xs text-slate-800">
+                                Tampilkan di Faktur Penjualan
+                            </div>
                             <div class="text-[11px] text-slate-500">
-                                Aktif untuk transaksi penjualan
+                                Tersedia untuk transaksi di Faktur / Pesanan Penjualan
                             </div>
                         </div>
                         <Switch v-model="form.sellable" size="sm" />
                     </div>
                     <div
-                        class="flex items-center justify-between border border-slate-200 p-2.5 rounded-xl transition"
-                        :class="
-                            !form.sellable
-                                ? 'bg-slate-50 opacity-60 cursor-not-allowed'
-                                : 'hover:bg-slate-50'
-                        "
+                        class="flex items-center justify-between border border-slate-200 p-2.5 rounded-xl hover:bg-slate-50 transition"
                     >
                         <div class="pr-2">
                             <div class="font-semibold text-xs text-slate-800">
                                 Tampilkan di Kasir
                             </div>
                             <div class="text-[11px] text-slate-500">
-                                <span v-if="!form.sellable" class="text-amber-600 font-medium">
-                                    Produk yang tidak dapat dijual otomatis disembunyikan dari
-                                    katalog kasir.
-                                </span>
-                                <span v-else> Muncul di katalog transaksi kasir </span>
+                                Muncul di katalog transaksi kasir
                             </div>
                         </div>
-                        <Switch v-model="form.is_show" size="sm" :disabled="!form.sellable" />
+                        <Switch v-model="form.is_show" size="sm" />
                     </div>
                 </div>
 
@@ -145,6 +143,8 @@
 <script setup>
 import { inject, computed } from 'vue'
 import { useAuth } from '@/Composable/useAuth'
+import { useEnum } from '@/Composable/useEnum'
+import { useQuickCreate } from '@/Composable/useQuickCreate'
 import TextField from '@/Components/Form/TextField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
@@ -158,11 +158,35 @@ defineProps({
     id: { type: String, default: 'section-basic' },
 })
 
-const { selectedOutlet } = useAuth()
+const { selectedOutlet, can } = useAuth()
+const { enums } = useEnum()
 const form = inject('productForm')
 const categories = inject('categories', [])
+const addCategory = inject('addCategory', null)
 const outlets = inject('outlets', [])
 const outletStatusMap = inject('outletStatusMap', {})
+
+const canCreateCategory = computed(() => {
+    return can(enums.value?.PermissionEnum?.PRODUCT_CATEGORY_CREATE || 'product_category.create')
+})
+
+const { isCreating: isCreatingCategory, createItem: createCategory } = useQuickCreate({
+    url: () => route('master.categories.store'),
+    errorMessage: 'Gagal menambahkan kategori baru.',
+    onSuccess: created => {
+        if (created?.id) {
+            if (typeof addCategory === 'function') {
+                addCategory(created)
+            }
+            form.product_category_id = created.id
+            form.clearErrors('product_category_id')
+        }
+    },
+})
+
+const handleQuickCreateCategory = async name => {
+    await createCategory({ name })
+}
 
 const outletsList = computed(() => {
     const list = outlets && outlets.value !== undefined ? outlets.value : outlets

@@ -32,7 +32,12 @@
                         placeholder="Pilih Kategori"
                         search-placeholder="Cari kategori..."
                         :error="form.errors.product_category_id"
+                        :searchable="true"
+                        :creatable="canCreateCategory"
+                        :creating="isCreatingCategory"
+                        create-label="Tambah kategori"
                         clearable
+                        @create="handleQuickCreateCategory"
                     />
                 </div>
 
@@ -236,6 +241,8 @@ import { useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faSave, faSpinner, faTag } from '@fortawesome/free-solid-svg-icons'
 import { useAuth } from '@/Composable/useAuth'
+import { useEnum } from '@/Composable/useEnum'
+import { useQuickCreate } from '@/Composable/useQuickCreate'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 import TextField from '@/Components/Form/TextField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
@@ -258,6 +265,7 @@ const props = defineProps({
 })
 
 const { selectedOutlet, hasFeature, can } = useAuth()
+const { enums } = useEnum()
 
 const isPricingLocked = computed(() => {
     return !hasFeature('product_price_matrix')
@@ -400,8 +408,42 @@ const isServiceFormDirty = computed(() => {
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form, isDirty: isServiceFormDirty })
 
+const localCategories = ref([...props.categories])
+
+watch(
+    () => props.categories,
+    newCategories => {
+        localCategories.value = [...newCategories]
+    }
+)
+
+const canCreateCategory = computed(() => {
+    return can(enums.value?.PermissionEnum?.PRODUCT_CATEGORY_CREATE || 'product_category.create')
+})
+
+const { isCreating: isCreatingCategory, createItem: createCategory } = useQuickCreate({
+    url: () => route('master.categories.store'),
+    errorMessage: 'Gagal menambahkan kategori baru.',
+    onSuccess: created => {
+        if (created?.id) {
+            const exists = localCategories.value.some(c => String(c.id) === String(created.id))
+            if (!exists) {
+                localCategories.value = [...localCategories.value, created].sort((a, b) =>
+                    String(a.name || '').localeCompare(String(b.name || ''))
+                )
+            }
+            form.product_category_id = created.id
+            form.clearErrors('product_category_id')
+        }
+    },
+})
+
+const handleQuickCreateCategory = async name => {
+    await createCategory({ name })
+}
+
 const categoryOptions = computed(() => {
-    return props.categories.map(c => ({
+    return localCategories.value.map(c => ({
         label: c.label || c.name || '',
         value: c.value !== undefined && c.value !== null ? c.value : c.id || '',
     }))

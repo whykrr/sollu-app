@@ -3,7 +3,6 @@
 namespace App\Jobs\Master;
 
 use App\Enums\FeatureEnum;
-use App\Enums\ProductTypeEnum;
 use App\Jobs\ImportExport\AbstractExcelExportJob;
 use App\Models\Business;
 use App\Models\Master\Product;
@@ -54,7 +53,8 @@ class ExportProductJob extends AbstractExcelExportJob
                 'variantGroups.options:id,variant_group_id,name,sort_order',
                 'productItems:id,product_id,item_type,sku,barcode,name,uom_id',
                 'productItems.variantGroupOptions:id,name,variant_group_id',
-                'productItems.uom:id,name',
+                'productItems.uom:id,name,code',
+                'productItems.inventoryItem:id,product_item_id,minimum_stock',
                 'prices:id,product_id,product_item_id,outlet_id,amount',
                 'outlets:id,name',
             ])
@@ -74,7 +74,6 @@ class ExportProductJob extends AbstractExcelExportJob
             'Nama Produk',
             'Kategori',
             'Deskripsi',
-            'Tipe Produk',
         ];
 
         if ($hasVariant) {
@@ -87,14 +86,16 @@ class ExportProductJob extends AbstractExcelExportJob
         }
 
         $headers = array_merge($headers, [
-            'Harga Dasar',
+            'Harga Jual',
             'Satuan',
             'Lacak Stok',
             'Minimum Stok',
+            'Stok Awal',
+            'Harga Beli',
             'Status Tampil',
         ]);
 
-        $outlets = Outlet::where('business_id', $this->businessId)->active()->get();
+        $outlets = Outlet::where('business_id', $this->businessId)->active()->orderBy('name')->get();
         if ($hasMultiOutlet && $outlets->count() > 1) {
             foreach ($outlets as $outlet) {
                 $headers[] = 'Outlet: '.$outlet->name;
@@ -132,7 +133,7 @@ class ExportProductJob extends AbstractExcelExportJob
         $hasVariant = $business ? $business->hasFeature(FeatureEnum::PRODUCT_VARIANT) : true;
         $hasMultiOutlet = $business ? $business->hasFeature(FeatureEnum::MULTI_OUTLET) : true;
 
-        $outlets = Outlet::where('business_id', $this->businessId)->active()->get();
+        $outlets = Outlet::where('business_id', $this->businessId)->active()->orderBy('name')->get();
         $headers = $this->getHeaders();
 
         $rows = [$headers];
@@ -156,7 +157,6 @@ class ExportProductJob extends AbstractExcelExportJob
                     $product->name,
                     $product->category ? $product->category->name : '',
                     $product->description,
-                    $product->product_type instanceof ProductTypeEnum ? $product->product_type->value : (string) $product->product_type,
                 ];
 
                 if ($hasVariant) {
@@ -169,12 +169,16 @@ class ExportProductJob extends AbstractExcelExportJob
                 $parentRow[] = $basePrice;
                 $parentRow[] = $uomName;
                 $parentRow[] = $trackInventory;
-                $parentRow[] = $isVariantProduct ? '' : ($firstItem?->minimum_stock ?? '');
+                $parentRow[] = $isVariantProduct ? '' : ($firstItem?->inventoryItem?->minimum_stock ?? '');
+                $parentRow[] = ''; // Stok Awal selalu kosong pada ekspor
+                $parentRow[] = ''; // Harga Beli selalu kosong pada ekspor
                 $parentRow[] = $isShow;
 
                 if ($hasMultiOutlet && $outlets->count() > 1) {
                     foreach ($outlets as $outlet) {
-                        $hasOutlet = $product->outlets->contains('id', $outlet->id);
+                        $hasOutlet = $product->outlets->contains(
+                            fn ($o) => $o->id === $outlet->id && (bool) ($o->pivot?->is_enabled ?? true)
+                        );
                         $parentRow[] = $hasOutlet ? 'Ya' : 'Tidak';
                     }
                 }
@@ -212,18 +216,19 @@ class ExportProductJob extends AbstractExcelExportJob
                             $variant->sku,
                             $variant->barcode ?? '',
                             '', // Nama Produk Kosong
-                            '',
-                            '',
-                            '',
+                            '', // Kategori Kosong
+                            '', // Deskripsi Kosong
                             $v1Name,
                             $v1Opt,
                             $v2Name,
                             $v2Opt,
                             $childPrice,
-                            '',
-                            '',
-                            $variant->minimum_stock ?? '',
-                            '',
+                            '', // Satuan Kosong
+                            '', // Lacak Stok Kosong
+                            $variant->inventoryItem?->minimum_stock ?? '',
+                            '', // Stok Awal Kosong
+                            '', // Harga Beli Kosong
+                            '', // Status Tampil Kosong
                         ];
 
                         if ($hasMultiOutlet && $outlets->count() > 1) {

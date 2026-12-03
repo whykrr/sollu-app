@@ -80,21 +80,14 @@ class Product extends Model
 
     protected static function booted(): void
     {
-        static::saving(function (Product $product) {
-            if (! $product->sellable) {
-                $product->is_show = false;
-            }
-        });
-
         static::saved(function (Product $product) {
-            if (! $product->sellable) {
-                $product->productItems()->where(function ($query) {
-                    $query->where('sellable', true)->orWhere('is_show', true);
-                })->update([
+            if ($product->wasChanged('sellable') && ! $product->sellable) {
+                $product->productItems()->where('sellable', true)->update([
                     'sellable' => false,
-                    'is_show' => false,
                 ]);
-            } elseif (! $product->is_show) {
+            }
+
+            if ($product->wasChanged('is_show') && ! $product->is_show) {
                 $product->productItems()->where('is_show', true)->update([
                     'is_show' => false,
                 ]);
@@ -224,7 +217,7 @@ class Product extends Model
 
     public function scopeCatalog(Builder $builder): Builder
     {
-        return $builder->where('sellable', true)->where('is_show', true);
+        return $builder->where('is_show', true);
     }
 
     public function scopeFilters(Builder $builder, array $filters): Builder
