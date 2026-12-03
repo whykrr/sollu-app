@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Master;
 
+use App\Enums\AdjustmentReason;
+use App\Enums\AdjustmentStatus;
 use App\Enums\FeatureEnum;
 use App\Enums\InventoryMovementType;
 use App\Enums\PlanEnum;
@@ -10,6 +12,8 @@ use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
+use App\Models\Inventory\StockAdjustment;
+use App\Models\Inventory\StockAdjustmentItem;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Outlet;
@@ -175,6 +179,13 @@ class ProductCreateWithInitialStockTest extends TestCase
         $this->assertEquals(25, (float) $movement->stock_after);
         $this->assertEquals(10000, (float) $movement->unit_cost);
         $this->assertEquals(250000, (float) $movement->total_cost);
+        $this->assertEquals(StockAdjustment::class, $movement->reference_type);
+
+        // Verifikasi dokumen Penyesuaian Stok (Stok Awal) diterbitkan otomatis
+        $adjustment = StockAdjustment::find($movement->reference_id);
+        $this->assertNotNull($adjustment);
+        $this->assertEquals(AdjustmentReason::InitialStock, $adjustment->reason);
+        $this->assertEquals(AdjustmentStatus::Approved, $adjustment->status);
     }
 
     public function test_create_variant_product_with_initial_stock_records_costing_for_each_variant(): void
@@ -313,7 +324,7 @@ class ProductCreateWithInitialStockTest extends TestCase
         $this->assertEquals(21000, (float) $balance2->average_cost);
     }
 
-    public function test_create_raw_material_with_initial_stock_records_costing(): void
+    public function test_create_raw_material_ignores_initial_stock_and_starts_at_zero(): void
     {
         $payload = [
             'name' => 'Biji Kopi Arabika Specialty',
@@ -343,9 +354,8 @@ class ProductCreateWithInitialStockTest extends TestCase
             ->first();
 
         $this->assertNotNull($balance);
-        $this->assertEquals(10, (float) $balance->current_stock);
-        $this->assertEquals(85000, (float) $balance->average_cost);
-        $this->assertEquals(850000, (float) $balance->total_value);
+        $this->assertEquals(0.0, (float) $balance->current_stock);
+        $this->assertEquals(0, InventoryMovement::where('inventory_item_id', $invItem->id)->count());
     }
 
     public function test_update_product_persists_minimum_stock_and_syncs_to_balances(): void
@@ -451,5 +461,11 @@ class ProductCreateWithInitialStockTest extends TestCase
         $this->assertEquals(35, (float) $balanceAfter->current_stock);
         $this->assertEquals(6000, (float) $balanceAfter->average_cost);
         $this->assertEquals(210000, (float) $balanceAfter->total_value);
+
+        $adjItem = StockAdjustmentItem::where('inventory_item_id', $invItem->id)->first();
+        $this->assertNotNull($adjItem);
+        $this->assertEquals(35.0, (float) $adjItem->qty_change);
+        $this->assertEquals(6000.0, (float) $adjItem->unit_cost);
+        $this->assertEquals(35.0, (float) $adjItem->stock_after);
     }
 }

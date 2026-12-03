@@ -10,13 +10,16 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\IndexStockAdjustmentRequest;
 use App\Http\Requests\App\Inventory\RejectStockAdjustmentRequest;
 use App\Http\Requests\App\Inventory\StoreStockAdjustmentRequest;
+use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\StockAdjustment;
+use App\Models\Outlet;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockAdjustmentService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class StockAdjustmentController extends Controller
 {
@@ -60,13 +63,82 @@ class StockAdjustmentController extends Controller
      */
     public function store(StoreStockAdjustmentRequest $request, StockAdjustmentService $service)
     {
-        $adjustment = $service->create($request->validated(), Auth::user());
+        try {
+            $adjustment = $service->create($request->validated(), Auth::user());
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            throw ValidationException::withMessages([
+                'items' => $e->getMessage(),
+            ]);
+        }
 
         $message = $adjustment->status === AdjustmentStatus::Approved
             ? 'Penyesuaian stok berhasil disimpan dan diterapkan.'
             : 'Penyesuaian berhasil disimpan sebagai draf. Menunggu persetujuan.';
 
         return redirect()->back()->with('success', $message);
+    }
+
+    /**
+     * Search inventory items eligible for initial stock entry at a given outlet.
+     */
+    public function searchInitialStockEligibleItems(Request $request)
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_ADJUST_CREATE->value);
+
+        $businessId = Auth::user()->business_id;
+        $outletId = $request->get('outlet_id') ?: SelectedOutlet::resolveEffectiveOutletId(Auth::user(), $request->get('outlet_id'));
+        $search = $request->get('query') ?: $request->get('search');
+
+        if (! $outletId) {
+            return response()->json(['message' => 'Outlet tujuan wajib dipilih.'], 422);
+        }
+
+        Outlet::where('business_id', $businessId)->findOrFail($outletId);
+
+        $items = InventoryItem::query()
+            ->where('inventory_items.business_id', $businessId)
+            ->where('inventory_items.is_active', true)
+            ->joinProductItem()
+            ->where('product_items.track_inventory', true)
+            ->whereDoesntHave('movements', function ($q) use ($outletId) {
+                $q->where('outlet_id', $outletId);
+            })
+            ->with([
+                'uom:id,name,code',
+                'productItem:id,product_id,sku,barcode,name',
+                'balances' => fn ($q) => $q->where('outlet_id', $outletId),
+            ])
+            ->when($search, function ($q, $search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->whereLike('inventory_items.name', "%{$search}%")
+                        ->orWhereLike('product_items.name', "%{$search}%")
+                        ->orWhereLike('product_items.sku', "%{$search}%")
+                        ->orWhereLike('product_items.barcode', "%{$search}%");
+                });
+            })
+            ->limit(100)
+            ->get()
+            ->map(function (InventoryItem $item) {
+                $balance = $item->balances->first();
+                $productItem = $item->productItem;
+
+                return [
+                    'id' => $item->id,
+                    'name' => $item->name,
+                    'sku' => $productItem?->sku ?? ($item->sku ?? ''),
+                    'barcode' => $productItem?->barcode ?? ($item->barcode ?? ''),
+                    'uom' => $item->uom ? [
+                        'id' => $item->uom->id,
+                        'name' => $item->uom->name,
+                        'code' => $item->uom->code,
+                    ] : null,
+                    'uom_name' => $item->uom?->name ?: ($item->uom?->code ?: 'Pcs'),
+                    'current_stock' => $balance ? (float) $balance->current_stock : 0.0,
+                ];
+            })
+            ->values();
+
+        return response()->json(['data' => $items]);
     }
 
     /**

@@ -169,14 +169,14 @@ class BreadcrumbManager
             ],
 
             // Inventories Module
-            'inventories.stocks.index' => [
+            'inventories.items.index' => [
                 ['label' => 'Inventori', 'url' => null],
-                ['label' => 'Stok Produk', 'url' => self::safeRoute('inventories.stocks.index')],
+                ['label' => 'Barang', 'url' => self::safeRoute('inventories.items.index')],
             ],
-            'inventories.stocks.show' => [
+            'inventories.items.show' => [
                 ['label' => 'Inventori', 'url' => null],
-                ['label' => 'Stok Produk', 'url' => self::safeRoute('inventories.stocks.index')],
-                ['label' => 'Detail Stok', 'url' => null],
+                ['label' => 'Barang', 'url' => self::safeRoute('inventories.items.index')],
+                ['label' => 'Detail Barang', 'url' => null],
             ],
             'inventories.movements.index' => [
                 ['label' => 'Inventori', 'url' => null],

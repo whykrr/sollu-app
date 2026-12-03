@@ -89,7 +89,7 @@ const save = async () => {
     saving.value = true
 
     try {
-        await axios.patch(route('inventories.stocks.minimum-stock.update', props.stockId), {
+        await axios.patch(route('inventories.items.minimum-stock.update', props.stockId), {
             minimum_stock: parseFloat(minimumStock.value),
         })
         forceClose()

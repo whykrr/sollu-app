@@ -1,7 +1,10 @@
 <template>
     <MainPage>
         <template #header>
-            <MainPageHeader title="Stok Saat Ini" />
+            <MainPageHeader
+                title="Barang Inventori"
+                description="Pantau daftar barang, posisi stok, dan batas minimum stok per outlet"
+            />
         </template>
 
         <template #widgets>
@@ -12,7 +15,14 @@
             <StockFilter :filters="filters" :categories="categories" />
         </template>
 
-        <Table :headers="headers" :data="stocks.data" :action="false" @row-click="openDetail">
+        <Table
+            :headers="headers"
+            :data="stocks.data"
+            :action="false"
+            :sort="filters.sort"
+            :sort-direction="filters.direction"
+            @row-click="openDetail"
+        >
             <template #category_name="{ item }">
                 {{ item.category_name || '-' }}
             </template>
@@ -145,7 +155,7 @@ const reactivateTracking = item => {
         cancelText: 'Batal',
         onConfirm: () => {
             router.patch(
-                route('inventories.stocks.toggle-tracking', item.id),
+                route('inventories.items.toggle-tracking', item.id),
                 { is_active: true },
                 {
                     preserveScroll: true,

@@ -265,7 +265,7 @@ onMounted(() => {
 const fetchHeaderData = async () => {
     loading.value = true
     try {
-        const response = await axios.get(route('inventories.stocks.show', props.item.id))
+        const response = await axios.get(route('inventories.items.show', props.item.id))
         headerData.value = response.data.item
         currentBalanceData.value = response.data.current_balance
         movementsData.value = response.data.movements
@@ -337,7 +337,7 @@ const openMinimumStockModal = () => {
 }
 
 const exportPdf = () => {
-    window.open(route('inventories.stocks.export.pdf', props.item.id), '_blank')
+    window.open(route('inventories.items.export.pdf', props.item.id), '_blank')
 }
 
 const reactivateTracking = () => {
@@ -350,7 +350,7 @@ const reactivateTracking = () => {
         cancelText: 'Batal',
         onConfirm: async () => {
             try {
-                await axios.patch(route('inventories.stocks.toggle-tracking', props.item.id), {
+                await axios.patch(route('inventories.items.toggle-tracking', props.item.id), {
                     is_active: true,
                 })
                 await fetchHeaderData()

@@ -52,6 +52,7 @@ class ExportStockJob extends AbstractExcelExportJob
             $search = $this->filters['search'];
             $stockQuery->where(function ($q) use ($search) {
                 $q->where('inventory_items.name', 'ilike', "%{$search}%")
+                    ->orWhere('product_items.name', 'ilike', "%{$search}%")
                     ->orWhere('product_items.sku', 'ilike', "%{$search}%")
                     ->orWhere('product_items.barcode', 'ilike', "%{$search}%");
             });
@@ -85,11 +86,19 @@ class ExportStockJob extends AbstractExcelExportJob
             $stockQuery->where('inventory_balances.current_stock', '>', 0);
         }
 
-        $sort = $this->filters['sort'] ?? 'product_items.name';
-        if ($sort === 'inventory_items.name' || $sort === 'name') {
-            $sort = 'product_items.name';
-        }
-        $direction = $this->filters['direction'] ?? 'asc';
+        $allowedSorts = [
+            'item_name' => 'product_items.name',
+            'product_items.name' => 'product_items.name',
+            'inventory_items.name' => 'product_items.name',
+            'name' => 'product_items.name',
+            'current_stock' => 'inventory_balances.current_stock',
+            'minimum_stock' => 'inventory_balances.minimum_stock',
+            'updated_at' => 'inventory_balances.updated_at',
+        ];
+        $sort = $allowedSorts[$this->filters['sort'] ?? 'item_name'] ?? 'product_items.name';
+        $direction = in_array(strtolower((string) ($this->filters['direction'] ?? 'asc')), ['asc', 'desc'], true)
+            ? strtolower((string) ($this->filters['direction'] ?? 'asc'))
+            : 'asc';
 
         return $stockQuery->orderBy($sort, $direction);
     }
@@ -105,8 +114,6 @@ class ExportStockJob extends AbstractExcelExportJob
             'Kategori',
             'Satuan',
             'Minimum Stok',
-            'Stok Awal',
-            'Harga Beli',
             'Stok Saat Ini',
             'Status',
         ];
@@ -130,8 +137,6 @@ class ExportStockJob extends AbstractExcelExportJob
             $row->category_name ?? '-',
             $row->uom_name ?? ($row->uom_code ?? '-'),
             (float) $row->minimum_stock,
-            '', // Stok Awal selalu kosong pada ekspor
-            '', // Harga Beli selalu kosong pada ekspor
             (float) $row->current_stock,
             $status,
         ];
@@ -139,11 +144,11 @@ class ExportStockJob extends AbstractExcelExportJob
 
     public function getModuleName(): string
     {
-        return 'Stok Inventori';
+        return 'Barang Inventori';
     }
 
     public function getFileName(): string
     {
-        return 'stok_export_'.time().'.csv';
+        return 'barang_inventori_export_'.time().'.csv';
     }
 }

@@ -2,10 +2,10 @@
 
 namespace Tests\Feature\Inventory;
 
+use App\Enums\AdjustmentReason;
 use App\Enums\FeatureEnum;
 use App\Enums\InventoryMovementType;
 use App\Enums\SubscriptionStatus;
-use App\Jobs\Inventory\ImportStockJob;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
@@ -53,6 +53,7 @@ class InitialStockMovementTest extends TestCase
                 'features' => [
                     FeatureEnum::INVENTORY_MANAGEMENT->value,
                     FeatureEnum::STOCK_MOVEMENTS->value,
+                    FeatureEnum::STOCK_ADJUSTMENTS->value,
                 ],
             ]
         );
@@ -69,6 +70,7 @@ class InitialStockMovementTest extends TestCase
                 'active_features' => [
                     FeatureEnum::INVENTORY_MANAGEMENT->value,
                     FeatureEnum::STOCK_MOVEMENTS->value,
+                    FeatureEnum::STOCK_ADJUSTMENTS->value,
                 ],
             ],
         ]);
@@ -86,6 +88,7 @@ class InitialStockMovementTest extends TestCase
             'name' => 'Inventory Staff',
             'email' => 'staff_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
+            'is_root_user' => true,
             'email_verified_at' => now(),
         ]);
 
@@ -140,25 +143,30 @@ class InitialStockMovementTest extends TestCase
         $settings['active_features'] = array_map(fn (FeatureEnum $case) => $case->value, FeatureEnum::cases());
         $business->settings = $settings;
         $business->save();
+        $business->clearMemoizedFeatures();
 
         $user->refresh();
     }
 
-    public function test_store_initial_stock_creates_movement_with_initial_stock_type(): void
+    public function test_store_initial_stock_via_adjustment_creates_movement_with_initial_stock_type(): void
     {
         $response = $this->actingAs($this->user, 'business')
-            ->postJson("http://{$this->appDomain}/inventories/stocks/initial-stock/batch", [
+            ->post("http://{$this->appDomain}/inventories/adjustments", [
                 'outlet_id' => $this->outlet->id,
+                'reason' => AdjustmentReason::InitialStock->value,
+                'is_draft' => false,
                 'items' => [
                     [
                         'inventory_item_id' => $this->item->id,
-                        'qty' => 50,
-                        'purchase_price' => 12500,
+                        'qty_change' => 50,
+                        'unit_cost' => 12500,
+                        'description' => 'Inisiasi Stok Awal',
                     ],
                 ],
             ]);
 
-        $response->assertStatus(200);
+        $response->assertSessionHasNoErrors();
+        $response->assertSessionHas('success');
 
         $this->balance->refresh();
         $this->assertEquals(50, $this->balance->current_stock);
@@ -172,37 +180,11 @@ class InitialStockMovementTest extends TestCase
         $this->assertEquals(InventoryMovementType::InitialStock, $movement->movement_type);
         $this->assertEquals('initial_stock', $movement->movement_type->value);
         $this->assertEquals('Stok Awal', $movement->movement_type->label());
+        $this->assertEquals('adjustment', $movement->movement_type->group());
         $this->assertEquals(50, $movement->qty_change);
         $this->assertEquals(0, $movement->stock_before);
         $this->assertEquals(50, $movement->stock_after);
         $this->assertEquals('Inisiasi Stok Awal', $movement->description);
-    }
-
-    public function test_import_stock_job_creates_movement_with_initial_stock_type(): void
-    {
-        $job = new ImportStockJob($this->user, 'dummy_path.csv', $this->business->id);
-
-        $job->processRow([
-            'SKU' => $this->item->sku,
-            'Nama' => $this->item->name,
-            'Outlet' => $this->outlet->name,
-            'Stok Awal' => '25',
-            'Harga Beli' => '15000',
-        ]);
-
-        $this->balance->refresh();
-        $this->assertEquals(25, $this->balance->current_stock);
-
-        $movement = InventoryMovement::where('inventory_item_id', $this->item->id)
-            ->where('outlet_id', $this->outlet->id)
-            ->first();
-
-        $this->assertNotNull($movement);
-        $this->assertEquals(InventoryMovementType::InitialStock, $movement->movement_type);
-        $this->assertEquals('initial_stock', $movement->movement_type->value);
-        $this->assertEquals('Stok Awal', $movement->movement_type->label());
-        $this->assertEquals(25, $movement->qty_change);
-        $this->assertEquals('Input Stok Awal (Impor CSV)', $movement->description);
     }
 
     public function test_user_can_update_minimum_stock(): void
@@ -224,7 +206,7 @@ class InitialStockMovementTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->user, 'business')
-            ->patch("http://{$this->appDomain}/inventories/stocks/{$this->balance->id}/minimum-stock", [
+            ->patch("http://{$this->appDomain}/inventories/items/{$this->balance->id}/minimum-stock", [
                 'minimum_stock' => 15.5,
             ]);
 
@@ -244,7 +226,7 @@ class InitialStockMovementTest extends TestCase
     public function test_update_minimum_stock_validates_required_and_numeric(): void
     {
         $responseNegative = $this->actingAs($this->user, 'business')
-            ->patch("http://{$this->appDomain}/inventories/stocks/{$this->balance->id}/minimum-stock", [
+            ->patch("http://{$this->appDomain}/inventories/items/{$this->balance->id}/minimum-stock", [
                 'minimum_stock' => -5,
             ]);
 
@@ -252,113 +234,11 @@ class InitialStockMovementTest extends TestCase
         $responseNegative->assertSessionHasErrors(['minimum_stock']);
 
         $responseInvalid = $this->actingAs($this->user, 'business')
-            ->patch("http://{$this->appDomain}/inventories/stocks/{$this->balance->id}/minimum-stock", [
+            ->patch("http://{$this->appDomain}/inventories/items/{$this->balance->id}/minimum-stock", [
                 'minimum_stock' => 'abc',
             ]);
 
         $responseInvalid->assertStatus(302);
         $responseInvalid->assertSessionHasErrors(['minimum_stock']);
-    }
-
-    public function test_import_stock_job_updates_minimum_stock_without_mutating_sku(): void
-    {
-        $outlet2 = Outlet::create([
-            'business_id' => $this->business->id,
-            'name' => 'Second Outlet',
-            'code' => 'OUT-02',
-            'address' => 'Jl. Test No. 2',
-            'is_active' => true,
-        ]);
-
-        $balance2 = InventoryBalance::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $outlet2->id,
-            'inventory_item_id' => $this->item->id,
-            'current_stock' => 0,
-            'minimum_stock' => 3,
-        ]);
-
-        $job = new ImportStockJob($this->user, 'dummy_path.csv', $this->business->id);
-
-        $job->processRow([
-            'SKU' => $this->item->sku,
-            'Nama' => $this->item->name,
-            'Outlet' => $this->outlet->name,
-            'Minimum Stok' => '12',
-        ]);
-
-        $this->balance->refresh();
-        $this->assertEquals(12, $this->balance->minimum_stock);
-
-        // Ensure second outlet balance is unaffected
-        $balance2->refresh();
-        $this->assertEquals(3, $balance2->minimum_stock);
-
-        // Ensure SKU was not mutated
-        $this->assertEquals('SKU-TEST-001', $this->item->sku);
-    }
-
-    public function test_store_initial_stock_validates_purchase_price_required_and_non_negative(): void
-    {
-        $responseMissing = $this->actingAs($this->user, 'business')
-            ->postJson("http://{$this->appDomain}/inventories/stocks/initial-stock/batch", [
-                'outlet_id' => $this->outlet->id,
-                'items' => [
-                    [
-                        'inventory_item_id' => $this->item->id,
-                        'qty' => 10,
-                    ],
-                ],
-            ]);
-
-        $responseMissing->assertStatus(422);
-        $responseMissing->assertJsonValidationErrors(['items.0.purchase_price']);
-
-        $responseNegative = $this->actingAs($this->user, 'business')
-            ->postJson("http://{$this->appDomain}/inventories/stocks/initial-stock/batch", [
-                'outlet_id' => $this->outlet->id,
-                'items' => [
-                    [
-                        'inventory_item_id' => $this->item->id,
-                        'qty' => 10,
-                        'purchase_price' => -100,
-                    ],
-                ],
-            ]);
-
-        $responseNegative->assertStatus(422);
-        $responseNegative->assertJsonValidationErrors(['items.0.purchase_price']);
-    }
-
-    public function test_import_stock_job_throws_exception_when_initial_stock_has_no_purchase_price(): void
-    {
-        $this->expectException(\Exception::class);
-        $this->expectExceptionMessage("Harga Beli wajib diisi saat mengisi Stok Awal untuk item '{$this->item->name}'.");
-
-        $job = new ImportStockJob($this->user, 'dummy_path.csv', $this->business->id);
-
-        $job->processRow([
-            'SKU' => $this->item->sku,
-            'Nama' => $this->item->name,
-            'Outlet' => $this->outlet->name,
-            'Stok Awal' => '20',
-            'Harga Beli' => '',
-        ]);
-    }
-
-    public function test_import_stock_job_throws_exception_when_initial_stock_has_negative_purchase_price(): void
-    {
-        $this->expectException(\Exception::class);
-        $this->expectExceptionMessage("Harga Beli tidak boleh bernilai negatif untuk item '{$this->item->name}'.");
-
-        $job = new ImportStockJob($this->user, 'dummy_path.csv', $this->business->id);
-
-        $job->processRow([
-            'SKU' => $this->item->sku,
-            'Nama' => $this->item->name,
-            'Outlet' => $this->outlet->name,
-            'Stok Awal' => '20',
-            'Harga Beli' => '-5000',
-        ]);
     }
 }

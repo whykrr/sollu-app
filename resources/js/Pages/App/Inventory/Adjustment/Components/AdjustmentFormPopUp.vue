@@ -145,7 +145,7 @@
                         >
                             <div
                                 :class="
-                                    item.qty_change > 0
+                                    isInitialStockReason || item.qty_change > 0
                                         ? 'col-span-12 sm:col-span-6'
                                         : 'col-span-12'
                                 "
@@ -153,8 +153,15 @@
                                 <NumberField
                                     :id="'qty_' + index"
                                     v-model="item.qty_change"
-                                    label="Perubahan Qty (+/-)"
-                                    placeholder="Misal: -2 atau 5"
+                                    :label="
+                                        isInitialStockReason
+                                            ? 'Jumlah Stok Awal (+)'
+                                            : 'Perubahan Qty (+/-)'
+                                    "
+                                    :placeholder="
+                                        isInitialStockReason ? 'Misal: 10' : 'Misal: -2 atau 5'
+                                    "
+                                    :min="isInitialStockReason ? 0.0001 : undefined"
                                     step="any"
                                     class="sm"
                                     :class="{
@@ -165,12 +172,19 @@
                                 />
                             </div>
 
-                            <div v-if="item.qty_change > 0" class="col-span-12 sm:col-span-6">
+                            <div
+                                v-if="isInitialStockReason || item.qty_change > 0"
+                                class="col-span-12 sm:col-span-6"
+                            >
                                 <NumberField
                                     :id="'unit_cost_' + index"
                                     v-model="item.unit_cost"
-                                    label="HPP / Biaya Satuan (Opsional)"
-                                    placeholder="Auto (Moving Avg)"
+                                    :label="
+                                        isInitialStockReason
+                                            ? 'HPP / Biaya Satuan'
+                                            : 'HPP / Biaya Satuan (Opsional)'
+                                    "
+                                    :placeholder="isInitialStockReason ? '0' : 'Auto (Moving Avg)'"
                                     min="0"
                                     step="any"
                                     class="sm"
@@ -178,6 +192,7 @@
                                         'is-invalid': form.errors[`items.${index}.unit_cost`],
                                     }"
                                     :error="form.errors[`items.${index}.unit_cost`]"
+                                    :required="isInitialStockReason"
                                 />
                             </div>
 
@@ -253,8 +268,13 @@
         <ItemPickerModal
             :show="showItemPicker"
             :outlet-id="form.outlet_id"
+            :api-url="itemPickerApiUrl"
             :already-selected-ids="form.items.map(i => i.inventory_item_id)"
-            title="Pilih Barang Penyesuaian Stok"
+            :title="
+                isInitialStockReason
+                    ? 'Pilih Barang untuk Stok Awal'
+                    : 'Pilih Barang Penyesuaian Stok'
+            "
             @close="showItemPicker = false"
             @selected="onItemsSelected"
         />
@@ -307,7 +327,7 @@ import NumberField from '@/Components/Form/NumberField.vue'
 import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
 
 const { outlets: userOutlets, selectedOutlet } = useAuth()
-const { getOptions } = useEnum()
+const { getOptions, enums } = useEnum()
 
 const isMounted = ref(false)
 const showItemPicker = ref(false)
@@ -333,6 +353,16 @@ const form = useForm({
     items: [],
 })
 
+const isInitialStockReason = computed(
+    () => form.reason === enums.value?.AdjustmentReason?.InitialStock
+)
+
+const itemPickerApiUrl = computed(() =>
+    isInitialStockReason.value
+        ? route('inventory.adjustments.initial-stock.eligible-items')
+        : route('api.internal.inventory-items.search')
+)
+
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 
 // Watch outlet changes: reset items if outlet changes
@@ -340,6 +370,17 @@ watch(
     () => form.outlet_id,
     (newVal, oldVal) => {
         if (oldVal && newVal !== oldVal) {
+            form.items = []
+        }
+    }
+)
+
+// Reset picked items when switching into/out of InitialStock reason so ineligible items don't carry over
+watch(
+    () => form.reason,
+    (newVal, oldVal) => {
+        const initialReason = enums.value?.AdjustmentReason?.InitialStock
+        if (oldVal && newVal !== oldVal && (newVal === initialReason || oldVal === initialReason)) {
             form.items = []
         }
     }

@@ -46,11 +46,11 @@
             </template>
             <template #actions="{ row }">
                 <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
-                    <!-- Review Supervisi (Pending) -->
+                    <!-- Review Supervisi (Draft) -->
                     <button
                         v-if="
-                            row.status === 'pending' &&
-                            (can('inventory.adjustment.approve') || can('inventory.adjust.view'))
+                            row.status === $enums.AdjustmentStatus.Draft &&
+                            (can('inventory.adjust.validate') || can('inventory.adjust.view'))
                         "
                         type="button"
                         class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
@@ -63,7 +63,7 @@
 
                     <!-- Cetak Berita Acara PDF -->
                     <button
-                        v-if="can('inventory.adjustment.export') || can('inventory.adjust.view')"
+                        v-if="can('inventory.adjust.view')"
                         type="button"
                         class="btn btn-flat btn-sm text-slate-600 hover:text-red-600 h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
                         title="Cetak Berita Acara Penyesuaian"

@@ -155,7 +155,7 @@ class StockTrackingToggleTest extends TestCase
     {
         // 1. Toggle ON
         $responseOn = $this->actingAs($this->user, 'business')
-            ->patch("http://{$this->appDomain}/inventories/stocks/{$this->inventoryItem->id}/toggle-tracking", [
+            ->patch("http://{$this->appDomain}/inventories/items/{$this->inventoryItem->id}/toggle-tracking", [
                 'is_active' => true,
             ]);
 
@@ -166,7 +166,7 @@ class StockTrackingToggleTest extends TestCase
 
         // 2. Toggle OFF
         $responseOff = $this->actingAs($this->user, 'business')
-            ->patch("http://{$this->appDomain}/inventories/stocks/{$this->inventoryItem->id}/toggle-tracking", [
+            ->patch("http://{$this->appDomain}/inventories/items/{$this->inventoryItem->id}/toggle-tracking", [
                 'is_active' => false,
             ]);
 
@@ -179,7 +179,7 @@ class StockTrackingToggleTest extends TestCase
     public function test_toggle_tracking_via_inventory_balance_id(): void
     {
         $response = $this->actingAs($this->user, 'business')
-            ->patch("http://{$this->appDomain}/inventories/stocks/{$this->balance->id}/toggle-tracking", [
+            ->patch("http://{$this->appDomain}/inventories/items/{$this->balance->id}/toggle-tracking", [
                 'is_active' => true,
             ]);
 
@@ -192,7 +192,7 @@ class StockTrackingToggleTest extends TestCase
     {
         // 1. Web request: redirects with failed flash message
         $response = $this->actingAs($this->unauthorizedUser, 'business')
-            ->patch("http://{$this->appDomain}/inventories/stocks/{$this->inventoryItem->id}/toggle-tracking", [
+            ->patch("http://{$this->appDomain}/inventories/items/{$this->inventoryItem->id}/toggle-tracking", [
                 'is_active' => true,
             ]);
 
@@ -200,7 +200,7 @@ class StockTrackingToggleTest extends TestCase
 
         // 2. JSON request: returns HTTP 403 Forbidden
         $jsonResponse = $this->actingAs($this->unauthorizedUser, 'business')
-            ->patchJson("http://{$this->appDomain}/inventories/stocks/{$this->inventoryItem->id}/toggle-tracking", [
+            ->patchJson("http://{$this->appDomain}/inventories/items/{$this->inventoryItem->id}/toggle-tracking", [
                 'is_active' => true,
             ]);
 

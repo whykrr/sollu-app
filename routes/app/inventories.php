@@ -18,19 +18,16 @@ Route::prefix('inventories')->group(function () {
     Route::middleware('plan.feature:'.FeatureEnum::INVENTORY_MANAGEMENT->value)
         ->name('inventories.')
         ->group(function () {
-            Route::get('stocks', [StockController::class, 'index'])->name('stocks.index');
-            Route::get('stocks/export-csv', [StockController::class, 'exportCsv'])->name('stocks.export-csv');
-            Route::get('stocks/export-pdf-list', [StockController::class, 'exportPdfList'])->name('stocks.export-pdf-list');
-            Route::get('stocks/import/template', [StockController::class, 'importTemplate'])->name('stocks.import-template');
-            Route::post('stocks/import', [StockController::class, 'import'])->name('stocks.import');
-            Route::get('stocks/initial-stock/eligible-items', [StockController::class, 'searchEligibleItems'])->name('stocks.initial-stock.eligible-items');
-            Route::post('stocks/initial-stock/batch', [StockController::class, 'storeBatchInitialStock'])->name('stocks.initial-stock.batch');
-            Route::get('stocks/{id}', [StockController::class, 'show'])->name('stocks.show');
-            Route::patch('stocks/{id}/minimum-stock', [StockController::class, 'updateMinimumStock'])->name('stocks.minimum-stock.update');
-            Route::patch('stocks/{id}/toggle-tracking', [StockController::class, 'toggleTracking'])
-                ->name('stocks.toggle-tracking')
+            Route::redirect('stocks', '/inventories/items', 301);
+            Route::get('items', [StockController::class, 'index'])->name('items.index');
+            Route::get('items/export-csv', [StockController::class, 'exportCsv'])->name('items.export-csv');
+            Route::get('items/export-pdf-list', [StockController::class, 'exportPdfList'])->name('items.export-pdf-list');
+            Route::get('items/{id}', [StockController::class, 'show'])->name('items.show');
+            Route::patch('items/{id}/minimum-stock', [StockController::class, 'updateMinimumStock'])->name('items.minimum-stock.update');
+            Route::patch('items/{id}/toggle-tracking', [StockController::class, 'toggleTracking'])
+                ->name('items.toggle-tracking')
                 ->middleware('can:'.PermissionEnum::INVENTORY_UPDATE->value);
-            Route::get('stocks/{id}/export-pdf', [StockController::class, 'exportPdf'])->name('stocks.export.pdf');
+            Route::get('items/{id}/export-pdf', [StockController::class, 'exportPdf'])->name('items.export.pdf');
 
             Route::middleware('plan.feature:'.FeatureEnum::STOCK_MOVEMENTS->value)->group(function () {
                 Route::get('movements', [InventoryMovementController::class, 'index'])->name('movements.index');
@@ -100,6 +97,7 @@ Route::prefix('inventories')->group(function () {
             // Adjustments
             Route::middleware('plan.feature:'.FeatureEnum::STOCK_ADJUSTMENTS->value)->group(function () {
                 Route::get('adjustments', [StockAdjustmentController::class, 'index'])->name('adjustments.index');
+                Route::get('adjustments/initial-stock/eligible-items', [StockAdjustmentController::class, 'searchInitialStockEligibleItems'])->name('adjustments.initial-stock.eligible-items');
                 Route::get('adjustments/{id}/pdf', [StockAdjustmentController::class, 'exportPdf'])->name('adjustments.export.pdf');
                 Route::get('adjustments/{id}', [StockAdjustmentController::class, 'show'])->name('adjustments.show');
                 Route::post('adjustments/{stock_adjustment}/reject', [StockAdjustmentController::class, 'reject'])->name('adjustments.reject');

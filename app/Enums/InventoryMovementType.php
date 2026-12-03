@@ -71,10 +71,9 @@ enum InventoryMovementType: string
     public function group(): string
     {
         return match ($this) {
-            self::InitialStock => 'initial',
             self::Purchase, self::PurchaseVoid, self::PurchaseReturn => 'purchase',
             self::Sale, self::SaleReturn, self::RecipeDeduction, self::RecipeReturn, self::BundleDeduction => 'sales',
-            self::Adjustment, self::AdjustmentIn, self::AdjustmentOut, self::Opname, self::OpnameSurplus, self::OpnameDeficit, self::Waste => 'adjustment',
+            self::InitialStock, self::Adjustment, self::AdjustmentIn, self::AdjustmentOut, self::Opname, self::OpnameSurplus, self::OpnameDeficit, self::Waste => 'adjustment',
             self::TransferIn, self::TransferOut => 'transfer',
         };
     }
@@ -85,7 +84,6 @@ enum InventoryMovementType: string
     public function groupLabel(): string
     {
         return match ($this->group()) {
-            'initial' => 'Stok Awal',
             'purchase' => 'Pembelian & Pengadaan',
             'sales' => 'Penjualan & Resep',
             'adjustment' => 'Penyesuaian & Opname',

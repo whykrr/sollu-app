@@ -180,10 +180,10 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
             // },
             {
                 type: 'item',
-                url: route('inventories.stocks.index'),
-                label: 'Stok',
+                url: route('inventories.items.index'),
+                label: 'Barang',
                 permissions: [],
-                activeRoute: 'inventories.stocks.',
+                activeRoute: 'inventories.items.',
             },
             {
                 type: 'item',

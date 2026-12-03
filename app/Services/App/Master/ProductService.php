@@ -9,11 +9,14 @@ use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
+use App\Models\Inventory\StockAdjustment;
+use App\Models\Inventory\StockAdjustmentItem;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Outlet;
 use App\Models\User;
 use App\Services\App\Inventory\InventoryCostingService;
+use App\Services\App\Inventory\StockAdjustmentService;
 use App\Services\Core\ImageOptimizerService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -26,10 +29,12 @@ class ProductService
         protected InventoryService $inventoryService,
         protected RecipeService $recipeService,
         protected ?ImageOptimizerService $imageOptimizerService = null,
-        protected ?InventoryCostingService $costingService = null
+        protected ?InventoryCostingService $costingService = null,
+        protected ?StockAdjustmentService $stockAdjustmentService = null
     ) {
         $this->imageOptimizerService = $imageOptimizerService ?? app(ImageOptimizerService::class);
         $this->costingService = $costingService ?? app(InventoryCostingService::class);
+        $this->stockAdjustmentService = $stockAdjustmentService ?? app(StockAdjustmentService::class);
     }
 
     /**
@@ -1118,18 +1123,27 @@ class ProductService
                     newUnitCost: $cost,
                     user: $actor
                 );
+
+                if ($initialMovement->reference_type === StockAdjustment::class && $initialMovement->reference_id) {
+                    StockAdjustmentItem::where('stock_adjustment_id', $initialMovement->reference_id)
+                        ->where('inventory_item_id', $invItem->id)
+                        ->update([
+                            'qty_change' => $qty,
+                            'unit_cost' => $cost,
+                            'stock_before' => 0,
+                            'stock_after' => $qty,
+                        ]);
+                }
             }
         } elseif (! $hasOtherMovements) {
-            $this->costingService->recordIncomingStock(
+            $this->stockAdjustmentService->recordSystemInitialStockAdjustment(
                 business: $business,
                 outlet: $outlet,
                 item: $invItem,
                 qty: $qty,
                 unitCost: $cost,
-                movementType: InventoryMovementType::InitialStock,
-                reference: $product,
-                description: 'Stok Awal Produk',
-                user: $actor
+                user: $actor,
+                notes: 'Stok Awal Produk: '.$product->name
             );
         }
     }

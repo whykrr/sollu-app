@@ -5,7 +5,7 @@
         </template>
         <div class="space-y-4">
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                <Link :href="route('inventories.stocks.index')" class="card card-hover">
+                <Link :href="route('inventories.items.index')" class="card card-hover">
                     <div class="card-header">
                         <h3 class="card-title">Current Stock</h3>
                     </div>
@@ -17,8 +17,8 @@
                 </Link>
                 <Link
                     :href="
-                        route('inventories.stocks.index', {
-                            filter: { low_stock: true },
+                        route('inventories.items.index', {
+                            stock_status: 'menipis',
                         })
                     "
                     class="card card-hover"
@@ -34,8 +34,8 @@
                 </Link>
                 <Link
                     :href="
-                        route('inventories.stocks.index', {
-                            filter: { out_of_stock: true },
+                        route('inventories.items.index', {
+                            stock_status: 'habis',
                         })
                     "
                     class="card card-hover"

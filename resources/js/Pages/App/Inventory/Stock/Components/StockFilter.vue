@@ -61,31 +61,11 @@
         <template #tools>
             <ActionsDropdown label="Opsi" :items="actionItems" />
         </template>
-
-        <template #create>
-            <button
-                type="button"
-                class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                @click="openInitialStockWizard"
-            >
-                <FontAwesomeIcon :icon="faPlus" />
-                <span>Atur Stok Awal</span>
-            </button>
-        </template>
     </ActionBar>
-
-    <!-- Import Modal -->
-    <ImportCsvModal
-        :show="showImportModal"
-        module-name="Stok Inventori"
-        :template-url="route('inventories.stocks.import-template')"
-        :import-url="route('inventories.stocks.import')"
-        @close="showImportModal = false"
-    />
 </template>
 
 <script setup>
-import { reactive, ref, computed, watch } from 'vue'
+import { reactive, computed, watch } from 'vue'
 import { router } from '@inertiajs/vue3'
 import { debounce } from 'lodash'
 
@@ -93,22 +73,16 @@ import {
     faStore,
     faBox,
     faLayerGroup,
-    faUpload,
     faFilePdf,
     faFileExcel,
-    faPlus,
 } from '@fortawesome/free-solid-svg-icons'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import ActionBar from '@/Components/UI/ActionBar/ActionBar.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterSegmented from '@/Components/UI/Filter/FilterSegmented.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
 import ActionsDropdown from '@/Components/UI/ActionsDropdown.vue'
-import ImportCsvModal from '@/Components/Modals/ImportCsvModal.vue'
-import InitialStockWizardPopUp from './InitialStockWizardPopUp.vue'
 
 import { useAuth } from '@/Composable/useAuth'
-import { usePopUpStore } from '@/store/popup'
 
 const props = defineProps({
     filters: {
@@ -120,22 +94,6 @@ const props = defineProps({
         default: () => [],
     },
 })
-
-const popUpStore = usePopUpStore()
-
-const openInitialStockWizard = () => {
-    popUpStore.open({
-        title: 'Inisiasi Stok Awal',
-        subTitle: 'Atur jumlah persediaan fisik dan modal beli awal barang di tokomu',
-        size: '2xl',
-        component: InitialStockWizardPopUp,
-        props: {
-            outletId: filterForm.outlet_id || selectedOutlet.value?.id || '',
-        },
-    })
-}
-
-const showImportModal = ref(false)
 
 const { outlets: userOutlets, selectedOutlet } = useAuth()
 const outletOptions = computed(() =>
@@ -199,7 +157,7 @@ const updateQuery = () => {
         page: 1,
     }
 
-    router.get(route('inventories.stocks.index'), query, {
+    router.get(route('inventories.items.index'), query, {
         preserveState: true,
         preserveScroll: true,
     })
@@ -216,7 +174,7 @@ const exportCsv = () => {
         in_stock_only: filterForm.in_stock_only === '1' ? '1' : undefined,
     }
 
-    router.get(route('inventories.stocks.export-csv'), query, {
+    router.get(route('inventories.items.export-csv'), query, {
         preserveState: true,
         preserveScroll: true,
     })
@@ -232,7 +190,7 @@ const exportPdf = () => {
     if (filterForm.is_active_only === '1') params.append('is_active_only', '1')
     if (filterForm.in_stock_only === '1') params.append('in_stock_only', '1')
 
-    window.open(route('inventories.stocks.export-pdf-list') + '?' + params.toString(), '_blank')
+    window.open(route('inventories.items.export-pdf-list') + '?' + params.toString(), '_blank')
 }
 
 const actionItems = computed(() => [
@@ -247,17 +205,6 @@ const actionItems = computed(() => [
         icon: faFilePdf,
         iconClass: 'text-rose-600',
         action: exportPdf,
-    },
-    {
-        divider: true,
-    },
-    {
-        label: 'Impor Stok Massal',
-        icon: faUpload,
-        iconClass: 'text-blue-600',
-        action: () => {
-            showImportModal.value = true
-        },
     },
 ])
 </script>

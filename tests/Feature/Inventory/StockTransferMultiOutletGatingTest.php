@@ -124,7 +124,7 @@ class StockTransferMultiOutletGatingTest extends TestCase
         $response = $this->actingAs($this->user)
             ->get("http://{$domain}/inventories/transfers");
 
-        $response->assertRedirect(route('inventories.stocks.index'));
+        $response->assertRedirect(route('inventories.items.index'));
         $response->assertSessionHas(FlashDataVariable::FAILED->value, 'Fitur Mutasi Stok membutuhkan minimal 2 outlet aktif.');
     }
 

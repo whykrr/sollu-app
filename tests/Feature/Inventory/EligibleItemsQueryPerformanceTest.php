@@ -88,6 +88,7 @@ class EligibleItemsQueryPerformanceTest extends TestCase
 
         $this->user = User::factory()->create([
             'business_id' => $this->business->id,
+            'is_root_user' => true,
         ]);
         $this->user->outlets()->attach($this->outlet->id);
 
@@ -172,25 +173,22 @@ class EligibleItemsQueryPerformanceTest extends TestCase
         DB::enableQueryLog();
 
         $response = $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/inventories/stocks/initial-stock/eligible-items?outlet_id={$this->outlet->id}");
+            ->getJson("http://{$this->appDomain}/inventories/adjustments/initial-stock/eligible-items?outlet_id={$this->outlet->id}");
 
         $response->assertOk();
-        $data = $response->json();
+        $data = $response->json('data');
 
-        // 40 item harus dikembalikan
-        $this->assertCount(40, $data);
+        // Hanya 20 item yang belum memiliki mutasi yang dikembalikan
+        $this->assertCount(20, $data);
 
-        // Verifikasi struktur data mengembalikan detail harga jual dan satuan UOM code
         $first = $data[0];
-        $this->assertArrayHasKey('selling_price', $first);
-        $this->assertArrayHasKey('uom_code', $first);
+        $this->assertArrayHasKey('uom_name', $first);
         $this->assertArrayHasKey('sku', $first);
-        $this->assertGreaterThan(0, $first['selling_price']);
-        $this->assertEqualsIgnoringCase('PCS', $first['uom_code']);
+        $this->assertArrayHasKey('current_stock', $first);
 
         $queries = DB::getQueryLog();
         DB::disableQueryLog();
-        // Verifikasi bahwa untuk 40 item, query controller tetap konstan O(1) tanpa N+1
+        // Verifikasi bahwa query controller tetap konstan O(1) tanpa N+1
         $this->assertLessThanOrEqual(
             18,
             count($queries),

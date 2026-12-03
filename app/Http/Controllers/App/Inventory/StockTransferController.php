@@ -32,7 +32,7 @@ class StockTransferController extends Controller
         $business = Auth::user()->business;
         $activeOutletsCount = $business?->outlets()->where('is_active', true)->count() ?? 0;
         if ($activeOutletsCount <= 1) {
-            return redirect()->route('inventories.stocks.index')->with(
+            return redirect()->route('inventories.items.index')->with(
                 FlashDataVariable::FAILED->value,
                 'Fitur Mutasi Stok membutuhkan minimal 2 outlet aktif.'
             );
@@ -85,7 +85,7 @@ class StockTransferController extends Controller
         $business = Auth::user()->business;
         $activeOutletsCount = $business?->outlets()->where('is_active', true)->count() ?? 0;
         if ($activeOutletsCount <= 1) {
-            return redirect()->route('inventories.stocks.index')->with(
+            return redirect()->route('inventories.items.index')->with(
                 FlashDataVariable::FAILED->value,
                 'Fitur Mutasi Stok membutuhkan minimal 2 outlet aktif.'
             );

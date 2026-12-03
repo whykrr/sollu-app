@@ -33,12 +33,12 @@ class SolluProjectServerTest extends TestCase
     public function test_trace_feature_stack_resolves_route_details(): void
     {
         $response = SolluProjectServer::tool(TraceFeatureStack::class, [
-            'identifier' => 'inventories.stocks.index',
+            'identifier' => 'inventories.items.index',
         ]);
 
         $response->assertOk();
         $response->assertSee('StockController');
-        $response->assertSee('inventories/stocks');
+        $response->assertSee('inventories/items');
     }
 
     /**

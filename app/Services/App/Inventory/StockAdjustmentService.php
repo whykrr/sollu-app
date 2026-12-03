@@ -5,8 +5,12 @@ namespace App\Services\App\Inventory;
 use App\Enums\AdjustmentReason;
 use App\Enums\AdjustmentStatus;
 use App\Enums\InventoryMovementType;
+use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
+use App\Models\Inventory\InventoryItem;
+use App\Models\Inventory\InventoryMovement;
 use App\Models\Inventory\StockAdjustment;
+use App\Models\Outlet;
 use App\Models\User;
 use App\Services\App\Master\ActivityLogService;
 use Illuminate\Support\Facades\DB;
@@ -25,13 +29,24 @@ class StockAdjustmentService
     public function create(array $data, User $user): StockAdjustment
     {
         return DB::transaction(function () use ($data, $user) {
+            $outlet = Outlet::where('business_id', $user->business_id)->findOrFail($data['outlet_id']);
+            $reasonEnum = AdjustmentReason::from($data['reason']);
+
+            if ($reasonEnum === AdjustmentReason::InitialStock) {
+                $this->assertItemsEligibleForInitialStock(
+                    businessId: $user->business_id,
+                    outletId: $outlet->id,
+                    itemIds: collect($data['items'])->pluck('inventory_item_id')->all()
+                );
+            }
+
             $canBypass = $this->inventorySodService->canBypass($user->business, $user);
             $requiresSupervision = ! $canBypass && $this->inventorySodService->isSupervisionEnabledFor($user->business, 'adjustment');
             $isDraft = $requiresSupervision || (bool) ($data['is_draft'] ?? true);
 
             $adjustment = StockAdjustment::create([
                 'business_id' => $user->business_id,
-                'outlet_id' => $data['outlet_id'],
+                'outlet_id' => $outlet->id,
                 'adjustment_number' => $this->generateAdjustmentNumber(),
                 'status' => $isDraft ? AdjustmentStatus::Draft : AdjustmentStatus::Approved,
                 'reason' => $data['reason'],
@@ -41,12 +56,13 @@ class StockAdjustmentService
                 'approved_at' => $isDraft ? null : now(),
             ]);
 
-            foreach ($data['items'] as $itemData) {
-                $reasonEnum = AdjustmentReason::from($data['reason']);
-                $movementType = in_array($reasonEnum, [AdjustmentReason::Waste, AdjustmentReason::Expired])
-                    ? InventoryMovementType::Waste
-                    : InventoryMovementType::Adjustment;
+            $movementType = match (true) {
+                $reasonEnum === AdjustmentReason::InitialStock => InventoryMovementType::InitialStock,
+                in_array($reasonEnum, [AdjustmentReason::Waste, AdjustmentReason::Expired], true) => InventoryMovementType::Waste,
+                default => InventoryMovementType::Adjustment,
+            };
 
+            foreach ($data['items'] as $itemData) {
                 $adjustment->items()->create([
                     'inventory_item_id' => $itemData['inventory_item_id'],
                     'movement_type' => $movementType,
@@ -70,6 +86,86 @@ class StockAdjustmentService
     }
 
     /**
+     * Record an auto-approved initial stock adjustment originated from Product Wizard / Product Import.
+     */
+    public function recordSystemInitialStockAdjustment(
+        Business $business,
+        Outlet $outlet,
+        InventoryItem $item,
+        float $qty,
+        float $unitCost,
+        ?User $user = null,
+        ?string $notes = null
+    ): StockAdjustment {
+        return DB::transaction(function () use ($business, $outlet, $item, $qty, $unitCost, $user, $notes) {
+            $actorId = $user?->id ?? User::where('business_id', $business->id)->value('id');
+
+            $adjustment = StockAdjustment::create([
+                'business_id' => $business->id,
+                'outlet_id' => $outlet->id,
+                'adjustment_number' => $this->generateAdjustmentNumber(),
+                'status' => AdjustmentStatus::Approved,
+                'reason' => AdjustmentReason::InitialStock,
+                'notes' => $notes ?: 'Stok awal otomatis dari Wizard Produk',
+                'created_by' => $actorId,
+                'approved_by' => $actorId,
+                'approved_at' => now(),
+            ]);
+
+            $description = $notes ?: 'Stok Awal Produk ('.$adjustment->adjustment_number.')';
+
+            $adjustment->items()->create([
+                'inventory_item_id' => $item->id,
+                'movement_type' => InventoryMovementType::InitialStock,
+                'qty_change' => $qty,
+                'unit_cost' => $unitCost,
+                'stock_before' => 0,
+                'stock_after' => $qty,
+                'description' => $description,
+            ]);
+
+            $this->costingService->recordIncomingStock(
+                business: $business,
+                outlet: $outlet,
+                item: $item,
+                qty: $qty,
+                unitCost: $unitCost,
+                movementType: InventoryMovementType::InitialStock,
+                reference: $adjustment,
+                description: $description,
+                user: $user
+            );
+
+            return $adjustment;
+        });
+    }
+
+    /**
+     * Ensure items have no prior inventory movements at the target outlet before initial stock entry.
+     *
+     * @param  array<int, string>  $itemIds
+     */
+    protected function assertItemsEligibleForInitialStock(string $businessId, string $outletId, array $itemIds): void
+    {
+        if (empty($itemIds)) {
+            return;
+        }
+
+        $conflictingItemId = InventoryMovement::where('business_id', $businessId)
+            ->where('outlet_id', $outletId)
+            ->whereIn('inventory_item_id', $itemIds)
+            ->value('inventory_item_id');
+
+        if ($conflictingItemId) {
+            $itemName = InventoryItem::where('business_id', $businessId)
+                ->where('id', $conflictingItemId)
+                ->value('name') ?? 'Barang';
+
+            throw new \InvalidArgumentException("Barang '{$itemName}' sudah memiliki riwayat mutasi stok di outlet ini sehingga tidak dapat diinput sebagai Stok Awal.");
+        }
+    }
+
+    /**
      * Mutate stock and record costing ledger for approved stock adjustment.
      */
     protected function applyStockMutations(StockAdjustment $adjustment, User $user): void
@@ -81,6 +177,18 @@ class StockAdjustmentService
         foreach ($adjustment->items as $item) {
             $qtyChange = (float) $item->qty_change;
             $invItem = $item->inventoryItem;
+
+            if ($item->movement_type === InventoryMovementType::InitialStock) {
+                if ($qtyChange <= 0) {
+                    throw new \DomainException("Kuantitas stok awal untuk '{$invItem->name}' harus lebih besar dari 0.");
+                }
+
+                $this->assertItemsEligibleForInitialStock(
+                    businessId: $adjustment->business_id,
+                    outletId: $adjustment->outlet_id,
+                    itemIds: [$item->inventory_item_id]
+                );
+            }
 
             $balance = InventoryBalance::firstOrCreate([
                 'business_id' => $adjustment->business_id,
@@ -104,9 +212,15 @@ class StockAdjustmentService
 
             if ($qtyChange > 0) {
                 $unitCost = (float) ($item->unit_cost ?? $balance->average_cost ?? $balance->last_cost ?? 0);
-                $movementType = $item->movement_type instanceof InventoryMovementType
-                    ? ($item->movement_type === InventoryMovementType::Waste ? InventoryMovementType::Waste : InventoryMovementType::AdjustmentIn)
-                    : InventoryMovementType::AdjustmentIn;
+                $movementType = match ($item->movement_type) {
+                    InventoryMovementType::InitialStock => InventoryMovementType::InitialStock,
+                    InventoryMovementType::Waste => InventoryMovementType::Waste,
+                    default => InventoryMovementType::AdjustmentIn,
+                };
+
+                $defaultDescription = $movementType === InventoryMovementType::InitialStock
+                    ? 'Stok Awal ('.$adjustment->adjustment_number.')'
+                    : 'Penyesuaian Masuk ('.$adjustment->adjustment_number.')';
 
                 $this->costingService->recordIncomingStock(
                     business: $business,
@@ -116,7 +230,7 @@ class StockAdjustmentService
                     unitCost: $unitCost,
                     movementType: $movementType,
                     reference: $adjustment,
-                    description: $item->description ?: ('Penyesuaian Masuk ('.$adjustment->adjustment_number.')'),
+                    description: $item->description ?: $defaultDescription,
                     user: $user
                 );
             } elseif ($qtyChange < 0) {
@@ -273,6 +387,7 @@ class StockAdjustmentService
     {
         $prefix = 'ADJ-'.now()->format('Ymd').'-';
         $latest = StockAdjustment::where('adjustment_number', 'like', "{$prefix}%")
+            ->lockForUpdate()
             ->orderBy('adjustment_number', 'desc')
             ->first();
 

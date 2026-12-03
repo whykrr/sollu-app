@@ -3,29 +3,37 @@
 namespace App\Http\Controllers\App\Inventory;
 
 use App\Constants\FlashDataVariable;
-use App\Enums\InventoryMovementType;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
-use App\Http\Requests\App\Inventory\BatchInitialStockRequest;
 use App\Jobs\Inventory\ExportStockJob;
-use App\Jobs\Inventory\ImportStockJob;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Master\ProductCategory;
 use App\Models\Outlet;
-use App\Services\App\Inventory\InventoryCostingService;
-use App\Services\App\Inventory\StockFreezeService;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Maatwebsite\Excel\Concerns\FromArray;
-use Maatwebsite\Excel\Concerns\WithHeadings;
-use Maatwebsite\Excel\Facades\Excel;
 
 class StockController extends Controller
 {
+    /**
+     * Whitelist sortable columns mapped from frontend fields to SQL columns.
+     *
+     * @var array<string, string>
+     */
+    protected const SORTABLE_COLUMNS = [
+        'item_name' => 'product_items.name',
+        'product_items.name' => 'product_items.name',
+        'inventory_items.name' => 'product_items.name',
+        'name' => 'product_items.name',
+        'current_stock' => 'inventory_balances.current_stock',
+        'minimum_stock' => 'inventory_balances.minimum_stock',
+        'updated_at' => 'inventory_balances.updated_at',
+    ];
+
     /**
      * Display a listing of the resource.
      * Shows current stock position per item, per outlet.
@@ -35,111 +43,41 @@ class StockController extends Controller
         $businessId = Auth::user()->business_id;
         $outletId = SelectedOutlet::resolveEffectiveOutletId($request->user(), $request->get('outlet_id') ?: $request->get('outlet'));
 
+        $activeTrackedBase = InventoryBalance::query()
+            ->where('inventory_balances.business_id', $businessId)
+            ->when($outletId, fn ($q) => $q->where('inventory_balances.outlet_id', $outletId))
+            ->join('inventory_items', 'inventory_balances.inventory_item_id', '=', 'inventory_items.id')
+            ->join('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
+            ->where('inventory_items.is_active', true)
+            ->where('product_items.track_inventory', true);
+
         // Summary Card
         $summary = [
-            'total_item' => InventoryItem::where('business_id', $businessId)
-                ->where('is_active', true)
-                ->whereHas('productItem', fn ($q) => $q->where('track_inventory', true))
-                ->count(),
-            'total_nilai_stok' => (int) InventoryBalance::where('business_id', $businessId)
-                ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
-                ->sum('total_value'),
-            'stok_menipis' => InventoryBalance::where('inventory_balances.business_id', $businessId)
-                ->when($outletId, fn ($q) => $q->where('inventory_balances.outlet_id', $outletId))
-                ->join('inventory_items', 'inventory_balances.inventory_item_id', '=', 'inventory_items.id')
-                ->join('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
-                ->where('product_items.track_inventory', true)
+            'total_item' => $outletId
+                ? (clone $activeTrackedBase)->count()
+                : InventoryItem::where('business_id', $businessId)
+                    ->where('is_active', true)
+                    ->whereHas('productItem', fn ($q) => $q->where('track_inventory', true))
+                    ->count(),
+            'total_nilai_stok' => (int) (clone $activeTrackedBase)->sum('inventory_balances.total_value'),
+            'stok_menipis' => (clone $activeTrackedBase)
                 ->whereRaw('inventory_balances.current_stock > 0')
                 ->whereRaw('inventory_balances.current_stock <= inventory_balances.minimum_stock')
                 ->count(),
-            'stok_habis' => InventoryBalance::where('inventory_balances.business_id', $businessId)
-                ->when($outletId, fn ($q) => $q->where('inventory_balances.outlet_id', $outletId))
-                ->join('inventory_items', 'inventory_balances.inventory_item_id', '=', 'inventory_items.id')
-                ->join('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
-                ->where('product_items.track_inventory', true)
+            'stok_habis' => (clone $activeTrackedBase)
                 ->where('inventory_balances.current_stock', '<=', 0)
                 ->count(),
         ];
 
-        $stockQuery = InventoryBalance::query()
-            ->where('inventory_balances.business_id', $businessId)
-            ->join('inventory_items', 'inventory_balances.inventory_item_id', '=', 'inventory_items.id')
-            ->join('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
-            ->leftJoin('uoms', 'inventory_items.uom_id', '=', 'uoms.id')
-            ->leftJoin('products', 'product_items.product_id', '=', 'products.id')
-            ->leftJoin('product_categories', 'products.product_category_id', '=', 'product_categories.id')
-            ->join('outlets', 'inventory_balances.outlet_id', '=', 'outlets.id')
-            ->select([
-                'inventory_balances.id',
-                'inventory_balances.outlet_id',
-                'inventory_balances.inventory_item_id',
-                'inventory_balances.current_stock',
-                'inventory_balances.minimum_stock',
-                DB::raw('COALESCE(inventory_items.name, product_items.name) as item_name'),
-                'product_items.item_type',
-                'product_items.sku',
-                'inventory_items.is_active',
-                'product_items.track_inventory',
-                'uoms.code as uom',
-                'outlets.name as outlet_name',
-                'product_categories.name as category_name',
-                'inventory_balances.updated_at',
-            ]);
+        [$requestedSort, $sortColumn, $direction] = $this->resolveSort($request);
+        $perPage = max(1, min(100, (int) ($request->get('per_page') ?: $request->get('perpage', 20))));
 
-        if ($outletId) {
-            $stockQuery->where('inventory_balances.outlet_id', $outletId);
-        }
-
-        if ($request->get('search')) {
-            $search = $request->get('search');
-            $stockQuery->where(function ($q) use ($search) {
-                $q->whereLike('inventory_items.name', "%{$search}%")
-                    ->orWhereLike('product_items.sku', "%{$search}%")
-                    ->orWhereLike('product_items.barcode', "%{$search}%");
-            });
-        }
-
-        if ($request->get('item_type')) {
-            $stockQuery->where('product_items.item_type', $request->get('item_type'));
-        }
-
-        if ($request->get('category_id')) {
-            $stockQuery->where('products.product_category_id', $request->get('category_id'));
-        }
-
-        if ($request->get('stock_status')) {
-            $status = $request->get('stock_status');
-            if ($status === 'aman') {
-                $stockQuery->whereRaw('inventory_balances.current_stock > inventory_balances.minimum_stock');
-            } elseif ($status === 'menipis') {
-                $stockQuery->whereRaw('inventory_balances.current_stock > 0')
-                    ->whereRaw('inventory_balances.current_stock <= inventory_balances.minimum_stock');
-            } elseif ($status === 'habis') {
-                $stockQuery->where('inventory_balances.current_stock', '<=', 0);
-            }
-        }
-
-        if ($request->boolean('is_active_only')) {
-            $stockQuery->where('inventory_items.is_active', true);
-        }
-
-        if ($request->boolean('in_stock_only')) {
-            $stockQuery->where('inventory_balances.current_stock', '>', 0);
-        }
-
-        $sort = $request->get('sort', 'product_items.name');
-        if ($sort === 'inventory_items.name' || $sort === 'name') {
-            $sort = 'product_items.name';
-        }
-        $direction = $request->get('direction', 'asc');
-
-        $stocks = $stockQuery
+        $stocks = $this->buildStockQuery($businessId, $outletId, $request)
             ->selectRaw('inventory_balances.current_stock <= inventory_balances.minimum_stock as is_low_stock')
-            ->orderBy($sort, $direction)
-            ->paginate($request->get('per_page', 20))
+            ->orderBy($sortColumn, $direction)
+            ->paginate($perPage)
             ->withQueryString()
             ->through(function ($item) {
-                // Menyuntikkan format minimum_stock agar terbaca di frontend tanpa mengubah model
                 $item->minimum_stock_formatted = $item->formatQuantity($item->minimum_stock);
 
                 return $item;
@@ -156,7 +94,7 @@ class StockController extends Controller
             'summary' => $summary,
             'filters' => [
                 ...$request->only(['search', 'outlet_id', 'item_type', 'category_id', 'stock_status', 'is_active_only', 'in_stock_only']),
-                'sort' => $sort,
+                'sort' => $requestedSort,
                 'direction' => $direction,
             ],
         ]);
@@ -178,7 +116,8 @@ class StockController extends Controller
             ->findOrFail($balance->inventory_item_id);
 
         // Movements for the specific outlet (latest 50)
-        $movements = InventoryMovement::where('inventory_item_id', $balance->inventory_item_id)
+        $movements = InventoryMovement::where('business_id', $businessId)
+            ->where('inventory_item_id', $balance->inventory_item_id)
             ->where('outlet_id', $balance->outlet_id)
             ->with(['outlet', 'creator', 'reference'])
             ->orderByDesc('created_at')
@@ -187,7 +126,8 @@ class StockController extends Controller
 
         // Chart Data for the last 30 days
         $thirtyDaysAgo = now()->subDays(30);
-        $chartMovements = InventoryMovement::where('inventory_item_id', $balance->inventory_item_id)
+        $chartMovements = InventoryMovement::where('business_id', $businessId)
+            ->where('inventory_item_id', $balance->inventory_item_id)
             ->where('outlet_id', $balance->outlet_id)
             ->where('created_at', '>=', $thirtyDaysAgo)
             ->orderBy('created_at')
@@ -288,232 +228,6 @@ class StockController extends Controller
         );
     }
 
-    public function importTemplate()
-    {
-        $headers = [
-            'Outlet',
-            'Nama',
-            'SKU',
-            'Barcode',
-            'Tipe Item',
-            'Kategori',
-            'Satuan',
-            'Minimum Stok',
-            'Stok Awal',
-            'Harga Beli',
-            'Stok Saat Ini',
-            'Status',
-        ];
-
-        $dummyData = [
-            'Outlet Utama',
-            'Contoh Produk A',
-            'SKU-001',
-            '8991234567890',
-            'Produk',
-            'Minuman',
-            'Cangkir',
-            '5',
-            '',
-            '',
-            '10',
-            'Aman',
-        ];
-
-        $export = new class($headers, $dummyData) implements FromArray, WithHeadings
-        {
-            private $headers;
-
-            private $dummyData;
-
-            public function __construct($headers, $dummyData)
-            {
-                $this->headers = $headers;
-                $this->dummyData = $dummyData;
-            }
-
-            public function array(): array
-            {
-                return [$this->dummyData];
-            }
-
-            public function headings(): array
-            {
-                return $this->headers;
-            }
-        };
-
-        $filename = 'template_'.strtolower(class_basename($this)).'.xlsx';
-
-        return Excel::download($export, $filename);
-    }
-
-    public function import(Request $request)
-    {
-        $request->validate(['file' => 'required|mimes:xlsx,xls,csv|max:10240']);
-        $path = $request->file('file')->store('imports', 'local');
-
-        ImportStockJob::dispatch(
-            Auth::user(),
-            $path,
-            Auth::user()->business_id
-        );
-
-        return redirect()->back()->with(
-            FlashDataVariable::SUCCESS->value,
-            'Proses impor stok CSV sedang berjalan di latar belakang. Notifikasi akan masuk jika sudah selesai.'
-        );
-    }
-
-    /**
-     * Cari barang-barang inventori yang memenuhi syarat untuk diisi atau diperbarui stok awalnya.
-     */
-    public function searchEligibleItems(Request $request)
-    {
-        $businessId = Auth::user()->business_id;
-        $outletId = $request->get('outlet_id') ?: SelectedOutlet::resolveEffectiveOutletId(Auth::user(), $request->get('outlet_id'));
-        $search = $request->get('query') ?: $request->get('search');
-
-        if (! $outletId) {
-            return response()->json(['message' => 'Outlet tujuan wajib dipilih.'], 422);
-        }
-
-        $outlet = Outlet::where('business_id', $businessId)->findOrFail($outletId);
-
-        $query = InventoryItem::query()
-            ->where('inventory_items.business_id', $businessId)
-            ->where('inventory_items.is_active', true)
-            ->joinProductItem()
-            ->where('product_items.track_inventory', true)
-            ->whereDoesntHave('movements', function ($q) use ($outletId) {
-                $q->where('outlet_id', $outletId)
-                    ->where('movement_type', '!=', InventoryMovementType::InitialStock);
-            })
-            ->withExists(['movements as has_initial_movement' => function ($q) use ($outletId) {
-                $q->where('outlet_id', $outletId)
-                    ->where('movement_type', InventoryMovementType::InitialStock);
-            }])
-            ->with([
-                'uom:id,name,code',
-                'productItem:id,product_id,sku,barcode,name',
-                'productItem.product.prices' => function ($q) use ($outletId) {
-                    $q->where(function ($sub) use ($outletId) {
-                        $sub->where('outlet_id', $outletId)->orWhereNull('outlet_id');
-                    });
-                },
-                'balances' => function ($q) use ($outletId) {
-                    $q->where('outlet_id', $outletId);
-                },
-            ])
-            ->when($search, function ($q, $search) {
-                $q->where(function ($sub) use ($search) {
-                    $sub->whereLike('inventory_items.name', "%{$search}%")
-                        ->orWhereLike('product_items.sku', "%{$search}%")
-                        ->orWhereLike('product_items.barcode', "%{$search}%");
-                });
-            });
-
-        $items = $query->limit(60)->get();
-
-        $eligible = $items->map(function ($item) use ($outletId) {
-            $balance = $item->balances->first();
-            $productItem = $item->productItem;
-            $productPrices = $productItem?->product?->prices ?? collect();
-
-            $outletPrice = $productPrices->firstWhere('outlet_id', $outletId);
-            $basePrice = $productPrices->firstWhere('outlet_id', null);
-            $sellingPrice = (float) ($outletPrice?->amount ?? $basePrice?->amount ?? 0.0);
-
-            $currentStock = $balance ? (float) $balance->current_stock : 0.0;
-            $currentCost = $balance ? (float) ($balance->average_cost ?: $balance->last_cost ?: 0.0) : 0.0;
-
-            return [
-                'id' => $item->id,
-                'name' => $item->name,
-                'sku' => $productItem?->sku ?? ($item->sku ?? ''),
-                'uom' => $item->uom?->name ?: ($item->uom?->code ?: 'Pcs'),
-                'uom_code' => $item->uom?->code ?: ($item->uom?->name ?: 'Pcs'),
-                'selling_price' => $sellingPrice,
-                'current_stock' => $currentStock,
-                'current_cost' => $currentCost,
-                'is_initial_only' => (bool) $item->has_initial_movement,
-            ];
-        })->values();
-
-        return response()->json($eligible);
-    }
-
-    /**
-     * Simpan stok awal massal untuk outlet yang dipilih.
-     */
-    public function storeBatchInitialStock(
-        BatchInitialStockRequest $request,
-        InventoryCostingService $costingService,
-        StockFreezeService $stockFreezeService
-    ) {
-        $validated = $request->validated();
-        $user = Auth::user();
-        $business = $user->business;
-
-        $outlet = Outlet::where('business_id', $business->id)->findOrFail($validated['outlet_id']);
-        $stockFreezeService->assertNotFrozen($outlet);
-
-        DB::transaction(function () use ($validated, $business, $outlet, $user, $costingService) {
-            foreach ($validated['items'] as $itemData) {
-                $invItem = InventoryItem::where('business_id', $business->id)
-                    ->findOrFail($itemData['inventory_item_id']);
-
-                $hasOtherMovements = InventoryMovement::where('inventory_item_id', $invItem->id)
-                    ->where('outlet_id', $outlet->id)
-                    ->where('movement_type', '!=', InventoryMovementType::InitialStock)
-                    ->exists();
-
-                if ($hasOtherMovements) {
-                    throw new \InvalidArgumentException("Barang '{$invItem->name}' sudah memiliki riwayat mutasi operasional lanjutan sehingga stok awal tidak dapat diubah lagi.");
-                }
-
-                $hasInitialMovement = InventoryMovement::where('inventory_item_id', $invItem->id)
-                    ->where('outlet_id', $outlet->id)
-                    ->where('movement_type', InventoryMovementType::InitialStock)
-                    ->exists();
-
-                if ($hasInitialMovement) {
-                    $costingService->updateInitialStock(
-                        business: $business,
-                        outlet: $outlet,
-                        item: $invItem,
-                        newQty: (float) $itemData['qty'],
-                        newUnitCost: (float) $itemData['purchase_price'],
-                        user: $user
-                    );
-                } else {
-                    $costingService->recordIncomingStock(
-                        business: $business,
-                        outlet: $outlet,
-                        item: $invItem,
-                        qty: (float) $itemData['qty'],
-                        unitCost: (float) $itemData['purchase_price'],
-                        movementType: InventoryMovementType::InitialStock,
-                        reference: null,
-                        description: 'Inisiasi Stok Awal',
-                        user: $user
-                    );
-                }
-            }
-        });
-
-        if ($request->wantsJson()) {
-            return response()->json([
-                'message' => 'Stok awal berhasil disimpan.',
-            ]);
-        }
-
-        return redirect()->back()->with(
-            FlashDataVariable::SUCCESS->value,
-            'Stok awal berhasil disimpan.'
-        );
-    }
-
     public function exportPdf(Request $request, $id)
     {
         $businessId = Auth::user()->business_id;
@@ -528,7 +242,8 @@ class StockController extends Controller
         $outlet = Outlet::where('business_id', $businessId)->findOrFail($balance->outlet_id);
 
         $thirtyDaysAgo = now()->subDays(30);
-        $movements = InventoryMovement::where('inventory_item_id', $balance->inventory_item_id)
+        $movements = InventoryMovement::where('business_id', $businessId)
+            ->where('inventory_item_id', $balance->inventory_item_id)
             ->where('outlet_id', $balance->outlet_id)
             ->where('created_at', '>=', $thirtyDaysAgo)
             ->with(['creator', 'reference'])
@@ -547,20 +262,49 @@ class StockController extends Controller
 
     public function exportCsv(Request $request)
     {
+        $filters = $request->all();
+        $filters['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId(
+            $request->user(),
+            $request->get('outlet_id') ?: $request->get('outlet')
+        );
+
         ExportStockJob::dispatch(
             Auth::user(),
             Auth::user()->business_id,
-            $request->all()
+            $filters
         );
 
-        return redirect()->back()->with('success', 'Ekspor stok (CSV) sedang diproses di latar belakang. Notifikasi akan masuk jika sudah selesai.');
+        return redirect()->back()->with('success', 'Ekspor daftar barang (CSV) sedang diproses di latar belakang. Notifikasi akan masuk jika sudah selesai.');
     }
 
     public function exportPdfList(Request $request)
     {
         $businessId = Auth::user()->business_id;
-        $outletId = $request->get('outlet_id');
+        $outletId = SelectedOutlet::resolveEffectiveOutletId($request->user(), $request->get('outlet_id') ?: $request->get('outlet'));
 
+        [, $sortColumn, $direction] = $this->resolveSort($request);
+
+        $stocks = $this->buildStockQuery($businessId, $outletId, $request)
+            ->orderBy($sortColumn, $direction)
+            ->limit(1000)
+            ->get();
+
+        $outlet = $outletId ? Outlet::where('business_id', $businessId)->find($outletId) : null;
+
+        $pdf = Pdf::loadView('pdf.inventory.stock-list', [
+            'stocks' => $stocks,
+            'business' => Auth::user()->business,
+            'outlet' => $outlet,
+        ])->setPaper('a4', 'portrait');
+
+        return $pdf->download('Laporan_Barang_Inventori_'.now()->format('Ymd_His').'.pdf');
+    }
+
+    /**
+     * Build filtered inventory balance query shared by index and PDF list export.
+     */
+    protected function buildStockQuery(string $businessId, ?string $outletId, Request $request): Builder
+    {
         $stockQuery = InventoryBalance::query()
             ->where('inventory_balances.business_id', $businessId)
             ->join('inventory_items', 'inventory_balances.inventory_item_id', '=', 'inventory_items.id')
@@ -571,39 +315,43 @@ class StockController extends Controller
             ->join('outlets', 'inventory_balances.outlet_id', '=', 'outlets.id')
             ->select([
                 'inventory_balances.id',
+                'inventory_balances.outlet_id',
+                'inventory_balances.inventory_item_id',
                 'inventory_balances.current_stock',
                 'inventory_balances.minimum_stock',
                 DB::raw('COALESCE(inventory_items.name, product_items.name) as item_name'),
                 'product_items.item_type',
                 'product_items.sku',
+                'inventory_items.is_active',
+                'product_items.track_inventory',
                 'uoms.code as uom',
                 'outlets.name as outlet_name',
                 'product_categories.name as category_name',
+                'inventory_balances.updated_at',
             ]);
 
         if ($outletId) {
             $stockQuery->where('inventory_balances.outlet_id', $outletId);
         }
 
-        if ($request->get('search')) {
-            $search = $request->get('search');
+        if ($search = $request->get('search')) {
             $stockQuery->where(function ($q) use ($search) {
                 $q->whereLike('inventory_items.name', "%{$search}%")
+                    ->orWhereLike('product_items.name', "%{$search}%")
                     ->orWhereLike('product_items.sku', "%{$search}%")
                     ->orWhereLike('product_items.barcode', "%{$search}%");
             });
         }
 
-        if ($request->get('item_type')) {
-            $stockQuery->where('product_items.item_type', $request->get('item_type'));
+        if ($itemType = $request->get('item_type')) {
+            $stockQuery->where('product_items.item_type', $itemType);
         }
 
-        if ($request->get('category_id')) {
-            $stockQuery->where('products.product_category_id', $request->get('category_id'));
+        if ($categoryId = $request->get('category_id')) {
+            $stockQuery->where('products.product_category_id', $categoryId);
         }
 
-        if ($request->get('stock_status')) {
-            $status = $request->get('stock_status');
+        if ($status = $request->get('stock_status')) {
             if ($status === 'aman') {
                 $stockQuery->whereRaw('inventory_balances.current_stock > inventory_balances.minimum_stock');
             } elseif ($status === 'menipis') {
@@ -622,22 +370,23 @@ class StockController extends Controller
             $stockQuery->where('inventory_balances.current_stock', '>', 0);
         }
 
-        $sort = $request->get('sort', 'product_items.name');
-        if ($sort === 'inventory_items.name' || $sort === 'name') {
-            $sort = 'product_items.name';
-        }
-        $direction = $request->get('direction', 'asc');
+        return $stockQuery;
+    }
 
-        $stocks = $stockQuery->orderBy($sort, $direction)->limit(1000)->get();
+    /**
+     * Resolve whitelisted sort column and direction from request.
+     *
+     * @return array{0: string, 1: string, 2: string}
+     */
+    protected function resolveSort(Request $request): array
+    {
+        $requestedSort = (string) $request->get('sort', 'item_name');
+        $sortColumn = self::SORTABLE_COLUMNS[$requestedSort] ?? 'product_items.name';
+        $normalizedSort = array_key_exists($requestedSort, self::SORTABLE_COLUMNS) ? $requestedSort : 'item_name';
+        $direction = in_array(strtolower((string) $request->get('direction', 'asc')), ['asc', 'desc'], true)
+            ? strtolower((string) $request->get('direction', 'asc'))
+            : 'asc';
 
-        $outlet = $outletId ? Outlet::where('business_id', $businessId)->find($outletId) : null;
-
-        $pdf = Pdf::loadView('pdf.inventory.stock-list', [
-            'stocks' => $stocks,
-            'business' => Auth::user()->business,
-            'outlet' => $outlet,
-        ])->setPaper('a4', 'portrait');
-
-        return $pdf->download('Laporan_Stok_'.now()->format('Ymd_His').'.pdf');
+        return [$normalizedSort, $sortColumn, $direction];
     }
 }
