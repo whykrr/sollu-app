@@ -44,16 +44,16 @@
                     placeholder="Misal: ahmad@bisnis.com"
                     :error="form.errors.email"
                     required
-                    :hint="
-                        !props.user
-                            ? 'Kata sandi default (nama kota + 4 angka) akan dikirimkan ke email ini.'
+                    :feedback="
+                        !hasSavedWebAccess
+                            ? 'Kata sandi default (nama kota + 4 angka) akan langsung ditampilkan setelah data disimpan.'
                             : ''
                     "
                 />
 
-                <!-- Reset Kata Sandi Card (Pola serupa Reset PIN) saat mode edit -->
+                <!-- Reset Kata Sandi Card (Hanya untuk user_root / hak akses user.update & karyawan sudah punya akses web tersimpan) -->
                 <div
-                    v-if="props.user"
+                    v-if="hasSavedWebAccess && canResetPassword"
                     class="flex items-center justify-between p-2.5 bg-white border border-slate-200 rounded-lg text-xs"
                 >
                     <div>
@@ -86,7 +86,7 @@
                 :hint="
                     props.user
                         ? 'Masukkan 6 digit angka untuk mengganti PIN'
-                        : 'Wajib 6 digit angka untuk otentikasi kasir & operasional POS'
+                        : 'Opsional. Masukkan 6 digit angka untuk otentikasi kasir & operasional POS'
                 "
             />
             <div
@@ -168,13 +168,17 @@
             </div>
         </Teleport>
 
-        <PasswordResetModal v-model:show="showPasswordResetModal" :user="props.user" />
+        <PasswordResetModal
+            v-model:show="showPasswordResetModal"
+            :user="props.user"
+            @success="handlePasswordResetSuccess"
+        />
     </form>
 </template>
 
 <script setup>
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
-import { useForm } from '@inertiajs/vue3'
+import { router, useForm } from '@inertiajs/vue3'
 import { useAuth } from '@/Composable/useAuth'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 import { useModalStore } from '@/store/notification'
@@ -197,10 +201,15 @@ const props = defineProps({
     },
 })
 
-const { outlets: authOutlets, selectedOutlet } = useAuth()
+const { outlets: authOutlets, selectedOutlet, isRoot, can } = useAuth()
 const modalStore = useModalStore()
 const isMounted = ref(false)
 const showPasswordResetModal = ref(false)
+
+const canResetPassword = computed(() => isRoot.value || can('user.update'))
+const hasSavedWebAccess = computed(() =>
+    Boolean(props.user && (props.user.has_web_access || props.user.email))
+)
 
 const roleOptions = computed(() => {
     return (props.roles || []).map(r => ({
@@ -242,7 +251,7 @@ const form = useForm({
     pin: '',
     role: props.user?.roles?.[0]?.name || (roleOptions.value[0]?.value ?? ''),
     outlets: resolveInitialOutlets(props.user),
-    has_web_access: Boolean(props.user?.email),
+    has_web_access: Boolean(props.user?.has_web_access || props.user?.email),
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
@@ -272,7 +281,7 @@ watch(
             form.pin = ''
             form.role = user.roles?.[0]?.name || (roleOptions.value[0]?.value ?? '')
             form.outlets = resolveInitialOutlets(user)
-            form.has_web_access = Boolean(user.email)
+            form.has_web_access = Boolean(user.has_web_access || user.email)
             showPinField.value = !user.has_pin
             form.defaults()
             nextTick(() => {
@@ -281,6 +290,10 @@ watch(
         }
     }
 )
+
+const handlePasswordResetSuccess = () => {
+    router.reload({ only: ['users'] })
+}
 
 onMounted(() => {
     isMounted.value = true

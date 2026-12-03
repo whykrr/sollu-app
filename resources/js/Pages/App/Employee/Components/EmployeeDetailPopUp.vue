@@ -69,7 +69,11 @@
                             }}
                         </span>
                         <button
-                            v-if="!detail?.deleted_at && (detail?.has_web_access || detail?.email)"
+                            v-if="
+                                canUpdateEmployee &&
+                                !detail?.deleted_at &&
+                                (detail?.has_web_access || detail?.email)
+                            "
                             type="button"
                             class="btn btn-outline-primary btn-xs"
                             @click.prevent="showPasswordResetModal = true"
@@ -123,14 +127,18 @@
             </div>
         </div>
 
-        <PasswordResetModal v-model:show="showPasswordResetModal" :user="detail" />
+        <PasswordResetModal
+            v-model:show="showPasswordResetModal"
+            :user="detail"
+            @success="handlePasswordResetSuccess"
+        />
     </div>
 
     <Teleport v-if="isMounted" to="#popUpFooter">
         <div class="flex items-center justify-end w-full gap-2">
             <button type="button" class="btn btn-flat" @click="popUpStore.close()">Tutup</button>
             <button
-                v-if="!detail?.deleted_at"
+                v-if="canUpdateEmployee && !detail?.deleted_at"
                 type="button"
                 class="btn btn-outline-main"
                 @click="handleEdit"
@@ -143,6 +151,8 @@
 
 <script setup>
 import { ref, onMounted, computed } from 'vue'
+import { router } from '@inertiajs/vue3'
+import { useAuth } from '@/Composable/useAuth'
 import { usePopUpStore } from '@/store/popup'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faEnvelope, faPhone, faKey, faGlobe } from '@fortawesome/free-solid-svg-icons'
@@ -163,11 +173,14 @@ const props = defineProps({
 
 const emit = defineEmits(['edit'])
 
+const { isRoot, can } = useAuth()
 const popUpStore = usePopUpStore()
 const isMounted = ref(false)
 const showPasswordResetModal = ref(false)
 const detail = ref({ ...props.user })
 const isLoading = ref(true)
+
+const canUpdateEmployee = computed(() => isRoot.value || can('user.update'))
 
 const roleLabel = computed(() => {
     if (detail.value?.roles && detail.value.roles.length > 0) {
@@ -176,21 +189,29 @@ const roleLabel = computed(() => {
     return ''
 })
 
-onMounted(async () => {
-    isMounted.value = true
-    if (props.user?.id) {
-        try {
-            const response = await axios.get(route('employees.show', props.user.id))
-            if (response?.data?.data) {
-                detail.value = response.data.data
-            }
-        } catch (e) {
-            console.error('Failed to load employee details on-demand:', e)
-        } finally {
-            isLoading.value = false
+const fetchDetail = async () => {
+    if (!props.user?.id) return
+    try {
+        const response = await axios.get(route('employees.show', props.user.id))
+        if (response?.data?.data) {
+            detail.value = response.data.data
         }
+    } catch (e) {
+        console.error('Failed to load employee details on-demand:', e)
+    } finally {
+        isLoading.value = false
     }
+}
+
+onMounted(() => {
+    isMounted.value = true
+    fetchDetail()
 })
+
+const handlePasswordResetSuccess = () => {
+    fetchDetail()
+    router.reload({ only: ['users'] })
+}
 
 const getInitials = name => {
     if (!name) return '?'

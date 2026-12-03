@@ -2,18 +2,18 @@
 
 namespace App\Http\Requests\App\Employee;
 
+use App\Http\Requests\BaseInertiaFormRequest;
 use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
 
-class GetEmployeeRequest extends FormRequest
+class GetEmployeeRequest extends BaseInertiaFormRequest
 {
     /**
      * Determine if the user is authorized to make this request.
      */
     public function authorize(): bool
     {
-        return Auth::user()?->can('user.view');
+        return Auth::user()?->can('user.view') ?? false;
     }
 
     /**

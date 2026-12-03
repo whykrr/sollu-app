@@ -211,12 +211,24 @@ class EmployeeController extends Controller
      */
     public function store(StoreEmployeeRequest $request): RedirectResponse
     {
-        $this->employeeService->create($request->validated());
+        $employee = $this->employeeService->create($request->validated());
+        $generatedPassword = $this->employeeService->getLastGeneratedPassword();
 
-        return redirect()->route('employees.index')->with(
+        $redirect = redirect()->route('employees.index')->with(
             FlashDataVariable::SUCCESS->value,
             ResourceMessage::CREATE_SUCCESS
         );
+
+        if ($generatedPassword) {
+            $redirect->with(FlashDataVariable::EMPLOYEE_CREDENTIALS->value, [
+                'name' => $employee->name,
+                'email' => $employee->email,
+                'password' => $generatedPassword,
+                'mode' => 'created',
+            ]);
+        }
+
+        return $redirect;
     }
 
     /**
@@ -230,12 +242,24 @@ class EmployeeController extends Controller
 
         abort_if($user->is_root_user, 403, 'Akun pemilik usaha (Root) tidak dapat diubah melalui menu pegawai. Silakan gunakan menu Pengaturan Akun.');
 
-        $this->employeeService->update($user, $request->validated());
+        $employee = $this->employeeService->update($user, $request->validated());
+        $generatedPassword = $this->employeeService->getLastGeneratedPassword();
 
-        return redirect()->back()->with(
+        $redirect = redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,
             ResourceMessage::UPDATE_SUCCESS
         );
+
+        if ($generatedPassword) {
+            $redirect->with(FlashDataVariable::EMPLOYEE_CREDENTIALS->value, [
+                'name' => $employee->name,
+                'email' => $employee->email,
+                'password' => $generatedPassword,
+                'mode' => 'activated',
+            ]);
+        }
+
+        return $redirect;
     }
 
     /**

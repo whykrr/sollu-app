@@ -21,7 +21,7 @@ Pedoman baku pembuatan, pengiriman, dan manajemen notifikasi di **Sollu App** (L
 
 2. **Tiga Saluran Pengiriman Terintegrasi (`via`):**
    - **`database`**: Menyimpan record ke tabel `notifications` untuk dibaca di riwayat popover lonceng.
-   - **`mail`**: Mengirimkan email formal (verifikasi, tagihan invoice, password default karyawan baru).
+   - **`mail`**: Mengirimkan email formal (verifikasi email bisnis, reset kata sandi mandiri, tagihan invoice langganan).
    - **`broadcast`**: Mengirimkan push real-time (< 100ms) via Laravel Reverb & Echo ke private channel (`App.Models.User.{id}`, `outlets.{id}`, `businesses.{id}`).
 
 ---
@@ -78,11 +78,9 @@ Setiap notifikasi menghasilkan struktur array JSON konsisten:
 
 ## 5. Alur Karyawan Baru & Password Default
 
-Saat menambahkan karyawan baru di `EmployeeService`:
-1. Sistem men-generate password default acak 10 karakter (`Str::random(10)`).
-2. Mengirimkan notifikasi via `NewEmployee($defaultPassword)`:
-   - **Saluran Email (`mail`)**: Template `mail.employee.new` memuat detail login dan **Password Default Sementara**.
-   - **Saluran In-App (`database` & `broadcast`)**: Menampilkan notifikasi selamat datang di dashboard dengan tombol aksi langsung menuju halaman ubah password & PIN (`route('settings.account.profile')`).
+Saat menambahkan atau mengaktifkan akses web karyawan (`EmployeeService` & `ImportEmployeeJob`):
+1. Sistem men-generate password default `NamaKota + 4 angka` (`EmployeeService::generateDefaultPassword()`) **tanpa mengirim notifikasi `NewEmployee`**.
+2. Penyerahan kredensial: Form UI mem-flash `FlashDataVariable::EMPLOYEE_CREDENTIALS` untuk ditampilkan sekali pada modal pasca-drawer (`EmployeeCredentialsModal.vue`); impor massal menyertakannya di file Excel hasil impor (`ExcelImportCompleted`). Class `NewEmployee` dipertahankan hanya untuk backward-compatibility test unit.
 
 ---
 

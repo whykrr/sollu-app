@@ -7,7 +7,6 @@ namespace App\Services\App\Employee;
 use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Enums\AuditModuleEnum;
 use App\Models\User;
-use App\Notifications\NewEmployee;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -24,10 +23,20 @@ class EmployeeService
 
     protected ActivityLoggerInterface $auditLogger;
 
+    protected ?string $lastGeneratedPassword = null;
+
     public function __construct(
         ?ActivityLoggerInterface $auditLogger = null
     ) {
         $this->auditLogger = $auditLogger ?? app(ActivityLoggerInterface::class);
+    }
+
+    /**
+     * Retrieve the plain default password generated during the most recent create or update call.
+     */
+    public function getLastGeneratedPassword(): ?string
+    {
+        return $this->lastGeneratedPassword;
     }
 
     /**
@@ -50,6 +59,8 @@ class EmployeeService
      */
     public function create(array $data): User
     {
+        $this->lastGeneratedPassword = null;
+
         $hasWebAccess = ! empty($data['has_web_access'])
             || (! isset($data['has_web_access']) && ! empty($data['email']));
 
@@ -95,8 +106,8 @@ class EmployeeService
             throw $e;
         }
 
-        if ($hasWebAccess && ! empty($defaultPassword) && ! empty($user->email)) {
-            $user->notify(new NewEmployee($defaultPassword));
+        if ($hasWebAccess && ! empty($defaultPassword)) {
+            $this->lastGeneratedPassword = $defaultPassword;
         }
 
         return $user;
@@ -111,6 +122,8 @@ class EmployeeService
      */
     public function update(User $user, array $data): User
     {
+        $this->lastGeneratedPassword = null;
+
         DB::beginTransaction();
 
         try {
@@ -133,6 +146,7 @@ class EmployeeService
                     $data['email_verified_at'] = Carbon::now();
                 } elseif (! $data['has_web_access'] && ! $user->is_root_user) {
                     $data['password'] = null;
+                    $data['email_verified_at'] = null;
                 }
             }
 
@@ -169,8 +183,8 @@ class EmployeeService
             throw $e;
         }
 
-        if (! empty($generatedPassword) && ! empty($user->email)) {
-            $user->notify(new NewEmployee($generatedPassword));
+        if (! empty($generatedPassword)) {
+            $this->lastGeneratedPassword = $generatedPassword;
         }
 
         return $user;
@@ -252,6 +266,10 @@ class EmployeeService
     {
         if ($user->is_root_user) {
             throw new InvalidArgumentException('Kata sandi Akun Utama tidak dapat direset melalui menu pegawai.');
+        }
+
+        if (empty($user->email) && ! $user->has_web_access) {
+            throw new InvalidArgumentException('Pegawai ini belum memiliki akses dashboard web dan alamat email.');
         }
 
         $newPassword = self::generateDefaultPassword();

@@ -6,7 +6,6 @@ use App\Models\Outlet;
 use App\Models\Role;
 use App\Models\User;
 use App\Notifications\ExcelImportCompleted;
-use App\Notifications\NewEmployee;
 use App\Services\App\Employee\EmployeeService;
 use Exception;
 use Illuminate\Bus\Queueable;
@@ -216,9 +215,6 @@ class ImportEmployeeJob implements ShouldQueue
                             DB::rollBack();
                             throw $ex;
                         }
-
-                        // Send welcome notification & credentials to the new employee
-                        $newUser->notify(new NewEmployee($defaultPassword));
 
                         $this->results[] = [
                             'Nama Lengkap' => $name,

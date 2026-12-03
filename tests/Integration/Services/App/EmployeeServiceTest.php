@@ -7,7 +7,6 @@ use App\Models\BusinessType;
 use App\Models\Outlet;
 use App\Models\Role;
 use App\Models\User;
-use App\Notifications\NewEmployee;
 use App\Services\App\Employee\EmployeeService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -95,9 +94,11 @@ class EmployeeServiceTest extends TestCase
         $this->assertCount(1, $employee->outlets);
         $this->assertEquals($outlet->id, $employee->outlets->first()->id);
 
-        Notification::assertSentTo(
-            [$employee], NewEmployee::class
-        );
+        $generatedPassword = $this->service->getLastGeneratedPassword();
+        $this->assertNotNull($generatedPassword);
+        $this->assertTrue(Hash::check($generatedPassword, $employee->password));
+
+        Notification::assertNothingSent();
     }
 
     public function test_it_updates_employee()
@@ -313,5 +314,77 @@ class EmployeeServiceTest extends TestCase
         $this->expectExceptionMessage('Kata sandi Akun Utama tidak dapat direset melalui menu pegawai.');
 
         $this->service->resetPassword($owner);
+    }
+
+    public function test_it_prevents_resetting_password_for_employee_without_web_access(): void
+    {
+        $owner = $this->createMerchantUser();
+        $this->actingAs($owner);
+
+        $cashier = User::create([
+            'business_id' => $owner->business_id,
+            'name' => 'Kasir Non Web',
+            'email' => null,
+            'password' => null,
+            'is_root_user' => false,
+        ]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Pegawai ini belum memiliki akses dashboard web dan alamat email.');
+
+        $this->service->resetPassword($cashier);
+    }
+
+    public function test_it_generates_default_password_when_activating_web_access_on_update_without_notification(): void
+    {
+        $owner = $this->createMerchantUser();
+        $this->actingAs($owner);
+
+        Notification::fake();
+
+        setPermissionsTeamId($owner->business_id);
+        Role::firstOrCreate(
+            ['business_id' => $owner->business_id, 'name' => 'cashier', 'guard_name' => 'business'],
+            ['label' => 'Kasir', 'is_default' => false]
+        );
+
+        $outlet = Outlet::create([
+            'business_id' => $owner->business_id,
+            'name' => 'Outlet Test',
+        ]);
+
+        $cashier = User::create([
+            'business_id' => $owner->business_id,
+            'name' => 'Kasir POS',
+            'email' => null,
+            'password' => null,
+            'is_root_user' => false,
+        ]);
+
+        $updated = $this->service->update($cashier, [
+            'name' => 'Kasir Web',
+            'has_web_access' => true,
+            'email' => 'kasir.web@test.test',
+            'role' => 'cashier',
+            'outlets' => [$outlet->id],
+        ]);
+
+        $generatedPassword = $this->service->getLastGeneratedPassword();
+        $this->assertNotNull($generatedPassword);
+        $this->assertTrue(Hash::check($generatedPassword, $updated->fresh()->password));
+        Notification::assertNothingSent();
+
+        // Deactivate web access again
+        $this->service->update($updated, [
+            'name' => 'Kasir POS Lagi',
+            'has_web_access' => false,
+            'email' => null,
+            'role' => 'cashier',
+            'outlets' => [$outlet->id],
+        ]);
+
+        $this->assertNull($this->service->getLastGeneratedPassword());
+        $this->assertNull($updated->fresh()->password);
+        $this->assertNull($updated->fresh()->email_verified_at);
     }
 }

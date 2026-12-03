@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use App\Constants\FlashDataVariable;
 use App\Enums\SubscriptionStatus;
 use App\Helpers\SelectedOutlet;
 use App\Helpers\SummaryUser;
@@ -61,6 +62,7 @@ class HandleAppInertiaRequests extends Middleware
                     'info' => $request->session()->get('info'),
                     'otp_data' => $request->session()->get('otp_data'),
                     'feature_locked' => $request->session()->get('feature_locked'),
+                    'employee_credentials' => $request->session()->get(FlashDataVariable::EMPLOYEE_CREDENTIALS->value),
                 ],
             ],
 

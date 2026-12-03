@@ -17,6 +17,7 @@ use App\Models\Role;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
+use App\Services\App\Employee\EmployeeService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -185,8 +186,11 @@ class EmployeeControllerTest extends TestCase
 
     public function test_it_can_create_new_employee()
     {
+        Notification::fake();
+
         $payload = [
             'name' => 'Karyawan Baru',
+            'has_web_access' => true,
             'email' => 'baru_'.uniqid().'@test.test',
             'phone' => '081298765432',
             'role' => 'cashier',
@@ -199,14 +203,28 @@ class EmployeeControllerTest extends TestCase
             ->post("http://{$this->appDomain}/employees", $payload);
 
         $response->assertRedirect("http://{$this->appDomain}/employees")
-            ->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::CREATE_SUCCESS);
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::CREATE_SUCCESS)
+            ->assertSessionHas(FlashDataVariable::EMPLOYEE_CREDENTIALS->value);
 
-        $this->assertDatabaseHas('users', [
-            'business_id' => $this->business->id,
-            'name' => 'Karyawan Baru',
-            'email' => $payload['email'],
-            'is_root_user' => false,
-        ]);
+        $credentials = session(FlashDataVariable::EMPLOYEE_CREDENTIALS->value);
+        $this->assertSame('Karyawan Baru', $credentials['name']);
+        $this->assertSame($payload['email'], $credentials['email']);
+        $this->assertSame('created', $credentials['mode']);
+        $this->assertNotEmpty($credentials['password']);
+
+        $matchedCity = collect(EmployeeService::INDONESIAN_CITIES)
+            ->contains(fn (string $city) => preg_match('/^'.preg_quote($city, '/').'\d{4}$/', $credentials['password']) === 1);
+        $this->assertTrue($matchedCity, 'Default password must match IndonesianCity + 4 digits format.');
+
+        $employee = User::where('business_id', $this->business->id)
+            ->where('email', $payload['email'])
+            ->first();
+
+        $this->assertNotNull($employee);
+        $this->assertFalse($employee->is_root_user);
+        $this->assertTrue(Hash::check($credentials['password'], $employee->password));
+
+        Notification::assertNothingSent();
     }
 
     public function test_it_can_update_existing_employee()
@@ -350,7 +368,8 @@ class EmployeeControllerTest extends TestCase
             ->post("http://{$this->appDomain}/employees", $payload);
 
         $response->assertRedirect("http://{$this->appDomain}/employees")
-            ->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::CREATE_SUCCESS);
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::CREATE_SUCCESS)
+            ->assertSessionMissing(FlashDataVariable::EMPLOYEE_CREDENTIALS->value);
 
         $this->assertDatabaseHas('users', [
             'business_id' => $this->business->id,
@@ -442,7 +461,8 @@ class EmployeeControllerTest extends TestCase
             ->post("http://{$this->appDomain}/employees", $payload);
 
         $response->assertRedirect("http://{$this->appDomain}/employees")
-            ->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::CREATE_SUCCESS);
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::CREATE_SUCCESS)
+            ->assertSessionHas(FlashDataVariable::EMPLOYEE_CREDENTIALS->value);
 
         // Verify both exist with the same email in different businesses
         $this->assertEquals(2, User::where('email', $sharedEmail)->count());
@@ -582,5 +602,116 @@ class EmployeeControllerTest extends TestCase
             ->from("http://{$this->appDomain}/employees")
             ->put("http://{$this->appDomain}/employees/{$this->user->id}", $payload)
             ->assertForbidden();
+    }
+
+    public function test_it_flashes_default_password_when_activating_web_access_on_update(): void
+    {
+        Notification::fake();
+
+        $cashier = User::factory()->create([
+            'business_id' => $this->business->id,
+            'name' => 'Kasir Awal',
+            'email' => null,
+            'password' => null,
+            'is_root_user' => false,
+        ]);
+        $cashier->assignRole('cashier');
+        $cashier->outlets()->attach($this->outlet->id);
+
+        $payload = [
+            'name' => 'Kasir Upgrade Web',
+            'has_web_access' => true,
+            'email' => 'upgrade.web@test.test',
+            'phone' => '081233334444',
+            'role' => 'cashier',
+            'outlets' => [$this->outlet->id],
+        ];
+
+        $response = $this->actingAs($this->user, 'business')
+            ->from("http://{$this->appDomain}/employees")
+            ->put("http://{$this->appDomain}/employees/{$cashier->id}", $payload);
+
+        $response->assertRedirect("http://{$this->appDomain}/employees")
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::UPDATE_SUCCESS)
+            ->assertSessionHas(FlashDataVariable::EMPLOYEE_CREDENTIALS->value);
+
+        $credentials = session(FlashDataVariable::EMPLOYEE_CREDENTIALS->value);
+        $this->assertSame('activated', $credentials['mode']);
+        $this->assertSame('upgrade.web@test.test', $credentials['email']);
+        $this->assertTrue(Hash::check($credentials['password'], $cashier->fresh()->password));
+
+        Notification::assertNothingSent();
+    }
+
+    public function test_it_allows_authorized_non_root_user_to_reset_password_and_forbids_unauthorized_user(): void
+    {
+        $targetEmployee = User::factory()->create([
+            'business_id' => $this->business->id,
+            'name' => 'Target Staf',
+            'email' => 'target@test.test',
+            'password' => 'old_pass_123',
+            'is_root_user' => false,
+        ]);
+
+        // 1. Non-root user WITHOUT user.update permission is forbidden
+        $unauthorizedRole = Role::firstOrCreate(
+            ['business_id' => $this->business->id, 'name' => 'viewer', 'guard_name' => 'business'],
+            ['label' => 'Viewer', 'is_default' => false]
+        );
+        $unauthorizedRole->givePermissionTo(PermissionEnum::USER_VIEW->value);
+
+        $viewerUser = User::factory()->create([
+            'business_id' => $this->business->id,
+            'name' => 'Viewer User',
+            'email' => 'viewer@test.test',
+            'is_root_user' => false,
+        ]);
+        $viewerUser->assignRole('viewer');
+
+        $this->actingAs($viewerUser, 'business')
+            ->postJson("http://{$this->appDomain}/employees/{$targetEmployee->id}/reset-password")
+            ->assertForbidden();
+
+        // 2. Non-root user WITH user.update permission can reset password
+        $managerRole = Role::firstOrCreate(
+            ['business_id' => $this->business->id, 'name' => 'hr_manager', 'guard_name' => 'business'],
+            ['label' => 'HR Manager', 'is_default' => false]
+        );
+        $managerRole->givePermissionTo(PermissionEnum::USER_UPDATE->value);
+
+        $managerUser = User::factory()->create([
+            'business_id' => $this->business->id,
+            'name' => 'HR Manager User',
+            'email' => 'hr@test.test',
+            'is_root_user' => false,
+        ]);
+        $managerUser->assignRole('hr_manager');
+
+        $response = $this->actingAs($managerUser, 'business')
+            ->postJson("http://{$this->appDomain}/employees/{$targetEmployee->id}/reset-password");
+
+        $response->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertTrue(Hash::check($response->json('password'), $targetEmployee->fresh()->password));
+    }
+
+    public function test_it_returns_422_when_resetting_password_for_employee_without_web_access(): void
+    {
+        $cashier = User::factory()->create([
+            'business_id' => $this->business->id,
+            'name' => 'Kasir Tanpa Web',
+            'email' => null,
+            'password' => null,
+            'is_root_user' => false,
+        ]);
+
+        $this->actingAs($this->user, 'business')
+            ->postJson("http://{$this->appDomain}/employees/{$cashier->id}/reset-password")
+            ->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'message' => 'Pegawai ini belum memiliki akses dashboard web dan alamat email.',
+            ]);
     }
 }

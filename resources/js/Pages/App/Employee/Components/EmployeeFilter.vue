@@ -43,7 +43,7 @@
             <ActionsDropdown label="Opsi" :items="actionItems" />
         </template>
 
-        <template #create>
+        <template v-if="canCreateEmployee" #create>
             <button
                 type="button"
                 class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
@@ -88,7 +88,9 @@ const props = defineProps({
 
 const emit = defineEmits(['create', 'open-import'])
 
-const { outlets: userOutlets, selectedOutlet } = useAuth()
+const { outlets: userOutlets, selectedOutlet, isRoot, can } = useAuth()
+
+const canCreateEmployee = computed(() => isRoot.value || can('user.create'))
 
 const outletOptions = computed(() =>
     (userOutlets.value || []).map(store => ({
@@ -164,18 +166,25 @@ const exportExcel = () => {
     )
 }
 
-const actionItems = computed(() => [
-    {
-        label: 'Ekspor Data Excel',
-        icon: faDownload,
-        iconClass: 'text-emerald-600',
-        action: exportExcel,
-    },
-    {
-        label: 'Impor Data Massal',
-        icon: faUpload,
-        iconClass: 'text-blue-600',
-        action: () => emit('open-import'),
-    },
-])
+const actionItems = computed(() => {
+    const items = [
+        {
+            label: 'Ekspor Data Excel',
+            icon: faDownload,
+            iconClass: 'text-emerald-600',
+            action: exportExcel,
+        },
+    ]
+
+    if (canCreateEmployee.value) {
+        items.push({
+            label: 'Impor Data Massal',
+            icon: faUpload,
+            iconClass: 'text-blue-600',
+            action: () => emit('open-import'),
+        })
+    }
+
+    return items
+})
 </script>

@@ -161,6 +161,10 @@ Aplikasi Sollu memisahkan dengan tegas antara **Drawer / Side-Panel** (alur kerj
 1. **Hindari Chaining `modalStore.confirm` dengan `modalStore.open`:** `modalStore.confirm` menutup modal secara otomatis tepat saat `onConfirm()` dipanggil. Jika `onConfirm` menjalankan operasi asynchronous (seperti API reset password), modal akan tertutup lebih awal dan menimbulkan kedip UI sebelum dialog hasil muncul.
 2. **Gunakan Komponen Modal Terpadu:** Untuk alur konfirmasi yang menghasilkan data asinkron, gunakan komponen modal terdedikasi (misal `<PasswordResetModal>`) dengan transisi status internal (Tahap 1: Konfirmasi $\rightarrow$ Indikator Loading $\rightarrow$ Tahap 2: Hasil & Tombol Salin).
 
+### D. Post-Drawer Flash Modal & Isolasi `Escape`
+1. **Anti-Unmount Trap:** Modal pasca-submit drawer (`EmployeeCredentialsModal.vue`) dilarang dirender di dalam child component `<PopUpPage>` yang memanggil `forceClose()` (karena `popUpStore.close()` mengosongkan `activePopUp.component`). Render di halaman induk (`Index.vue`) dan pantau `[flash, () => popUpStore.activePopUp.isVisible]`.
+2. **Isolasi `Escape`:** `<Modal>` kustom yang dirender langsung di atas `<PopUpPage>` (di luar `useModalStore`) wajib mengintersep `keydown` `Escape` dengan `capture: true` (`e.stopImmediatePropagation()`) agar tidak ikut menutup drawer di belakangnya.
+
 ---
 
 ## 10. Standar Efek Fokus Form, Ring Inset, & Anti-Flash Transition

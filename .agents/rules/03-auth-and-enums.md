@@ -131,11 +131,13 @@
    - **Blokir Akses Web:** Kasir dengan `password = null` otomatis ditolak saat mencoba login di web dashboard (`LoginController`).
 2. **Staf Web Backoffice (`has_web_access = true`):**
    - Wajib menyertakan `email`.
-   - Password default dibuat otomatis via `EmployeeService::generateDefaultPassword()` dengan format **Nama Kota di Indonesia + 4 digit angka acak** (misal: `Bandung4829`, `Surabaya1024`) dan dikirimkan via email saat registrasi baru.
+   - Password default (`EmployeeService::generateDefaultPassword()`, format **NamaKota + 4 angka**, mis. `Bandung4829`) dibuat saat `create` akun web maupun `update` aktivasi akses web dari non-web.
+   - **Zero `NewEmployee` Dispatch:** `EmployeeService` dan `ImportEmployeeJob` tidak mengirim notifikasi email/in-app `NewEmployee`. Form UI mem-flash `FlashDataVariable::EMPLOYEE_CREDENTIALS` (`name`, `email`, `password`, `mode`) ke `app.flash.employee_credentials` untuk ditampilkan satu kali di `EmployeeCredentialsModal.vue` tepat setelah `EmployeeFormPopUp.vue` ditutup; impor Excel menyertakannya di file unduhan `ExcelImportCompleted`.
+   - Saat `has_web_access` dimatikan (`false`), `password` dan `email_verified_at` wajib dikosongkan (`null`).
 
 ### C. Reset Kata Sandi Instan (Zero-Email Dispatch)
 1. **Endpoint Khusus:** `POST /employees/{user}/reset-password`.
-2. **Proteksi Akun Utama:** Dilarang mereset password Akun Utama (`is_root_user = true`) melalui endpoint staf (melempar HTTP 422).
-3. **Tanpa Notifikasi Email:** Reset kata sandi staf langsung mengupdate hash di database, mencatat audit log (`AuditModuleEnum::EMPLOYEES`), dan mengembalikan plain password dalam respons JSON `{ success: true, password: "..." }` tanpa memicu mailer/notifikasi email.
+2. **Otorisasi & Guard Target:** Hanya `user_root` atau pengguna berizin `PermissionEnum::USER_UPDATE` (`user.update`) yang berhak mengakses aksi reset (ditegakkan di controller dan UI `useAuth()`). Endpoint menolak `is_root_user` maupun pegawai tanpa email/akses web tersimpan (HTTP 422); kartu Reset di `EmployeeFormPopUp.vue` hanya tampil jika akses web sudah tersimpan di DB.
+3. **Tanpa Notifikasi Email:** Reset mengupdate hash di DB, mencatat audit log (`AuditModuleEnum::EMPLOYEES`), dan mengembalikan plain password via JSON `{ success: true, password: "..." }`.
 4. **Smart Tenant Selector:** Jika 1 email terdaftar di lebih dari satu bisnis dengan kata sandi yang cocok, alur login web mengarahkan ke antarmuka pemilihan tenant (`User/SelectBusiness.vue`) sebelum mengautentikasi sesi bisnis.
 

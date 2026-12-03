@@ -177,13 +177,13 @@ class EmployeeExportImportJobTest extends TestCase
             'email' => 'invalid@test.test',
         ]);
 
-        // 2. Assert NewEmployee notification was sent to created users
+        // 2. Assert NewEmployee notification was NOT sent (passwords are provided in import result Excel)
         $budiUser = User::where('email', 'budi@test.test')->first();
         $this->assertNotNull($budiUser);
         $this->assertTrue($budiUser->hasRole('cashier'));
         $this->assertCount(1, $budiUser->outlets);
 
-        Notification::assertSentTo($budiUser, NewEmployee::class);
+        Notification::assertNotSentTo($budiUser, NewEmployee::class);
 
         // 3. Assert ExcelImportCompleted notification was sent to admin with summary and password file
         Notification::assertSentTo(

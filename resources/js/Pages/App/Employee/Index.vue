@@ -98,7 +98,7 @@
                     </button>
 
                     <button
-                        v-if="!row.deleted_at"
+                        v-if="!row.deleted_at && canUpdateEmployee"
                         class="btn btn-flat btn-sm"
                         title="Ubah Data"
                         @click="openEdit(row)"
@@ -107,6 +107,7 @@
                     </button>
 
                     <ButtonIconGroupArchive
+                        v-if="canDeleteEmployee"
                         :data="row"
                         :url-delete="
                             route('employees.delete', {
@@ -149,12 +150,19 @@
             :import-url="route('employees.import')"
             @close="showImportModal = false"
         />
+
+        <!-- Modal Password Default Setelah Tambah / Aktivasi Akses Web -->
+        <EmployeeCredentialsModal
+            v-model:show="showCredentialsModal"
+            :credentials="credentialsData"
+            @close="credentialsData = null"
+        />
     </MainPage>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
-import { router } from '@inertiajs/vue3'
+import { ref, computed, watch } from 'vue'
+import { router, usePage } from '@inertiajs/vue3'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import Table from '@/Components/Tables/Table.vue'
@@ -164,15 +172,46 @@ import ImportCsvModal from '@/Components/Modals/ImportCsvModal.vue'
 import EmployeeFilter from '@/Pages/App/Employee/Components/EmployeeFilter.vue'
 import EmployeeFormPopUp from '@/Pages/App/Employee/Components/EmployeeFormPopUp.vue'
 import EmployeeDetailPopUp from '@/Pages/App/Employee/Components/EmployeeDetailPopUp.vue'
+import EmployeeCredentialsModal from '@/Pages/App/Employee/Components/EmployeeCredentialsModal.vue'
+import { useAuth } from '@/Composable/useAuth'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
 import { formatDateTimeSimple } from '@/Composable/date'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faPencil, faEye } from '@fortawesome/free-solid-svg-icons'
 
+const page = usePage()
+const { isRoot, can } = useAuth()
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
 const showImportModal = ref(false)
+const showCredentialsModal = ref(false)
+const credentialsData = ref(null)
+const lastShownCredentialsKey = ref(null)
+
+const canUpdateEmployee = computed(() => isRoot.value || can('user.update'))
+const canDeleteEmployee = computed(() => isRoot.value || can('user.delete'))
+const flashCredentials = computed(() => page.props.app?.flash?.employee_credentials ?? null)
+const isPopUpVisible = computed(() => popUpStore.activePopUp.isVisible)
+
+watch(
+    [flashCredentials, isPopUpVisible],
+    ([credentials, drawerOpen]) => {
+        if (!credentials?.password || drawerOpen) {
+            return
+        }
+
+        const key = `${credentials.email ?? ''}:${credentials.password}:${credentials.mode ?? ''}`
+        if (lastShownCredentialsKey.value === key) {
+            return
+        }
+
+        lastShownCredentialsKey.value = key
+        credentialsData.value = credentials
+        showCredentialsModal.value = true
+    },
+    { immediate: true }
+)
 
 const props = defineProps({
     users: {
@@ -254,7 +293,7 @@ const openCreate = () => {
 const openEdit = user => {
     popUpStore.open({
         title: 'Ubah Data Pegawai',
-        subTitle: '#' + user.email,
+        subTitle: user.email ? '#' + user.email : 'Kasir POS',
         size: 'md',
         component: EmployeeFormPopUp,
         props: { user, roles: props.roles },
@@ -264,7 +303,7 @@ const openEdit = user => {
 const openDetail = user => {
     popUpStore.open({
         title: 'Detail Pegawai',
-        subTitle: '#' + user.email,
+        subTitle: user.email ? '#' + user.email : 'Kasir POS',
         size: 'lg',
         component: EmployeeDetailPopUp,
         props: { user, roles: props.roles },

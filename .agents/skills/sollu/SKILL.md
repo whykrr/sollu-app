@@ -1106,7 +1106,7 @@ Seluruh AI Agent yang bekerja di repositori Sollu App WAJIB mengoptimalkan ekosi
 Sistem notifikasi Sollu App dirancang untuk multi-tenancy yang aman, real-time, dan hemat penyimpanan:
 
 - **`database`**: Riwayat persisten tersimpan di tabel `notifications` (dibaca via popover lonceng).
-- **`mail`**: Email transaksi & kredensial (**password default karyawan baru**).
+- **`mail`**: Email transaksi, verifikasi akun, reset sandi mandiri, & tagihan invoice.
 - **`broadcast`**: Push WebSocket real-time (< 100ms) menggunakan Laravel Reverb & Echo ke private channels (`App.Models.User.{id}`, `outlets.{id}`, `businesses.{id}`).
 
 ### 15.2. Anatomi Notifikasi Baku (`BaseNotification`)
@@ -1164,10 +1164,8 @@ app(NotificationDispatcherService::class)->sendToOutlet($outlet, $notification);
 
 ### 15.4. Alur Karyawan Baru & Password Default
 
-1. **Pembuatan Akun**: Password default acak di-generate (`Str::random(10)`).
-2. **Pengiriman Notifikasi**: `NewEmployee($defaultPassword)` dikirimkan:
-    - Saluran `mail`: Email memuat detail login dan password sementara.
-    - Saluran `database`: Notifikasi selamat datang dengan link ganti kata sandi & setup PIN (`route('settings.account.profile')`).
+1. Password default `NamaKota + 4 angka` (`EmployeeService::generateDefaultPassword()`) dibuat saat pembuatan akun web maupun aktivasi akses web, **tanpa** mengirim `NewEmployee`.
+2. Kredensial ditampilkan sekali pada modal pasca-drawer (`FlashDataVariable::EMPLOYEE_CREDENTIALS`) atau di file hasil impor Excel (`ExcelImportCompleted`). Rincian lengkap: `03-auth-and-enums.md` & skill `domain-notifications`.
 
 ### 15.5. Strategi Retensi Database & Scheduler Pruning
 

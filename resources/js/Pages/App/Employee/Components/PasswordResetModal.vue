@@ -50,43 +50,7 @@
                 berhasil diperbarui. Silakan salin dan berikan kata sandi ini kepada staf:
             </p>
 
-            <!-- Display Box Kata Sandi -->
-            <div
-                class="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col items-center justify-center space-y-3"
-            >
-                <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                    Kata Sandi Baru Staf
-                </span>
-                <div
-                    class="font-mono text-2xl sm:text-3xl font-bold tracking-wider text-slate-900 select-all py-1 px-3 bg-white border border-slate-200 rounded-lg w-full text-center"
-                >
-                    {{ newPassword }}
-                </div>
-                <button
-                    type="button"
-                    class="btn btn-sm flex items-center gap-2 transition touch-target-sm"
-                    :class="
-                        isCopied
-                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-transparent'
-                            : 'btn-outline-main'
-                    "
-                    @click="copyPassword"
-                >
-                    <FontAwesomeIcon :icon="isCopied ? faCheck : faCopy" />
-                    <span>{{ isCopied ? 'Kata Sandi Tersalin!' : 'Salin Kata Sandi' }}</span>
-                </button>
-            </div>
-
-            <!-- Catatan Pengamanan -->
-            <div
-                class="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 flex items-start gap-2"
-            >
-                <FontAwesomeIcon :icon="faInfoCircle" class="mt-0.5 shrink-0 text-slate-400" />
-                <span class="text-[11px] leading-relaxed">
-                    Kata sandi ini hanya ditampilkan <strong>satu kali</strong> pada dialog ini.
-                    Pastikan Anda telah menyalin atau memberitahukannya kepada staf sebelum menutup.
-                </span>
-            </div>
+            <PasswordDisplayBox :password="newPassword" label="Kata Sandi Baru Staf" />
         </div>
 
         <!-- Footer Aksi -->
@@ -120,17 +84,11 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 import Modal from '@/Components/Notifications/Modal.vue'
+import PasswordDisplayBox from './PasswordDisplayBox.vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import {
-    faTriangleExclamation,
-    faCheck,
-    faCopy,
-    faInfoCircle,
-    faSpinner,
-} from '@fortawesome/free-solid-svg-icons'
-import { useToastStore } from '@/store/toast'
+import { faTriangleExclamation, faSpinner } from '@fortawesome/free-solid-svg-icons'
 import axios from 'axios'
 
 const props = defineProps({
@@ -146,12 +104,9 @@ const props = defineProps({
 
 const emit = defineEmits(['update:show', 'close', 'success'])
 
-const toastStore = useToastStore()
-
 const isLoading = ref(false)
 const isSuccess = ref(false)
 const newPassword = ref('')
-const isCopied = ref(false)
 const errorMessage = ref('')
 
 watch(
@@ -161,7 +116,6 @@ watch(
             isLoading.value = false
             isSuccess.value = false
             newPassword.value = ''
-            isCopied.value = false
             errorMessage.value = ''
         }
     }
@@ -172,6 +126,23 @@ const handleClose = () => {
     emit('update:show', false)
     emit('close')
 }
+
+// Intercept Escape in capture phase so closing this modal does not also close the underlying PopUpPage drawer
+const handleEscapeCapture = e => {
+    if (e.key === 'Escape' && props.show) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        handleClose()
+    }
+}
+
+onMounted(() => {
+    window.addEventListener('keydown', handleEscapeCapture, true)
+})
+
+onUnmounted(() => {
+    window.removeEventListener('keydown', handleEscapeCapture, true)
+})
 
 const executeReset = async () => {
     if (!props.user?.id) {
@@ -198,34 +169,6 @@ const executeReset = async () => {
             'Terjadi kesalahan saat mereset kata sandi. Silakan periksa koneksi dan coba lagi.'
     } finally {
         isLoading.value = false
-    }
-}
-
-const copyPassword = async () => {
-    if (!newPassword.value) return
-
-    try {
-        if (navigator.clipboard && window.isSecureContext) {
-            await navigator.clipboard.writeText(newPassword.value)
-        } else {
-            const textArea = document.createElement('textarea')
-            textArea.value = newPassword.value
-            textArea.style.position = 'fixed'
-            textArea.style.left = '-999999px'
-            document.body.appendChild(textArea)
-            textArea.focus()
-            textArea.select()
-            document.execCommand('copy')
-            textArea.remove()
-        }
-
-        isCopied.value = true
-        toastStore.success('Kata sandi berhasil disalin ke papan klip')
-        setTimeout(() => {
-            isCopied.value = false
-        }, 2000)
-    } catch (err) {
-        console.error('Gagal menyalin kata sandi: ', err)
     }
 }
 </script>

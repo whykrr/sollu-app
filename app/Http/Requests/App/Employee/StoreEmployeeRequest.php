@@ -38,15 +38,11 @@ class StoreEmployeeRequest extends BaseInertiaFormRequest
                 'required_if:has_web_access,true,1',
                 'email',
                 'max:200',
-                Rule::unique('users', 'email')
-                    ->where('business_id', $businessId),
             ],
             'phone' => [
                 'nullable',
                 'numeric',
                 'digits_between:8,16',
-                Rule::unique('users', 'phone')
-                    ->where('business_id', $businessId),
             ],
             'role' => [
                 'required',
@@ -58,7 +54,7 @@ class StoreEmployeeRequest extends BaseInertiaFormRequest
                 'distinct',
                 Rule::exists('outlets', 'id')->where('business_id', $businessId),
             ],
-            'pin' => 'required|numeric|digits:6',
+            'pin' => 'nullable|numeric|digits:6',
         ];
     }
 
@@ -83,7 +79,6 @@ class StoreEmployeeRequest extends BaseInertiaFormRequest
             'role.exists' => 'Peran yang dipilih tidak valid.',
             'outlets.required' => 'Pilih setidaknya satu outlet untuk akses karyawan.',
             'outlets.min' => 'Pilih setidaknya satu outlet untuk akses karyawan.',
-            'pin.required' => 'PIN karyawan wajib diisi.',
             'pin.digits' => 'PIN karyawan harus berupa 6 digit angka.',
         ];
     }
