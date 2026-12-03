@@ -1,33 +1,13 @@
-# Rule 07: Git Workflow, Semantic Versioning & Standar Changelog
+# Rule 07: Git Workflow, Semantic Versioning & Changelog
 
-## 1. Prinsip Utama Changelog & Versi
-1. **Keep a Changelog Standard:** Format `CHANGELOG.md` mematuhi [Keep a Changelog v1.1.0](https://keepachangelog.com/).
-2. **Section `[Unreleased]` Wajib Ada:** Perubahan yang sudah di-commit tapi belum dirilis wajib dicatat di bawah `## [Unreleased]`.
-3. **Semantic Versioning (SemVer):** Format `vMAJOR.MINOR.PATCH` (contoh: `v1.2.3`).
-   - `MAJOR` (`vX.0.0`): Breaking changes arsitektur/database.
-   - `MINOR` (`v1.X.0`): Fitur/modul baru backward-compatible.
-   - `PATCH` (`v1.0.X`): Perbaikan bug/hotfix minor.
-4. **Git Tag SSOT & Baseline Produksi:** Setiap heading rilis pada `CHANGELOG.md` **WAJIB** berpasangan dengan Git Tag beranotasi (`git tag -a vX.Y.Z -m "..."`). Tag rilis stabil ini menjadi **parameter baseline produksi** yang secara mutlak mengunci (*freeze*) seluruh file database migrasi yang ada di dalamnya (Rule 08).
+## 1. Changelog & Versioning
+- **Keep a Changelog v1.1.0:** `CHANGELOG.md` wajib memiliki section `## [Unreleased]` untuk perubahan yang sudah di-commit sebelum rilis.
+- **SemVer (`vMAJOR.MINOR.PATCH`):** `MAJOR` (breaking arsitektur/DB), `MINOR` (fitur backward-compatible), `PATCH` (bugfix).
+- **Kategori Rilis:** `Added` (`feat:`), `Changed` (`refactor:`, `perf:`), `Deprecated`, `Removed` (`refactor!:`), `Fixed` (`fix:`), `Security` (`fix(auth):`).
+- **Git Tag SSOT Baseline:** Setiap rilis pada `CHANGELOG.md` wajib berpasangan dengan annotated tag (`git tag -a vX.Y.Z -m "..."`), yang otomatis mengunci (*freeze*) seluruh file migrasi di dalamnya (Rule 08).
 
----
-
-## 2. Kategori Perubahan Terstandarisasi
-Setiap versi rilis hanya memuat sub-kategori aktif:
-- **`Added`**: Fitur/komponen/endpoint baru (`feat: ...`).
-- **`Changed`**: Modifikasi fungsionalitas, refaktor, optimasi (`refactor: ...`, `perf: ...`).
-- **`Deprecated`**: Fitur yang direncanakan dihapus mendatang.
-- **`Removed`**: Fitur/modul yang resmi dihapus (`refactor!: remove ...`).
-- **`Fixed`**: Perbaikan bug/validasi/layout (`fix: ...`).
-- **`Security`**: Patch kerentanan keamanan/otorisasi (`fix(auth): ...`).
-
----
-
-## 3. Prosedur Rilis Cepat & Verifikasi Tag
-1. **Verifikasi Kualitas & Integritas:**
-   - Linter & Formatting: `vendor/bin/pint --dirty`, `npm run lint`.
-   - Test Suite: `php artisan test --compact`.
-   - **Audit Migrasi & Backward Compatibility (MCP):** Jalankan tool MCP `audit_migration_compatibility` untuk memastikan tidak ada file migrasi dari tag sebelumnya yang diubah atau dihapus.
-2. Pindahkan item dari `## [Unreleased]` ke heading versi baru `## [vX.Y.Z] - YYYY-MM-DD`.
-3. Commit: `chore(release): bump version to vX.Y.Z and update changelog`.
-4. Tag & Push: `git tag -a vX.Y.Z -m "Release vX.Y.Z"` lalu `git push origin master --tags`.
-5. **Kunci Migrasi:** Seluruh migrasi pada tag rilis tersebut kini terkunci permanen. Seluruh penyesuaian skema berikutnya wajib membuat file migrasi baru (`php artisan make:migration`).
+## 2. Prosedur Rilis
+1. Verifikasi: `vendor/bin/pint --dirty`, `npm run lint`, `php artisan test --compact`, dan MCP `audit_migration_compatibility`.
+2. Pindahkan item `[Unreleased]` ke `## [vX.Y.Z] - YYYY-MM-DD`.
+3. Commit `chore(release): bump version to vX.Y.Z and update changelog`, buat tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`, lalu `git push origin master --tags`.
+4. Seluruh perubahan skema setelah tag dipotong wajib menggunakan file migrasi baru (`php artisan make:migration`).

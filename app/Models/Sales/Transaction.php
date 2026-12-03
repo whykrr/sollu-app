@@ -11,7 +11,6 @@ use App\Enums\TransactionTypeEnum;
 use App\Models\Business;
 use App\Models\Master\Customer;
 use App\Models\Outlet;
-use App\Models\Shift;
 use App\Models\User;
 use App\Trait\SortableModel;
 use Illuminate\Database\Eloquent\Builder;

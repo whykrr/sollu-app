@@ -92,41 +92,34 @@
                     />
                 </div>
 
-                <!-- Switch Visibilitas: Dapat Dijual terlebih dahulu, lalu Tampilkan di Kasir -->
+                <!-- Switch Visibilitas: Tampilkan di Faktur Penjualan dan Tampilkan di Kasir (Independen) -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     <div
                         class="flex items-center justify-between border border-slate-200 p-2.5 rounded-xl hover:bg-slate-50 transition"
                     >
-                        <div>
-                            <div class="font-semibold text-xs text-slate-800">Dapat Dijual</div>
+                        <div class="pr-2">
+                            <div class="font-semibold text-xs text-slate-800">
+                                Tampilkan di Faktur Penjualan
+                            </div>
                             <div class="text-[11px] text-slate-500">
-                                Aktifkan transaksi untuk layanan ini
+                                Tersedia untuk transaksi di Faktur / Pesanan Penjualan
                             </div>
                         </div>
                         <Switch v-model="form.sellable" size="sm" />
                     </div>
 
                     <div
-                        class="flex items-center justify-between border border-slate-200 p-2.5 rounded-xl transition"
-                        :class="
-                            !form.sellable
-                                ? 'bg-slate-50 opacity-60 cursor-not-allowed'
-                                : 'hover:bg-slate-50'
-                        "
+                        class="flex items-center justify-between border border-slate-200 p-2.5 rounded-xl hover:bg-slate-50 transition"
                     >
                         <div class="pr-2">
                             <div class="font-semibold text-xs text-slate-800">
                                 Tampilkan di Kasir
                             </div>
                             <div class="text-[11px] text-slate-500">
-                                <span v-if="!form.sellable" class="text-amber-600 font-medium">
-                                    Layanan yang tidak dapat dijual otomatis disembunyikan dari
-                                    katalog kasir.
-                                </span>
-                                <span v-else> Muncul di katalog transaksi kasir </span>
+                                Muncul di katalog transaksi kasir
                             </div>
                         </div>
-                        <Switch v-model="form.is_show" size="sm" :disabled="!form.sellable" />
+                        <Switch v-model="form.is_show" size="sm" />
                     </div>
                 </div>
 
@@ -513,27 +506,6 @@ const getOutletPriceError = outletId => {
     }
     return null
 }
-
-// Causality: sellable & is_show
-watch(
-    () => form.sellable,
-    isSellable => {
-        if (!isReady.value) return
-        if (!isSellable) {
-            form.is_show = false
-        }
-    }
-)
-
-watch(
-    () => form.is_show,
-    isShow => {
-        if (!isReady.value) return
-        if (isShow && !form.sellable) {
-            form.is_show = false
-        }
-    }
-)
 
 const scrollToElement = id => {
     const el = document.getElementById(id)

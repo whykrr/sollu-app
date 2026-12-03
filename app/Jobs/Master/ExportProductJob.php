@@ -62,38 +62,56 @@ class ExportProductJob extends AbstractExcelExportJob
             ->orderByDesc('created_at');
     }
 
+    protected function isServiceExport(): bool
+    {
+        return ($this->filters['product_type'] ?? null) === 'service';
+    }
+
     public function getHeaders(): array
     {
         $business = Business::findCached($this->businessId);
-        $hasVariant = $business ? $business->hasFeature(FeatureEnum::PRODUCT_VARIANT) : true;
         $hasMultiOutlet = $business ? $business->hasFeature(FeatureEnum::MULTI_OUTLET) : true;
 
-        $headers = [
-            'SKU',
-            'Barcode',
-            'Nama Produk',
-            'Kategori',
-            'Deskripsi',
-        ];
+        if ($this->isServiceExport()) {
+            $headers = [
+                'Kode Layanan',
+                'Barcode',
+                'Nama Layanan',
+                'Kategori',
+                'Deskripsi',
+                'Tarif Layanan',
+                'Status Tampil',
+            ];
+        } else {
+            $hasVariant = $business ? $business->hasFeature(FeatureEnum::PRODUCT_VARIANT) : true;
 
-        if ($hasVariant) {
+            $headers = [
+                'SKU',
+                'Barcode',
+                'Nama Produk',
+                'Kategori',
+                'Deskripsi',
+            ];
+
+            if ($hasVariant) {
+                $headers = array_merge($headers, [
+                    'Nama Varian 1',
+                    'Opsi Varian 1',
+                    'Nama Varian 2',
+                    'Opsi Varian 2',
+                ]);
+            }
+
             $headers = array_merge($headers, [
-                'Nama Varian 1',
-                'Opsi Varian 1',
-                'Nama Varian 2',
-                'Opsi Varian 2',
+                'Harga Jual',
+                'Satuan',
+                'Lacak Stok',
+                'Minimum Stok',
+                'Stok Awal',
+                'Harga Beli',
+                'Status Tampil',
             ]);
         }
-
-        $headers = array_merge($headers, [
-            'Harga Jual',
-            'Satuan',
-            'Lacak Stok',
-            'Minimum Stok',
-            'Stok Awal',
-            'Harga Beli',
-            'Status Tampil',
-        ]);
 
         $outlets = Outlet::where('business_id', $this->businessId)->active()->orderBy('name')->get();
         if ($hasMultiOutlet && $outlets->count() > 1) {
@@ -138,14 +156,32 @@ class ExportProductJob extends AbstractExcelExportJob
 
         $rows = [$headers];
 
-        $this->getQuery()->chunk(200, function ($products) use (&$rows, $outlets, $hasVariant, $hasMultiOutlet) {
+        $isServiceExport = $this->isServiceExport();
+
+        $this->getQuery()->chunk(200, function ($products) use (&$rows, $outlets, $hasVariant, $hasMultiOutlet, $isServiceExport) {
             foreach ($products as $product) {
                 $firstItem = $product->productItems->first();
-                $uomName = $firstItem?->uom?->name ?? '';
-
                 $basePrice = $product->prices->firstWhere('outlet_id', null)?->amount ?? 0;
-                $trackInventory = $product->track_inventory ? 'Ya' : 'Tidak';
                 $isShow = $product->is_show ? 'Ya' : 'Tidak';
+
+                if ($isServiceExport) {
+                    $serviceRow = [
+                        $product->code,
+                        $firstItem?->barcode ?? '',
+                        $product->name,
+                        $product->category ? $product->category->name : '',
+                        $product->description,
+                        $basePrice,
+                        $isShow,
+                    ];
+
+                    $rows[] = $this->appendOutletAvailabilityColumns($serviceRow, $product, $outlets, $hasMultiOutlet);
+
+                    continue;
+                }
+
+                $uomName = $firstItem?->uom?->name ?? '';
+                $trackInventory = $product->track_inventory ? 'Ya' : 'Tidak';
 
                 $variantItems = $product->productItems->where('item_type', 'variant_sku');
                 $isVariantProduct = $hasVariant && $product->isBasic() && $product->has_variant && $variantItems->count() > 0;
@@ -174,16 +210,7 @@ class ExportProductJob extends AbstractExcelExportJob
                 $parentRow[] = ''; // Harga Beli selalu kosong pada ekspor
                 $parentRow[] = $isShow;
 
-                if ($hasMultiOutlet && $outlets->count() > 1) {
-                    foreach ($outlets as $outlet) {
-                        $hasOutlet = $product->outlets->contains(
-                            fn ($o) => $o->id === $outlet->id && (bool) ($o->pivot?->is_enabled ?? true)
-                        );
-                        $parentRow[] = $hasOutlet ? 'Ya' : 'Tidak';
-                    }
-                }
-
-                $rows[] = $parentRow;
+                $rows[] = $this->appendOutletAvailabilityColumns($parentRow, $product, $outlets, $hasMultiOutlet);
 
                 if ($isVariantProduct) {
                     $variantGroups = $product->variantGroups;
@@ -260,13 +287,29 @@ class ExportProductJob extends AbstractExcelExportJob
         $this->user->notify(new ExcelExportCompleted($this->getModuleName(), $fileName, $url, $expiresAt));
     }
 
+    protected function appendOutletAvailabilityColumns(array $row, Product $product, $outlets, bool $hasMultiOutlet): array
+    {
+        if ($hasMultiOutlet && $outlets->count() > 1) {
+            foreach ($outlets as $outlet) {
+                $hasOutlet = $product->outlets->contains(
+                    fn ($o) => $o->id === $outlet->id && (bool) ($o->pivot?->is_enabled ?? true)
+                );
+                $row[] = $hasOutlet ? 'Ya' : 'Tidak';
+            }
+        }
+
+        return $row;
+    }
+
     public function getModuleName(): string
     {
-        return 'Produk';
+        return $this->isServiceExport() ? 'Produk Layanan' : 'Produk';
     }
 
     public function getFileName(): string
     {
-        return 'produk_export_'.time().'.xlsx';
+        return $this->isServiceExport()
+            ? 'produk_layanan_export_'.time().'.xlsx'
+            : 'produk_export_'.time().'.xlsx';
     }
 }

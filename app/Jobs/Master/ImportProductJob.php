@@ -345,11 +345,11 @@ class ImportProductJob extends AbstractExcelImportJob
         $kategori = trim((string) ($this->getRowField($normalizedRow, ['kategori']) ?? ''));
         $deskripsi = trim((string) ($this->getRowField($normalizedRow, ['deskripsi']) ?? ''));
         $tipeInput = mb_strtolower(trim((string) ($this->getRowField($normalizedRow, ['tipe produk']) ?? '')));
-        $hasServiceHeaders = $this->hasAnyRowKey($normalizedRow, ['nama layanan', 'tarif dasar']);
+        $hasServiceHeaders = $this->hasAnyRowKey($normalizedRow, ['nama layanan', 'tarif layanan', 'tarif dasar']);
         $tipe = $tipeInput ?: ($hasServiceHeaders ? 'service' : 'basic');
         $v1Name = trim((string) ($this->getRowField($normalizedRow, ['nama varian 1']) ?? ''));
         $v1Opt = trim((string) ($this->getRowField($normalizedRow, ['opsi varian 1']) ?? ''));
-        $harga = (float) ($this->getRowField($normalizedRow, ['harga jual', 'harga dasar', 'tarif dasar']) ?? 0);
+        $harga = (float) ($this->getRowField($normalizedRow, ['harga jual', 'tarif layanan', 'harga dasar', 'tarif dasar']) ?? 0);
         $satuan = trim((string) ($this->getRowField($normalizedRow, ['satuan']) ?? ''));
         $lacakStok = ($tipe === 'service' || $this->hasAnyRowKey($normalizedRow, ['nama layanan']))
             ? false

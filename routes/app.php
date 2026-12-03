@@ -101,7 +101,7 @@ Route::middleware('auth:business')->group(function () {
         require __DIR__.'/app/inventories.php';
         require __DIR__.'/app/employees.php';
         require __DIR__.'/app/settings.php';
-        require __DIR__.'/app/transactions.php';
+        require __DIR__.'/app/sales.php';
         require __DIR__.'/app/customers.php';
         require __DIR__.'/app/promotions.php';
         require __DIR__.'/app/reports.php';

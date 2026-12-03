@@ -205,10 +205,10 @@ class ServiceProductController extends Controller
         $hasMultiOutlet = $business ? $business->hasFeature(FeatureEnum::MULTI_OUTLET) : true;
 
         $headers = [
-            'Kode Layanan', 'Barcode', 'Nama Layanan', 'Kategori', 'Deskripsi', 'Tarif Dasar', 'Status Tampil',
+            'Kode Layanan', 'Barcode', 'Nama Layanan', 'Kategori', 'Deskripsi', 'Tarif Layanan', 'Status Tampil',
         ];
 
-        $outlets = Outlet::currentBusiness()->active()->get();
+        $outlets = Outlet::currentBusiness()->active()->orderBy('name')->get();
         if ($hasMultiOutlet && $outlets->count() > 1) {
             foreach ($outlets as $outlet) {
                 $headers[] = 'Outlet: '.$outlet->name;
@@ -234,12 +234,12 @@ class ServiceProductController extends Controller
             ['Nama Layanan', 'Teks (Wajib)', 'Nama produk layanan / jasa.'],
             ['Kategori', 'Teks (Opsional)', 'Nama kategori layanan. Jika belum terdaftar, sistem akan otomatis menambahkannya.'],
             ['Deskripsi', 'Teks (Opsional)', 'Keterangan detail rincian pengerjaan layanan.'],
-            ['Tarif Dasar', 'Angka (Wajib)', 'Tarif layanan dalam format angka tanpa titik/koma (contoh: 35000).'],
+            ['Tarif Layanan', 'Angka (Wajib)', 'Tarif layanan dalam format angka tanpa titik/koma (contoh: 35000).'],
             ['Status Tampil', 'Teks (Ya / Tidak)', 'Ketik Ya agar layanan muncul di katalog transaksi kasir, atau Tidak untuk menyembunyikannya.'],
         ];
 
         if ($hasMultiOutlet && $outlets->count() > 1) {
-            $instructions[] = ['Outlet: [Nama Outlet]', 'Teks (Ya / Tidak)', 'Ketik Ya jika layanan tersedia untuk ditransaksikan di outlet tersebut.'];
+            $instructions[] = ['Outlet: [Nama Outlet]', 'Teks (Ya / Tidak)', 'Ketik Ya jika layanan aktif & tersedia di outlet tersebut, atau Tidak untuk menonaktifkannya.'];
         }
 
         $export = new class($headers, $dummyData, $instructions) implements WithMultipleSheets

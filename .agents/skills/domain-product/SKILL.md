@@ -112,7 +112,7 @@ Modul Produk dilindungi oleh 4 feature flag pada `FeatureEnum`:
 | Feature Flag | Tier Langganan | Deskripsi Fungsional & Proteksi |
 | :--- | :--- | :--- |
 | `product_catalog` | Micro+ | Akses dasar katalog produk single dan kategori. Dilindungi `plan.feature:product_catalog,service_catalog`. |
-| `product_variant` | Basic+ | Matriks opsi varian, bagian Varian di form produk. Dilindungi `<FeatureLock :feature="$enums.FeatureEnum.PRODUCT_VARIANT">`. |
+| `product_variant` | Basic+ | Matriks opsi varian, bagian Varian di form produk. Dilindungi `v-feature="$enums.FeatureEnum.PRODUCT_VARIANT"`. |
 | `product_bom` | Pro+ | Resep bahan baku per item varian, sub-menu Bahan Baku (`/inventories/raw-materials`) dan Resep (`/master/recipes`). Dilindungi `plan.feature:product_bom`. |
 | `product_modifier` | Pro+ | Opsi tambahan produk, bagian Modifier di form produk, sub-menu Modifier (`/master/modifiers`). Dilindungi `plan.feature:product_modifier`. |
 

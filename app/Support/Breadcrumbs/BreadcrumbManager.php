@@ -232,37 +232,32 @@ class BreadcrumbManager
                 ['label' => 'Detail Mutasi', 'url' => null],
             ],
 
-            // Transactions Module
-            'transactions.sales.index' => [
-                ['label' => 'Transaksi', 'url' => null],
-                ['label' => 'Penjualan', 'url' => self::safeRoute('transactions.sales.index')],
+            // Sales Module
+            'sales.pos.index' => [
+                ['label' => 'Penjualan', 'url' => null],
+                ['label' => 'Transaksi POS', 'url' => self::safeRoute('sales.pos.index')],
             ],
-            'transactions.sales.show' => [
-                ['label' => 'Transaksi', 'url' => null],
-                ['label' => 'Penjualan', 'url' => self::safeRoute('transactions.sales.index')],
-                ['label' => 'Detail Penjualan', 'url' => null],
+            'sales.pos.show' => [
+                ['label' => 'Penjualan', 'url' => null],
+                ['label' => 'Transaksi POS', 'url' => self::safeRoute('sales.pos.index')],
+                ['label' => 'Detail Transaksi', 'url' => null],
             ],
-            'transactions.sales.invoices.index' => [
-                ['label' => 'Transaksi', 'url' => null],
-                ['label' => 'Invoice Piutang', 'url' => self::safeRoute('transactions.sales.invoices.index')],
+            'sales.invoices.index' => [
+                ['label' => 'Penjualan', 'url' => null],
+                ['label' => 'Faktur Penjualan', 'url' => self::safeRoute('sales.invoices.index')],
             ],
-            'transactions.sales.invoices.create' => [
-                ['label' => 'Transaksi', 'url' => null],
-                ['label' => 'Invoice Piutang', 'url' => self::safeRoute('transactions.sales.invoices.index')],
-                ['label' => 'Buat Invoice', 'url' => null],
+            'sales.invoices.show' => [
+                ['label' => 'Penjualan', 'url' => null],
+                ['label' => 'Faktur Penjualan', 'url' => self::safeRoute('sales.invoices.index')],
+                ['label' => 'Detail Faktur', 'url' => null],
             ],
-            'transactions.sales.invoices.show' => [
-                ['label' => 'Transaksi', 'url' => null],
-                ['label' => 'Invoice Piutang', 'url' => self::safeRoute('transactions.sales.invoices.index')],
-                ['label' => 'Detail Invoice', 'url' => null],
+            'sales.shifts.index' => [
+                ['label' => 'Penjualan', 'url' => null],
+                ['label' => 'Shift Kasir', 'url' => self::safeRoute('sales.shifts.index')],
             ],
-            'transactions.shifts.index' => [
-                ['label' => 'Transaksi', 'url' => null],
-                ['label' => 'Shift Kasir', 'url' => self::safeRoute('transactions.shifts.index')],
-            ],
-            'transactions.shifts.show' => [
-                ['label' => 'Transaksi', 'url' => null],
-                ['label' => 'Shift Kasir', 'url' => self::safeRoute('transactions.shifts.index')],
+            'sales.shifts.show' => [
+                ['label' => 'Penjualan', 'url' => null],
+                ['label' => 'Shift Kasir', 'url' => self::safeRoute('sales.shifts.index')],
                 ['label' => 'Detail Shift', 'url' => null],
             ],
 
@@ -528,9 +523,9 @@ class BreadcrumbManager
             'opnames' => 'Stok Opname',
             'adjustments' => 'Penyesuaian Stok',
             'transfers' => 'Mutasi Stok',
-            'transactions' => 'Transaksi',
-            'sales' => 'Faktur Penjualan',
-            'invoices' => 'Invoice Piutang',
+            'sales' => 'Penjualan',
+            'pos' => 'Transaksi POS',
+            'invoices' => 'Faktur Penjualan',
             'shifts' => 'Shift Kasir',
             'customers' => 'Pelanggan',
             'promotions' => 'Promosi & Diskon',

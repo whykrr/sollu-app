@@ -25,6 +25,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
+use Maatwebsite\Excel\Facades\Excel;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -719,21 +720,93 @@ class ServiceProductControllerTest extends TestCase
         $response->assertSessionHas(FlashDataVariable::SUCCESS->value);
     }
 
+    public function test_service_sellable_and_is_show_can_be_toggled_independently(): void
+    {
+        $createResponse = $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/master/services", [
+                'name' => 'Potong Rambut Khusus Kasir',
+                'code' => 'SRV-IND-01',
+                'base_price' => 45000,
+                'sellable' => false,
+                'is_show' => true,
+            ]);
+
+        $createResponse->assertSessionHasNoErrors();
+
+        $service = Product::where('code', 'SRV-IND-01')->firstOrFail();
+        $this->assertFalse((bool) $service->sellable);
+        $this->assertTrue((bool) $service->is_show);
+
+        $updateResponse = $this->actingAs($this->user, 'business')
+            ->put("http://{$this->appDomain}/master/services/{$service->id}", [
+                'name' => 'Potong Rambut Khusus Kasir',
+                'code' => 'SRV-IND-01',
+                'base_price' => 45000,
+                'sellable' => true,
+                'is_show' => false,
+            ]);
+
+        $updateResponse->assertSessionHasNoErrors();
+
+        $service->refresh();
+        $this->assertTrue((bool) $service->sellable);
+        $this->assertFalse((bool) $service->is_show);
+    }
+
     public function test_import_template_endpoint_returns_binary_excel_download(): void
     {
+        Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Cabang Zeta',
+            'is_active' => true,
+        ]);
+        Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Cabang Alpha',
+            'is_active' => true,
+        ]);
+
         $response = $this->actingAs($this->user, 'business')
             ->get("http://{$this->appDomain}/master/services/import-template");
 
         $response->assertStatus(200);
         $response->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+        $sheets = Excel::toArray(new class {}, $response->getFile()->getPathname());
+        $headers = $sheets[0][0] ?? [];
+
+        $this->assertEquals([
+            'Kode Layanan',
+            'Barcode',
+            'Nama Layanan',
+            'Kategori',
+            'Deskripsi',
+            'Tarif Layanan',
+            'Status Tampil',
+            'Outlet: Cabang Alpha',
+            'Outlet: Cabang Zeta',
+        ], $headers);
+        $this->assertNotContains('Tarif Dasar', $headers);
+        $this->assertNotContains('Tipe Produk', $headers);
     }
 
     public function test_import_job_imports_service_product_using_service_template_headers(): void
     {
         Storage::fake('local');
+        $outletAlpha = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Cabang Alpha',
+            'is_active' => true,
+        ]);
+        $outletBeta = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Cabang Beta',
+            'is_active' => true,
+        ]);
+
         $csvContent = implode("\n", [
-            'Kode Layanan,Barcode,Nama Layanan,Kategori,Deskripsi,Tarif Dasar,Status Tampil',
-            'SRV-BARBER-99,899888999,Potong Rambut Pompadour,Grooming,Potong rambut model pompadour klimis,45000,Ya',
+            'Kode Layanan,Barcode,Nama Layanan,Kategori,Deskripsi,Tarif Layanan,Status Tampil,Outlet: Cabang Alpha,Outlet: Cabang Beta',
+            'SRV-BARBER-99,899888999,Potong Rambut Pompadour,Grooming,Potong rambut model pompadour klimis,45000,Ya,Ya,Tidak',
         ]);
         $filePath = 'imports/test_service_import.csv';
         Storage::disk('local')->put($filePath, $csvContent);
@@ -746,12 +819,13 @@ class ServiceProductControllerTest extends TestCase
 
         $job->handle();
 
-        $this->assertDatabaseHas('products', [
-            'business_id' => $this->business->id,
-            'name' => 'Potong Rambut Pompadour',
-            'code' => 'SRV-BARBER-99',
-            'product_type' => 'service',
-        ]);
+        $service = Product::where('business_id', $this->business->id)
+            ->where('code', 'SRV-BARBER-99')
+            ->firstOrFail();
+
+        $this->assertEquals('Potong Rambut Pompadour', $service->name);
+        $this->assertEquals(ProductTypeEnum::SERVICE, $service->product_type);
+        $this->assertEquals(45000, $service->prices()->whereNull('outlet_id')->firstOrFail()->amount);
 
         $this->assertDatabaseHas('product_items', [
             'business_id' => $this->business->id,
@@ -759,5 +833,70 @@ class ServiceProductControllerTest extends TestCase
             'barcode' => '899888999',
             'name' => 'Potong Rambut Pompadour',
         ]);
+
+        $this->assertDatabaseHas('outlet_product', [
+            'product_id' => $service->id,
+            'outlet_id' => $outletAlpha->id,
+            'is_enabled' => true,
+        ]);
+        $this->assertDatabaseHas('outlet_product', [
+            'product_id' => $service->id,
+            'outlet_id' => $outletBeta->id,
+            'is_enabled' => false,
+        ]);
+    }
+
+    public function test_import_job_accepts_legacy_tarif_dasar_header_and_export_matches_service_template(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $csvContent = implode("\n", [
+            'Kode Layanan,Barcode,Nama Layanan,Kategori,Deskripsi,Tarif Dasar,Status Tampil',
+            'SRV-LEGACY-01,899777666,Creambath Legacy,Perawatan,Creambath kulit kepala,85000,Tidak',
+        ]);
+        $filePath = 'imports/test_service_legacy.csv';
+        Storage::disk('local')->put($filePath, $csvContent);
+
+        $importJob = new ImportProductJob(
+            user: $this->user,
+            filePath: $filePath,
+            businessId: $this->business->id
+        );
+        $importJob->handle();
+
+        $service = Product::where('business_id', $this->business->id)
+            ->where('code', 'SRV-LEGACY-01')
+            ->firstOrFail();
+        $this->assertEquals(85000, $service->prices()->whereNull('outlet_id')->firstOrFail()->amount);
+        $this->assertFalse((bool) $service->is_show);
+
+        $exportJob = new ExportProductJob($this->user, $this->business->id, ['product_type' => 'service']);
+        $exportJob->handle();
+
+        $exportedFiles = Storage::disk('public')->files('exports');
+        $this->assertCount(1, $exportedFiles);
+
+        $sheets = Excel::toArray(new class {}, Storage::disk('public')->path($exportedFiles[0]));
+        $rows = $sheets[0] ?? [];
+
+        $this->assertEquals([
+            'Kode Layanan',
+            'Barcode',
+            'Nama Layanan',
+            'Kategori',
+            'Deskripsi',
+            'Tarif Layanan',
+            'Status Tampil',
+        ], $rows[0] ?? []);
+        $this->assertEquals([
+            'SRV-LEGACY-01',
+            '899777666',
+            'Creambath Legacy',
+            'Perawatan',
+            'Creambath kulit kepala',
+            85000,
+            'Tidak',
+        ], $rows[1] ?? []);
     }
 }
