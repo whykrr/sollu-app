@@ -150,13 +150,13 @@ class EligibleItemsQueryPerformanceTest extends TestCase
                 'amount' => 15000 + ($i * 100),
             ]);
 
-            // Untuk separuh item, buat mutasi InitialStock
+            // Untuk separuh item, buat mutasi Adjustment
             if ($i % 2 === 0) {
                 InventoryMovement::create([
                     'business_id' => $this->business->id,
                     'outlet_id' => $this->outlet->id,
                     'inventory_item_id' => $invItem->id,
-                    'movement_type' => InventoryMovementType::InitialStock,
+                    'movement_type' => InventoryMovementType::Adjustment,
                     'qty_change' => 10,
                     'stock_before' => 0,
                     'stock_after' => 10,
@@ -173,16 +173,15 @@ class EligibleItemsQueryPerformanceTest extends TestCase
         DB::enableQueryLog();
 
         $response = $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/inventories/adjustments/initial-stock/eligible-items?outlet_id={$this->outlet->id}");
+            ->getJson("http://{$this->appDomain}/api/internal/inventory-items/search?outlet_id={$this->outlet->id}&limit=50");
 
         $response->assertOk();
         $data = $response->json('data');
 
-        // Hanya 20 item yang belum memiliki mutasi yang dikembalikan
-        $this->assertCount(20, $data);
+        $this->assertCount(40, $data);
 
         $first = $data[0];
-        $this->assertArrayHasKey('uom_name', $first);
+        $this->assertArrayHasKey('uom', $first);
         $this->assertArrayHasKey('sku', $first);
         $this->assertArrayHasKey('current_stock', $first);
 

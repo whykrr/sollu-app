@@ -62,15 +62,9 @@
                     <p class="text-xs text-slate-500">Dibuat Oleh</p>
                     <p class="text-slate-700">{{ adjustment.creator?.name || '-' }}</p>
                 </div>
-                <div>
+                <div class="col-span-2 sm:col-span-1">
                     <p class="text-xs text-slate-500">Outlet</p>
                     <p class="text-slate-700">{{ adjustment.outlet?.name || '-' }}</p>
-                </div>
-                <div>
-                    <p class="text-xs text-slate-500">Alasan</p>
-                    <p class="font-medium text-slate-700">
-                        {{ getLabel('AdjustmentReason', adjustment.reason) }}
-                    </p>
                 </div>
                 <div
                     v-if="adjustment.approver"
@@ -99,6 +93,7 @@
                         >
                             <tr>
                                 <th class="p-2.5">Barang</th>
+                                <th class="p-2.5">Alasan</th>
                                 <th class="p-2.5 text-right">Perubahan Qty</th>
                                 <th
                                     v-if="
@@ -118,7 +113,7 @@
                                 >
                                     Stok Sesudah
                                 </th>
-                                <th class="p-2.5">Keterangan</th>
+                                <th class="p-2.5">Catatan</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-100 bg-white">
@@ -133,6 +128,9 @@
                                         SKU: {{ item.inventory_item?.sku || '-' }} | Satuan:
                                         {{ item.inventory_item?.uom?.name || '-' }}
                                     </div>
+                                </td>
+                                <td class="p-2.5 text-slate-700 whitespace-nowrap">
+                                    {{ getLabel('AdjustmentReason', item.reason) || '-' }}
                                 </td>
                                 <td
                                     class="p-2.5 text-right font-bold"

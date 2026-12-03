@@ -24,4 +24,27 @@ enum AdjustmentReason: string
             self::Other => 'Lainnya',
         };
     }
+
+    /**
+     * Cases available for manual stock adjustment entries.
+     *
+     * @return array<int, self>
+     */
+    public static function manualCases(): array
+    {
+        return array_values(array_filter(
+            self::cases(),
+            fn (self $case) => $case !== self::InitialStock
+        ));
+    }
+
+    /**
+     * Backed values available for manual stock adjustment entries.
+     *
+     * @return array<int, string>
+     */
+    public static function manualValues(): array
+    {
+        return array_map(fn (self $case) => $case->value, self::manualCases());
+    }
 }

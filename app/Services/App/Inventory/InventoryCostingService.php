@@ -205,10 +205,10 @@ class InventoryCostingService
             $newUnitCost,
             $user
         ) {
-            // Validasi: pastikan tidak ada mutasi selain InitialStock
+            // Validasi: pastikan tidak ada mutasi selain Adjustment (stok awal)
             $hasOtherMovements = InventoryMovement::where('inventory_item_id', $item->id)
                 ->where('outlet_id', $outlet->id)
-                ->where('movement_type', '!=', InventoryMovementType::InitialStock)
+                ->where('movement_type', '!=', InventoryMovementType::Adjustment)
                 ->exists();
 
             if ($hasOtherMovements) {
@@ -236,7 +236,7 @@ class InventoryCostingService
             // Cari movement awal atau buat baru
             $movement = InventoryMovement::where('inventory_item_id', $item->id)
                 ->where('outlet_id', $outlet->id)
-                ->where('movement_type', InventoryMovementType::InitialStock)
+                ->where('movement_type', InventoryMovementType::Adjustment)
                 ->first();
 
             if ($movement) {
@@ -247,7 +247,7 @@ class InventoryCostingService
                 $movement->unit_cost = $newUnitCost;
                 $movement->total_cost = $totalValueAfter;
                 $movement->balance_value_after = $totalValueAfter;
-                $movement->description = 'Input Stok Awal (Diperbarui)';
+                $movement->description = 'Stok awal produk';
                 $movement->created_by = $user?->id;
                 $movement->save();
             } else {
@@ -255,7 +255,7 @@ class InventoryCostingService
                     'business_id' => $business->id,
                     'outlet_id' => $outlet->id,
                     'inventory_item_id' => $item->id,
-                    'movement_type' => InventoryMovementType::InitialStock,
+                    'movement_type' => InventoryMovementType::Adjustment,
                     'qty_change' => +$newQty,
                     'stock_before' => 0,
                     'stock_after' => $newQty,
@@ -263,7 +263,7 @@ class InventoryCostingService
                     'unit_cost' => $newUnitCost,
                     'total_cost' => $totalValueAfter,
                     'balance_value_after' => $totalValueAfter,
-                    'description' => 'Input Stok Awal '.$item->name,
+                    'description' => 'Stok awal produk',
                     'created_by' => $user?->id,
                     'created_at' => now(),
                 ]);

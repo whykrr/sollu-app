@@ -333,7 +333,7 @@ class ProductInventoryMultiOutletTest extends TestCase
             'business_id' => $this->business->id,
             'outlet_id' => $this->outletA->id,
             'inventory_item_id' => $inventoryItem->id,
-            'movement_type' => InventoryMovementType::InitialStock->value,
+            'movement_type' => InventoryMovementType::Adjustment->value,
             'qty_change' => 15,
             'stock_before' => 0,
             'stock_after' => 15,

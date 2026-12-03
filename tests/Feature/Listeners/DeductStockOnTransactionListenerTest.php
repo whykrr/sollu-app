@@ -132,7 +132,7 @@ class DeductStockOnTransactionListenerTest extends TestCase
             item: $invItem,
             qty: 10.0,
             unitCost: 50000.0,
-            movementType: InventoryMovementType::InitialStock,
+            movementType: InventoryMovementType::Adjustment,
             description: 'Saldo Awal Kaos'
         );
 
@@ -214,7 +214,7 @@ class DeductStockOnTransactionListenerTest extends TestCase
             item: $invBijiKopi,
             qty: 100.0,
             unitCost: 200.0,
-            movementType: InventoryMovementType::InitialStock
+            movementType: InventoryMovementType::Adjustment
         );
 
         // Bahan Baku 2: Susu Segar
@@ -241,7 +241,7 @@ class DeductStockOnTransactionListenerTest extends TestCase
             item: $invSusu,
             qty: 500.0,
             unitCost: 50.0,
-            movementType: InventoryMovementType::InitialStock
+            movementType: InventoryMovementType::Adjustment
         );
 
         // 2. Menu F&B: Kopi Susu dengan Resep BOM aktif

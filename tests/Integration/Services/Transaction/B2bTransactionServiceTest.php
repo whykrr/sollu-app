@@ -230,7 +230,7 @@ class B2bTransactionServiceTest extends TestCase
             $this->inventoryItem,
             20.0,
             50000.0,
-            InventoryMovementType::InitialStock,
+            InventoryMovementType::Adjustment,
             null,
             'Stok Awal',
             $this->user
@@ -294,7 +294,7 @@ class B2bTransactionServiceTest extends TestCase
             $this->inventoryItem,
             10.0,
             40000.0,
-            InventoryMovementType::InitialStock,
+            InventoryMovementType::Adjustment,
             null,
             'Stok Awal',
             $this->user
@@ -409,7 +409,7 @@ class B2bTransactionServiceTest extends TestCase
             $this->inventoryItem,
             10.0,
             50000.0,
-            InventoryMovementType::InitialStock,
+            InventoryMovementType::Adjustment,
             null,
             'Stok Awal',
             $this->user

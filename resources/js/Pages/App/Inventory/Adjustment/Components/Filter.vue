@@ -18,15 +18,6 @@
                 @change="updateQuery"
             />
 
-            <!-- Reason Filter -->
-            <FilterDropdown
-                v-model="filterForm.reason"
-                label="Alasan"
-                :options="reasonOptions"
-                all-option-label="Semua Alasan"
-                @change="updateQuery"
-            />
-
             <!-- Outlet Filter: HANYA jika outlet user > 1 DAN tidak ada selectedOutlet aktif di sidebar -->
             <FilterDropdown
                 v-if="outletOptions.length > 1 && !selectedOutlet"
@@ -99,7 +90,6 @@ const outletOptions = computed(() =>
 )
 
 const statusOptions = computed(() => getOptions('AdjustmentStatus'))
-const reasonOptions = computed(() => getOptions('AdjustmentReason'))
 
 const toolItems = computed(() => {
     const items = []
@@ -124,7 +114,6 @@ const filterForm = reactive({
     date_from: props.filters?.date_from || '',
     date_to: props.filters?.date_to || '',
     status: props.filters?.status || '',
-    reason: props.filters?.reason || '',
     outlet_id: props.filters?.outlet_id ? String(props.filters.outlet_id) : '',
     search: props.filters?.search || '',
 })
@@ -144,7 +133,7 @@ const updateQuery = () => {
         date_from: filterForm.date_from || undefined,
         date_to: filterForm.date_to || undefined,
         status: filterForm.status || undefined,
-        reason: filterForm.reason || undefined,
+        reason: undefined,
         outlet_id: filterForm.outlet_id !== '' ? filterForm.outlet_id : undefined,
         search: filterForm.search || undefined,
         page: 1,

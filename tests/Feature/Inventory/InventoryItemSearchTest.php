@@ -349,13 +349,13 @@ class InventoryItemSearchTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'adjustment_number' => 'ADJ-TEST-001',
             'status' => AdjustmentStatus::Draft->value,
-            'reason' => AdjustmentReason::Correction->value,
             'created_by' => $this->user->id,
         ]);
 
         StockAdjustmentItem::create([
             'stock_adjustment_id' => $adj->id,
             'inventory_item_id' => $this->invCoffee->id,
+            'reason' => AdjustmentReason::Correction->value,
             'movement_type' => InventoryMovementType::AdjustmentIn,
             'qty_change' => 10,
             'description' => 'Test adjustment',

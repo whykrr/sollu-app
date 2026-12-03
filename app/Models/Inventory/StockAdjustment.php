@@ -2,7 +2,6 @@
 
 namespace App\Models\Inventory;
 
-use App\Enums\AdjustmentReason;
 use App\Enums\AdjustmentStatus;
 use App\Models\Business;
 use App\Models\Outlet;
@@ -25,7 +24,6 @@ use Illuminate\Support\Carbon;
  * @property string $outlet_id
  * @property string $adjustment_number
  * @property AdjustmentStatus $status
- * @property AdjustmentReason $reason
  * @property string|null $notes
  * @property string $created_by
  * @property string|null $approved_by
@@ -53,7 +51,6 @@ class StockAdjustment extends Model
         'outlet_id',
         'adjustment_number',
         'status',
-        'reason',
         'notes',
         'created_by',
         'approved_by',
@@ -67,14 +64,12 @@ class StockAdjustment extends Model
         'adjustment_number',
         'created_at',
         'status',
-        'reason',
     ];
 
     protected function casts(): array
     {
         return [
             'status' => AdjustmentStatus::class,
-            'reason' => AdjustmentReason::class,
             'approved_at' => 'datetime',
             'voided_at' => 'datetime',
         ];
@@ -136,9 +131,6 @@ class StockAdjustment extends Model
         )->when(
             $filters['status'] ?? false,
             fn (Builder $q, $value) => $q->where('status', $value)
-        )->when(
-            $filters['reason'] ?? false,
-            fn (Builder $q, $value) => $q->where('reason', $value)
         )->when(
             $filters['outlet_id'] ?? false,
             fn (Builder $q, $value) => $q->where('outlet_id', $value)

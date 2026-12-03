@@ -203,51 +203,47 @@ class InitialStockAdjustmentTest extends TestCase
         );
     }
 
-    public function test_adjustment_eligible_items_only_returns_items_without_movements(): void
+    public function test_removed_initial_stock_eligible_items_route_returns_404(): void
     {
-        $freshItem = $this->createTrackedItem('Fresh Item', 'FRESH-01');
-        $usedItem = $this->createTrackedItem('Used Item', 'USED-01');
-
-        InventoryMovement::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $this->outlet->id,
-            'inventory_item_id' => $usedItem->id,
-            'movement_type' => InventoryMovementType::InitialStock,
-            'qty_change' => 10,
-            'stock_before' => 0,
-            'stock_after' => 10,
-            'cost' => 5000,
-            'unit_cost' => 5000,
-            'total_cost' => 50000,
-            'balance_value_after' => 50000,
-            'created_by' => $this->user->id,
-            'created_at' => now(),
-        ]);
-
-        $response = $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/inventories/adjustments/initial-stock/eligible-items?outlet_id={$this->outlet->id}");
-
-        $response->assertOk();
-        $ids = collect($response->json('data'))->pluck('id');
-        $this->assertTrue($ids->contains($freshItem->id));
-        $this->assertFalse($ids->contains($usedItem->id));
+        $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/inventories/adjustments/initial-stock/eligible-items?outlet_id={$this->outlet->id}")
+            ->assertNotFound();
     }
 
-    public function test_stock_adjustment_with_initial_stock_reason_records_initial_stock_movement_under_adjustment_group(): void
+    public function test_manual_stock_adjustment_rejects_initial_stock_reason_and_accepts_correction_with_note(): void
     {
         $freshItem = $this->createTrackedItem('Produk Stok Awal', 'INIT-001');
 
+        // 1. Alasan initial_stock ditolak di input manual Penyesuaian Stok
+        $rejectedResponse = $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/inventories/adjustments", [
+                'outlet_id' => $this->outlet->id,
+                'is_draft' => false,
+                'items' => [
+                    [
+                        'inventory_item_id' => $freshItem->id,
+                        'reason' => AdjustmentReason::InitialStock->value,
+                        'qty_change' => 30,
+                        'unit_cost' => 12000,
+                        'description' => 'Stok awal',
+                    ],
+                ],
+            ]);
+
+        $rejectedResponse->assertSessionHasErrors(['items.0.reason']);
+
+        // 2. Flow user: pilih Koreksi + catatan "stok awal"
         $payload = [
             'outlet_id' => $this->outlet->id,
-            'reason' => AdjustmentReason::InitialStock->value,
             'notes' => 'Input stok awal pembukaan toko',
             'is_draft' => false,
             'items' => [
                 [
                     'inventory_item_id' => $freshItem->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 30,
                     'unit_cost' => 12000,
-                    'description' => 'Stok awal fisik gudang',
+                    'description' => 'Stok awal',
                 ],
             ],
         ];
@@ -258,12 +254,10 @@ class InitialStockAdjustmentTest extends TestCase
         $response->assertSessionHasNoErrors();
         $response->assertSessionHas('success');
 
-        $adjustment = StockAdjustment::where('business_id', $this->business->id)
-            ->where('reason', AdjustmentReason::InitialStock)
-            ->first();
-
+        $adjustment = StockAdjustment::where('business_id', $this->business->id)->first();
         $this->assertNotNull($adjustment);
         $this->assertEquals(AdjustmentStatus::Approved, $adjustment->status);
+        $this->assertEquals(AdjustmentReason::Correction, $adjustment->items()->first()->reason);
 
         $balance = InventoryBalance::where('inventory_item_id', $freshItem->id)
             ->where('outlet_id', $this->outlet->id)
@@ -278,65 +272,10 @@ class InitialStockAdjustmentTest extends TestCase
             ->first();
 
         $this->assertNotNull($movement);
-        $this->assertEquals(InventoryMovementType::InitialStock, $movement->movement_type);
+        $this->assertEquals(InventoryMovementType::AdjustmentIn, $movement->movement_type);
         $this->assertEquals('adjustment', $movement->movement_type->group());
         $this->assertEquals(StockAdjustment::class, $movement->reference_type);
         $this->assertEquals($adjustment->id, $movement->reference_id);
-    }
-
-    public function test_stock_adjustment_initial_stock_validates_positive_qty_required_cost_and_no_prior_movements(): void
-    {
-        $freshItem = $this->createTrackedItem('Validasi Item', 'VAL-001');
-
-        // 1. Qty <= 0 and missing unit_cost rejected
-        $invalidResponse = $this->actingAs($this->user, 'business')
-            ->post("http://{$this->appDomain}/inventories/adjustments", [
-                'outlet_id' => $this->outlet->id,
-                'reason' => AdjustmentReason::InitialStock->value,
-                'is_draft' => false,
-                'items' => [
-                    [
-                        'inventory_item_id' => $freshItem->id,
-                        'qty_change' => -5,
-                        'description' => 'Invalid qty',
-                    ],
-                ],
-            ]);
-
-        $invalidResponse->assertSessionHasErrors(['items.0.qty_change', 'items.0.unit_cost']);
-
-        // 2. Existing movement blocks InitialStock adjustment
-        InventoryMovement::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $this->outlet->id,
-            'inventory_item_id' => $freshItem->id,
-            'movement_type' => InventoryMovementType::Purchase,
-            'qty_change' => 5,
-            'stock_before' => 0,
-            'stock_after' => 5,
-            'cost' => 10000,
-            'unit_cost' => 10000,
-            'total_cost' => 50000,
-            'balance_value_after' => 50000,
-            'created_by' => $this->user->id,
-            'created_at' => now(),
-        ]);
-
-        $blockedResponse = $this->actingAs($this->user, 'business')
-            ->post("http://{$this->appDomain}/inventories/adjustments", [
-                'outlet_id' => $this->outlet->id,
-                'reason' => AdjustmentReason::InitialStock->value,
-                'is_draft' => false,
-                'items' => [
-                    [
-                        'inventory_item_id' => $freshItem->id,
-                        'qty_change' => 10,
-                        'unit_cost' => 10000,
-                        'description' => 'Should be blocked',
-                    ],
-                ],
-            ]);
-
-        $blockedResponse->assertSessionHasErrors(['items']);
+        $this->assertEquals('Stok awal', $movement->description);
     }
 }

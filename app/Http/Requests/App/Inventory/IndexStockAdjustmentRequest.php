@@ -2,7 +2,6 @@
 
 namespace App\Http\Requests\App\Inventory;
 
-use App\Enums\AdjustmentReason;
 use App\Enums\AdjustmentStatus;
 use App\Enums\PermissionEnum;
 use Illuminate\Contracts\Validation\ValidationRule;
@@ -30,13 +29,12 @@ class IndexStockAdjustmentRequest extends FormRequest
         return [
             'search' => ['nullable', 'string', 'max:255'],
             'status' => ['nullable', 'string', Rule::enum(AdjustmentStatus::class)],
-            'reason' => ['nullable', 'string', Rule::enum(AdjustmentReason::class)],
             'outlet_id' => ['nullable', 'uuid'],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
             'adjustment_id' => ['nullable', 'uuid'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
-            'sort' => ['nullable', 'string', 'in:created_at,adjustment_number'],
+            'sort' => ['nullable', 'string', 'in:created_at,adjustment_number,status'],
             'direction' => ['nullable', 'string', 'in:asc,desc'],
         ];
     }

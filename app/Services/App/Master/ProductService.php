@@ -1105,12 +1105,12 @@ class ProductService
 
         $initialMovement = InventoryMovement::where('inventory_item_id', $invItem->id)
             ->where('outlet_id', $outlet->id)
-            ->where('movement_type', InventoryMovementType::InitialStock)
+            ->where('movement_type', InventoryMovementType::Adjustment)
             ->first();
 
         $hasOtherMovements = InventoryMovement::where('inventory_item_id', $invItem->id)
             ->where('outlet_id', $outlet->id)
-            ->where('movement_type', '!=', InventoryMovementType::InitialStock)
+            ->where('movement_type', '!=', InventoryMovementType::Adjustment)
             ->exists();
 
         if ($initialMovement) {
@@ -1132,6 +1132,7 @@ class ProductService
                             'unit_cost' => $cost,
                             'stock_before' => 0,
                             'stock_after' => $qty,
+                            'description' => 'Stok awal produk',
                         ]);
                 }
             }
@@ -1143,7 +1144,7 @@ class ProductService
                 qty: $qty,
                 unitCost: $cost,
                 user: $actor,
-                notes: 'Stok Awal Produk: '.$product->name
+                notes: 'Stok awal produk'
             );
         }
     }

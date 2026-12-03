@@ -267,12 +267,12 @@ class UniversalInventoryVoidTest extends TestCase
         // 1. Positive adjustment of +10 at Outlet A
         $adj = $adjService->create([
             'outlet_id' => $this->outletA->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Adjustment Uji',
             'is_draft' => false,
             'items' => [
                 [
                     'inventory_item_id' => $this->item->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 10,
                     'unit_cost' => 500,
                     'description' => 'Tambah 10',

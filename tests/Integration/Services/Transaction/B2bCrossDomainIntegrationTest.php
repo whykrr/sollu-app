@@ -177,7 +177,7 @@ class B2bCrossDomainIntegrationTest extends TestCase
             $this->inventoryItemA,
             10.0,
             600000.0,
-            InventoryMovementType::InitialStock,
+            InventoryMovementType::Adjustment,
             null,
             'Batch Pembelian 1',
             $this->userA

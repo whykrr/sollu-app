@@ -30,11 +30,6 @@
             <template #outlet="{ row }">
                 {{ row.outlet?.name || '-' }}
             </template>
-            <template #reason="{ row }">
-                <span>
-                    {{ getLabel('AdjustmentReason', row.reason) }}
-                </span>
-            </template>
             <template #items_count="{ row }">
                 <span>{{ row.items_count }} Item</span>
             </template>
@@ -89,7 +84,6 @@
 
 <script setup>
 import { ref } from 'vue'
-import { usePage } from '@inertiajs/vue3'
 import { faFilePdf, faCheck } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import axios from 'axios'
@@ -102,21 +96,13 @@ import AdjustmentFormPopUp from './Components/AdjustmentFormPopUp.vue'
 import AdjustmentDetailPopUp from './Components/AdjustmentDetailPopUp.vue'
 import FreezeStockPopUp from '@/Components/Inventory/FreezeStockPopUp.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
+import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
 
-const page = usePage()
 const popUpStore = usePopUpStore()
+const { can } = useAuth()
 const { getLabel, getColor } = useEnum()
-
-const can = permission => {
-    return (
-        page.props.auth?.permissions?.includes(permission) ||
-        page.props.auth?.permissions?.includes('inventory.*') ||
-        page.props.auth?.permissions?.includes('business.*') ||
-        Boolean(page.props.auth?.user?.is_root_user)
-    )
-}
 
 const exportPdf = id => {
     window.open(route('inventory.adjustments.export.pdf', id), '_blank')
@@ -142,7 +128,6 @@ const headers = [
         sortable: true,
     },
     { label: 'Outlet', slot: 'outlet', sortable: false },
-    { label: 'Alasan', field: 'reason', slot: 'reason', sortable: true },
     {
         label: 'Item',
         field: 'items_count',
@@ -158,7 +143,7 @@ const isLoadingDetail = ref(false)
 const openForm = () => {
     popUpStore.open({
         title: 'Buat Draf Penyesuaian Stok',
-        size: 'xl',
+        size: '2xl',
         component: AdjustmentFormPopUp,
     })
 }

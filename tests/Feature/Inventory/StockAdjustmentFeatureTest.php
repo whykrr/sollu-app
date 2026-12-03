@@ -160,7 +160,7 @@ class StockAdjustmentFeatureTest extends TestCase
     public function test_user_can_view_stock_adjustments_list()
     {
         $response = $this->actingAs($this->owner)
-            ->get("http://{$this->appDomain}/inventories/adjustments");
+            ->get("http://{$this->appDomain}/inventories/adjustments?sort=status&direction=asc");
 
         $response->assertOk();
     }
@@ -169,15 +169,15 @@ class StockAdjustmentFeatureTest extends TestCase
     {
         $payload = [
             'outlet_id' => $this->outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Pemeriksaan rutin mingguan',
             'is_draft' => true,
             'items' => [
                 [
                     'inventory_item_id' => $this->inventoryItem->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 20,
                     'unit_cost' => 15000,
-                    'description' => 'Penambahan stok fisik',
+                    'description' => null,
                 ],
             ],
         ];
@@ -192,14 +192,15 @@ class StockAdjustmentFeatureTest extends TestCase
             'business_id' => $this->business->id,
             'outlet_id' => $this->outlet->id,
             'status' => AdjustmentStatus::Draft->value,
-            'reason' => AdjustmentReason::Correction->value,
             'created_by' => $this->owner->id,
         ]);
 
         $this->assertDatabaseHas('stock_adjustment_items', [
             'inventory_item_id' => $this->inventoryItem->id,
+            'reason' => AdjustmentReason::Correction->value,
             'qty_change' => 20,
             'unit_cost' => 15000,
+            'description' => null,
         ]);
     }
 
@@ -207,12 +208,12 @@ class StockAdjustmentFeatureTest extends TestCase
     {
         $payload = [
             'outlet_id' => $this->outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Simpan dan terapkan langsung',
             'is_draft' => false,
             'items' => [
                 [
                     'inventory_item_id' => $this->inventoryItem->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 10,
                     'unit_cost' => 15000,
                     'description' => 'Terapkan langsung',
@@ -248,12 +249,12 @@ class StockAdjustmentFeatureTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'adjustment_number' => 'ADJ-20260922-001',
             'status' => AdjustmentStatus::Draft,
-            'reason' => AdjustmentReason::Correction,
             'created_by' => $this->supervisor->id,
         ]);
 
         $item = $adjustment->items()->create([
             'inventory_item_id' => $this->inventoryItem->id,
+            'reason' => AdjustmentReason::Correction,
             'movement_type' => InventoryMovementType::Adjustment,
             'qty_change' => 15,
             'unit_cost' => 12000,
@@ -278,6 +279,11 @@ class StockAdjustmentFeatureTest extends TestCase
         $item->refresh();
         $this->assertEquals(0, (float) $item->stock_before);
         $this->assertEquals(15, (float) $item->stock_after);
+
+        $pdfResponse = $this->actingAs($this->owner)
+            ->get("http://{$this->appDomain}/inventories/adjustments/{$adjustment->id}/pdf");
+
+        $pdfResponse->assertOk();
     }
 
     public function test_staff_with_update_permission_can_approve_draft_adjustment_in_flexible_mode(): void
@@ -297,12 +303,12 @@ class StockAdjustmentFeatureTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'adjustment_number' => 'ADJ-20260922-099',
             'status' => AdjustmentStatus::Draft,
-            'reason' => AdjustmentReason::Correction,
             'created_by' => $this->supervisor->id,
         ]);
 
         $adjustment->items()->create([
             'inventory_item_id' => $this->inventoryItem->id,
+            'reason' => AdjustmentReason::Correction,
             'movement_type' => InventoryMovementType::Adjustment,
             'qty_change' => 5,
             'unit_cost' => 10000,
@@ -341,12 +347,12 @@ class StockAdjustmentFeatureTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'adjustment_number' => 'ADJ-20260922-100',
             'status' => AdjustmentStatus::Draft,
-            'reason' => AdjustmentReason::Correction,
             'created_by' => $this->supervisor->id,
         ]);
 
         $adjustment->items()->create([
             'inventory_item_id' => $this->inventoryItem->id,
+            'reason' => AdjustmentReason::Correction,
             'movement_type' => InventoryMovementType::Adjustment,
             'qty_change' => 5,
             'description' => 'Koreksi draf',
@@ -376,12 +382,12 @@ class StockAdjustmentFeatureTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'adjustment_number' => 'ADJ-20260922-002',
             'status' => AdjustmentStatus::Draft,
-            'reason' => AdjustmentReason::Waste,
             'created_by' => $this->supervisor->id,
         ]);
 
         $adjustment->items()->create([
             'inventory_item_id' => $this->inventoryItem->id,
+            'reason' => AdjustmentReason::Waste,
             'movement_type' => InventoryMovementType::Waste,
             'qty_change' => 5,
             'description' => 'Barang rusak',
@@ -403,12 +409,12 @@ class StockAdjustmentFeatureTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'adjustment_number' => 'ADJ-20260922-003',
             'status' => AdjustmentStatus::Draft,
-            'reason' => AdjustmentReason::Correction,
             'created_by' => $this->supervisor->id,
         ]);
 
         $adjustment->items()->create([
             'inventory_item_id' => $this->inventoryItem->id,
+            'reason' => AdjustmentReason::Correction,
             'movement_type' => InventoryMovementType::Adjustment,
             'qty_change' => 10,
             'unit_cost' => 10000,
@@ -441,11 +447,11 @@ class StockAdjustmentFeatureTest extends TestCase
 
         $payload = [
             'outlet_id' => $this->outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Uji freeze',
             'items' => [
                 [
                     'inventory_item_id' => $this->inventoryItem->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 5,
                     'description' => 'Uji freeze',
                 ],

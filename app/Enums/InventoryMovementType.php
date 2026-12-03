@@ -21,7 +21,6 @@ enum InventoryMovementType: string
     case Opname = 'opname';
     case OpnameSurplus = 'opname_surplus';
     case OpnameDeficit = 'opname_deficit';
-    case InitialStock = 'initial_stock';
 
     /**
      * Get human-readable label in Indonesian.
@@ -29,7 +28,6 @@ enum InventoryMovementType: string
     public function label(): string
     {
         return match ($this) {
-            self::InitialStock => 'Stok Awal',
             self::Sale => 'Penjualan',
             self::SaleReturn => 'Retur/Void Penjualan',
             self::Purchase => 'Pembelian',
@@ -56,7 +54,6 @@ enum InventoryMovementType: string
     public function color(): string
     {
         return match ($this) {
-            self::InitialStock => 'badge-main',
             self::Purchase, self::TransferIn, self::AdjustmentIn, self::OpnameSurplus, self::RecipeReturn, self::SaleReturn => 'badge-success',
             self::Sale, self::RecipeDeduction, self::BundleDeduction => 'badge-info',
             self::TransferOut, self::PurchaseReturn => 'badge-warning',
@@ -73,7 +70,7 @@ enum InventoryMovementType: string
         return match ($this) {
             self::Purchase, self::PurchaseVoid, self::PurchaseReturn => 'purchase',
             self::Sale, self::SaleReturn, self::RecipeDeduction, self::RecipeReturn, self::BundleDeduction => 'sales',
-            self::InitialStock, self::Adjustment, self::AdjustmentIn, self::AdjustmentOut, self::Opname, self::OpnameSurplus, self::OpnameDeficit, self::Waste => 'adjustment',
+            self::Adjustment, self::AdjustmentIn, self::AdjustmentOut, self::Opname, self::OpnameSurplus, self::OpnameDeficit, self::Waste => 'adjustment',
             self::TransferIn, self::TransferOut => 'transfer',
         };
     }
@@ -98,7 +95,6 @@ enum InventoryMovementType: string
     public function isIncrease(): bool
     {
         return match ($this) {
-            self::InitialStock,
             self::Purchase,
             self::TransferIn,
             self::AdjustmentIn,

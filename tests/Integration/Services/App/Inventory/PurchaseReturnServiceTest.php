@@ -115,7 +115,7 @@ class PurchaseReturnServiceTest extends TestCase
             item: $inventoryItem,
             qty: 50,
             unitCost: 15000,
-            movementType: InventoryMovementType::InitialStock,
+            movementType: InventoryMovementType::Adjustment,
             reference: $supplier,
             description: 'Stok awal beras',
             user: $user

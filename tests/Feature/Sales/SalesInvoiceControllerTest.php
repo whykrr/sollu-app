@@ -204,7 +204,7 @@ class SalesInvoiceControllerTest extends TestCase
             $this->inventoryItem,
             50.0,
             45000.0,
-            InventoryMovementType::InitialStock,
+            InventoryMovementType::Adjustment,
             null,
             'Stok Masuk',
             $this->user
@@ -1202,7 +1202,7 @@ class SalesInvoiceControllerTest extends TestCase
             $inv2,
             50.0,
             25000.0,
-            InventoryMovementType::InitialStock,
+            InventoryMovementType::Adjustment,
             null,
             'Stok Masuk Item 2',
             $this->user

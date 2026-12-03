@@ -121,12 +121,12 @@ class StockAdjustmentSupervisionTest extends TestCase
         $service = app(StockAdjustmentService::class);
         $adj = $service->create([
             'outlet_id' => $this->outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Adjustment oleh staff',
             'is_draft' => false, // Attempt to directly approve
             'items' => [
                 [
                     'inventory_item_id' => $this->item->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 5,
                     'unit_cost' => 1000,
                 ],
@@ -157,12 +157,12 @@ class StockAdjustmentSupervisionTest extends TestCase
         $service = app(StockAdjustmentService::class);
         $adj = $service->create([
             'outlet_id' => $this->outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Adjustment oleh root user',
             'is_draft' => false,
             'items' => [
                 [
                     'inventory_item_id' => $this->item->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 10,
                     'unit_cost' => 1000,
                 ],
@@ -197,12 +197,12 @@ class StockAdjustmentSupervisionTest extends TestCase
         $service = app(StockAdjustmentService::class);
         $adj = $service->create([
             'outlet_id' => $this->outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Adjustment oleh owner',
             'is_draft' => false,
             'items' => [
                 [
                     'inventory_item_id' => $this->item->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 15,
                     'unit_cost' => 1000,
                 ],
@@ -240,12 +240,12 @@ class StockAdjustmentSupervisionTest extends TestCase
         $service = app(StockAdjustmentService::class);
         $adj = $service->create([
             'outlet_id' => $this->outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Adjustment oleh owner saat bypass off',
             'is_draft' => false,
             'items' => [
                 [
                     'inventory_item_id' => $this->item->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 20,
                     'unit_cost' => 1000,
                 ],

@@ -198,7 +198,7 @@ class InventoryCostingServiceTest extends TestCase
             $this->item,
             10.0,
             0.0,
-            InventoryMovementType::InitialStock,
+            InventoryMovementType::Adjustment,
             null,
             'INIT-ZERO'
         );
@@ -231,7 +231,7 @@ class InventoryCostingServiceTest extends TestCase
             $this->item,
             2.0,
             10000.0,
-            InventoryMovementType::InitialStock,
+            InventoryMovementType::Adjustment,
             null,
             'INIT'
         );

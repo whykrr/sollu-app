@@ -22,19 +22,20 @@ class InventoryMovementTypeTest extends TestCase
     }
 
     /**
-     * Pastikan InitialStock memiliki label 'Stok Awal' dan color 'badge-main'.
+     * Pastikan Adjustment memiliki label 'Penyesuaian Stok' dan group 'adjustment'.
      */
-    public function test_initial_stock_case_metadata(): void
+    public function test_adjustment_case_metadata(): void
     {
-        $initialStock = InventoryMovementType::InitialStock;
+        $adjustment = InventoryMovementType::Adjustment;
 
-        $this->assertEquals('initial_stock', $initialStock->value);
-        $this->assertEquals('Stok Awal', $initialStock->label());
-        $this->assertEquals('badge-main', $initialStock->color());
-        $this->assertEquals('initial', $initialStock->group());
-        $this->assertEquals('Stok Awal', $initialStock->groupLabel());
-        $this->assertTrue($initialStock->isIncrease());
-        $this->assertFalse($initialStock->isDecrease());
+        $this->assertEquals('adjustment', $adjustment->value);
+        $this->assertEquals('Penyesuaian Stok', $adjustment->label());
+        $this->assertEquals('badge-gray', $adjustment->color());
+        $this->assertEquals('adjustment', $adjustment->group());
+        $this->assertEquals('Penyesuaian & Opname', $adjustment->groupLabel());
+        $this->assertFalse($adjustment->isIncrease());
+        $this->assertFalse($adjustment->isDecrease());
+        $this->assertNotContains('initial_stock', InventoryMovementType::values());
     }
 
     /**
@@ -45,7 +46,7 @@ class InventoryMovementTypeTest extends TestCase
         $grouped = InventoryMovementType::grouped();
 
         $this->assertIsArray($grouped);
-        $this->assertArrayHasKey('Stok Awal', $grouped);
+        $this->assertArrayNotHasKey('Stok Awal', $grouped);
         $this->assertArrayHasKey('Pembelian & Pengadaan', $grouped);
         $this->assertArrayHasKey('Penjualan & Resep', $grouped);
         $this->assertArrayHasKey('Penyesuaian & Opname', $grouped);
@@ -62,13 +63,14 @@ class InventoryMovementTypeTest extends TestCase
     {
         $data = FrontendEnumProvider::transform(InventoryMovementType::class);
 
-        $this->assertEquals('initial_stock', $data['InitialStock']);
+        $this->assertEquals('adjustment', $data['Adjustment']);
+        $this->assertArrayNotHasKey('InitialStock', $data);
         $this->assertArrayHasKey('_meta', $data);
         $this->assertArrayHasKey('_options', $data);
         $this->assertArrayHasKey('_grouped', $data);
 
-        $initialMeta = $data['_meta']['initial_stock'];
-        $this->assertEquals('Stok Awal', $initialMeta['label']);
-        $this->assertEquals('badge-main', $initialMeta['color']);
+        $adjMeta = $data['_meta']['adjustment'];
+        $this->assertEquals('Penyesuaian Stok', $adjMeta['label']);
+        $this->assertEquals('badge-gray', $adjMeta['color']);
     }
 }

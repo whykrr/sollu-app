@@ -80,8 +80,6 @@
             </td>
             <td>
                 <strong>Outlet:</strong> {{ $outlet ? $outlet->name : '-' }}<br>
-                <strong>Alasan:</strong> <span
-                    style="text-transform: capitalize;">{{ str_replace('_', ' ', $adjustment->reason?->value ?? $adjustment->reason) }}</span><br>
                 @if ($adjustment->notes)
                     <strong>Catatan:</strong> {{ $adjustment->notes }}
                 @endif
@@ -94,11 +92,12 @@
             <tr>
                 <th style="width: 5%;" class="text-center">No</th>
                 <th>Nama Barang</th>
+                <th>Alasan</th>
                 <th class="text-center">Tipe</th>
                 <th class="text-right">Stok Sebelum</th>
                 <th class="text-right">Perubahan</th>
                 <th class="text-right">Stok Sesudah</th>
-                <th>Keterangan</th>
+                <th>Catatan</th>
             </tr>
         </thead>
         <tbody>
@@ -109,17 +108,21 @@
                         {{ $item->inventoryItem->name ?? '-' }}<br>
                         <small style="color: #666;">Satuan: {{ $item->inventoryItem->uom->name ?? '-' }}</small>
                     </td>
-                    <td class="text-center" style="text-transform: capitalize;">
-                        {{ $item->movement_type }}
+                    <td>
+                        {{ $item->reason?->label() ?? '-' }}
+                    </td>
+                    <td class="text-center">
+                        {{ $item->movement_type?->label() ?? '-' }}
                     </td>
                     <td class="text-right">
-                        {{ rtrim(rtrim(number_format($item->stock_before, 4, ',', '.'), '0'), ',') }}</td>
+                        {{ $item->stock_before !== null ? rtrim(rtrim(number_format($item->stock_before, 4, ',', '.'), '0'), ',') : '-' }}</td>
                     <td class="text-right">
                         {{ $item->qty_change > 0 ? '+' : '' }}{{ rtrim(rtrim(number_format($item->qty_change, 4, ',', '.'), '0'), ',') }}
                     </td>
-                    <td class="text-right">{{ rtrim(rtrim(number_format($item->stock_after, 4, ',', '.'), '0'), ',') }}
+                    <td class="text-right">
+                        {{ $item->stock_after !== null ? rtrim(rtrim(number_format($item->stock_after, 4, ',', '.'), '0'), ',') : '-' }}
                     </td>
-                    <td>{{ $item->description }}</td>
+                    <td>{{ $item->description ?: '-' }}</td>
                 </tr>
             @endforeach
         </tbody>

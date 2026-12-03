@@ -170,7 +170,7 @@ class ProductCreateWithInitialStockTest extends TestCase
         // Verifikasi InventoryMovement
         $movement = InventoryMovement::where('inventory_item_id', $invItem->id)
             ->where('outlet_id', $this->outlet->id)
-            ->where('movement_type', InventoryMovementType::InitialStock)
+            ->where('movement_type', InventoryMovementType::Adjustment)
             ->first();
 
         $this->assertNotNull($movement);
@@ -179,13 +179,20 @@ class ProductCreateWithInitialStockTest extends TestCase
         $this->assertEquals(25, (float) $movement->stock_after);
         $this->assertEquals(10000, (float) $movement->unit_cost);
         $this->assertEquals(250000, (float) $movement->total_cost);
+        $this->assertEquals('Stok awal produk', $movement->description);
         $this->assertEquals(StockAdjustment::class, $movement->reference_type);
 
         // Verifikasi dokumen Penyesuaian Stok (Stok Awal) diterbitkan otomatis
         $adjustment = StockAdjustment::find($movement->reference_id);
         $this->assertNotNull($adjustment);
-        $this->assertEquals(AdjustmentReason::InitialStock, $adjustment->reason);
+        $this->assertEquals('Stok awal produk', $adjustment->notes);
         $this->assertEquals(AdjustmentStatus::Approved, $adjustment->status);
+
+        $adjItem = $adjustment->items()->first();
+        $this->assertNotNull($adjItem);
+        $this->assertEquals(AdjustmentReason::InitialStock, $adjItem->reason);
+        $this->assertEquals(InventoryMovementType::Adjustment, $adjItem->movement_type);
+        $this->assertEquals('Stok awal produk', $adjItem->description);
     }
 
     public function test_create_variant_product_with_initial_stock_records_costing_for_each_variant(): void

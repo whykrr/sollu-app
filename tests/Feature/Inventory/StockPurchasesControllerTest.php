@@ -403,7 +403,7 @@ class StockPurchasesControllerTest extends TestCase
             item: $this->item,
             qty: 20,
             unitCost: 10000,
-            movementType: InventoryMovementType::InitialStock,
+            movementType: InventoryMovementType::Adjustment,
             reference: $this->supplier,
             description: 'Stok awal',
             user: $this->user

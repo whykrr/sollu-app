@@ -1,32 +1,16 @@
 <template>
     <div>
         <form class="space-y-3" @submit.prevent="submit">
-            <div
-                class="grid grid-cols-1 md:grid-cols-2 gap-2"
-                :class="{ '!grid-cols-1': !(outletOptions.length > 1 && !selectedOutlet) }"
-            >
-                <!-- Pilihan Outlet: HANYA jika outlet user > 1 DAN tidak ada selectedOutlet aktif di sidebar -->
-                <div v-if="outletOptions.length > 1 && !selectedOutlet">
-                    <SearchableDropdownField
-                        id="outlet_id"
-                        v-model="form.outlet_id"
-                        label="Pilih Outlet"
-                        placeholder="Pilih Outlet..."
-                        search-placeholder="Cari outlet..."
-                        :options="outletOptions"
-                        :error="form.errors.outlet_id"
-                        required
-                    />
-                </div>
-
-                <DropdownField
-                    id="reason"
-                    v-model="form.reason"
-                    label="Alasan Utama"
-                    placeholder="Pilih alasan..."
-                    :options="getOptions('AdjustmentReason')"
-                    :class="{ 'is-invalid': form.errors.reason }"
-                    :error="form.errors.reason"
+            <!-- Pilihan Outlet: HANYA jika outlet user > 1 DAN tidak ada selectedOutlet aktif di sidebar -->
+            <div v-if="outletOptions.length > 1 && !selectedOutlet">
+                <SearchableDropdownField
+                    id="outlet_id"
+                    v-model="form.outlet_id"
+                    label="Pilih Outlet"
+                    placeholder="Pilih Outlet..."
+                    search-placeholder="Cari outlet..."
+                    :options="outletOptions"
+                    :error="form.errors.outlet_id"
                     required
                 />
             </div>
@@ -52,7 +36,7 @@
                     <div>
                         <h3 class="text-sm font-bold text-slate-800">Daftar Barang Penyesuaian</h3>
                         <p class="text-xs text-slate-500">
-                            Pilih dan sesuaikan kuantitas stok fisik barang di outlet terpilih.
+                            Pilih barang, alasan, kuantitas perubahan, dan catatan untuk masing-masing item.
                         </p>
                     </div>
                     <div>
@@ -102,142 +86,148 @@
                     </button>
                 </div>
 
-                <!-- Daftar Item Penyesuaian -->
-                <div v-else class="space-y-2 max-h-96 overflow-y-auto pr-1">
-                    <div
-                        v-for="(item, index) in form.items"
-                        :key="item.inventory_item_id || index"
-                        class="p-3 border border-slate-200 rounded-lg bg-white space-y-2"
-                    >
-                        <div class="flex items-center justify-between">
-                            <div class="flex items-center gap-2 min-w-0">
-                                <span class="text-xs font-bold text-slate-400 w-5 text-center">
-                                    {{ index + 1 }}.
-                                </span>
-                                <div class="min-w-0">
+                <!-- Daftar Item Penyesuaian (Tabel Single-Line Horizontal Scroll) -->
+                <div
+                    v-else
+                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+                >
+                    <table class="w-full text-xs text-left min-w-[980px] border-collapse">
+                        <thead
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        >
+                            <tr>
+                                <th class="px-2.5 py-2 w-10 text-center">#</th>
+                                <th class="px-2.5 py-2 min-w-[210px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[100px] text-right">Stok Saat Ini</th>
+                                <th class="px-2.5 py-2 min-w-[165px]">
+                                    Alasan <span class="text-danger">*</span>
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[125px]">
+                                    Perubahan Qty <span class="text-danger">*</span>
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[140px]">HPP / Biaya Satuan</th>
+                                <th class="px-2.5 py-2 min-w-[115px] text-right">Proyeksi Stok</th>
+                                <th class="px-2.5 py-2 min-w-[185px]">Catatan</th>
+                                <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 bg-white">
+                            <tr
+                                v-for="(item, index) in form.items"
+                                :key="item.inventory_item_id || index"
+                                class="align-top hover:bg-slate-50/60"
+                            >
+                                <td
+                                    class="px-2.5 py-2.5 text-center font-semibold text-slate-400 whitespace-nowrap"
+                                >
+                                    {{ index + 1 }}
+                                </td>
+
+                                <td class="px-2.5 py-2 whitespace-nowrap">
                                     <div
-                                        class="font-bold text-xs text-slate-800 break-words whitespace-normal leading-snug"
+                                        class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                        :title="item.name"
                                     >
                                         {{ item.name }}
                                     </div>
-                                    <div class="text-[11px] text-slate-400 truncate">
-                                        SKU: {{ item.sku || '-' }} | Satuan:
-                                        <span class="font-medium text-slate-600">{{
-                                            item.uom || '-'
-                                        }}</span>
+                                    <div class="text-[11px] text-slate-400">
+                                        SKU: {{ item.sku || '-' }} •
+                                        <span class="font-medium text-slate-600">
+                                            {{ item.uom || '-' }}
+                                        </span>
                                     </div>
-                                </div>
-                            </div>
+                                </td>
 
-                            <button
-                                type="button"
-                                class="btn btn-flat btn-sm text-danger h-7 w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
-                                title="Hapus item"
-                                @click="removeItem(index)"
-                            >
-                                <FontAwesomeIcon :icon="faTrash" />
-                            </button>
-                        </div>
-
-                        <!-- Baris Input Grid: Qty Change, Unit Cost, Description -->
-                        <div
-                            class="grid grid-cols-12 gap-2 pt-1 border-t border-slate-100 items-start"
-                        >
-                            <div
-                                :class="
-                                    isInitialStockReason || item.qty_change > 0
-                                        ? 'col-span-12 sm:col-span-6'
-                                        : 'col-span-12'
-                                "
-                            >
-                                <NumberField
-                                    :id="'qty_' + index"
-                                    v-model="item.qty_change"
-                                    :label="
-                                        isInitialStockReason
-                                            ? 'Jumlah Stok Awal (+)'
-                                            : 'Perubahan Qty (+/-)'
-                                    "
-                                    :placeholder="
-                                        isInitialStockReason ? 'Misal: 10' : 'Misal: -2 atau 5'
-                                    "
-                                    :min="isInitialStockReason ? 0.0001 : undefined"
-                                    step="any"
-                                    class="sm"
-                                    :class="{
-                                        'is-invalid': form.errors[`items.${index}.qty_change`],
-                                    }"
-                                    :error="form.errors[`items.${index}.qty_change`]"
-                                    required
-                                />
-                            </div>
-
-                            <div
-                                v-if="isInitialStockReason || item.qty_change > 0"
-                                class="col-span-12 sm:col-span-6"
-                            >
-                                <NumberField
-                                    :id="'unit_cost_' + index"
-                                    v-model="item.unit_cost"
-                                    :label="
-                                        isInitialStockReason
-                                            ? 'HPP / Biaya Satuan'
-                                            : 'HPP / Biaya Satuan (Opsional)'
-                                    "
-                                    :placeholder="isInitialStockReason ? '0' : 'Auto (Moving Avg)'"
-                                    min="0"
-                                    step="any"
-                                    class="sm"
-                                    :class="{
-                                        'is-invalid': form.errors[`items.${index}.unit_cost`],
-                                    }"
-                                    :error="form.errors[`items.${index}.unit_cost`]"
-                                    :required="isInitialStockReason"
-                                />
-                            </div>
-
-                            <div class="col-span-12">
-                                <TextField
-                                    :id="'desc_' + index"
-                                    v-model="item.description"
-                                    label="Keterangan / Alasan Khusus Item"
-                                    placeholder="Misal: Rusak tertindih saat bongkar muat"
-                                    class="sm"
-                                    :class="{
-                                        'is-invalid': form.errors[`items.${index}.description`],
-                                    }"
-                                    :error="form.errors[`items.${index}.description`]"
-                                    required
-                                />
-                            </div>
-                        </div>
-
-                        <!-- Baris Realtime Kalkulasi Stok -->
-                        <div
-                            class="flex items-center justify-between pt-1 border-t border-dashed border-slate-100 text-[11px] bg-slate-50/50 p-2 rounded"
-                        >
-                            <div class="text-slate-500">
-                                Stok Saat Ini:
-                                <span class="font-bold text-slate-700">
-                                    {{ item.current_stock ?? 0 }} {{ item.uom || '' }}
-                                </span>
-                            </div>
-
-                            <div class="text-right">
-                                Proyeksi Stok Sesudah:
-                                <span
-                                    class="font-bold ml-1"
-                                    :class="
-                                        calculateProjectedStock(item) < 0
-                                            ? 'text-danger'
-                                            : 'text-emerald-600'
-                                    "
+                                <td
+                                    class="px-2.5 py-2.5 text-right font-semibold text-slate-700 whitespace-nowrap"
                                 >
-                                    {{ calculateProjectedStock(item) }} {{ item.uom || '' }}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
+                                    {{ item.current_stock ?? 0 }}
+                                    <span class="font-normal text-slate-400">
+                                        {{ item.uom || '' }}
+                                    </span>
+                                </td>
+
+                                <td class="px-2 py-2">
+                                    <DropdownField
+                                        :id="'reason_' + index"
+                                        v-model="item.reason"
+                                        size="sm"
+                                        placeholder="Pilih alasan..."
+                                        :options="manualReasonOptions"
+                                        :error="form.errors[`items.${index}.reason`]"
+                                        required
+                                    />
+                                </td>
+
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        :id="'qty_' + index"
+                                        v-model="item.qty_change"
+                                        size="sm"
+                                        placeholder="-2 atau 5"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.qty_change`]"
+                                        required
+                                    />
+                                </td>
+
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        v-if="Number(item.qty_change) > 0"
+                                        :id="'unit_cost_' + index"
+                                        v-model="item.unit_cost"
+                                        size="sm"
+                                        placeholder="Auto (Moving Avg)"
+                                        min="0"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.unit_cost`]"
+                                    />
+                                    <div
+                                        v-else
+                                        class="h-[30px] flex items-center text-[11px] text-slate-400 px-2 bg-slate-50 border border-slate-200 rounded whitespace-nowrap"
+                                    >
+                                        Auto (Moving Avg)
+                                    </div>
+                                </td>
+
+                                <td class="px-2.5 py-2.5 text-right font-bold whitespace-nowrap">
+                                    <span
+                                        :class="
+                                            calculateProjectedStock(item) < 0
+                                                ? 'text-danger'
+                                                : 'text-emerald-600'
+                                        "
+                                    >
+                                        {{ calculateProjectedStock(item) }}
+                                        <span class="font-normal text-slate-400">
+                                            {{ item.uom || '' }}
+                                        </span>
+                                    </span>
+                                </td>
+
+                                <td class="px-2 py-2">
+                                    <TextField
+                                        :id="'desc_' + index"
+                                        v-model="item.description"
+                                        size="sm"
+                                        placeholder="Catatan (opsional)"
+                                        :error="form.errors[`items.${index}.description`]"
+                                    />
+                                </td>
+
+                                <td class="px-2 py-2 text-center whitespace-nowrap">
+                                    <button
+                                        type="button"
+                                        class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
+                                        title="Hapus item"
+                                        @click="removeItem(index)"
+                                    >
+                                        <FontAwesomeIcon :icon="faTrash" />
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
 
                 <!-- Ringkasan Total Penyesuaian -->
@@ -268,13 +258,9 @@
         <ItemPickerModal
             :show="showItemPicker"
             :outlet-id="form.outlet_id"
-            :api-url="itemPickerApiUrl"
+            :api-url="route('api.internal.inventory-items.search')"
             :already-selected-ids="form.items.map(i => i.inventory_item_id)"
-            :title="
-                isInitialStockReason
-                    ? 'Pilih Barang untuk Stok Awal'
-                    : 'Pilih Barang Penyesuaian Stok'
-            "
+            title="Pilih Barang Penyesuaian Stok"
             @close="showItemPicker = false"
             @selected="onItemsSelected"
         />
@@ -343,25 +329,19 @@ const outletOptions = computed(() =>
     }))
 )
 
+const manualReasonOptions = computed(() => {
+    const initialStockVal = enums.value?.AdjustmentReason?.InitialStock || 'initial_stock'
+    return (getOptions('AdjustmentReason') || []).filter(opt => opt.value !== initialStockVal)
+})
+
 const form = useForm({
     outlet_id:
         selectedOutlet.value?.id ||
         (userOutlets.value?.length === 1 ? userOutlets.value[0].id : ''),
-    reason: '',
     notes: '',
     is_draft: false,
     items: [],
 })
-
-const isInitialStockReason = computed(
-    () => form.reason === enums.value?.AdjustmentReason?.InitialStock
-)
-
-const itemPickerApiUrl = computed(() =>
-    isInitialStockReason.value
-        ? route('inventory.adjustments.initial-stock.eligible-items')
-        : route('api.internal.inventory-items.search')
-)
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 
@@ -370,17 +350,6 @@ watch(
     () => form.outlet_id,
     (newVal, oldVal) => {
         if (oldVal && newVal !== oldVal) {
-            form.items = []
-        }
-    }
-)
-
-// Reset picked items when switching into/out of InitialStock reason so ineligible items don't carry over
-watch(
-    () => form.reason,
-    (newVal, oldVal) => {
-        const initialReason = enums.value?.AdjustmentReason?.InitialStock
-        if (oldVal && newVal !== oldVal && (newVal === initialReason || oldVal === initialReason)) {
             form.items = []
         }
     }
@@ -400,12 +369,13 @@ const onItemsSelected = newItems => {
     newItems.forEach(item => {
         const exists = form.items.find(i => String(i.inventory_item_id) === String(item.id))
         if (!exists) {
-            form.items.unshift({
+            form.items.push({
                 inventory_item_id: item.id,
                 name: item.name,
                 sku: item.sku || '-',
                 uom: item.uom?.name || item.uom_name || '-',
                 current_stock: Number(item.current_stock ?? 0),
+                reason: '',
                 qty_change: '',
                 unit_cost: '',
                 description: '',

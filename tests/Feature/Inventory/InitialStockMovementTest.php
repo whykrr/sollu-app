@@ -148,19 +148,19 @@ class InitialStockMovementTest extends TestCase
         $user->refresh();
     }
 
-    public function test_store_initial_stock_via_adjustment_creates_movement_with_initial_stock_type(): void
+    public function test_store_manual_initial_stock_via_correction_creates_adjustment_in_movement(): void
     {
         $response = $this->actingAs($this->user, 'business')
             ->post("http://{$this->appDomain}/inventories/adjustments", [
                 'outlet_id' => $this->outlet->id,
-                'reason' => AdjustmentReason::InitialStock->value,
                 'is_draft' => false,
                 'items' => [
                     [
                         'inventory_item_id' => $this->item->id,
+                        'reason' => AdjustmentReason::Correction->value,
                         'qty_change' => 50,
                         'unit_cost' => 12500,
-                        'description' => 'Inisiasi Stok Awal',
+                        'description' => 'Stok awal',
                     ],
                 ],
             ]);
@@ -177,14 +177,13 @@ class InitialStockMovementTest extends TestCase
             ->first();
 
         $this->assertNotNull($movement);
-        $this->assertEquals(InventoryMovementType::InitialStock, $movement->movement_type);
-        $this->assertEquals('initial_stock', $movement->movement_type->value);
-        $this->assertEquals('Stok Awal', $movement->movement_type->label());
+        $this->assertEquals(InventoryMovementType::AdjustmentIn, $movement->movement_type);
+        $this->assertEquals('adjustment_in', $movement->movement_type->value);
         $this->assertEquals('adjustment', $movement->movement_type->group());
         $this->assertEquals(50, $movement->qty_change);
         $this->assertEquals(0, $movement->stock_before);
         $this->assertEquals(50, $movement->stock_after);
-        $this->assertEquals('Inisiasi Stok Awal', $movement->description);
+        $this->assertEquals('Stok awal', $movement->description);
     }
 
     public function test_user_can_update_minimum_stock(): void

@@ -130,11 +130,11 @@ class StockAdjustmentServiceTest extends TestCase
 
         $data = [
             'outlet_id' => $outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Test notes',
             'items' => [
                 [
                     'inventory_item_id' => $inventoryItem->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 10,
                     'unit_cost' => 1000,
                     'description' => 'Add 10 items',
@@ -146,8 +146,8 @@ class StockAdjustmentServiceTest extends TestCase
 
         $this->assertInstanceOf(StockAdjustment::class, $adj);
         $this->assertEquals(AdjustmentStatus::Draft, $adj->status);
-        $this->assertEquals($data['reason'], $adj->reason->value);
         $this->assertCount(1, $adj->items);
+        $this->assertEquals(AdjustmentReason::Correction, $adj->items->first()->reason);
         $this->assertStringStartsWith('ADJ-', $adj->adjustment_number);
     }
 
@@ -157,11 +157,11 @@ class StockAdjustmentServiceTest extends TestCase
 
         $data = [
             'outlet_id' => $outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Test',
             'items' => [
                 [
                     'inventory_item_id' => $inventoryItem->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 5,
                     'unit_cost' => 100,
                     'description' => 'Add 5',
@@ -201,11 +201,11 @@ class StockAdjustmentServiceTest extends TestCase
 
         $data = [
             'outlet_id' => $outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Self created',
             'items' => [
                 [
                     'inventory_item_id' => $inventoryItem->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 5,
                     'unit_cost' => 100,
                     'description' => 'Add 5',
@@ -233,11 +233,11 @@ class StockAdjustmentServiceTest extends TestCase
 
         $data = [
             'outlet_id' => $outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Self created with SoD disabled',
             'items' => [
                 [
                     'inventory_item_id' => $inventoryItem->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 5,
                     'unit_cost' => 100,
                     'description' => 'Add 5',
@@ -259,11 +259,11 @@ class StockAdjustmentServiceTest extends TestCase
 
         $data = [
             'outlet_id' => $outlet->id,
-            'reason' => AdjustmentReason::Waste->value,
             'notes' => 'Test',
             'items' => [
                 [
                     'inventory_item_id' => $inventoryItem->id,
+                    'reason' => AdjustmentReason::Waste->value,
                     'qty_change' => -5,
                     'unit_cost' => null,
                     'description' => 'Remove 5',
@@ -281,11 +281,11 @@ class StockAdjustmentServiceTest extends TestCase
 
         $data = [
             'outlet_id' => $outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Test',
             'items' => [
                 [
                     'inventory_item_id' => $inventoryItem->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 5,
                     'unit_cost' => 100,
                     'description' => 'Add 5',
@@ -306,11 +306,11 @@ class StockAdjustmentServiceTest extends TestCase
 
         $data = [
             'outlet_id' => $outlet->id,
-            'reason' => AdjustmentReason::Correction->value,
             'notes' => 'Test',
             'items' => [
                 [
                     'inventory_item_id' => $inventoryItem->id,
+                    'reason' => AdjustmentReason::Correction->value,
                     'qty_change' => 10,
                     'unit_cost' => 100,
                     'description' => 'Add 10',

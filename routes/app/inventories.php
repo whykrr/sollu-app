@@ -97,7 +97,6 @@ Route::prefix('inventories')->group(function () {
             // Adjustments
             Route::middleware('plan.feature:'.FeatureEnum::STOCK_ADJUSTMENTS->value)->group(function () {
                 Route::get('adjustments', [StockAdjustmentController::class, 'index'])->name('adjustments.index');
-                Route::get('adjustments/initial-stock/eligible-items', [StockAdjustmentController::class, 'searchInitialStockEligibleItems'])->name('adjustments.initial-stock.eligible-items');
                 Route::get('adjustments/{id}/pdf', [StockAdjustmentController::class, 'exportPdf'])->name('adjustments.export.pdf');
                 Route::get('adjustments/{id}', [StockAdjustmentController::class, 'show'])->name('adjustments.show');
                 Route::post('adjustments/{stock_adjustment}/reject', [StockAdjustmentController::class, 'reject'])->name('adjustments.reject');

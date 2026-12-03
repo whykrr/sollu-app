@@ -22,7 +22,7 @@ class ProductResource extends JsonResource
 
         $lockedPairs = ! empty($inventoryItemIds)
             ? InventoryMovement::whereIn('inventory_item_id', $inventoryItemIds)
-                ->where('movement_type', '!=', InventoryMovementType::InitialStock)
+                ->where('movement_type', '!=', InventoryMovementType::Adjustment)
                 ->select('inventory_item_id', 'outlet_id')
                 ->distinct()
                 ->get()
@@ -31,7 +31,7 @@ class ProductResource extends JsonResource
 
         $initialMovements = ! empty($inventoryItemIds)
             ? InventoryMovement::whereIn('inventory_item_id', $inventoryItemIds)
-                ->where('movement_type', InventoryMovementType::InitialStock)
+                ->where('movement_type', InventoryMovementType::Adjustment)
                 ->select('inventory_item_id', 'outlet_id', 'qty_change', 'unit_cost')
                 ->get()
                 ->groupBy('inventory_item_id')
