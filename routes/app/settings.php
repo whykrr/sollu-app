@@ -56,7 +56,6 @@ Route::prefix('settings')
             ->name('inventory.')
             ->group(function () {
                 Route::get('/', [InventorySettingController::class, 'index'])->name('index');
-                Route::put('/', [InventorySettingController::class, 'update'])->name('update');
                 Route::put('/sod', [InventorySettingController::class, 'updateSod'])->name('sod.update');
             });
 
@@ -64,6 +63,8 @@ Route::prefix('settings')
             ->name('outlets.')
             ->group(function () {
                 Route::get('/', [OutletController::class, 'index'])->name('index');
+                Route::get('/checkout', [OutletController::class, 'checkout'])->name('checkout');
+                Route::post('/checkout', [OutletController::class, 'prepareCheckout'])->name('checkout.prepare');
                 Route::get('/{outlet}', [OutletController::class, 'index'])->name('show');
                 Route::post('/', [OutletController::class, 'store'])->name('store');
                 Route::put('/{outlet}', [OutletController::class, 'update'])->name('update');

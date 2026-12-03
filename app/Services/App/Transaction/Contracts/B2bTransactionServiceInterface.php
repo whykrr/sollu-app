@@ -42,7 +42,7 @@ interface B2bTransactionServiceInterface
     public function deleteDraftTransaction(Transaction $transaction, User $user): void;
 
     /**
-     * Membatalkan transaksi penjualan dan memicu pemulihan saldo serta layer FIFO inventori.
+     * Membatalkan transaksi penjualan dan memicu pemulihan saldo stok inventori.
      */
     public function cancelTransaction(Transaction $transaction, User $user, ?string $reason = null): Transaction;
 }

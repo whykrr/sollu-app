@@ -6,7 +6,6 @@ namespace Tests\Feature\API;
 
 use App\Enums\DeviceTypeEnum;
 use App\Enums\FeatureEnum;
-use App\Enums\InventoryCostingMethod;
 use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
@@ -20,7 +19,6 @@ use App\Models\Audit\ActivityLog;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Master\ModifierGroup;
@@ -107,7 +105,6 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'business_type_id' => $type->id,
             'settings' => [
                 'active_features' => array_column(FeatureEnum::cases(), 'value'),
-                'costing_method' => InventoryCostingMethod::FIFO->value,
             ],
         ]);
 
@@ -229,9 +226,6 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'name' => 'Croissant Coklat Defisit',
             'sku' => 'CRO-001',
             'uom_id' => $this->uomPcs->id,
-            'cost_method' => 'fifo',
-            'average_cost' => 15000,
-            'last_cost' => 15000,
             'is_active' => true,
         ]);
 
@@ -445,9 +439,6 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'name' => 'Biji Kopi Gayo 500g',
             'sku' => 'GYO-001',
             'uom_id' => $this->uomPcs->id,
-            'cost_method' => 'fifo',
-            'average_cost' => 50000,
-            'last_cost' => 50000,
             'is_active' => true,
         ]);
 
@@ -467,17 +458,9 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'inventory_item_id' => $invItem->id,
             'current_stock' => 100.0,
-            'allocated_stock' => 0.0,
+            'average_cost' => 50000,
+            'last_cost' => 50000,
             'total_value' => 5000000,
-        ]);
-
-        InventoryCostLayer::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $this->outlet->id,
-            'inventory_item_id' => $invItem->id,
-            'purchase_price' => 50000,
-            'qty_purchased' => 100.0,
-            'qty_remaining' => 100.0,
         ]);
 
         $offlineId1 = (string) Str::uuid();
@@ -670,9 +653,6 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'name' => 'Biji Kopi House Blend',
             'sku' => 'RAW-BEAN-'.uniqid(),
             'uom_id' => $this->uomGram->id,
-            'cost_method' => 'fifo',
-            'average_cost' => 200, // Rp 200 / gram
-            'last_cost' => 200,
             'is_active' => true,
         ]);
         $beansProductItem = ProductItem::create([
@@ -691,17 +671,9 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'inventory_item_id' => $beansInv->id,
             'current_stock' => 500.0,
-            'allocated_stock' => 0.0,
             'total_value' => 100000,
             'average_cost' => 200,
-        ]);
-        InventoryCostLayer::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $this->outlet->id,
-            'inventory_item_id' => $beansInv->id,
-            'purchase_price' => 200,
-            'qty_purchased' => 500.0,
-            'qty_remaining' => 500.0,
+            'last_cost' => 200,
         ]);
 
         $milkInv = InventoryItem::create([
@@ -709,9 +681,6 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'name' => 'Susu Segar Pasteurisasi',
             'sku' => 'RAW-MILK-'.uniqid(),
             'uom_id' => $this->uomMl->id,
-            'cost_method' => 'fifo',
-            'average_cost' => 20, // Rp 20 / ml
-            'last_cost' => 20,
             'is_active' => true,
         ]);
         $milkProductItem = ProductItem::create([
@@ -730,17 +699,9 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'inventory_item_id' => $milkInv->id,
             'current_stock' => 2000.0,
-            'allocated_stock' => 0.0,
             'total_value' => 40000,
             'average_cost' => 20,
-        ]);
-        InventoryCostLayer::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $this->outlet->id,
-            'inventory_item_id' => $milkInv->id,
-            'purchase_price' => 20,
-            'qty_purchased' => 2000.0,
-            'qty_remaining' => 2000.0,
+            'last_cost' => 20,
         ]);
 
         $syrupInv = InventoryItem::create([
@@ -748,9 +709,6 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'name' => 'Sirup Karamel Premium',
             'sku' => 'RAW-SYRUP-'.uniqid(),
             'uom_id' => $this->uomMl->id,
-            'cost_method' => 'fifo',
-            'average_cost' => 50, // Rp 50 / ml
-            'last_cost' => 50,
             'is_active' => true,
         ]);
         $syrupProductItem = ProductItem::create([
@@ -769,17 +727,9 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'inventory_item_id' => $syrupInv->id,
             'current_stock' => 500.0,
-            'allocated_stock' => 0.0,
             'total_value' => 25000,
             'average_cost' => 50,
-        ]);
-        InventoryCostLayer::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $this->outlet->id,
-            'inventory_item_id' => $syrupInv->id,
-            'purchase_price' => 50,
-            'qty_purchased' => 500.0,
-            'qty_remaining' => 500.0,
+            'last_cost' => 50,
         ]);
 
         // 2. Produk Jadi F&B: "Caramel Macchiato" dengan Recipe Version
@@ -943,21 +893,18 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
     }
 
     /**
-     * TIER 5 - Challenge 4: Void Transaction RBAC Security Matrix & Symmetrical FIFO/Recipe Restoration
+     * TIER 5 - Challenge 4: Void Transaction RBAC Security Matrix & Symmetrical Moving Average/Recipe Restoration
      */
-    public function test_adversarial_void_security_matrix_and_symmetrical_fifo_and_bom_restoration(): void
+    public function test_adversarial_void_security_matrix_and_symmetrical_moving_average_and_bom_restoration(): void
     {
         Sanctum::actingAs($this->device, ['pos:access']);
 
-        // Siapkan transaksi completed retail dengan FIFO Cost Layer
+        // Siapkan transaksi completed retail dengan Moving Average Balance
         $invItem = InventoryItem::create([
             'business_id' => $this->business->id,
             'name' => 'Thermos Stainless 500ml',
             'sku' => 'THM-001',
             'uom_id' => $this->uomPcs->id,
-            'cost_method' => 'fifo',
-            'average_cost' => 80000,
-            'last_cost' => 80000,
             'is_active' => true,
         ]);
 
@@ -977,18 +924,9 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'inventory_item_id' => $invItem->id,
             'current_stock' => 10.0,
-            'allocated_stock' => 0.0,
             'total_value' => 800000,
             'average_cost' => 80000,
-        ]);
-
-        InventoryCostLayer::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $this->outlet->id,
-            'inventory_item_id' => $invItem->id,
-            'purchase_price' => 80000,
-            'qty_purchased' => 10.0,
-            'qty_remaining' => 10.0,
+            'last_cost' => 80000,
         ]);
 
         // Jual 3 pcs: Stok 10 -> 7
@@ -1135,7 +1073,7 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
         $this->assertEquals($this->supervisor->id, $txInDb->voided_by);
         $this->assertEquals('Pelanggan membatalkan pesanan', $txInDb->void_reason);
 
-        // Verifikasi Restorasi Simetris FIFO: Stok harus kembali ke 10.0
+        // Verifikasi Restorasi Simetris Moving Average: Stok harus kembali ke 10.0
         $balanceRestored = InventoryBalance::where('outlet_id', $this->outlet->id)->where('inventory_item_id', $invItem->id)->first();
         $this->assertEquals(10.0, (float) $balanceRestored->current_stock);
 
@@ -1283,9 +1221,6 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'name' => 'Teh Melati Tubruk 100g',
             'sku' => 'TEH-001',
             'uom_id' => $this->uomPcs->id,
-            'cost_method' => 'fifo',
-            'average_cost' => 10000,
-            'last_cost' => 10000,
             'is_active' => true,
         ]);
 
@@ -1305,18 +1240,9 @@ class PosEmpiricalAdversarialChallengeTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'inventory_item_id' => $invItem->id,
             'current_stock' => 1000.0,
-            'allocated_stock' => 0.0,
             'total_value' => 10000000,
             'average_cost' => 10000,
-        ]);
-
-        InventoryCostLayer::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $this->outlet->id,
-            'inventory_item_id' => $invItem->id,
-            'purchase_price' => 10000,
-            'qty_purchased' => 1000.0,
-            'qty_remaining' => 1000.0,
+            'last_cost' => 10000,
         ]);
 
         $buildBatch = function (int $count, string $prefix) use ($product, $invItem) {

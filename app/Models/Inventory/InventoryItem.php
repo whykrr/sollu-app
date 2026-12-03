@@ -24,7 +24,6 @@ use Illuminate\Database\Eloquent\Relations\HasOneThrough;
  * @property-read Uom|null $uom
  * @property-read Collection|InventoryBalance[] $balances
  * @property-read Collection|InventoryMovement[] $movements
- * @property-read Collection|InventoryCostLayer[] $costLayers
  *
  * @mixin \Eloquent
  * @mixin IdeHelperInventoryItem
@@ -142,11 +141,6 @@ class InventoryItem extends Model
     public function movements(): HasMany
     {
         return $this->hasMany(InventoryMovement::class);
-    }
-
-    public function costLayers(): HasMany
-    {
-        return $this->hasMany(InventoryCostLayer::class);
     }
 
     public function suppliers(): BelongsToMany

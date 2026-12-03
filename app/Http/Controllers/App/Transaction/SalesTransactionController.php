@@ -494,7 +494,7 @@ class SalesTransactionController extends Controller
     }
 
     /**
-     * Cancel sales transaction and restore FIFO inventory cost layers.
+     * Cancel sales transaction and restore inventory stock balance.
      */
     public function cancel(CancelSalesTransactionRequest $request, Transaction $transaction): JsonResponse|RedirectResponse
     {
@@ -508,7 +508,7 @@ class SalesTransactionController extends Controller
             $user,
             $request->validated('reason')
         );
-        $message = 'Faktur penjualan berhasil dibatalkan dan FIFO cost layer telah dipulihkan.';
+        $message = 'Faktur penjualan berhasil dibatalkan dan saldo stok inventori telah dipulihkan.';
 
         if ($request->wantsJson()) {
             return Response::json([

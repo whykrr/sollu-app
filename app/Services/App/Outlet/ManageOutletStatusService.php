@@ -16,16 +16,20 @@ class ManageOutletStatusService
 {
     protected ActivityLoggerInterface $auditLogger;
 
+    protected OutletAdditionEligibilityService $eligibilityService;
+
     public function __construct(
-        ?ActivityLoggerInterface $auditLogger = null
+        ?ActivityLoggerInterface $auditLogger = null,
+        ?OutletAdditionEligibilityService $eligibilityService = null
     ) {
         $this->auditLogger = $auditLogger ?? app(ActivityLoggerInterface::class);
+        $this->eligibilityService = $eligibilityService ?? app(OutletAdditionEligibilityService::class);
     }
 
     public function toggleStatus(Outlet $outlet, bool $isActive, User $user): Outlet
     {
         if ($isActive) {
-            // Check active outlets quota against plan
+            // Check active outlets quota + reserved pending outlet checkout slots against plan
             $activeSubscription = $outlet->business->subscriptions()
                 ->where('status', 'active')
                 ->first();
@@ -37,10 +41,11 @@ class ManageOutletStatusService
                         ->where('is_active', true)
                         ->where('id', '!=', $outlet->id)
                         ->count();
+                    $pendingCount = $this->eligibilityService->countPendingOutletSlots($outlet->business);
 
-                    if ($activeCount >= $plan->max_outlets) {
+                    if (($activeCount + $pendingCount) >= $plan->max_outlets) {
                         throw ValidationException::withMessages([
-                            'error' => ["Tidak dapat mengaktifkan cabang. Paket Anda ({$plan->name}) dibatasi maksimal {$plan->max_outlets} cabang outlet. Silakan nonaktifkan cabang lain atau upgrade paket Anda."],
+                            'error' => ["Tidak dapat mengaktifkan cabang. {$this->eligibilityService->buildQuotaExceededMessage($plan)}"],
                         ]);
                     }
                 }

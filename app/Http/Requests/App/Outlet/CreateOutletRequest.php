@@ -1,20 +1,23 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Requests\App\Outlet;
 
+use App\Enums\PermissionEnum;
+use App\Http\Requests\BaseInertiaFormRequest;
 use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 
-class CreateOutletRequest extends FormRequest
+class CreateOutletRequest extends BaseInertiaFormRequest
 {
     /**
      * Determine if the user is authorized to make this request.
      */
     public function authorize(): bool
     {
-        return Auth::user()?->can('outlet.create');
+        return $this->user()?->can(PermissionEnum::OUTLET_CREATE->value) ?? false;
     }
 
     /**
@@ -30,7 +33,8 @@ class CreateOutletRequest extends FormRequest
                 'string',
                 'max:255',
                 Rule::unique('outlets')->where(function ($query) {
-                    return $query->where('business_id', Auth::user()->business_id);
+                    return $query->where('business_id', Auth::user()?->business_id)
+                        ->whereNull('deleted_at');
                 }),
             ],
             'address' => ['nullable', 'string'],
@@ -38,7 +42,6 @@ class CreateOutletRequest extends FormRequest
             'email' => ['nullable', 'email', 'max:255'],
             'timezone' => ['nullable', 'string', 'max:50'],
             'currency_code' => ['nullable', 'string', 'max:3'],
-            'payment_method' => ['nullable', 'string', 'in:midtrans,manual'],
         ];
     }
 }

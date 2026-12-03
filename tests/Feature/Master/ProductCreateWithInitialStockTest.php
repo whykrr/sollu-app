@@ -8,7 +8,6 @@ use App\Enums\PlanEnum;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Master\Product;
@@ -163,17 +162,6 @@ class ProductCreateWithInitialStockTest extends TestCase
         $this->assertEquals(10000, (float) $balance->average_cost);
         $this->assertEquals(10000, (float) $balance->last_cost);
         $this->assertEquals(250000, (float) $balance->total_value);
-
-        // Verifikasi InventoryCostLayer
-        $layer = InventoryCostLayer::where('inventory_item_id', $invItem->id)
-            ->where('outlet_id', $this->outlet->id)
-            ->first();
-
-        $this->assertNotNull($layer);
-        $this->assertEquals($this->business->id, $layer->business_id);
-        $this->assertEquals(25, (float) $layer->qty_purchased);
-        $this->assertEquals(25, (float) $layer->qty_remaining);
-        $this->assertEquals(10000, (float) $layer->purchase_price);
 
         // Verifikasi InventoryMovement
         $movement = InventoryMovement::where('inventory_item_id', $invItem->id)

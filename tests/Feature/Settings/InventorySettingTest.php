@@ -4,15 +4,10 @@ namespace Tests\Feature\Settings;
 
 use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
-use App\Enums\InventoryCostingMethod;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
 use App\Models\Business;
 use App\Models\BusinessType;
-use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryItem;
-use App\Models\Master\ProductItem;
-use App\Models\Outlet;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
@@ -94,88 +89,20 @@ class InventorySettingTest extends TestCase
         $this->subscribeBusinessToPlan($user, PlanEnum::PRO);
         $user->givePermissionTo(PermissionEnum::BUSINESS_VIEW->value);
 
-        $outlet = Outlet::create([
-            'business_id' => $user->business_id,
-            'name' => 'Main Outlet',
-            'is_active' => true,
-        ]);
-
-        $trackedProductItem = ProductItem::create([
-            'business_id' => $user->business_id,
-            'item_type' => 'variant_sku',
-            'name' => 'Tracked Item',
-            'track_inventory' => true,
-            'is_active' => true,
-        ]);
-
-        $trackedInvItem = InventoryItem::create([
-            'business_id' => $user->business_id,
-            'product_item_id' => $trackedProductItem->id,
-            'is_active' => true,
-        ]);
-
-        $untrackedProductItem = ProductItem::create([
-            'business_id' => $user->business_id,
-            'item_type' => 'variant_sku',
-            'name' => 'Untracked Item',
-            'track_inventory' => false,
-            'is_active' => true,
-        ]);
-
-        InventoryItem::create([
-            'business_id' => $user->business_id,
-            'product_item_id' => $untrackedProductItem->id,
-            'is_active' => true,
-        ]);
-
-        InventoryBalance::create([
-            'business_id' => $user->business_id,
-            'outlet_id' => $outlet->id,
-            'inventory_item_id' => $trackedInvItem->id,
-            'current_stock' => 10,
-            'average_cost' => 15000,
-            'last_cost' => 15000,
-            'total_value' => 150000,
-        ]);
-
         $response = $this->actingAs($user, 'business')->get("http://{$this->appDomain}/settings/inventory");
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
             ->component('Settings/Inventory/Index')
-            ->has('costingMethod')
-            ->has('isConfigured')
-            ->has('options')
             ->has('sodSettings')
-            ->where('stats.tracked_items_count', 1)
-            ->where('stats.total_stock_value', 150000)
+            ->missing('costingMethod')
+            ->missing('isConfigured')
+            ->missing('options')
+            ->missing('stats')
         );
     }
 
-    public function test_authorized_user_can_switch_inventory_costing_method_to_average(): void
-    {
-        $user = $this->createMerchantUser();
-        $this->subscribeBusinessToPlan($user, PlanEnum::PRO);
-        $user->givePermissionTo(PermissionEnum::BUSINESS_VIEW->value);
-        $user->update(['is_root_user' => true]);
-
-        $business = $user->business;
-        $this->assertEquals(InventoryCostingMethod::FIFO, $business->getCostingMethod());
-
-        $response = $this->actingAs($user, 'business')->put("http://{$this->appDomain}/settings/inventory", [
-            'costing_method' => InventoryCostingMethod::AVERAGE->value,
-        ]);
-
-        $response->assertRedirect();
-        $response->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::UPDATE_SUCCESS);
-
-        $business->refresh();
-        $this->assertEquals(InventoryCostingMethod::AVERAGE, $business->getCostingMethod());
-        $this->assertTrue($business->isCostingMethodConfigured());
-        $this->assertEquals('average', $business->settings['inventory_costing_method']);
-    }
-
-    public function test_switch_costing_method_validates_invalid_values(): void
+    public function test_costing_method_update_route_is_removed(): void
     {
         $user = $this->createMerchantUser();
         $this->subscribeBusinessToPlan($user, PlanEnum::PRO);
@@ -183,10 +110,10 @@ class InventorySettingTest extends TestCase
         $user->update(['is_root_user' => true]);
 
         $response = $this->actingAs($user, 'business')->put("http://{$this->appDomain}/settings/inventory", [
-            'costing_method' => 'invalid_method',
+            'costing_method' => 'fifo',
         ]);
 
-        $response->assertSessionHasErrors(['costing_method']);
+        $response->assertStatus(405);
     }
 
     public function test_authorized_user_can_update_inventory_sod_settings(): void

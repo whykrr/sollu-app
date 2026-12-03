@@ -6,14 +6,18 @@ use App\Enums\SubscriptionInvoice\Status;
 use App\Enums\SubscriptionStatus;
 use App\Events\Invoice\InvoicePaid;
 use App\Models\Business;
+use App\Models\BusinessType;
 use App\Models\Invoice;
+use App\Models\Outlet;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
+use App\Notifications\OutletActivatedNotification;
 use App\Notifications\SubscriptionActivatedNotification;
 use App\Services\App\Invoice\CompleteInvoiceService;
 use App\Services\App\Outlet\ManageOutletStatusService;
 use Carbon\Carbon;
+use Database\Seeders\DatabaseSeeder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -296,6 +300,121 @@ class CompleteInvoiceServiceTest extends TestCase
 
         $this->assertSame($invoiceMock, $result);
         Event::assertNotDispatched(InvoicePaid::class);
+    }
+
+    public function test_it_creates_provisions_and_activates_deferred_outlet_on_payment_completion(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $type = BusinessType::firstOrCreate(
+            ['code' => 'retail'],
+            ['name' => 'Retail', 'sort_order' => 1, 'is_visible' => true]
+        );
+
+        $business = Business::create([
+            'name' => 'Deferred Outlet Biz',
+            'owner_name' => 'Owner',
+            'email' => 'def_'.uniqid().'@test.test',
+            'phone' => '08123456789',
+            'status' => 'active',
+            'business_type_id' => $type->id,
+        ]);
+
+        $rootUser = User::create([
+            'business_id' => $business->id,
+            'name' => 'Root Owner',
+            'email' => 'root_'.uniqid().'@test.test',
+            'password' => bcrypt('password'),
+            'is_root_user' => true,
+        ]);
+
+        $staffCreator = User::create([
+            'business_id' => $business->id,
+            'name' => 'Staff Manager',
+            'email' => 'staff_'.uniqid().'@test.test',
+            'password' => bcrypt('password'),
+            'is_root_user' => false,
+        ]);
+
+        $plan = SubscriptionPlan::where('code', 'basic')->first();
+        $subscription = Subscription::create([
+            'business_id' => $business->id,
+            'plan_id' => $plan->id,
+            'status' => SubscriptionStatus::Active,
+            'billing_cycle' => 'monthly',
+            'is_trial' => false,
+            'started_at' => Carbon::now()->subDays(5),
+            'expired_at' => Carbon::now()->addDays(25),
+        ]);
+
+        $invoice = Invoice::create([
+            'business_id' => $business->id,
+            'invoice_number' => 'INV-DEFERRED-001',
+            'status' => Status::Open,
+            'subtotal' => 107500,
+            'tax_amount' => 0,
+            'total_amount' => 107500,
+            'due_date' => Carbon::now()->addDays(3),
+        ]);
+
+        $invoice->items()->create([
+            'item_type' => 'outlet_addition',
+            'description' => 'Tagihan prorated untuk outlet baru: Cabang Kemang',
+            'quantity' => 1,
+            'unit_price' => 107500,
+            'subtotal' => 107500,
+            'metadata' => [
+                'outlet_payload' => [
+                    'name' => 'Cabang Kemang',
+                    'phone' => '081299990000',
+                    'email' => 'kemang@test.test',
+                    'address' => 'Jl. Kemang Raya No. 10',
+                    'timezone' => 'Asia/Jakarta',
+                    'currency_code' => 'IDR',
+                    'created_by' => $staffCreator->id,
+                ],
+                'outlet_name' => 'Cabang Kemang',
+                'subscription_id' => $subscription->id,
+                'remaining_days' => 25,
+                'total_cycle_days' => 30,
+            ],
+        ]);
+
+        $this->assertDatabaseCount('outlets', 0);
+
+        $this->service->execute($invoice);
+
+        $this->assertEquals(Status::Paid, $invoice->fresh()->status);
+
+        $outlet = Outlet::where('business_id', $business->id)
+            ->where('name', 'Cabang Kemang')
+            ->first();
+
+        $this->assertNotNull($outlet);
+        $this->assertTrue($outlet->is_active);
+        $this->assertTrue($rootUser->fresh()->outlets->contains($outlet->id));
+        $this->assertTrue($staffCreator->fresh()->outlets->contains($outlet->id));
+        $this->assertDatabaseHas('subscription_outlets', [
+            'subscription_id' => $subscription->id,
+            'outlet_id' => $outlet->id,
+            'deactivated_at' => null,
+        ]);
+        $this->assertDatabaseHas('outlet_audit_logs', [
+            'outlet_id' => $outlet->id,
+            'action' => 'created',
+        ]);
+        $this->assertGreaterThan(0, $outlet->operationalHours()->count());
+        $this->assertGreaterThan(0, $outlet->outletPaymentMethods()->count());
+
+        $updatedItem = $invoice->items()->first();
+        $this->assertEquals($outlet->id, $updatedItem->metadata['outlet_id']);
+
+        Notification::assertSentTo($rootUser, OutletActivatedNotification::class);
+        Notification::assertNotSentTo($staffCreator, OutletActivatedNotification::class);
+
+        // Idempotency check: second call must NOT create duplicate outlet
+        $this->service->execute($invoice->fresh());
+        $this->assertEquals(1, Outlet::where('business_id', $business->id)->count());
     }
 
     protected function tearDown(): void

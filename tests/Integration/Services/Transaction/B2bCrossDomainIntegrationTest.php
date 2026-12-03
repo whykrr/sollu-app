@@ -167,9 +167,9 @@ class B2bCrossDomainIntegrationTest extends TestCase
         $this->costingService = app(InventoryCostingService::class);
     }
 
-    public function test_full_cross_domain_lifecycle_crm_product_promo_inventory_fifo_and_payment(): void
+    public function test_full_cross_domain_lifecycle_crm_product_promo_inventory_moving_average_and_payment(): void
     {
-        // ── 1. Inventory Batch Setup (FIFO Layers) ───────────────────
+        // ── 1. Inventory Batch Setup (Moving Average) ─────────────────
         // Batch 1: 10 karung @ 600.000
         $this->costingService->recordIncomingStock(
             $this->tenantA,
@@ -183,7 +183,7 @@ class B2bCrossDomainIntegrationTest extends TestCase
             $this->userA
         );
 
-        // Batch 2: 10 karung @ 650.000 (Harga naik)
+        // Batch 2: 10 karung @ 650.000 (Harga naik -> Moving Average = 625.000)
         $this->costingService->recordIncomingStock(
             $this->tenantA,
             $this->outletA,
@@ -235,7 +235,7 @@ class B2bCrossDomainIntegrationTest extends TestCase
         $this->assertEquals(10950000.0, (float) $draft->balance_due);
         $this->assertEquals(TransactionStatus::Draft, $draft->status);
 
-        // ── 3. Issue Invoice -> Triggers FIFO Stock Deduction ─────────
+        // ── 3. Issue Invoice -> Triggers Moving Average Stock Deduction ─
         $issued = $this->b2bService->issueInvoice($draft, $this->userA);
 
         $this->assertEquals(TransactionStatus::Unpaid, $issued->status);
@@ -243,10 +243,10 @@ class B2bCrossDomainIntegrationTest extends TestCase
         // Stock remaining = 20 - 15 = 5 karung
         $this->assertEquals(5.0, (float) InventoryBalance::where('inventory_item_id', $this->inventoryItemA->id)->value('current_stock'));
 
-        // FIFO COGS: (10 pcs * 600.000) + (5 pcs * 650.000) = 6.000.000 + 3.250.000 = 9.250.000
-        // Unit COGS = 9.250.000 / 15 = 616.666,6667
+        // Moving Average COGS: avg_cost = (10*600.000 + 10*650.000) / 20 = 625.000
+        // Total COGS = 15 pcs * 625.000 = 9.375.000
         $item = $issued->items->first();
-        $this->assertEquals(9250000.0, round((float) $item->cogs_amount, 2));
+        $this->assertEquals(9375000.0, round((float) $item->cogs_amount, 2));
 
         // ── 4. Multi-Stage Payment: DP 50% ───────────────────────────
         $dpDto = new RecordPaymentDTO(

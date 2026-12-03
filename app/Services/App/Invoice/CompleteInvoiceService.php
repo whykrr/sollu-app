@@ -9,9 +9,11 @@ use App\Helpers\SummaryUser;
 use App\Models\Business;
 use App\Models\Invoice;
 use App\Models\Outlet;
+use App\Models\User;
 use App\Notifications\OutletActivatedNotification;
 use App\Notifications\SubscriptionActivatedNotification;
 use App\Services\App\Notification\NotificationDispatcherService;
+use App\Services\App\Outlet\CreateOutletService;
 use App\Services\App\Outlet\ManageOutletStatusService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -140,8 +142,49 @@ class CompleteInvoiceService
 
             if ($isOutletAddition) {
                 $outletAdditionItem = $invoice->items()->where('item_type', 'outlet_addition')->first();
-                if ($outletAdditionItem && isset($outletAdditionItem->metadata['outlet_id'])) {
-                    $outlet = Outlet::find($outletAdditionItem->metadata['outlet_id']);
+                $metadata = is_array($outletAdditionItem?->metadata) ? $outletAdditionItem->metadata : [];
+
+                if ($outletAdditionItem && ! empty($metadata['outlet_payload']) && empty($metadata['outlet_id'])) {
+                    $lockedBusiness = Business::query()
+                        ->where('id', $business->id)
+                        ->lockForUpdate()
+                        ->first() ?? $business;
+
+                    $payload = (array) $metadata['outlet_payload'];
+                    $creator = ! empty($payload['created_by'])
+                        ? User::query()
+                            ->where('business_id', $lockedBusiness->id)
+                            ->find($payload['created_by'])
+                        : null;
+
+                    $targetSubscription = ! empty($metadata['subscription_id'])
+                        ? $lockedBusiness->subscriptions()->with('plan')->find($metadata['subscription_id'])
+                        : null;
+
+                    $outlet = app(CreateOutletService::class)->provisionPaidOutlet(
+                        $lockedBusiness,
+                        $payload,
+                        $creator,
+                        $targetSubscription
+                    );
+
+                    $metadata['outlet_id'] = $outlet->id;
+                    $outletAdditionItem->update(['metadata' => $metadata]);
+
+                    if ($creator && ! $creator->is_root_user) {
+                        SummaryUser::cacheDelete($creator->id);
+                    }
+
+                    try {
+                        app(NotificationDispatcherService::class)->sendToRootUser(
+                            $lockedBusiness,
+                            new OutletActivatedNotification($outlet)
+                        );
+                    } catch (\Exception $e) {
+                        Log::error('Gagal mengirim notifikasi aktivasi outlet: '.$e->getMessage());
+                    }
+                } elseif ($outletAdditionItem && isset($metadata['outlet_id'])) {
+                    $outlet = Outlet::find($metadata['outlet_id']);
                     if ($outlet && ! $outlet->is_active) {
                         $owner = $business->users()->where('is_root_user', true)->first() ?? $business->users()->first();
                         app(ManageOutletStatusService::class)->toggleStatus($outlet, true, $owner);

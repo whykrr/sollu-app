@@ -8,7 +8,6 @@ use App\Enums\PlanEnum;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Master\ProductItem;
@@ -223,11 +222,6 @@ class BatchInitialStockTest extends TestCase
         $this->assertEquals(7500, (float) $balance1->average_cost);
         $this->assertEquals(375000, (float) $balance1->total_value);
 
-        $layer1 = InventoryCostLayer::where('inventory_item_id', $item1->id)->where('outlet_id', $this->outlet->id)->first();
-        $this->assertNotNull($layer1);
-        $this->assertEquals($this->business->id, $layer1->business_id);
-        $this->assertEquals(50, (float) $layer1->qty_remaining);
-
         // Verifikasi Item 2
         $balance2 = InventoryBalance::where('inventory_item_id', $item2->id)->where('outlet_id', $this->outlet->id)->first();
         $this->assertNotNull($balance2);
@@ -277,10 +271,6 @@ class BatchInitialStockTest extends TestCase
         $this->assertEquals(25, (float) $balance->current_stock);
         $this->assertEquals(9500, (float) $balance->average_cost);
         $this->assertEquals(237500, (float) $balance->total_value);
-
-        $layer = InventoryCostLayer::where('inventory_item_id', $item->id)->where('outlet_id', $this->outlet->id)->first();
-        $this->assertEquals(25, (float) $layer->qty_remaining);
-        $this->assertEquals(9500, (float) $layer->purchase_price);
 
         $movement = InventoryMovement::where('inventory_item_id', $item->id)->where('outlet_id', $this->outlet->id)->first();
         $this->assertEquals(25, (float) $movement->qty_change);

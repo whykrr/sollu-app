@@ -25,10 +25,10 @@ class ResetPassword extends Notification
 
     public function toMail($notifiable)
     {
-        $url = url(route('password.reset', [
+        $url = route('password.reset', [
             'token' => $this->token,
             'email' => $notifiable->getEmailForPasswordReset(),
-        ], false));
+        ]);
 
         return (new MailMessage)
             ->subject('Atur Ulang Kata Sandi')

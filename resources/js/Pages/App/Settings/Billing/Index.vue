@@ -353,6 +353,15 @@
                             </span>
                             <span class="block text-sm font-bold text-gray-800 mt-0.5">
                                 {{ auth.outlets?.length ?? 0 }} Outlet Terdaftar
+                                <span
+                                    v-if="subscription.plan?.max_outlets"
+                                    class="text-xs font-normal text-gray-500 ml-1"
+                                >
+                                    (Maks {{ subscription.plan.max_outlets }} outlet)
+                                </span>
+                                <span v-else class="text-xs font-normal text-gray-500 ml-1">
+                                    (Unlimited outlet)
+                                </span>
                             </span>
                         </div>
                     </div>

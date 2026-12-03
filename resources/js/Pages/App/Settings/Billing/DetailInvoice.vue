@@ -89,7 +89,11 @@
                                     v-if="item.item_type === 'outlet_addition'"
                                     class="text-[11px] text-gray-500 mt-0.5"
                                 >
-                                    Prorated {{ item.metadata?.remaining_days }} hari tersisa
+                                    Prorated {{ item.metadata?.remaining_days }}
+                                    <template v-if="item.metadata?.total_cycle_days">
+                                        dari {{ item.metadata.total_cycle_days }}
+                                    </template>
+                                    hari tersisa
                                 </div>
                             </td>
                             <td class="px-3 py-2 text-center font-medium">
@@ -574,16 +578,27 @@ const focusUploadInput = () => {
     }
 }
 
+const associatedOutletItem = computed(() => {
+    return (props.invoice.items || []).find(i => i.item_type === 'outlet_addition') || null
+})
+
 const associatedOutletName = computed(() => {
-    const item = (props.invoice.items || []).find(i => i.item_type === 'outlet_addition')
-    return item?.metadata?.outlet_name || ''
+    return (
+        associatedOutletItem.value?.metadata?.outlet_payload?.name ||
+        associatedOutletItem.value?.metadata?.outlet_name ||
+        ''
+    )
 })
 
 const confirmCancelInvoice = () => {
     let message =
         'Apakah Anda yakin ingin membatalkan tagihan ini? Tindakan ini tidak dapat dibatalkan.'
     if (associatedOutletName.value) {
-        message += `\n\nPerhatian: Membatalkan tagihan ini secara otomatis akan menghapus outlet ${associatedOutletName.value} yang baru dibuat secara permanen.`
+        if (associatedOutletItem.value?.metadata?.outlet_id) {
+            message += `\n\nPerhatian: Membatalkan tagihan ini secara otomatis akan menghapus outlet ${associatedOutletName.value} yang terkait secara permanen.`
+        } else {
+            message += `\n\nTagihan penambahan calon outlet "${associatedOutletName.value}" akan dibatalkan dan outlet tidak akan dibuat.`
+        }
     }
     modalStore.confirm({
         title: 'Batalkan Tagihan?',

@@ -9,11 +9,7 @@
         </template>
 
         <template #filter>
-            <StockFilter
-                :filters="filters"
-                :categories="categories"
-                @open-costing-modal="openCostingModal(false)"
-            />
+            <StockFilter :filters="filters" :categories="categories" />
         </template>
 
         <Table :headers="headers" :data="stocks.data" :action="false" @row-click="openDetail">
@@ -73,8 +69,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
-import { router, usePage } from '@inertiajs/vue3'
+import { router } from '@inertiajs/vue3'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import Table from '@/Components/Tables/Table.vue'
@@ -82,45 +77,11 @@ import Pagination from '@/Components/Tables/Pagination.vue'
 import StockWidgets from './Components/StockWidgets.vue'
 import StockFilter from './Components/StockFilter.vue'
 import Detail from './Components/Detail.vue'
-import InventoryCostingModal from './Components/InventoryCostingModal.vue'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
 
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
-const page = usePage()
-
-const activeCostingMethod = computed(() => {
-    return page.props.auth?.business?.inventory_costing_method || 'fifo'
-})
-
-const isCostingConfigured = computed(() => {
-    return Boolean(page.props.auth?.business?.is_costing_configured)
-})
-
-const openCostingModal = (isSetupMode = false) => {
-    modalStore.open({
-        type: 'info',
-        title: isSetupMode
-            ? 'Yuk, Tentukan Metode Perhitungan Aset Tokomu 👋'
-            : 'Pengaturan Metode Perhitungan Aset Inventaris',
-        component: InventoryCostingModal,
-        props: {
-            currentMethod: activeCostingMethod.value,
-            isSetupMode,
-        },
-        size: 'max-w-2xl',
-        showFooter: false,
-    })
-}
-
-onMounted(() => {
-    // Seperti pendekatan setup peran pada modul karyawan:
-    // Jika belum pernah dikonfigurasi secara eksplisit, tampilkan modal panduan setup
-    if (!isCostingConfigured.value) {
-        openCostingModal(true)
-    }
-})
 
 defineProps({
     stocks: {

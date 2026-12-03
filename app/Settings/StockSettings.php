@@ -4,8 +4,6 @@ namespace App\Settings;
 
 class StockSettings
 {
-    public string $mode;
-
     public bool $strict;
 
     public bool $batchTracking;
@@ -20,7 +18,6 @@ class StockSettings
 
     public function __construct(array $data = [])
     {
-        $this->mode = $data['mode'] ?? 'FIFO';
         $this->strict = $data['strict'] ?? true;
         $this->batchTracking = $data['batch_tracking'] ?? false;
         $this->allowBatchOverride = $data['allow_batch_override'] ?? false;
@@ -32,7 +29,6 @@ class StockSettings
     public function toArray(): array
     {
         return [
-            'mode' => $this->mode,
             'strict' => $this->strict,
             'batch_tracking' => $this->batchTracking,
             'allow_batch_override' => $this->allowBatchOverride,

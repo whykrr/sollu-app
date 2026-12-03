@@ -128,7 +128,7 @@ class StockOpnameService
                 $invItem = $opnameItem->inventoryItem;
 
                 if ($diffQty > 0) {
-                    // Selisih Lebih: Masuk stok (+), bentuk layer FIFO dan update moving average
+                    // Selisih Lebih: Masuk stok (+) dan perbarui moving average
                     $unitCost = (float) ($invItem->balances()->where('outlet_id', $outlet->id)->value('average_cost') ?? 0);
                     $this->costingService->recordIncomingStock(
                         business: $business,
@@ -142,7 +142,7 @@ class StockOpnameService
                         user: $approver
                     );
                 } elseif ($diffQty < 0) {
-                    // Selisih Kurang: Keluar stok (-), potong layer FIFO dan catat beban selisih opname
+                    // Selisih Kurang: Keluar stok (-) dan catat beban selisih opname using moving average
                     $this->costingService->recordOutgoingStock(
                         business: $business,
                         outlet: $outlet,

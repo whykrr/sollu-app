@@ -149,6 +149,16 @@
                         class="space-y-1.5 text-xs text-neutral-600 mb-4 bg-neutral-50 p-2.5 rounded-lg border border-neutral-100"
                     >
                         <div class="flex justify-between">
+                            <span class="text-neutral-500">Batas Cabang Outlet:</span>
+                            <span class="font-semibold text-neutral-800">
+                                {{
+                                    plan.max_outlets
+                                        ? `Maks. ${plan.max_outlets} Outlet`
+                                        : 'Unlimited Outlet'
+                                }}
+                            </span>
+                        </div>
+                        <div class="flex justify-between">
                             <span class="text-neutral-500">Siklus Penagihan:</span>
                             <span class="font-semibold text-neutral-800"> Bulanan / Tahunan </span>
                         </div>

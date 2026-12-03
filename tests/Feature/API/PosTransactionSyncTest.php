@@ -15,7 +15,6 @@ use App\Enums\TransactionStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Master\PaymentMethod;
@@ -167,9 +166,6 @@ class PosTransactionSyncTest extends TestCase
             'name' => 'Kopi Arabika 250g',
             'sku' => 'KOP-001',
             'uom_id' => $uom->id,
-            'cost_method' => 'fifo',
-            'average_cost' => 20000,
-            'last_cost' => 20000,
             'is_active' => true,
         ]);
 
@@ -190,22 +186,13 @@ class PosTransactionSyncTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'inventory_item_id' => $this->inventoryItem->id,
             'current_stock' => 10.0,
-            'allocated_stock' => 0.0,
+            'average_cost' => 20000,
+            'last_cost' => 20000,
             'total_value' => 200000,
-        ]);
-
-        InventoryCostLayer::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $this->outlet->id,
-            'inventory_item_id' => $this->inventoryItem->id,
-            'purchase_price' => 20000,
-            'qty_purchased' => 10.0,
-            'qty_remaining' => 10.0,
-            'created_at' => now()->subDays(1),
         ]);
     }
 
-    public function test_sync_offline_transaction_successfully_creates_record_and_deducts_fifo_stock(): void
+    public function test_sync_offline_transaction_successfully_creates_record_and_deducts_moving_average_stock(): void
     {
         Sanctum::actingAs($this->device, ['pos:access']);
 
@@ -276,12 +263,8 @@ class PosTransactionSyncTest extends TestCase
 
         $this->assertNotNull($balance);
         $this->assertEquals(8.0, (float) $balance->current_stock);
-
-        // Pastikan layer FIFO berkurang
-        $layer = InventoryCostLayer::where('outlet_id', $this->outlet->id)
-            ->where('inventory_item_id', $this->inventoryItem->id)
-            ->first();
-        $this->assertEquals(8.0, (float) $layer->qty_remaining);
+        $this->assertEquals(20000.0, (float) $balance->average_cost);
+        $this->assertEquals(160000.0, (float) $balance->total_value);
     }
 
     public function test_sync_offline_transaction_is_strictly_idempotent(): void

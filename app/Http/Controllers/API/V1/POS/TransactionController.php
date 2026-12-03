@@ -216,7 +216,7 @@ class TransactionController extends Controller
                 ?? User::first();
         }
 
-        // 4. Eksekusi void dan pemulihan stok FIFO melalui TransactionService
+        // 4. Eksekusi void dan pemulihan stok melalui TransactionService
         $voidedTransaction = $transactionService->voidTransaction(
             $transaction,
             $causer,

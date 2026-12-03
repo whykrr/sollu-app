@@ -11,7 +11,6 @@ use App\Enums\DatePresetEnum;
 use App\Enums\DeviceTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\GoodsReceiptStatus;
-use App\Enums\InventoryCostingMethod;
 use App\Enums\InventoryMovementType;
 use App\Enums\InvoiceStatus;
 use App\Enums\NotificationCategoryEnum;
@@ -69,7 +68,6 @@ class FrontendEnumProvider
         DeviceTypeEnum::class,
         FeatureEnum::class,
         GoodsReceiptStatus::class,
-        InventoryCostingMethod::class,
         InventoryMovementType::class,
         NotificationCategoryEnum::class,
         NotificationScopeEnum::class,

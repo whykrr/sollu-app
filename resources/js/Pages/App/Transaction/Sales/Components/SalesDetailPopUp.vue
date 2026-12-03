@@ -517,7 +517,7 @@ const cancelTransaction = () => {
     modalStore.confirm({
         title: 'Konfirmasi Batalkan Faktur',
         message:
-            'Apakah Anda yakin ingin membatalkan faktur ini? Saldo dan layer FIFO inventori akan dipulihkan secara otomatis.',
+            'Apakah Anda yakin ingin membatalkan faktur ini? Saldo stok inventori akan dipulihkan secara otomatis.',
         type: 'warning',
         confirmText: 'Ya, Batalkan',
         cancelText: 'Batal',

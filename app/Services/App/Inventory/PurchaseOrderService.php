@@ -5,7 +5,6 @@ namespace App\Services\App\Inventory;
 use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryMovementType;
 use App\Enums\PurchaseOrderStatus;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\User;
 use App\Services\App\Master\ActivityLogService;
@@ -190,7 +189,7 @@ class PurchaseOrderService
                 'items' => $receiptItems,
             ];
 
-            // 3. Eksekusi penerimaan barang dan pembentukan mutasi serta layer FIFO (bypass SoD untuk pembelian langsung)
+            // 3. Eksekusi penerimaan barang dan pembentukan mutasi stok (bypass SoD untuk pembelian langsung)
             app(GoodsReceiptService::class)->createReceipt($po, $receiptData, $user, isDirectPurchase: true);
 
             return $po->fresh(['items', 'goodsReceipts']);
@@ -261,11 +260,6 @@ class PurchaseOrderService
                             description: 'Void penerimaan barang dari PO: '.$po->po_number.($reason ? ' - Alasan: '.$reason : ''),
                             user: $voider
                         );
-
-                        InventoryCostLayer::query()
-                            ->where('reference_id', $po->id)
-                            ->where('inventory_item_id', $poItem->inventory_item_id)
-                            ->delete();
                     }
                 }
             }

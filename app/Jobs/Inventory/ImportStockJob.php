@@ -6,7 +6,6 @@ use App\Enums\InventoryMovementType;
 use App\Jobs\ImportExport\AbstractExcelImportJob;
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Outlet;
@@ -138,16 +137,6 @@ class ImportStockJob extends AbstractExcelImportJob
                     description: 'Input Stok Awal (Impor CSV)',
                     user: $this->user
                 );
-            }
-        } elseif ($hargaBeliStr !== '' && is_numeric($hargaBeliStr) && (float) $hargaBeliStr >= 0) {
-            $hargaBeli = (float) $hargaBeliStr;
-            $latestLayer = InventoryCostLayer::where('inventory_item_id', $item->id)
-                ->where('outlet_id', $outlet->id)
-                ->orderByDesc('created_at')
-                ->first();
-
-            if ($latestLayer) {
-                $latestLayer->update(['purchase_price' => $hargaBeli]);
             }
         }
     }

@@ -17,6 +17,77 @@
             />
         </template>
 
+        <!-- Banner Tagihan Penambahan Outlet Tertunda -->
+        <div
+            v-if="outletAdditionEligibility?.pending_invoice"
+            class="bg-amber-50 border border-amber-200 rounded-xl p-3.5 mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-900"
+        >
+            <div class="flex items-start gap-2.5">
+                <div class="p-2 bg-amber-100 text-amber-700 rounded-lg shrink-0 mt-0.5">
+                    <FontAwesomeIcon :icon="faClock" class="text-sm" />
+                </div>
+                <div class="text-xs">
+                    <h4 class="font-bold text-amber-950">
+                        Penambahan Outlet Menunggu Pembayaran & Verifikasi
+                    </h4>
+                    <p class="text-amber-800 mt-0.5 leading-relaxed">
+                        Calon outlet
+                        <strong>{{ outletAdditionEligibility.pending_invoice.outlet_name }}</strong>
+                        (Invoice
+                        <strong>#{{ outletAdditionEligibility.pending_invoice.invoice_number }}</strong
+                        >, sebesar
+                        <strong>{{
+                            formatIDR(outletAdditionEligibility.pending_invoice.total_amount)
+                        }}</strong
+                        >)
+                        <span
+                            v-if="
+                                outletAdditionEligibility.pending_invoice.validation_status ===
+                                'pending'
+                            "
+                        >
+                            sedang dalam antrean verifikasi bukti transfer.
+                        </span>
+                        <span v-else>
+                            belum dibuat hingga pembayaran selesai diverifikasi.
+                        </span>
+                    </p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                <Link
+                    :href="outletAdditionEligibility.pending_invoice.invoice_url"
+                    class="btn btn-warning btn-sm font-semibold inline-flex items-center gap-1.5"
+                >
+                    <span>Lihat Tagihan</span>
+                    <FontAwesomeIcon :icon="faArrowRight" class="text-[10px]" />
+                </Link>
+            </div>
+        </div>
+
+        <!-- Info Kuota Cabang -->
+        <div
+            v-if="outletAdditionEligibility?.plan_name"
+            class="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 mb-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+            <div class="flex items-center gap-2 text-slate-600">
+                <span>Paket Aktif:</span>
+                <span class="font-bold text-slate-800">
+                    {{ outletAdditionEligibility.plan_name }}
+                </span>
+            </div>
+            <div class="flex items-center gap-2 text-slate-600">
+                <span>Penggunaan Outlet:</span>
+                <span class="font-bold text-slate-800">
+                    {{ outletAdditionEligibility.active_outlets_count }}
+                    <template v-if="outletAdditionEligibility.max_outlets">
+                        / {{ outletAdditionEligibility.max_outlets }} Cabang
+                    </template>
+                    <template v-else> Cabang (Unlimited) </template>
+                </span>
+            </div>
+        </div>
+
         <!-- Modal Tagihan Penambahan Outlet Belum Dibayar -->
         <UnpaidInvoiceModal
             :show="showUnpaidModal"
@@ -219,10 +290,12 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
-import { router } from '@inertiajs/vue3'
+import { computed, onMounted, ref } from 'vue'
+import { Link, router } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
+    faArrowRight,
+    faClock,
     faPencil,
     faPlus,
     faStar,
@@ -242,6 +315,7 @@ import OutletHeaderTabs from './Components/OutletHeaderTabs.vue'
 import Wizard from './Components/Wizard.vue'
 import UnpaidInvoiceModal from './Components/UnpaidInvoiceModal.vue'
 import EditOutletPopUp from './Components/EditOutletPopUp.vue'
+import { formatIDR } from '@/Composable/currency-format'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
 
@@ -264,6 +338,26 @@ const props = defineProps({
     proratedAmount: {
         type: Number,
         default: 0,
+    },
+    draftOutlet: {
+        type: Object,
+        default: null,
+    },
+    outletAdditionEligibility: {
+        type: Object,
+        default: () => ({
+            can_add: true,
+            reason: null,
+            message: null,
+            cta_url: null,
+            cta_label: null,
+            plan_code: null,
+            plan_name: null,
+            max_outlets: null,
+            active_outlets_count: 0,
+            pending_outlets_count: 0,
+            pending_invoice: null,
+        }),
     },
 })
 
@@ -289,16 +383,54 @@ const tableHeaders = computed(() => [
 ])
 
 const handleAddOutlet = () => {
+    const eligibility = props.outletAdditionEligibility
+
+    if (eligibility && eligibility.can_add === false) {
+        if (eligibility.cta_url) {
+            modalStore.confirm({
+                title:
+                    eligibility.reason === 'pending_outlet_invoice'
+                        ? 'Tagihan Penambahan Outlet Tertunda'
+                        : eligibility.reason === 'quota_exceeded'
+                          ? 'Batas Kuota Outlet Tercapai'
+                          : 'Langganan Berbayar Diperlukan',
+                message: eligibility.message,
+                type: 'warning',
+                confirmText: eligibility.cta_label || 'Lihat Paket',
+                cancelText: 'Tutup',
+                onConfirm: () => {
+                    router.visit(eligibility.cta_url)
+                },
+            })
+        } else {
+            modalStore.alert({
+                title: 'Tidak Dapat Menambah Outlet',
+                message: eligibility.message || 'Bisnis belum memenuhi syarat menambah outlet.',
+                type: 'warning',
+                confirmText: 'Mengerti',
+            })
+        }
+        return
+    }
+
     popUpStore.open({
         title: 'Tambahkan Outlet Baru',
         size: 'lg',
         component: Wizard,
         props: {
-            subscription: props.subscription,
-            proratedAmount: props.proratedAmount,
+            draftOutlet: props.draftOutlet,
         },
     })
 }
+
+onMounted(() => {
+    const urlParams = new URLSearchParams(window.location.search)
+    if (urlParams.get('open_create') === '1' && props.outletAdditionEligibility?.can_add !== false) {
+        handleAddOutlet()
+        const cleanUrl = window.location.protocol + '//' + window.location.host + window.location.pathname
+        window.history.replaceState({ path: cleanUrl }, '', cleanUrl)
+    }
+})
 
 const openEdit = outlet => {
     popUpStore.open({

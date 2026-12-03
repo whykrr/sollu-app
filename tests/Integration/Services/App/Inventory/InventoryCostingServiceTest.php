@@ -2,12 +2,10 @@
 
 namespace Tests\Integration\Services\App\Inventory;
 
-use App\Enums\InventoryCostingMethod;
 use App\Enums\InventoryMovementType;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Outlet;
@@ -75,7 +73,7 @@ class InventoryCostingServiceTest extends TestCase
         ]);
     }
 
-    public function test_it_records_incoming_stock_and_creates_fifo_layer()
+    public function test_it_records_incoming_stock_and_updates_moving_average_balance()
     {
         $this->service->recordIncomingStock(
             $this->business,
@@ -98,11 +96,6 @@ class InventoryCostingServiceTest extends TestCase
         $this->assertEquals(10000.0, $balance->average_cost);
         $this->assertEquals(100000.0, $balance->total_value);
         $this->assertEquals(10000.0, $balance->last_cost);
-
-        $layers = InventoryCostLayer::where('inventory_item_id', $this->item->id)->get();
-        $this->assertCount(1, $layers);
-        $this->assertEquals(10.0, $layers->first()->qty_remaining);
-        $this->assertEquals(10000.0, $layers->first()->purchase_price);
 
         $movement = InventoryMovement::where('inventory_item_id', $this->item->id)->first();
         $this->assertNotNull($movement);
@@ -142,74 +135,13 @@ class InventoryCostingServiceTest extends TestCase
         $this->assertEquals(15000.0, $balance->average_cost); // (100k + 200k) / 20 = 15k
         $this->assertEquals(300000.0, $balance->total_value);
         $this->assertEquals(20000.0, $balance->last_cost);
-
-        $layers = InventoryCostLayer::where('inventory_item_id', $this->item->id)->get();
-        $this->assertCount(2, $layers);
     }
 
-    public function test_it_consumes_stock_under_fifo_costing_method()
+    public function test_it_consumes_stock_under_moving_average_regardless_of_legacy_business_settings()
     {
+        // Simulasi tenant lama yang masih menyimpan 'fifo' di JSON settings
         $this->business->settings = array_merge($this->business->settings ?? [], [
-            'inventory_costing_method' => InventoryCostingMethod::FIFO->value,
-        ]);
-        $this->business->save();
-
-        // Batch 1: 10 units @ Rp 10.000
-        $this->service->recordIncomingStock(
-            $this->business,
-            $this->outlet,
-            $this->item,
-            10.0,
-            10000.0,
-            InventoryMovementType::Purchase,
-            null,
-            'PO-001'
-        );
-
-        // Batch 2: 10 units @ Rp 20.000
-        $this->service->recordIncomingStock(
-            $this->business,
-            $this->outlet,
-            $this->item,
-            10.0,
-            20000.0,
-            InventoryMovementType::Purchase,
-            null,
-            'PO-002'
-        );
-
-        // Consume 15 units (10 from Batch 1 @ 10k + 5 from Batch 2 @ 20k)
-        // Total expected cost = 100.000 + 100.000 = 200.000
-        $costResult = $this->service->recordOutgoingStock(
-            $this->business,
-            $this->outlet,
-            $this->item,
-            15.0,
-            InventoryMovementType::Sale,
-            null,
-            'INV-001'
-        );
-
-        $this->assertEquals(200000.0, $costResult['total_cogs']);
-        $this->assertEquals(13333.33, round($costResult['unit_cogs'], 2));
-
-        $balance = InventoryBalance::where('inventory_item_id', $this->item->id)->first();
-        $this->assertEquals(5.0, $balance->current_stock);
-        $this->assertEquals(100000.0, $balance->total_value); // 5 units remaining @ 20k
-        $this->assertEquals(20000.0, $balance->average_cost);
-
-        $activeLayers = InventoryCostLayer::where('inventory_item_id', $this->item->id)
-            ->where('qty_remaining', '>', 0)
-            ->get();
-        $this->assertCount(1, $activeLayers);
-        $this->assertEquals(5.0, $activeLayers->first()->qty_remaining);
-        $this->assertEquals(20000.0, $activeLayers->first()->purchase_price);
-    }
-
-    public function test_it_consumes_stock_under_average_costing_method()
-    {
-        $this->business->settings = array_merge($this->business->settings ?? [], [
-            'inventory_costing_method' => InventoryCostingMethod::AVERAGE->value,
+            'inventory_costing_method' => 'fifo',
         ]);
         $this->business->save();
 
@@ -257,12 +189,21 @@ class InventoryCostingServiceTest extends TestCase
         $this->assertEquals(15000.0, $balance->average_cost);
     }
 
-    public function test_it_switches_costing_method_seamlessly()
+    public function test_it_weights_zero_cost_existing_stock_with_new_purchase_under_pure_moving_average()
     {
-        // 1. Start with FIFO
-        $this->business->settings = ['inventory_costing_method' => InventoryCostingMethod::FIFO->value];
-        $this->business->save();
+        // Stok awal 10 unit bernilai Rp 0
+        $this->service->recordIncomingStock(
+            $this->business,
+            $this->outlet,
+            $this->item,
+            10.0,
+            0.0,
+            InventoryMovementType::InitialStock,
+            null,
+            'INIT-ZERO'
+        );
 
+        // Pembelian baru 10 unit @ Rp 10.000 -> total nilai 100.000 / 20 = 5.000
         $this->service->recordIncomingStock(
             $this->business,
             $this->outlet,
@@ -271,30 +212,61 @@ class InventoryCostingServiceTest extends TestCase
             10000.0,
             InventoryMovementType::Purchase,
             null,
-            'PO-001'
+            'PO-003'
         );
 
+        $balance = InventoryBalance::where('inventory_item_id', $this->item->id)->first();
+        $this->assertEquals(20.0, (float) $balance->current_stock);
+        $this->assertEquals(5000.0, (float) $balance->average_cost);
+        $this->assertEquals(100000.0, (float) $balance->total_value);
+        $this->assertEquals(10000.0, (float) $balance->last_cost);
+    }
+
+    public function test_it_resets_moving_average_when_incoming_stock_replenishes_zero_or_negative_stock()
+    {
+        // Stok awal 2 unit @ Rp 10.000
+        $this->service->recordIncomingStock(
+            $this->business,
+            $this->outlet,
+            $this->item,
+            2.0,
+            10000.0,
+            InventoryMovementType::InitialStock,
+            null,
+            'INIT'
+        );
+
+        // Penjualan offline menyebabkan stok menjadi -3
+        $this->service->recordOutgoingStock(
+            $this->business,
+            $this->outlet,
+            $this->item,
+            5.0,
+            InventoryMovementType::Sale,
+            null,
+            'POS-OFFLINE'
+        );
+
+        $balanceAfterSale = InventoryBalance::where('inventory_item_id', $this->item->id)->first();
+        $this->assertEquals(-3.0, (float) $balanceAfterSale->current_stock);
+        $this->assertEquals(0.0, (float) $balanceAfterSale->total_value);
+        $this->assertEquals(10000.0, (float) $balanceAfterSale->average_cost);
+
+        // Pembelian masuk 10 unit @ Rp 12.000 -> currentStock <= 0, average_cost reset ke 12.000
         $this->service->recordIncomingStock(
             $this->business,
             $this->outlet,
             $this->item,
             10.0,
-            20000.0,
+            12000.0,
             InventoryMovementType::Purchase,
             null,
-            'PO-002'
+            'PO-REPLENISH'
         );
 
-        // 2. Switch to AVERAGE
-        $this->service->switchCostingMethod($this->business, InventoryCostingMethod::AVERAGE);
-
-        $this->business->refresh();
-        $this->assertEquals(InventoryCostingMethod::AVERAGE, $this->business->getCostingMethod());
-
-        // 3. Switch back to FIFO
-        $this->service->switchCostingMethod($this->business, InventoryCostingMethod::FIFO);
-
-        $this->business->refresh();
-        $this->assertEquals(InventoryCostingMethod::FIFO, $this->business->getCostingMethod());
+        $balanceReplenished = InventoryBalance::where('inventory_item_id', $this->item->id)->first();
+        $this->assertEquals(7.0, (float) $balanceReplenished->current_stock);
+        $this->assertEquals(12000.0, (float) $balanceReplenished->average_cost);
+        $this->assertEquals(84000.0, (float) $balanceReplenished->total_value);
     }
 }

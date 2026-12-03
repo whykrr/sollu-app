@@ -13,7 +13,6 @@ use App\Enums\SubscriptionStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Master\PaymentMethod;
 use App\Models\Master\Product;
@@ -151,9 +150,6 @@ class PosBatchSyncQueryBenchmarkTest extends TestCase
             'name' => 'Kopi Arabika 250g',
             'sku' => 'KOP-001',
             'uom_id' => $uom->id,
-            'cost_method' => 'fifo',
-            'average_cost' => 20000,
-            'last_cost' => 20000,
             'is_active' => true,
         ]);
 
@@ -173,17 +169,9 @@ class PosBatchSyncQueryBenchmarkTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'inventory_item_id' => $this->inventoryItem->id,
             'current_stock' => 500.0,
-            'allocated_stock' => 0.0,
+            'average_cost' => 20000,
+            'last_cost' => 20000,
             'total_value' => 10000000,
-        ]);
-
-        InventoryCostLayer::create([
-            'business_id' => $this->business->id,
-            'outlet_id' => $this->outlet->id,
-            'inventory_item_id' => $this->inventoryItem->id,
-            'purchase_price' => 20000,
-            'qty_purchased' => 500.0,
-            'qty_remaining' => 500.0,
         ]);
     }
 

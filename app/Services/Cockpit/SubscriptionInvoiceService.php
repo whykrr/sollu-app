@@ -156,7 +156,9 @@ class SubscriptionInvoiceService
         ]);
 
         $outletNames = $invoice->items->map(function ($item) {
-            return $item->metadata['outlet_name'] ?? null;
+            return $item->metadata['outlet_payload']['name']
+                ?? $item->metadata['outlet_name']
+                ?? null;
         })->filter()->unique()->implode(', ');
 
         if (empty($outletNames)) {

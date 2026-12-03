@@ -1,7 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Tests\Integration\Services\App\Outlet;
 
+use App\Enums\SubscriptionInvoice\Status as InvoiceStatus;
+use App\Enums\SubscriptionStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Invoice;
@@ -9,46 +13,27 @@ use App\Models\Outlet;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
 use App\Services\App\Outlet\CreateOutletService;
-use App\Services\App\Outlet\OutletProvisioningService;
-use App\Services\App\Subscription\BillingEngine;
+use Carbon\Carbon;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\ValidationException;
-use Mockery;
 use Tests\TestCase;
 
 class CreateOutletServiceTest extends TestCase
 {
     use RefreshDatabase;
 
-    protected BillingEngine $billingEngineMock;
-
-    protected OutletProvisioningService $provisioningServiceMock;
-
     protected CreateOutletService $service;
 
     protected function setUp(): void
     {
         parent::setUp();
-
-        $this->billingEngineMock = Mockery::mock(BillingEngine::class);
-        $this->provisioningServiceMock = Mockery::mock(OutletProvisioningService::class);
-        $this->provisioningServiceMock->shouldReceive('provisionAll')->andReturnNull();
-
-        $this->service = new CreateOutletService(
-            $this->billingEngineMock,
-            $this->provisioningServiceMock
-        );
+        $this->seed(DatabaseSeeder::class);
+        $this->service = app(CreateOutletService::class);
     }
 
-    protected function tearDown(): void
-    {
-        Mockery::close();
-        parent::tearDown();
-    }
-
-    protected function createMerchantUser(): User
+    protected function createMerchantUser(bool $isRoot = true): User
     {
         $type = BusinessType::firstOrCreate(
             ['code' => 'retail'],
@@ -69,104 +54,137 @@ class CreateOutletServiceTest extends TestCase
             'name' => 'Merchant User',
             'email' => 'user_'.uniqid().'@test.test',
             'password' => bcrypt('password'),
-            'is_root_user' => true,
+            'is_root_user' => $isRoot,
         ]);
     }
 
-    public function test_it_creates_outlet_without_active_subscription()
+    public function test_it_rejects_outlet_addition_without_active_subscription(): void
     {
-        $this->seed(DatabaseSeeder::class);
         $user = $this->createMerchantUser();
-
-        $data = [
-            'name' => 'New Outlet',
-            'address' => 'Test Address',
-            'phone' => '12345678',
-            'email' => 'outlet@example.com',
-        ];
-
-        // Simulate request user for SummaryUser::cacheDelete()
         $this->actingAs($user);
 
-        $result = $this->service->execute($data, $user);
+        $this->expectException(ValidationException::class);
 
-        $this->assertIsArray($result);
-        $this->assertInstanceOf(Outlet::class, $result['outlet']);
-        $this->assertNull($result['invoice']);
-
-        $this->assertEquals('New Outlet', $result['outlet']->name);
-        $this->assertFalse($result['outlet']->is_active);
-
-        // Assert it was attached to root user
-        $this->assertTrue($user->fresh()->outlets->contains($result['outlet']->id));
-
-        $this->assertDatabaseHas('outlet_audit_logs', [
-            'outlet_id' => $result['outlet']->id,
-            'user_id' => $user->id,
-            'action' => 'created',
-        ]);
+        $this->service->createPendingCheckoutInvoice([
+            'name' => 'New Outlet No Sub',
+            'address' => 'Test Address',
+        ], $user, 'midtrans');
     }
 
-    public function test_it_creates_outlet_and_generates_invoice_for_active_subscription()
+    public function test_it_creates_prorated_invoice_without_creating_outlet_row(): void
     {
-        $this->seed(DatabaseSeeder::class);
         $user = $this->createMerchantUser();
         $business = $user->business;
 
-        // Mock active subscription
-        $plan = SubscriptionPlan::first();
-
-        $subscription = $business->subscriptions()->create([
+        $plan = SubscriptionPlan::where('code', 'basic')->first();
+        $business->subscriptions()->create([
             'plan_id' => $plan->id,
-            'status' => 'active',
-            'current_period_start' => now(),
-            'current_period_end' => now()->addMonth(),
+            'status' => SubscriptionStatus::Active,
+            'billing_cycle' => 'monthly',
+            'is_trial' => false,
+            'started_at' => Carbon::now()->subDays(10),
+            'expired_at' => Carbon::now()->addDays(20),
         ]);
-
-        $mockInvoice = new Invoice(['id' => Str::uuid()]);
-
-        $this->billingEngineMock->shouldReceive('generateOutletProratedInvoice')
-            ->once()
-            ->andReturn($mockInvoice);
-
-        $data = [
-            'name' => 'New Outlet With Invoice',
-        ];
 
         $this->actingAs($user);
 
-        $result = $this->service->execute($data, $user);
+        $result = $this->service->createPendingCheckoutInvoice([
+            'name' => 'Cabang Tertunda',
+            'address' => 'Jl. Raya No. 1',
+            'phone' => '081234567890',
+            'email' => 'cabang@test.test',
+        ], $user, 'manual');
 
-        $this->assertInstanceOf(Outlet::class, $result['outlet']);
-        $this->assertEquals($mockInvoice, $result['invoice']);
+        $this->assertFalse($result['auto_completed']);
+        $this->assertInstanceOf(Invoice::class, $result['invoice']);
+        $this->assertEquals(InvoiceStatus::Open, $result['invoice']->status);
+
+        // Outlet MUST NOT exist in outlets table yet!
+        $this->assertDatabaseMissing('outlets', [
+            'business_id' => $business->id,
+            'name' => 'Cabang Tertunda',
+        ]);
+
+        // Manual pending payment created
+        $this->assertDatabaseHas('payments', [
+            'invoice_id' => $result['invoice']->id,
+            'payment_method' => 'manual',
+            'status' => 'pending',
+        ]);
+
+        $item = $result['invoice']->items()->first();
+        $this->assertEquals('outlet_addition', $item->item_type);
+        $this->assertEquals('Cabang Tertunda', $item->metadata['outlet_payload']['name']);
+    }
+
+    public function test_it_auto_completes_and_provisions_outlet_when_prorated_amount_is_zero(): void
+    {
+        Notification::fake();
+
+        $user = $this->createMerchantUser();
+        $business = $user->business;
+
+        $freePlan = SubscriptionPlan::create([
+            'code' => 'custom_zero_plan',
+            'name' => 'Custom Free Plan',
+            'price_per_outlet' => 0,
+            'yearly_discount_percent' => 0,
+            'max_outlets' => 5,
+            'is_active' => true,
+            'is_public' => false,
+            'business_id' => $business->id,
+        ]);
+
+        $sub = $business->subscriptions()->create([
+            'plan_id' => $freePlan->id,
+            'status' => SubscriptionStatus::Active,
+            'billing_cycle' => 'monthly',
+            'is_trial' => false,
+            'started_at' => Carbon::now()->subDays(5),
+            'expired_at' => Carbon::now()->addDays(25),
+        ]);
+
+        $this->actingAs($user);
+
+        $result = $this->service->createPendingCheckoutInvoice([
+            'name' => 'Cabang Gratis',
+            'address' => 'Jl. Gratis No. 1',
+        ], $user, 'manual');
+
+        $this->assertTrue($result['auto_completed']);
+        $this->assertEquals(InvoiceStatus::Paid, $result['invoice']->status);
+
+        $outlet = Outlet::where('business_id', $business->id)
+            ->where('name', 'Cabang Gratis')
+            ->first();
+
+        $this->assertNotNull($outlet);
+        $this->assertTrue($outlet->is_active);
+        $this->assertTrue($user->fresh()->outlets->contains($outlet->id));
+        $this->assertDatabaseHas('subscription_outlets', [
+            'subscription_id' => $sub->id,
+            'outlet_id' => $outlet->id,
+            'deactivated_at' => null,
+        ]);
     }
 
     public function test_it_blocks_creating_outlet_when_plan_max_outlets_limit_is_reached(): void
     {
-        $this->seed(DatabaseSeeder::class);
         $user = $this->createMerchantUser();
         $business = $user->business;
 
-        // Plan with max_outlets = 1
-        $plan = SubscriptionPlan::create([
-            'code' => 'micro_limit_test',
-            'name' => 'Paket Mikro Limit Test',
-            'price_per_outlet' => 59000,
-            'yearly_discount_percent' => 0,
-            'max_outlets' => 1,
-            'has_trial' => false,
-            'is_active' => true,
-            'is_public' => true,
-        ]);
+        $microPlan = SubscriptionPlan::where('code', 'micro')->first();
+        $this->assertEquals(1, $microPlan->max_outlets);
 
         $business->subscriptions()->create([
-            'plan_id' => $plan->id,
-            'status' => 'active',
-            'current_period_start' => now(),
-            'current_period_end' => now()->addMonth(),
+            'plan_id' => $microPlan->id,
+            'status' => SubscriptionStatus::Active,
+            'billing_cycle' => 'monthly',
+            'is_trial' => false,
+            'started_at' => Carbon::now(),
+            'expired_at' => Carbon::now()->addMonth(),
         ]);
 
-        // Already have 1 active outlet
         $business->outlets()->create([
             'name' => 'Main Existing Outlet',
             'is_active' => true,
@@ -177,6 +195,6 @@ class CreateOutletServiceTest extends TestCase
 
         $this->expectException(ValidationException::class);
 
-        $this->service->execute(['name' => 'Second Outlet Attempt'], $user);
+        $this->service->createPendingCheckoutInvoice(['name' => 'Second Outlet Attempt'], $user, 'midtrans');
     }
 }

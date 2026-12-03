@@ -380,7 +380,7 @@ class B2bTransactionService implements B2bTransactionServiceInterface
 
             $balances = $this->transactionService->checkStockAvailability($itemArray, $outlet);
 
-            // 2. Pemotongan Stok dan kalkulasi HPP FIFO
+            // 2. Pemotongan Stok dan kalkulasi HPP Moving Average
             $this->transactionService->deductStockForTransaction($transaction, $user, $balances);
 
             $hasUpfrontPayment = ! empty($paymentData) && isset($paymentData['amount']) && (float) $paymentData['amount'] > 0;
@@ -751,7 +751,7 @@ class B2bTransactionService implements B2bTransactionServiceInterface
         }
 
         return DB::transaction(function () use ($transaction, $user, $reason) {
-            // 1. Reversal Stok dan FIFO cost layer
+            // 1. Reversal Stok dan nilai aset Moving Average
             $this->transactionService->reverseStockForTransaction($transaction, $user);
 
             // 2. Update status ke Cancel

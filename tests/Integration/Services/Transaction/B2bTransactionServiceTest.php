@@ -221,7 +221,7 @@ class B2bTransactionServiceTest extends TestCase
         $this->assertEquals(PaymentTermEnum::Cash, $transaction->invoice->payment_term);
     }
 
-    public function test_it_issues_invoice_and_deducts_stock_with_fifo_costing(): void
+    public function test_it_issues_invoice_and_deducts_stock_with_moving_average_costing(): void
     {
         // 1. Initial Stock: 20 pcs @ 50.000
         $this->costingService->recordIncomingStock(
@@ -400,7 +400,7 @@ class B2bTransactionServiceTest extends TestCase
         $this->assertEquals('2026-11-15', $updated->invoice->due_date->format('Y-m-d'));
     }
 
-    public function test_it_cancels_transaction_and_restores_fifo_stock(): void
+    public function test_it_cancels_transaction_and_restores_moving_average_stock(): void
     {
         // 1. Initial Stock: 10 pcs @ 50.000
         $this->costingService->recordIncomingStock(

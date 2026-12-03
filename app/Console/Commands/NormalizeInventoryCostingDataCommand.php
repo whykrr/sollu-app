@@ -4,7 +4,6 @@ namespace App\Console\Commands;
 
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Sales\TransactionItem;
@@ -25,14 +24,14 @@ class NormalizeInventoryCostingDataCommand extends Command
      *
      * @var string
      */
-    protected $description = 'Normalisasi dan backfill data historis saldo stok, layer FIFO, average cost, mutasi, dan snapshot COGS transaksi.';
+    protected $description = 'Normalisasi dan backfill data historis saldo stok, average cost, mutasi, dan snapshot COGS transaksi.';
 
     /**
      * Execute the console command.
      */
     public function handle(): int
     {
-        $this->info('Memulai normalisasi data persediaan, cost layers, dan COGS...');
+        $this->info('Memulai normalisasi data persediaan dan COGS Moving Average...');
 
         $businessId = $this->option('business');
         $businesses = Business::when($businessId, fn ($q) => $q->where('id', $businessId))->get();
@@ -47,17 +46,7 @@ class NormalizeInventoryCostingDataCommand extends Command
             $this->line("Memproses bisnis: <info>{$business->name}</info> ({$business->id})");
 
             DB::transaction(function () use ($business) {
-                // 1. Rekonsiliasi business_id pada inventory_cost_layers yang null
-                DB::statement('
-                    UPDATE inventory_cost_layers
-                    SET business_id = outlets.business_id
-                    FROM outlets
-                    WHERE inventory_cost_layers.outlet_id = outlets.id
-                    AND inventory_cost_layers.business_id IS NULL
-                    AND outlets.business_id = ?
-                ', [$business->id]);
-
-                // 2. Normalisasi inventory_balances dan Cost Layers
+                // 1. Normalisasi inventory_balances (Moving Average)
                 $items = InventoryItem::where('business_id', $business->id)->get();
 
                 foreach ($items as $item) {
@@ -83,32 +72,10 @@ class NormalizeInventoryCostingDataCommand extends Command
                         $balance->last_cost = $lastCost;
                         $balance->total_value = $totalValue;
                         $balance->save();
-
-                        // Cek apakah ada sisa active layer untuk item ini jika stok positif
-                        if ($currentStock > 0) {
-                            $activeLayerSum = (float) InventoryCostLayer::where('outlet_id', $balance->outlet_id)
-                                ->where('inventory_item_id', $item->id)
-                                ->where('qty_remaining', '>', 0)
-                                ->sum('qty_remaining');
-
-                            $shortfall = $currentStock - $activeLayerSum;
-                            if ($shortfall > 0) {
-                                InventoryCostLayer::create([
-                                    'business_id' => $business->id,
-                                    'outlet_id' => $balance->outlet_id,
-                                    'inventory_item_id' => $item->id,
-                                    'purchase_price' => $avgCost,
-                                    'qty_purchased' => $shortfall,
-                                    'qty_remaining' => $shortfall,
-                                    'reference_type' => 'normalization_baseline',
-                                    'created_at' => now(),
-                                ]);
-                            }
-                        }
                     }
                 }
 
-                // 3. Normalisasi nilai unit_cost, total_cost, balance_value_after pada inventory_movements historis
+                // 2. Normalisasi nilai unit_cost, total_cost, balance_value_after pada inventory_movements historis
                 $movements = InventoryMovement::where('business_id', $business->id)
                     ->where(function ($q) {
                         $q->where('unit_cost', 0)
@@ -198,17 +165,7 @@ class NormalizeInventoryCostingDataCommand extends Command
      */
     protected function resolveBaselineCost(InventoryItem $item): float
     {
-        // 1. Cek riwayat cost layers yang pernah ada
-        $layerPrice = InventoryCostLayer::where('inventory_item_id', $item->id)
-            ->where('purchase_price', '>', 0)
-            ->latest('created_at')
-            ->value('purchase_price');
-
-        if ($layerPrice && (float) $layerPrice > 0) {
-            return (float) $layerPrice;
-        }
-
-        // 2. Cek harga pembelian di purchase order items
+        // 1. Cek harga pembelian di purchase order items
         $poPrice = DB::table('purchase_order_items')
             ->where('inventory_item_id', $item->id)
             ->where('purchase_price', '>', 0)

@@ -1,11 +1,10 @@
 ---
 name: domain-inventory
 description: >-
-    Knowledge and standards for Inventory Domain in Sollu App. Covers InventoryItem, InventoryBalance,
-    InventoryCostLayer (FIFO/Moving Average), InventoryMovement ledger, StockAdjustment, StockOpname,
-    StockTransfer, PurchaseOrder, GoodsReceipt, PurchaseReturn, Stock Freeze Guard, Segregation of Duties (SoD),
-    and Fast-Path Directory Cheatsheet. Activate whenever working on inventory, stock costing, transfers, opname,
-    goods receipt, supplier returns, or inventory supervision settings.
+    Knowledge and standards for Inventory Domain in Sollu App. Covers InventoryItem, InventoryBalance
+    (Moving Average), InventoryMovement ledger, StockAdjustment, StockOpname, StockTransfer, PurchaseOrder,
+    GoodsReceipt, PurchaseReturn, Stock Freeze Guard, Segregation of Duties (SoD), and Fast-Path Directory Cheatsheet.
+    Activate whenever working on inventory, stock costing, transfers, opname, goods receipt, supplier returns, or inventory supervision settings.
 ---
 
 # Domain Skill: Modul Inventori (Inventory Domain)
@@ -24,7 +23,6 @@ Semua entitas inventori berada dalam namespace backend `App\Models\Inventory\` d
 ├────────────────────────┼─────────────────────────────────────────────────────────┤
 │ InventoryItem          │ Master item inventori (bahan baku, barang jadi, SKU)     │
 │ InventoryBalance       │ Saldo stok berjalan per Outlet (current_stock, costs)    │
-│ InventoryCostLayer     │ Antrean batch biaya FIFO (qty_purchased, qty_remaining)  │
 │ InventoryMovement      │ Buku besar mutasi stok immutable (in, out, diff, cogs)  │
 │ StockAdjustment (+Item)│ Penyesuaian stok draf/approval (waste, expired, damage) │
 │ StockOpname (+Item)    │ Stock opname fisik, selisih sistem vs aktual, audit     │
@@ -43,7 +41,6 @@ Semua entitas inventori berada dalam namespace backend `App\Models\Inventory\` d
 | :--- | :--- | :--- | :--- |
 | `InventoryItem` | `inventory_items` | `business_id` | SKU, Barcode, UOM/Satuan, Minimum Stock, Tipe (Bahan Baku / Produk Jadi). |
 | `InventoryBalance` | `inventory_balances` | `business_id`, `outlet_id` | `current_stock`, `average_cost`, `last_cost`, `total_value`. |
-| `InventoryCostLayer`| `inventory_cost_layers` | `business_id`, `outlet_id` | FIFO tracking: `purchase_price`, `qty_purchased`, `qty_remaining`, `reference_type`, `reference_id`. |
 | `InventoryMovement` | `inventory_movements` | `business_id`, `outlet_id` | Immutable Ledger ($timestamps = false): `movement_type`, `qty_change`, `stock_before`, `stock_after`, `unit_cost`, `total_cost`, `balance_value_after`. |
 | `StockAdjustment` | `stock_adjustments` | `business_id`, `outlet_id` | Status transition: `Draft` $\rightarrow$ `Approved` / `Rejected` / `Void`. |
 | `StockOpname` | `stock_opnames` | `business_id`, `outlet_id` | Status transition: `InProgress` $\rightarrow$ `PendingApproval` $\rightarrow$ `Approved` / `Rejected`. |
@@ -64,7 +61,6 @@ DILARANG KERAS menggunakan string literal untuk memvalidasi tipe atau status inv
 
 | Enum PHP (`app/Enums/`) | Kasus / Nilai yang Tersedia | Penggunaan Utama |
 | :--- | :--- | :--- |
-| `InventoryCostingMethod` | `FIFO` (`fifo`), `AVERAGE` (`average`) | Metode valuasi persediaan tenant (`$business->getCostingMethod()`). |
 | `InventoryMovementType` | `PurchaseIn`, `AdjustmentIn`, `AdjustmentOut`, `OpnameSurplus`, `OpnameDeficit`, `TransferIn`, `TransferOut`, `SalesOut`, `Waste`, `ReturnIn`, `ReturnOut`, `InitialStock` | Jenis mutasi pada buku besar `InventoryMovement`. |
 | `AdjustmentReason` | `Damage`, `Lost`, `Expired`, `Correction`, `Waste`, `Other` | Alasan penyesuaian stok pada `StockAdjustment`. |
 | `AdjustmentStatus` | `Draft`, `Approved`, `Rejected`, `Void` | Status siklus hidup `StockAdjustment`. |
@@ -82,19 +78,16 @@ Semua operasi penambahan, pengurangan, atau penyesuaian stok **WAJIB** melalui `
 
 ### 3.1. Aturan Stok Masuk (`recordIncomingStock`)
 1. **Pembaruan Saldo (`InventoryBalance`):**
-   - Hitung Moving Average baru: `new_avg = ((current_stock * current_avg) + (incoming_qty * incoming_cost)) / (current_stock + incoming_qty)`.
-   - Update `current_stock += incoming_qty`, `average_cost = new_avg`, `last_cost = incoming_cost`, `total_value = current_stock * new_avg`.
-2. **Pembentukan Layer FIFO (`InventoryCostLayer`):**
-   - Buat layer baru dengan `qty_purchased = incoming_qty`, `qty_remaining = incoming_qty`, `purchase_price = incoming_cost`.
-3. **Pencatatan Ledger (`InventoryMovement`):**
+   - Hitung Moving Average baru: jika `current_stock <= 0`, gunakan `incoming_cost`; selain itu `new_avg = ((current_stock * current_avg) + (incoming_qty * incoming_cost)) / (current_stock + incoming_qty)`.
+   - Update `current_stock += incoming_qty`, `average_cost = new_avg`, `last_cost = incoming_cost`, `total_value = max(0, current_stock * new_avg)`.
+2. **Pencatatan Ledger (`InventoryMovement`):**
    - Catat baris dengan `qty_change = +incoming_qty`, `unit_cost = incoming_cost`, `total_cost = incoming_qty * incoming_cost`, serta relasi polimorfik `reference`.
 
 ### 3.2. Aturan Stok Keluar (`recordOutgoingStock`)
 1. **Alokasi HPP / COGS:**
-   - **Mode FIFO:** Panggil `consumeFifoLayers()`. Kurangi `qty_remaining` dari layer aktif tertua (`orderBy('created_at', 'asc')`). Total COGS adalah akumulasi biaya dari layer yang terkonsumsi.
-   - **Mode Moving Average:** Gunakan `average_cost` saat ini dikalikan `qty`. Tetap kurangi layer FIFO di latar belakang agar antrean FIFO tetap sinkron jika tenant beralih metode.
+   - **Moving Average (Metode Tunggal):** Gunakan `average_cost` saat ini (fallback `last_cost`) dikalikan `qty`.
 2. **Pembaruan Saldo:**
-   - `current_stock -= outgoing_qty`, `total_value = max(0, total_value - total_cogs)`.
+   - `current_stock -= outgoing_qty`, `total_value = max(0, current_stock * current_avg)`.
 3. **Pencatatan Ledger:**
    - Catat baris dengan `qty_change = -outgoing_qty`, `unit_cost = unit_cogs`, `total_cost = total_cogs`.
 
@@ -127,7 +120,7 @@ Mendukung model hybrid standar industri (Accurate, Jurnal, Odoo):
 ### 3.5. Aturan Baku Stok Awal (Initial Stock & Grace Period Invariant)
 1. **Wajib Costing Engine:**
    - Seluruh inisialisasi stok awal **WAJIB** melalui `InventoryCostingService::recordIncomingStock()` atau `InventoryCostingService::updateInitialStock()`.
-   - **DILARANG KERAS** memanipulasi database secara langsung pada `inventory_balances` yang membypass pembentukan layer biaya FIFO dan ledger `InitialStock`.
+   - **DILARANG KERAS** memanipulasi database secara langsung pada `inventory_balances` yang membypass `InventoryCostingService` dan ledger `InitialStock`.
 2. **Invarian Grace Period:**
    - Pembaruan kuantitas atau HPP stok awal hanya diizinkan jika item belum pernah memiliki mutasi operasional lanjutan selain `InitialStock`. Jika sudah ada mutasi operasional, stok awal **Terkunci** (*readonly*) dan revisi fisik WAJIB melalui Penyesuaian Stok (*Stock Adjustment*).
 
@@ -162,7 +155,7 @@ Dievaluasi terpusat via `App\Services\App\Inventory\InventorySodService`:
 
 ## 5. Komunikasi Lintas Modul & Integrasi Penjualan (Decoupling)
 
-1. **LARANGAN KERAS MUTASI LANGSUNG:** Modul POS / Kasir / Penjualan dilarang mutasi langsung ke `inventory_balances`, `inventory_cost_layers`, atau `inventory_movements`.
+1. **LARANGAN KERAS MUTASI LANGSUNG:** Modul POS / Kasir / Penjualan dilarang mutasi langsung ke `inventory_balances` atau `inventory_movements`.
 2. **Pemotongan Stok:** Transaksi memanggil `InventoryDeductionService` atau melempar Domain Event (`TransactionCompleted`).
 3. **Resep / Bahan Baku:** Diproses secara transaksional per bahan penyusun dengan mencatat movement `InventoryMovementType::SalesOut`.
 
@@ -189,7 +182,7 @@ Gunakan tabel ini sebagai panduan langsung untuk menghindari pencarian luas (*fu
 | **Pengadaan & GR** | `routes/app/inventories.php`<br>`/inventories/purchases` | `StockPurchasesController` | `StorePurchaseOrderRequest`<br>`StoreGoodsReceiptRequest` | `PurchaseOrderService`<br>`GoodsReceiptService`<br>`PurchaseReturnService` | `Purchase/Index.vue`<br>`Purchase/Components/Detail.vue` |
 | **Pembekuan Stok** | `routes/app/inventories.php`<br>`/inventories/outlets/{outlet}/freeze` | `OutletFreezeController` | N/A (Inline toggle) | `StockFreezeService` | `Components/Inventory/FreezeStockPopUp.vue` |
 | **Pengaturan SoD** | `routes/app/settings.php`<br>`/settings/inventory` | `InventorySettingController` | `UpdateInventorySodSettingRequest` | `InventorySodService` | `Pages/App/Settings/Inventory/Index.vue` |
-| **Costing & Buku Besar** | Internal Service | N/A | N/A | `InventoryCostingService` | Relasi ke `InventoryMovement`, `InventoryBalance`, `InventoryCostLayer` |
+| **Costing & Buku Besar** | Internal Service | N/A | N/A | `InventoryCostingService` | Relasi ke `InventoryMovement`, `InventoryBalance` |
 
 ### State Transitions Cepat:
 - **Adjustment:** Draf $\rightarrow$ `Approved` (mutasi terbit) $\rightarrow$ `Void` (reversal). Fleksibel: langsung simpan & terapkan.

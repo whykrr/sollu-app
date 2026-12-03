@@ -24,7 +24,7 @@ class CancelInvoiceService
     /**
      * Cancel an open subscription invoice and perform required side-effects (outlet rollback, subscription rollback).
      *
-     * @return array{invoice: Invoice, is_outlet_addition: bool}
+     * @return array{invoice: Invoice, is_outlet_addition: bool, outlet_deleted: bool}
      */
     public function execute(Invoice $invoice, User $user): array
     {
@@ -35,18 +35,22 @@ class CancelInvoiceService
 
             $business = $invoice->business;
             $isOutletAddition = false;
+            $outletDeleted = false;
 
             // Find associated outlet to delete if this invoice was for an outlet addition
             $outletAdditionItem = $invoice->items()->where('item_type', 'outlet_addition')->first();
-            if ($outletAdditionItem && isset($outletAdditionItem->metadata['outlet_id'])) {
+            if ($outletAdditionItem) {
                 $isOutletAddition = true;
-                $outletId = $outletAdditionItem->metadata['outlet_id'];
-                $outlet = Outlet::where('id', $outletId)
-                    ->where('business_id', $business->id)
-                    ->first();
+                if (isset($outletAdditionItem->metadata['outlet_id'])) {
+                    $outletId = $outletAdditionItem->metadata['outlet_id'];
+                    $outlet = Outlet::where('id', $outletId)
+                        ->where('business_id', $business->id)
+                        ->first();
 
-                if ($outlet) {
-                    $this->manageOutletStatusService->delete($outlet, $user);
+                    if ($outlet) {
+                        $this->manageOutletStatusService->delete($outlet, $user);
+                        $outletDeleted = true;
+                    }
                 }
             }
 
@@ -83,6 +87,7 @@ class CancelInvoiceService
             return [
                 'invoice' => $invoice,
                 'is_outlet_addition' => $isOutletAddition,
+                'outlet_deleted' => $outletDeleted,
             ];
         });
     }

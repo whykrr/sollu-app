@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -15,7 +14,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tool;
 
-#[Description('Inspects real-time inventory balances, FIFO cost layer queues, latest immutable ledger movements, and stock freeze status for an inventory item.')]
+#[Description('Inspects real-time inventory balances (Moving Average), latest immutable ledger movements, and stock freeze status for an inventory item.')]
 class InspectInventoryState extends Tool
 {
     protected string $name = 'inspect_inventory_state';
@@ -97,30 +96,6 @@ class InspectInventoryState extends Tool
             ];
         })->values()->all();
 
-        // Query Active FIFO Cost Layers
-        $layerQuery = InventoryCostLayer::query()
-            ->where('inventory_item_id', $item->id)
-            ->where('qty_remaining', '>', 0)
-            ->orderBy('created_at', 'asc');
-
-        if ($outletId) {
-            $layerQuery->where('outlet_id', $outletId);
-        }
-
-        $costLayers = $layerQuery->get()->map(function (InventoryCostLayer $layer) {
-            return [
-                'id' => $layer->id,
-                'outlet_id' => $layer->outlet_id,
-                'batch_date' => $layer->created_at?->toIso8601String(),
-                'purchase_price' => (float) $layer->purchase_price,
-                'qty_purchased' => (float) $layer->qty_purchased,
-                'qty_remaining' => (float) $layer->qty_remaining,
-                'total_layer_value' => (float) ($layer->qty_remaining * $layer->purchase_price),
-                'reference_type' => $layer->reference_type ? class_basename($layer->reference_type) : null,
-                'reference_id' => $layer->reference_id,
-            ];
-        })->values()->all();
-
         // Query Immutable Ledger Movements
         $movementQuery = InventoryMovement::query()
             ->where('inventory_item_id', $item->id)
@@ -160,12 +135,6 @@ class InspectInventoryState extends Tool
                 'is_active' => (bool) $item->is_active,
             ],
             'balances' => $balances,
-            'active_fifo_layers' => [
-                'count' => count($costLayers),
-                'total_fifo_stock' => array_sum(array_column($costLayers, 'qty_remaining')),
-                'total_fifo_value' => array_sum(array_column($costLayers, 'total_layer_value')),
-                'layers' => $costLayers,
-            ],
             'recent_movements' => $movements,
         ]);
     }

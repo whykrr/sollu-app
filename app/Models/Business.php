@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Enums\BusinessStatus;
 use App\Enums\FeatureEnum;
-use App\Enums\InventoryCostingMethod;
 use App\Models\Master\Product;
 use App\Services\App\Inventory\InventorySodService;
 use Carbon\Carbon;
@@ -458,24 +457,6 @@ class Business extends Model
     public function hasPlanFeature(FeatureEnum $feature): bool
     {
         return $this->hasFeature($feature);
-    }
-
-    /**
-     * Check if the business has explicitly configured an inventory costing method.
-     */
-    public function isCostingMethodConfigured(): bool
-    {
-        return isset($this->settings['inventory_costing_method']) && ! empty($this->settings['inventory_costing_method']);
-    }
-
-    /**
-     * Get the active inventory costing method (FIFO or Moving Average).
-     */
-    public function getCostingMethod(): InventoryCostingMethod
-    {
-        $raw = $this->settings['inventory_costing_method'] ?? InventoryCostingMethod::FIFO->value;
-
-        return InventoryCostingMethod::tryFrom($raw) ?? InventoryCostingMethod::FIFO;
     }
 
     /**

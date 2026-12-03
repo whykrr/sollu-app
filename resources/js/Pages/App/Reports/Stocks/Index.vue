@@ -4,25 +4,7 @@
             <MainPageHeader
                 title="Laporan Stok & Aset"
                 description="Pergerakan mutasi stok barang persediaan, penyesuaian opname, dan valuasi aset"
-            >
-                <button
-                    type="button"
-                    class="btn btn-flat btn-sm flex items-center gap-1.5 text-xs text-slate-700"
-                    title="Klik untuk melihat atau mengubah metode perhitungan aset persediaan"
-                    @click="openCostingModal"
-                >
-                    <FontAwesomeIcon
-                        :icon="activeCostingMethod === 'fifo' ? faBoxesStacked : faCalculator"
-                        class="text-main"
-                    />
-                    <span>
-                        Metode Aset:
-                        <strong class="text-slate-900">{{
-                            activeCostingMethod === 'fifo' ? 'FIFO' : 'Moving Average'
-                        }}</strong>
-                    </span>
-                </button>
-            </MainPageHeader>
+            />
         </template>
 
         <template #widgets>
@@ -110,24 +92,18 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { usePage } from '@inertiajs/vue3'
 import {
     faArrowDown,
     faArrowUp,
     faBoxesStacked,
-    faCalculator,
     faMoneyBillWave,
 } from '@fortawesome/free-solid-svg-icons'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import WidgetMini from '@/Components/Widgets/WidgetMini.vue'
 import Table from '@/Components/Tables/Table.vue'
 import Pagination from '@/Components/Tables/Pagination.vue'
 import StockFilter from './Components/StockFilter.vue'
-import InventoryCostingModal from '@/Pages/App/Inventory/Stock/Components/InventoryCostingModal.vue'
-import { useModalStore } from '@/store/notification'
 import { formatIDR } from '@/Composable/currency-format'
 import { formatNumberID } from '@/Composable/useNumberFormat'
 
@@ -145,27 +121,6 @@ defineProps({
         default: () => ({ data: [] }),
     },
 })
-
-const page = usePage()
-const modalStore = useModalStore()
-
-const activeCostingMethod = computed(() => {
-    return page.props.auth?.business?.inventory_costing_method || 'fifo'
-})
-
-const openCostingModal = () => {
-    modalStore.open({
-        type: 'info',
-        title: 'Pengaturan Metode Perhitungan Aset Inventaris',
-        component: InventoryCostingModal,
-        props: {
-            currentMethod: activeCostingMethod.value,
-            isSetupMode: false,
-        },
-        size: 'max-w-2xl',
-        showFooter: false,
-    })
-}
 
 const headers = [
     { label: 'Item / SKU', field: 'item_name', slot: 'item_name' },

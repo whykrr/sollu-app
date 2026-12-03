@@ -10,7 +10,6 @@ use App\Http\Requests\App\Inventory\BatchInitialStockRequest;
 use App\Jobs\Inventory\ExportStockJob;
 use App\Jobs\Inventory\ImportStockJob;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Master\ProductCategory;
@@ -42,11 +41,9 @@ class StockController extends Controller
                 ->where('is_active', true)
                 ->whereHas('productItem', fn ($q) => $q->where('track_inventory', true))
                 ->count(),
-            'total_nilai_stok' => (int) InventoryCostLayer::whereHas('outlet', function ($q) use ($businessId) {
-                $q->where('business_id', $businessId);
-            })->when($outletId, function ($q) use ($outletId) {
-                $q->where('outlet_id', $outletId);
-            })->sum(DB::raw('qty_remaining * purchase_price')),
+            'total_nilai_stok' => (int) InventoryBalance::where('business_id', $businessId)
+                ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+                ->sum('total_value'),
             'stok_menipis' => InventoryBalance::where('inventory_balances.business_id', $businessId)
                 ->when($outletId, fn ($q) => $q->where('inventory_balances.outlet_id', $outletId))
                 ->join('inventory_items', 'inventory_balances.inventory_item_id', '=', 'inventory_items.id')

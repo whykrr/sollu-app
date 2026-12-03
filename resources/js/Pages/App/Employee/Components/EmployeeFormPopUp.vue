@@ -173,7 +173,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import { useAuth } from '@/Composable/useAuth'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
@@ -270,41 +270,48 @@ watch(
             form.email = user.email || ''
             form.phone = user.phone || ''
             form.pin = ''
-            if (user.roles && user.roles.length > 0) {
-                form.role = user.roles[0].name
-            }
+            form.role = user.roles?.[0]?.name || (roleOptions.value[0]?.value ?? '')
             form.outlets = resolveInitialOutlets(user)
             form.has_web_access = Boolean(user.email)
             showPinField.value = !user.has_pin
             form.defaults()
+            nextTick(() => {
+                form.defaults()
+            })
         }
     }
 )
 
 onMounted(() => {
     isMounted.value = true
+    nextTick(() => {
+        form.defaults()
+    })
 })
 
 const submit = () => {
-    if (!form.has_web_access) {
-        form.email = null
-    }
+    const payloadTransform = data => ({
+        ...data,
+        email: data.has_web_access ? data.email : null,
+    })
 
     if (props.user?.id) {
-        form.put(route('employees.update', { user: props.user.id }), {
+        form.transform(payloadTransform).put(route('employees.update', { user: props.user.id }), {
             preserveScroll: true,
             preserveState: true,
             onSuccess: () => {
+                form.defaults()
                 forceClose()
             },
         })
         return
     }
 
-    form.post(route('employees.store'), {
+    form.transform(payloadTransform).post(route('employees.store'), {
         preserveScroll: true,
         preserveState: true,
         onSuccess: () => {
+            form.defaults()
             forceClose()
         },
     })

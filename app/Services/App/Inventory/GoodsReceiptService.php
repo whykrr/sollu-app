@@ -8,7 +8,6 @@ use App\Enums\PurchaseOrderStatus;
 use App\Enums\PurchaseReturnStatus;
 use App\Models\Inventory\GoodsReceipt;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\User;
 use App\Services\App\Master\ActivityLogService;
@@ -122,7 +121,7 @@ class GoodsReceiptService
                 $poItem->converted_qty = (float) $poItem->converted_qty + $receivedInventoryQty;
                 $poItem->save();
 
-                // 3. Masukkan stok, perbarui layer FIFO dan moving average
+                // 3. Masukkan stok dan perbarui nilai moving average
                 $this->costingService->recordIncomingStock(
                     business: $business,
                     outlet: $outlet,
@@ -228,13 +227,7 @@ class GoodsReceiptService
                         user: $voider
                     );
 
-                    // 2. Bersihkan layer FIFO yang berasal dari penerimaan ini
-                    InventoryCostLayer::query()
-                        ->where('reference_id', $receipt->id)
-                        ->where('inventory_item_id', $receiptItem->inventory_item_id)
-                        ->delete();
-
-                    // 3. Kurangi kembali akumulasi qty_received pada baris PO
+                    // 2. Kurangi kembali akumulasi qty_received pada baris PO
                     if ($receiptItem->purchaseOrderItem) {
                         $poItem = $receiptItem->purchaseOrderItem;
                         $poItem->qty_received = max(0, (float) $poItem->qty_received - (float) $receiptItem->received_purchase_qty);

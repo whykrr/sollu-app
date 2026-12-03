@@ -94,11 +94,15 @@ class InvoiceController extends Controller
 
         $result = $this->cancelInvoiceService->execute($invoice, $request->user());
 
+        $message = match (true) {
+            $result['outlet_deleted'] => 'Tagihan berhasil dibatalkan dan outlet terkait telah dihapus.',
+            $result['is_outlet_addition'] => 'Tagihan penambahan outlet berhasil dibatalkan.',
+            default => 'Tagihan berhasil dibatalkan.',
+        };
+
         return redirect()->route('settings.billing.index')->with(
             FlashDataVariable::SUCCESS->value,
-            $result['is_outlet_addition']
-                ? 'Tagihan berhasil dibatalkan dan outlet terkait telah dihapus.'
-                : 'Tagihan berhasil dibatalkan.'
+            $message
         );
     }
 
@@ -128,6 +132,14 @@ class InvoiceController extends Controller
             ->firstOrFail();
 
         $this->completeInvoiceService->execute($invoice);
+
+        $isOutletAddition = $invoice->items()->where('item_type', 'outlet_addition')->exists();
+        if ($isOutletAddition && $request->user()?->can(PermissionEnum::OUTLET_VIEW->value)) {
+            return redirect()->route('settings.outlets.index')->with(
+                FlashDataVariable::SUCCESS->value,
+                'Pembayaran berhasil! Outlet baru Anda telah dibuat dan diaktifkan.'
+            );
+        }
 
         return redirect()->route('settings.billing.index', ['open_invoice' => $invoice_number])->with(
             FlashDataVariable::SUCCESS->value,

@@ -95,7 +95,7 @@ class DeductStockOnTransactionListenerTest extends TestCase
         $this->costingService = app(InventoryCostingService::class);
     }
 
-    public function test_deduct_stock_listener_deducts_retail_item_and_creates_fifo_movement(): void
+    public function test_deduct_stock_listener_deducts_retail_item_and_creates_moving_average_movement(): void
     {
         // 1. Setup produk retail
         $product = Product::create([

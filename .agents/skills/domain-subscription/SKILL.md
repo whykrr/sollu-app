@@ -3,8 +3,10 @@ name: domain-subscription
 description: >-
     Knowledge and standards for Subscription, Trial, and Billing Quotas in Sollu App.
     Covers Subscription, SubscriptionPlan, SubscriptionOutlet, One-Trial Policy, Multi-Outlet
-    quota reconciliation, downgrade conflict wizard, payment wall (subscription_lock), and testing practices.
-    Activate whenever creating, modifying, or testing subscriptions, plans, trials, billing, or outlet quota limits.
+    quota reconciliation, deferred outlet addition checkout & proration, downgrade conflict wizard,
+    payment wall (subscription_lock), and testing practices.
+    Activate whenever creating, modifying, or testing subscriptions, plans, trials, billing,
+    prorated outlet checkout, or outlet quota limits.
 ---
 
 # Domain Skill: Subscription, Trial & Quota Management
@@ -38,16 +40,21 @@ Pedoman baku domain langganan (*subscription*), kuota cabang, kebijakan uji coba
 
 ---
 
-## 3. Kuota Multi-Outlet & Downgrade Conflict Resolution
+## 3. Kuota Multi-Outlet, Checkout Prorate & Downgrade
 
 1. **Batas Kuota Paket (`max_outlets`):**
-   - Kolom `subscription_plans.max_outlets`: `null` menandakan tak terbatas (*unlimited*), integer $\ge 1$ menandakan batas kuota aktif.
-   - Pengecekan kuota aktif berlaku saat **pembuatan cabang baru** (`CreateOutletService`) dan **pengaktifan kembali cabang nonaktif** (`ManageOutletStatusService::toggleStatus`).
-2. **Rekonsiliasi saat Downgrade:**
-   - Jika merchant memiliki cabang aktif melebihi kuota paket tujuan, merchant **wajib memilih cabang yang tetap aktif** via payload `selected_outlet_ids`.
-   - Cabang yang tidak dipilih diubah menjadi `is_active = false`, serta `subscription_outlets` lama ditandai `deactivated_at = now()`.
-   - **Integritas Data:** Data riwayat penjualan, inventori, dan stok pada cabang yang dinonaktifkan **TIDAK BOLEH DIHAPUS**. Cabang dapat diaktifkan kembali jika merchant melakukan upgrade paket di masa mendatang.
-   - Invoice recurring dihitung hanya untuk outlet yang tetap aktif.
+   - `micro = 1`, `basic = 5`, `pro = null` (*unlimited*, integer $\ge 1$ menandakan batas maksimum).
+   - Evaluasi kuota menghitung `active_outlets + pending_outlet_addition_invoices < max_outlets` saat **checkout penambahan cabang** (`OutletAdditionEligibilityService`) maupun **aktivasi ulang cabang nonaktif** (`ManageOutletStatusService::toggleStatus`).
+   - Pesan batas kuota harus dinamis ke tier paket berikutnya (`basic` $\rightarrow$ sarankan `pro`, bukan hardcoded ke `basic`).
+2. **Penambahan Outlet Prorate (*Deferred Creation*):**
+   - **Eligibility:** Khusus langganan berbayar aktif (`status = active`, `is_trial = false`, dan bukan *grace period* / `expired_at` lewat). Maksimal **1** invoice `outlet_addition` berstatus `open` aktif per bisnis.
+   - **Zero Pre-Payment Row:** `POST /settings/outlets/checkout` menyimpan draf ke session `outlet_addition_checkout` (scoped `business_id`); `GET /settings/outlets/checkout` menampilkan pratinjau (*Belum Dibuat*), rincian prorate, dan metode bayar (`SystemSetting::isMidtransEnabled()` & `SubscriptionManualPaymentMethod` aktif); `POST /settings/outlets` menerbitkan `Invoice` (`metadata['outlet_payload']`) **tanpa insert ke tabel `outlets`**.
+   - **Prorate (`BillingEngine::calculateOutletProrationDetails`):** Sisa hari `ceil` minimal `1` hari selama `expired_at` di masa depan; pembagi siklus baku `30` (bulanan) / `365` (tahunan); hasil dibulatkan ke Rupiah bulat (`round(..., 0)`).
+   - **Aktivasi & Pembatalan:** Hanya saat pembayaran terverifikasi atau total Rp 0 (`CompleteInvoiceService::execute()`), `CreateOutletService::provisionPaidOutlet()` membuat `Outlet` (`is_active = true`), menjalankan `OutletProvisioningService::provisionAll()`, mengikat `outlet_user` (root + pembuat) & `subscription_outlets`, mencatat `outlet_id` ke metadata item (idempotensi), mengirim `OutletActivatedNotification`, dan membersihkan cache `Business`/`SummaryUser`. `CancelInvoiceService` mem-void invoice `outlet_payload` tanpa menyentuh `outlets` (tetap mendukung soft-delete fallback jika metadata legacy memiliki `outlet_id`).
+3. **Rekonsiliasi saat Downgrade:**
+   - Jika cabang aktif melebihi kuota tujuan, merchant **wajib memilih cabang yang tetap aktif** via `selected_outlet_ids`.
+   - Sisa cabang diubah menjadi `is_active = false` dan `subscription_outlets` ditandai `deactivated_at = now()`.
+   - **Integritas Data:** Data penjualan, inventori, dan stok cabang nonaktif **TIDAK BOLEH DIHAPUS**. Invoice recurring hanya menghitung outlet aktif.
 
 ---
 
@@ -64,18 +71,21 @@ Pedoman baku domain langganan (*subscription*), kuota cabang, kebijakan uji coba
      ]
      ```
 2. **Pengecualian Rute (Exempt Routes):**
-   - Halaman Billing (`/settings/billing/*`) dan Profil (`/settings/profile/*`) **bebas dari pemblokiran modal** agar merchant dapat melihat invoice, memilih metode pembayaran, atau berganti paket tanpa hambatan.
-   - Pada halaman operasional toko (POS, produk, stok, laporan, dll), `SubscriptionLockModal.vue` akan tampil memandu pemilik toko menyelesaikan pembayaran.
+   - Halaman Billing (`/settings/billing/*`) dan Profil (`/settings/profile/*`) **bebas dari pemblokiran modal** agar merchant dapat menyelesaikan pembayaran atau berganti paket tanpa hambatan.
+   - Pada halaman operasional toko, `SubscriptionLockModal.vue` tampil memandu pemilik toko menyelesaikan pembayaran.
 
 ---
 
 ## 5. Konvensi Pengujian & Traps
 
-1. **Route Model Binding Outlet:**
-   - Parameter `{outlet}` pada rute controller mengikat UUID (`id`), bukan `slug`.
+1. **Route Model Binding & Urutan Route Outlet:**
+   - Parameter `{outlet}` mengikat UUID (`id`), bukan `slug`.
+   - Route statis (seperti `GET /settings/outlets/checkout`) **wajib** dideklarasikan sebelum wildcard `GET /settings/outlets/{outlet}` di `routes/app/settings.php`.
 2. **Pengujian POS Device:**
-   - Endpoint POS canonical berada di domain `api.sollu.test` (`config('domain.api')`).
-   - Request pengujian wajib menyertakan header `X-DEVICE-UUID` dan `X-HARDWARE-SIGNATURE`.
+   - Endpoint POS canonical berada di domain `api.sollu.test` (`config('domain.api')`) dengan header `X-DEVICE-UUID` dan `X-HARDWARE-SIGNATURE`.
    - Daftarkan device ke cache via `app(PosDeviceAuthCacheService::class)->putDevice($device)` sebelum `Sanctum::actingAs($device, ['pos:access'])`.
 3. **Outlet Inactive Guard:**
    - Jika outlet dinonaktifkan (`is_active = false`), endpoint POS device wajib menolak dengan HTTP 403 dan JSON `error_code: OUTLET_INACTIVE`.
+4. **Pengujian Inertia App (`BaseInertiaFormRequest` & `page_paths`):**
+   - Kegagalan `BaseInertiaFormRequest::authorize()` menghasilkan redirect (`302`) + flash `failed`, bukan HTTP `403` JSON.
+   - Feature test halaman Inertia App wajib menyetel `config(['inertia.testing.page_paths' => [resource_path('js/Pages/App')]])`.

@@ -96,7 +96,6 @@ import {
     faUpload,
     faFilePdf,
     faFileExcel,
-    faSliders,
     faPlus,
 } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
@@ -110,8 +109,6 @@ import InitialStockWizardPopUp from './InitialStockWizardPopUp.vue'
 
 import { useAuth } from '@/Composable/useAuth'
 import { usePopUpStore } from '@/store/popup'
-
-const emit = defineEmits(['open-costing-modal'])
 
 const props = defineProps({
     filters: {
@@ -260,17 +257,6 @@ const actionItems = computed(() => [
         iconClass: 'text-blue-600',
         action: () => {
             showImportModal.value = true
-        },
-    },
-    {
-        divider: true,
-    },
-    {
-        label: 'Pengaturan Metode Aset',
-        icon: faSliders,
-        iconClass: 'text-sky-600',
-        action: () => {
-            emit('open-costing-modal')
         },
     },
 ])

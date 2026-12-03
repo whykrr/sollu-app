@@ -362,7 +362,7 @@ class TransactionService
     }
 
     /**
-     * Potong stok inventori dan alokasikan layer FIFO cost untuk produk retail, resep BOM, dan modifier.
+     * Potong stok inventori dan alokasikan HPP Moving Average untuk produk retail, resep BOM, dan modifier.
      *
      * @param  Collection<string, InventoryBalance>|null  $preloadedBalances
      */
@@ -592,7 +592,7 @@ class TransactionService
     }
 
     /**
-     * Reversal / Restorasi stok dan FIFO layer saat transaksi dibatalkan (retail, resep BOM, dan modifier).
+     * Reversal / Restorasi stok dan nilai aset Moving Average saat transaksi dibatalkan (retail, resep BOM, dan modifier).
      */
     public function reverseStockForTransaction(Transaction $transaction, User $user): void
     {
@@ -680,17 +680,20 @@ class TransactionService
                 // 3. Restorasi Produk Retail
                 $inventoryItem = $item->inventoryItem;
                 if ($inventoryItem) {
+                    $balance = $inventoryItem->balances()->where('outlet_id', $outlet->id)->first();
                     $unitCogs = (float) ($item->unit_cogs > 0
                         ? $item->unit_cogs
-                        : ($inventoryItem->average_cost ?: ($inventoryItem->last_cost ?: 0.0)));
+                        : ($balance?->average_cost ?: ($balance?->last_cost ?: 0.0)));
 
-                    $this->costingService->restoreFifoCostLayer(
+                    $this->costingService->recordIncomingStock(
                         $business,
                         $outlet,
                         $inventoryItem,
                         $itemQty,
                         $unitCogs,
+                        InventoryMovementType::SaleReturn,
                         $transaction,
+                        "Retur/Pembatalan Penjualan: {$item->product_name} ({$transaction->transaction_number})",
                         $user
                     );
                 }
@@ -751,7 +754,7 @@ class TransactionService
     }
 
     /**
-     * Sinkronisasi transaksi POS offline/online dengan idempotensi ketat dan pemotongan stok FIFO.
+     * Sinkronisasi transaksi POS offline/online dengan idempotensi ketat dan pemotongan stok Moving Average.
      *
      * @param  array<string, mixed>  $data
      */
@@ -959,7 +962,7 @@ class TransactionService
                 'outlet.business',
             ]);
 
-            // 8. Pemotongan Stok Fisik & Alokasi Layer FIFO jika Transaksi Selesai/Lunas
+            // 8. Pemotongan Stok Fisik & Alokasi HPP Moving Average jika Transaksi Selesai/Lunas
             $txStatusVal = $transaction->status instanceof TransactionStatus ? $transaction->status->value : (string) $transaction->status;
             if (in_array($txStatusVal, ['completed', 'paid'], true)) {
                 $this->deductStockForTransaction($transaction, $user, $preloadedBalances);
@@ -970,7 +973,7 @@ class TransactionService
     }
 
     /**
-     * Void transaksi shift berjalan, memulihkan layer FIFO stok inventori, dan mencatat audit log.
+     * Void transaksi shift berjalan, memulihkan stok inventori, dan mencatat audit log.
      */
     public function voidTransaction(
         Transaction $transaction,
@@ -994,7 +997,7 @@ class TransactionService
             $sodService = $this->sodService ?? app(TransactionSodService::class);
             $authorizedUser = $sodService->assertCanVoid($tx, $user, $supervisor, $supervisorPin);
 
-            // 1. Reversal stok & layer FIFO
+            // 1. Reversal stok & nilai aset Moving Average
             $this->reverseStockForTransaction($tx, $authorizedUser);
 
             // 2. Update status & metadata void

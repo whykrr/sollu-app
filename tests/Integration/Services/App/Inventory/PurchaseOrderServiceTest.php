@@ -7,7 +7,6 @@ use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\GoodsReceipt;
 use App\Models\Inventory\InventoryBalance;
-use App\Models\Inventory\InventoryCostLayer;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Inventory\PurchaseOrder;
@@ -210,10 +209,8 @@ class PurchaseOrderServiceTest extends TestCase
         $movement = InventoryMovement::where('inventory_item_id', $inventoryItem->id)->first();
         $this->assertNotNull($movement);
         $this->assertEquals(5, $movement->qty_change);
-
-        $layer = InventoryCostLayer::where('inventory_item_id', $inventoryItem->id)->first();
-        $this->assertNotNull($layer);
-        $this->assertEquals(5, $layer->qty_purchased);
+        $this->assertEquals(1000.0, (float) $balance->average_cost);
+        $this->assertEquals(5000.0, (float) $balance->total_value);
     }
 
     public function test_it_voids_received_po()
