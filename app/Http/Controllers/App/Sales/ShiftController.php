@@ -53,6 +53,7 @@ class ShiftController extends Controller
         $shift->load([
             'user:id,name,email',
             'outlet:id,name',
+            'previousShift:id,shift_number,retained_cash,closed_at',
             'cashLogs',
         ]);
 

@@ -116,6 +116,91 @@
                         {{ posForm.errors.pos_order_types }}
                     </div>
                 </div>
+
+                <!-- Kebijakan Saldo Kas Ditahan & Blind Close -->
+                <div class="p-3.5 border border-slate-200 rounded-lg bg-slate-50/50 space-y-3">
+                    <div>
+                        <div class="font-medium text-sm text-slate-700">
+                            Kebijakan Saldo Kas Ditahan (Modal Shift Berikutnya)
+                        </div>
+                        <div class="text-xs text-slate-500 mt-0.5">
+                            Tentukan nilai saran otomatis untuk saldo kas yang ditinggalkan di laci
+                            saat kasir melakukan tutup shift. Kasir tetap dapat menyesuaikan nominal
+                            aktual saat rekonsiliasi.
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div
+                            v-for="policy in retainedPolicyOptions"
+                            :key="policy.value"
+                            class="flex items-start justify-between gap-2 p-3 border rounded-lg cursor-pointer transition-colors"
+                            :class="
+                                posForm.retained_cash_policy === policy.value
+                                    ? 'border-main bg-main/5'
+                                    : 'border-slate-200 bg-white hover:bg-slate-50/80'
+                            "
+                            @click="posForm.retained_cash_policy = policy.value"
+                        >
+                            <div>
+                                <div class="font-semibold text-xs text-slate-800">
+                                    {{ policy.label }}
+                                </div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">
+                                    {{ policy.desc }}
+                                </div>
+                            </div>
+                            <input
+                                type="radio"
+                                name="retained_cash_policy"
+                                :value="policy.value"
+                                :checked="posForm.retained_cash_policy === policy.value"
+                                class="radio radio-sm radio-primary mt-0.5"
+                                @click.stop="posForm.retained_cash_policy = policy.value"
+                            />
+                        </div>
+                    </div>
+
+                    <div
+                        v-if="posForm.retained_cash_policy === 'fixed'"
+                        class="pt-1 max-w-xs"
+                    >
+                        <NumberField
+                            id="pos_default_retained_cash_amount"
+                            v-model="posForm.default_retained_cash_amount"
+                            label="Nominal Tetap Saldo Ditahan (Rp)"
+                            placeholder="Contoh: 300000"
+                            :min="0"
+                            :error="posForm.errors.default_retained_cash_amount"
+                        />
+                    </div>
+                </div>
+
+                <!-- Blind Close Mode Toggle -->
+                <label
+                    for="pos_blind_close_shift"
+                    class="flex items-center justify-between p-3.5 border border-slate-200 rounded-lg cursor-pointer select-none hover:bg-slate-50/80 hover:border-slate-300 transition-colors"
+                >
+                    <div class="pr-4">
+                        <div class="flex items-center gap-2">
+                            <span class="font-medium text-sm text-slate-700"
+                                >Mode Blind Close (Tutup Shift Tanpa Ekspektasi Sistem)</span
+                            >
+                            <span class="badge badge-info text-[10px] px-1.5 py-0.2"
+                                >Kontrol Audit</span
+                            >
+                        </div>
+                        <div class="text-xs text-slate-500 mt-0.5">
+                            Sembunyikan ekspektasi kas sistem dan selisih di layar kasir selama
+                            penghitungan uang fisik agar kasir menghitung secara objektif.
+                        </div>
+                    </div>
+                    <Switch
+                        id="pos_blind_close_shift"
+                        v-model="posForm.blind_close_shift"
+                        size="md"
+                    />
+                </label>
             </div>
 
             <!-- Save POS Settings button -->
@@ -140,6 +225,7 @@ import { useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faCashRegister, faSave } from '@fortawesome/free-solid-svg-icons'
 import Switch from '@/Components/Form/Switch.vue'
+import NumberField from '@/Components/Form/NumberField.vue'
 
 const props = defineProps({
     outlet: {
@@ -151,9 +237,30 @@ const props = defineProps({
         default: () => ({
             enable_supervisor_pin: false,
             allow_negative_stock: true,
+            retained_cash_policy: 'zero',
+            default_retained_cash_amount: 0,
+            blind_close_shift: false,
         }),
     },
 })
+
+const retainedPolicyOptions = [
+    {
+        value: 'zero',
+        label: 'Kosongkan Laci (Rp 0)',
+        desc: 'Semua kas aktual disetor saat tutup shift.',
+    },
+    {
+        value: 'follow_opening',
+        label: 'Ikuti Modal Awal Shift',
+        desc: 'Sarankan saldo ditahan sama dengan modal awal shift.',
+    },
+    {
+        value: 'fixed',
+        label: 'Nominal Tetap Outlet',
+        desc: 'Sarankan nominal tetap untuk kembalian shift berikutnya.',
+    },
+]
 
 const posOrderTypeOptions = [
     {
@@ -178,6 +285,9 @@ const posForm = useForm({
     enable_supervisor_pin: props.posSettings?.enable_supervisor_pin ?? false,
     allow_negative_stock: props.posSettings?.allow_negative_stock ?? true,
     pos_order_types: props.posSettings?.pos_order_types || ['walk_in', 'dine_in', 'take_away'],
+    retained_cash_policy: props.posSettings?.retained_cash_policy || 'zero',
+    default_retained_cash_amount: props.posSettings?.default_retained_cash_amount ?? 0,
+    blind_close_shift: props.posSettings?.blind_close_shift ?? false,
 })
 
 const togglePosOrderType = type => {
@@ -203,6 +313,9 @@ watch(
             'dine_in',
             'take_away',
         ]
+        posForm.retained_cash_policy = newSettings?.retained_cash_policy || 'zero'
+        posForm.default_retained_cash_amount = newSettings?.default_retained_cash_amount ?? 0
+        posForm.blind_close_shift = newSettings?.blind_close_shift ?? false
     },
     { deep: true }
 )

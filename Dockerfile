@@ -38,6 +38,19 @@ COPY . .
 # Ambil vendor (termasuk Ziggy) dari stage php-build
 COPY --from=php-build /var/www/html/vendor ./vendor
 
+# Build-time Vite env vars untuk Laravel Reverb (WebSocket)
+ARG VITE_APP_NAME="Sollu Indonesia"
+ARG VITE_REVERB_APP_KEY=""
+ARG VITE_REVERB_HOST=""
+ARG VITE_REVERB_PORT=443
+ARG VITE_REVERB_SCHEME="https"
+
+ENV VITE_APP_NAME=$VITE_APP_NAME \
+    VITE_REVERB_APP_KEY=$VITE_REVERB_APP_KEY \
+    VITE_REVERB_HOST=$VITE_REVERB_HOST \
+    VITE_REVERB_PORT=$VITE_REVERB_PORT \
+    VITE_REVERB_SCHEME=$VITE_REVERB_SCHEME
+
 RUN npm run build
 
 

@@ -99,7 +99,25 @@ class PosSettingsPayloadBuilderTest extends TestCase
         $this->assertEquals('nearest', $result['rounding_mode']);
         $this->assertTrue($result['allow_negative_stock']);
         $this->assertEquals(['walk_in', 'take_away'], $result['pos_order_types']);
+        $this->assertEquals('zero', $result['retained_cash_policy']);
+        $this->assertEquals(0.0, $result['default_retained_cash_amount']);
+        $this->assertFalse($result['blind_close_shift']);
         $this->assertArrayHasKey('receipt', $result);
+    }
+
+    public function test_build_structured_settings_exposes_shift_reconciliation_settings(): void
+    {
+        $outletSettings = collect([
+            (object) ['category' => 'pos', 'key' => 'retained_cash_policy', 'value' => 'fixed'],
+            (object) ['category' => 'pos', 'key' => 'default_retained_cash_amount', 'value' => 350000],
+            (object) ['category' => 'pos', 'key' => 'blind_close_shift', 'value' => 'true'],
+        ]);
+
+        $result = $this->builder->buildStructuredSettings($this->outlet, $outletSettings);
+
+        $this->assertEquals('fixed', $result['retained_cash_policy']);
+        $this->assertEquals(350000.0, $result['default_retained_cash_amount']);
+        $this->assertTrue($result['blind_close_shift']);
     }
 
     public function test_enable_supervisor_pin_strictly_gated_by_double_authorization_feature(): void

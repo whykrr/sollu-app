@@ -37,6 +37,8 @@ class ExportCashierReportJob extends AbstractExcelExportJob
                 'shifts.opening_cash as starting_cash',
                 'shifts.expected_cash as expected_ending_cash',
                 'shifts.closing_cash as actual_ending_cash',
+                'shifts.deposited_cash',
+                'shifts.retained_cash',
                 'shifts.status',
                 DB::raw('(COALESCE(shifts.closing_cash, 0) - COALESCE(shifts.expected_cash, 0)) as difference')
             )
@@ -52,6 +54,8 @@ class ExportCashierReportJob extends AbstractExcelExportJob
             'Kas Awal',
             'Sistem (Expected)',
             'Fisik (Actual)',
+            'Kas Disetor',
+            'Saldo Ditahan (Next)',
             'Selisih',
         ];
     }
@@ -65,6 +69,8 @@ class ExportCashierReportJob extends AbstractExcelExportJob
             (float) $row->starting_cash,
             (float) $row->expected_ending_cash,
             (float) $row->actual_ending_cash,
+            (float) ($row->deposited_cash ?? 0),
+            (float) ($row->retained_cash ?? 0),
             (float) $row->difference,
         ];
     }

@@ -4,11 +4,14 @@ services:
     container_name: sollu-app
     restart: always
     stop_grace_period: 60s
+    mem_limit: 900m
+    memswap_limit: 1800m
     depends_on:
-      - sollu-redis
-    ports:
-      - "8002:80" # Port 8002 di server ke port 80 di container
-      - "8080:8080" # Port untuk Laravel Reverb
+      sollu-redis:
+        condition: service_healthy
+    expose:
+      - "80"   # Diakses NPM via http://sollu-app:80 di sollu-network
+      - "8080" # Laravel Reverb WebSocket diakses NPM via http://sollu-app:8080
     env_file:
       - .env
     networks:
@@ -23,7 +26,14 @@ services:
     image: redis:7-alpine
     container_name: sollu-redis
     restart: always
-    command: redis-server --appendonly yes
+    mem_limit: 192m
+    memswap_limit: 384m
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
     volumes:
       - sollu-redis-data:/data
     networks:

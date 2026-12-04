@@ -58,6 +58,8 @@ class ExportCashierReportPdfJob implements ShouldQueue
                 'shifts.opening_cash as starting_cash',
                 'shifts.expected_cash as expected_ending_cash',
                 'shifts.closing_cash as actual_ending_cash',
+                'shifts.deposited_cash',
+                'shifts.retained_cash',
                 'shifts.status',
                 DB::raw('(COALESCE(shifts.closing_cash, 0) - COALESCE(shifts.expected_cash, 0)) as difference')
             )

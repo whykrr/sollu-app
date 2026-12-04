@@ -57,6 +57,12 @@ jobs:
           pull: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VITE_APP_NAME=${{ secrets.VITE_APP_NAME || 'Sollu Indonesia' }}
+            VITE_REVERB_APP_KEY=${{ secrets.VITE_REVERB_APP_KEY }}
+            VITE_REVERB_HOST=${{ secrets.VITE_REVERB_HOST }}
+            VITE_REVERB_PORT=${{ secrets.VITE_REVERB_PORT || '443' }}
+            VITE_REVERB_SCHEME=${{ secrets.VITE_REVERB_SCHEME || 'https' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -97,11 +103,27 @@ jobs:
                 DOCKER_COMPOSE="docker-compose"
             fi
 
+            # Login ke GHCR jika repo bersifat private (opsional, set GHCR_PAT di GitHub Secrets)
+            if [ -n "${{ secrets.GHCR_PAT }}" ]; then
+                echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            fi
+
             echo "=> Pulling latest Docker images..."
             $DOCKER_COMPOSE -f docker-compose.prod.yml pull
 
             echo "=> Restarting containers..."
-            $DOCKER_COMPOSE -f docker-compose.prod.yml up -d
+            $DOCKER_COMPOSE -f docker-compose.prod.yml up -d --remove-orphans
+
+            echo "=> Waiting for sollu-app container to become healthy..."
+            for i in $(seq 1 20); do
+                STATUS=$(docker inspect --format='{{.State.Health.Status}}' sollu-app 2>/dev/null || echo "starting")
+                if [ "$STATUS" = "healthy" ]; then
+                    echo "Container sollu-app is healthy."
+                    break
+                fi
+                echo "Waiting ($i/20) - status: $STATUS"
+                sleep 3
+            done
 
             echo "=> Running database migrations & seeders..."
             $DOCKER_COMPOSE -f docker-compose.prod.yml exec -T sollu-app php artisan migrate --force
@@ -115,13 +137,12 @@ jobs:
             echo "=> Re-caching and optimizing Laravel for production..."
             $DOCKER_COMPOSE -f docker-compose.prod.yml exec -T sollu-app php artisan optimize
 
-            echo "=> Gracefully restarting Laravel Horizon, Queue workers & Pulse..."
+            echo "=> Gracefully restarting Laravel Horizon & Queue workers..."
             $DOCKER_COMPOSE -f docker-compose.prod.yml exec -T sollu-app php artisan horizon:terminate || true
             $DOCKER_COMPOSE -f docker-compose.prod.yml exec -T sollu-app php artisan queue:restart
-            $DOCKER_COMPOSE -f docker-compose.prod.yml exec -T sollu-app php artisan pulse:restart
+            $DOCKER_COMPOSE -f docker-compose.prod.yml exec -T sollu-app php artisan pulse:restart || true
 
-
-            echo "=> Pruning unused old Docker images..."
-            docker image prune -f
+            echo "=> Pruning unused old Docker images (>24h)..."
+            docker image prune -af --filter "until=24h"
 
             echo "=> Deployment completed successfully!"

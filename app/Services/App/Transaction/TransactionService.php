@@ -156,6 +156,7 @@ class TransactionService
                 $itemDto = $item instanceof CreateTransactionItemDTO ? $item : CreateTransactionItemDTO::fromArray((array) $item);
                 $transaction->items()->create([
                     'business_id' => $outlet->business_id,
+                    'transaction_date' => $transaction->transaction_date,
                     'product_id' => $itemDto->productId,
                     'product_item_id' => $itemDto->productItemId,
                     'inventory_item_id' => $itemDto->inventoryItemId,
@@ -179,6 +180,7 @@ class TransactionService
             if (! empty($dto->payments)) {
                 foreach ($dto->payments as $payment) {
                     $transaction->payments()->create([
+                        'transaction_date' => $transaction->transaction_date,
                         'payment_method_id' => $payment['payment_method_id'] ?? null,
                         'amount' => $payment['amount'] ?? 0,
                         'change_amount' => $payment['change_amount'] ?? 0,
@@ -838,6 +840,7 @@ class TransactionService
             $resolvedType = TransactionTypeEnum::tryFrom((string) $rawType) ?? TransactionTypeEnum::WalkIn;
 
             $txAttributes = [
+                'business_id' => $outlet->business_id,
                 'outlet_id' => $outlet->id,
                 'shift_id' => $shiftId,
                 'customer_id' => $customerId,
@@ -872,13 +875,22 @@ class TransactionService
             // 5. Simpan Item Transaksi
             foreach ($data['items'] as $item) {
                 $product = ($isValidUuid($item['product_id'] ?? null))
-                    ? Product::where('id', $item['product_id'])->where('business_id', $outlet->business_id)->first()
+                    ? Product::withTrashed()->where('id', $item['product_id'])->where('business_id', $outlet->business_id)->first()
                     : null;
                 $productId = $product?->id;
 
-                $productItemId = ($isValidUuid($item['product_item_id'] ?? null) && ProductItem::where('id', $item['product_item_id'])->exists())
-                    ? $item['product_item_id']
+                $productItem = ($isValidUuid($item['product_item_id'] ?? null))
+                    ? ProductItem::where('id', $item['product_item_id'])->first()
                     : null;
+                $productItemId = $productItem?->id;
+
+                if (! $productId && $productItem?->product_id) {
+                    $product = Product::withTrashed()
+                        ->where('id', $productItem->product_id)
+                        ->where('business_id', $outlet->business_id)
+                        ->first();
+                    $productId = $product?->id;
+                }
 
                 $inventoryItemId = ($isValidUuid($item['inventory_item_id'] ?? null) && InventoryItem::where('id', $item['inventory_item_id'])->where('business_id', $outlet->business_id)->exists())
                     ? $item['inventory_item_id']
@@ -905,6 +917,8 @@ class TransactionService
                 $itemQty = (float) ($item['qty_deducted'] ?? $item['qty'] ?? 1);
 
                 $transaction->items()->create([
+                    'business_id' => $outlet->business_id,
+                    'transaction_date' => $transaction->transaction_date,
                     'product_id' => $productId,
                     'product_item_id' => $productItemId,
                     'inventory_item_id' => $inventoryItemId,
@@ -921,12 +935,23 @@ class TransactionService
 
             // 6. Simpan Pembayaran
             if (! empty($data['payments'])) {
+                $defaultCashPaymentMethodId = null;
+
                 foreach ($data['payments'] as $payment) {
                     $paymentMethodId = ($isValidUuid($payment['payment_method_id'] ?? null) && PaymentMethod::where('id', $payment['payment_method_id'])->where('business_id', $outlet->business_id)->exists())
                         ? $payment['payment_method_id']
                         : null;
 
+                    if (! $paymentMethodId) {
+                        $defaultCashPaymentMethodId ??= PaymentMethod::where('business_id', $outlet->business_id)
+                            ->where('type', 'cash')
+                            ->orderByDesc('is_system')
+                            ->value('id');
+                        $paymentMethodId = $defaultCashPaymentMethodId;
+                    }
+
                     $transaction->payments()->create([
+                        'transaction_date' => $transaction->transaction_date,
                         'payment_method_id' => $paymentMethodId,
                         'amount' => $payment['amount'] ?? 0,
                         'change_amount' => $payment['change_amount'] ?? 0,
@@ -945,6 +970,7 @@ class TransactionService
                         : null;
 
                     $transaction->promos()->create([
+                        'transaction_date' => $transaction->transaction_date,
                         'promo_id' => $promoId,
                         'promo_name' => $promo['promo_name'] ?? 'Promo POS',
                         'discount_type' => $promo['discount_type'] ?? 'fixed',
@@ -1151,7 +1177,7 @@ class TransactionService
                 ?? User::first();
 
             $productsMap = ! empty($allProductIds)
-                ? Product::with(['activeRecipe.items.productItem.inventoryItem'])->whereIn('id', array_unique($allProductIds))->where('business_id', $businessId)->get()->keyBy('id')
+                ? Product::withTrashed()->with(['activeRecipe.items.productItem.inventoryItem'])->whereIn('id', array_unique($allProductIds))->where('business_id', $businessId)->get()->keyBy('id')
                 : collect();
 
             $productItemsMap = ! empty($allProductItemIds)
@@ -1177,6 +1203,11 @@ class TransactionService
             $paymentMethodsMap = ! empty($allPaymentMethodIds)
                 ? PaymentMethod::whereIn('id', array_unique($allPaymentMethodIds))->where('business_id', $businessId)->get()->keyBy('id')
                 : collect();
+
+            $defaultCashPaymentMethodId = PaymentMethod::where('business_id', $businessId)
+                ->where('type', 'cash')
+                ->orderByDesc('is_system')
+                ->value('id');
 
             $promosMap = ! empty($allPromoIds)
                 ? Promotion::whereIn('id', array_unique($allPromoIds))->where('business_id', $businessId)->get()->keyBy('id')
@@ -1247,6 +1278,7 @@ class TransactionService
                 $resolvedType = TransactionTypeEnum::tryFrom((string) $rawType) ?? TransactionTypeEnum::WalkIn;
 
                 $tx = new Transaction([
+                    'business_id' => $businessId,
                     'outlet_id' => $outlet->id,
                     'shift_id' => $shiftId,
                     'customer_id' => $customerId,
@@ -1288,6 +1320,15 @@ class TransactionService
                         ? $item['product_item_id']
                         : null;
 
+                    if (! $pId && $piId) {
+                        $fallbackProductId = $productItemsMap->get($piId)?->product_id;
+                        if ($fallbackProductId) {
+                            $product = $productsMap->get($fallbackProductId)
+                                ?? Product::withTrashed()->where('id', $fallbackProductId)->where('business_id', $businessId)->first();
+                            $pId = $product?->id;
+                        }
+                    }
+
                     $invId = (! empty($item['inventory_item_id']) && $inventoryItemsMap->has($item['inventory_item_id']))
                         ? $item['inventory_item_id']
                         : null;
@@ -1300,6 +1341,8 @@ class TransactionService
                     $itemQty = (float) ($item['qty_deducted'] ?? $item['qty'] ?? 1);
 
                     $tx->items()->create([
+                        'business_id' => $businessId,
+                        'transaction_date' => $tx->transaction_date,
                         'product_id' => $pId,
                         'product_item_id' => $piId,
                         'inventory_item_id' => $invId,
@@ -1318,9 +1361,10 @@ class TransactionService
                 foreach ($data['payments'] ?? [] as $payment) {
                     $pmId = (! empty($payment['payment_method_id']) && $paymentMethodsMap->has($payment['payment_method_id']))
                         ? $payment['payment_method_id']
-                        : null;
+                        : $defaultCashPaymentMethodId;
 
                     $tx->payments()->create([
+                        'transaction_date' => $tx->transaction_date,
                         'payment_method_id' => $pmId,
                         'amount' => $payment['amount'] ?? 0,
                         'change_amount' => $payment['change_amount'] ?? 0,
@@ -1337,6 +1381,7 @@ class TransactionService
                         : null;
 
                     $tx->promos()->create([
+                        'transaction_date' => $tx->transaction_date,
                         'promo_id' => $prId,
                         'promo_name' => $promo['promo_name'] ?? 'Promo POS',
                         'discount_type' => $promo['discount_type'] ?? 'fixed',

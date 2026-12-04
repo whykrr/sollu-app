@@ -56,6 +56,8 @@ class CashierShiftReportService
                 COALESCE(SUM(shifts.opening_cash), 0) as total_opening_cash,
                 COALESCE(SUM(shifts.expected_cash), 0) as total_expected_cash,
                 COALESCE(SUM(shifts.closing_cash), 0) as total_closing_cash,
+                COALESCE(SUM(shifts.deposited_cash), 0) as total_deposited_cash,
+                COALESCE(SUM(shifts.retained_cash), 0) as total_retained_cash,
                 COALESCE(SUM(shifts.total_sales), 0) as total_shift_sales,
                 COALESCE(SUM(COALESCE(shifts.closing_cash, 0) - COALESCE(shifts.expected_cash, 0)), 0) as total_difference
             ')
@@ -66,6 +68,8 @@ class CashierShiftReportService
             'total_opening_cash' => (float) ($result?->total_opening_cash ?? 0),
             'total_expected_cash' => (float) ($result?->total_expected_cash ?? 0),
             'total_closing_cash' => (float) ($result?->total_closing_cash ?? 0),
+            'total_deposited_cash' => (float) ($result?->total_deposited_cash ?? 0),
+            'total_retained_cash' => (float) ($result?->total_retained_cash ?? 0),
             'total_shift_sales' => (float) ($result?->total_shift_sales ?? 0),
             'total_difference' => (float) ($result?->total_difference ?? 0),
         ];
@@ -112,6 +116,9 @@ class CashierShiftReportService
                 'shifts.opening_cash as starting_cash',
                 'shifts.expected_cash as expected_ending_cash',
                 'shifts.closing_cash as actual_ending_cash',
+                'shifts.deposited_cash',
+                'shifts.retained_cash',
+                'shifts.opening_discrepancy',
                 'shifts.total_sales',
                 'shifts.status',
                 DB::raw('(COALESCE(shifts.closing_cash, 0) - COALESCE(shifts.expected_cash, 0)) as difference')
@@ -130,6 +137,9 @@ class CashierShiftReportService
                 'starting_cash' => (float) $item->starting_cash,
                 'expected_ending_cash' => (float) $item->expected_ending_cash,
                 'actual_ending_cash' => (float) $item->actual_ending_cash,
+                'deposited_cash' => (float) ($item->deposited_cash ?? 0),
+                'retained_cash' => (float) ($item->retained_cash ?? 0),
+                'opening_discrepancy' => (float) ($item->opening_discrepancy ?? 0),
                 'total_sales' => (float) ($item->total_sales ?? 0),
                 'status' => (string) $item->status,
                 'difference' => (float) $item->difference,

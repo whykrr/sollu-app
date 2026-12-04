@@ -64,6 +64,8 @@ class CashierShiftReportServiceTest extends TestCase
             'opening_cash' => 100000,
             'expected_cash' => 150000,
             'closing_cash' => 145000,
+            'retained_cash' => 50000,
+            'deposited_cash' => 95000,
             'closed_at' => now(),
         ]);
 
@@ -113,6 +115,8 @@ class CashierShiftReportServiceTest extends TestCase
         $this->assertEquals(1, $summary['total_shifts']);
         $this->assertEquals(150000, $summary['total_expected_cash']);
         $this->assertEquals(145000, $summary['total_closing_cash']);
+        $this->assertEquals(95000, $summary['total_deposited_cash']);
+        $this->assertEquals(50000, $summary['total_retained_cash']);
         $this->assertEquals(-5000, $summary['total_difference']);
 
         $shifts = $result['shifts'];
@@ -124,6 +128,8 @@ class CashierShiftReportServiceTest extends TestCase
         $this->assertEquals(100000, $firstItem->starting_cash);
         $this->assertEquals(150000, $firstItem->expected_ending_cash);
         $this->assertEquals(145000, $firstItem->actual_ending_cash);
+        $this->assertEquals(95000, $firstItem->deposited_cash);
+        $this->assertEquals(50000, $firstItem->retained_cash);
         $this->assertEquals(-5000, $firstItem->difference);
     }
 }

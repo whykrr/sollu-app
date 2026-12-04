@@ -6,6 +6,7 @@ use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
+use App\Enums\RetainedCashPolicyEnum;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Settings\UpdateSalesSettingRequest;
@@ -55,6 +56,9 @@ class SalesSettingController extends Controller
             'enable_supervisor_pin' => false,
             'allow_negative_stock' => true,
             'pos_order_types' => ['walk_in', 'dine_in', 'take_away'],
+            'retained_cash_policy' => RetainedCashPolicyEnum::Zero->value,
+            'default_retained_cash_amount' => 0.0,
+            'blind_close_shift' => false,
         ];
 
         $taxSettings = [
@@ -78,6 +82,15 @@ class SalesSettingController extends Controller
                         $posSettings['enable_supervisor_pin'] = filter_var($setting->value, FILTER_VALIDATE_BOOLEAN);
                     } elseif ($setting->key === 'pos_order_types') {
                         $posSettings['pos_order_types'] = is_array($setting->value) ? $setting->value : ['walk_in', 'dine_in', 'take_away'];
+                    } elseif ($setting->key === 'retained_cash_policy') {
+                        $policy = (string) $setting->value;
+                        $posSettings['retained_cash_policy'] = in_array($policy, RetainedCashPolicyEnum::values(), true)
+                            ? $policy
+                            : RetainedCashPolicyEnum::Zero->value;
+                    } elseif ($setting->key === 'default_retained_cash_amount') {
+                        $posSettings['default_retained_cash_amount'] = max(0.0, (float) $setting->value);
+                    } elseif ($setting->key === 'blind_close_shift') {
+                        $posSettings['blind_close_shift'] = filter_var($setting->value, FILTER_VALIDATE_BOOLEAN);
                     }
                 } elseif ($setting->category === 'sales') {
                     if ($setting->key === 'allow_negative_stock') {
@@ -169,6 +182,30 @@ class SalesSettingController extends Controller
                 'category' => 'pos',
                 'key' => 'pos_order_types',
                 'value' => array_values($validated['pos_order_types']),
+            ];
+        }
+
+        if (array_key_exists('retained_cash_policy', $validated)) {
+            $settingsArray[] = [
+                'category' => 'pos',
+                'key' => 'retained_cash_policy',
+                'value' => $validated['retained_cash_policy'],
+            ];
+        }
+
+        if (array_key_exists('default_retained_cash_amount', $validated)) {
+            $settingsArray[] = [
+                'category' => 'pos',
+                'key' => 'default_retained_cash_amount',
+                'value' => max(0.0, (float) $validated['default_retained_cash_amount']),
+            ];
+        }
+
+        if (array_key_exists('blind_close_shift', $validated)) {
+            $settingsArray[] = [
+                'category' => 'pos',
+                'key' => 'blind_close_shift',
+                'value' => (bool) $validated['blind_close_shift'],
             ];
         }
 

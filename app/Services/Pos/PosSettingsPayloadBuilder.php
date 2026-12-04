@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Pos;
 
 use App\Enums\FeatureEnum;
+use App\Enums\RetainedCashPolicyEnum;
 use App\Models\Outlet;
 use App\Services\App\Transaction\TransactionService;
 use Illuminate\Support\Collection;
@@ -95,6 +96,19 @@ class PosSettingsPayloadBuilder
         $allowNegativeRaw = $outletSettings->firstWhere('key', 'allow_negative_stock')?->value;
         $allowNegativeStock = $allowNegativeRaw === null ? true : filter_var($allowNegativeRaw, FILTER_VALIDATE_BOOLEAN);
 
+        $retainedCashPolicyRaw = (string) ($outletSettings->where('category', 'pos')->firstWhere('key', 'retained_cash_policy')?->value ?? RetainedCashPolicyEnum::Zero->value);
+        $retainedCashPolicy = in_array($retainedCashPolicyRaw, RetainedCashPolicyEnum::values(), true)
+            ? $retainedCashPolicyRaw
+            : RetainedCashPolicyEnum::Zero->value;
+        $defaultRetainedCashAmount = max(
+            0.0,
+            (float) ($outletSettings->where('category', 'pos')->firstWhere('key', 'default_retained_cash_amount')?->value ?? 0.0)
+        );
+        $blindCloseShift = filter_var(
+            $outletSettings->where('category', 'pos')->firstWhere('key', 'blind_close_shift')?->value ?? false,
+            FILTER_VALIDATE_BOOLEAN
+        );
+
         $activeFeatures = $outlet->business
             ? array_values(array_map(
                 fn ($f) => $f instanceof FeatureEnum ? $f->value : (string) $f,
@@ -112,6 +126,9 @@ class PosSettingsPayloadBuilder
             'rounding_mode' => $roundingMode,
             'allow_negative_stock' => $allowNegativeStock,
             'pos_order_types' => $posOrderTypes,
+            'retained_cash_policy' => $retainedCashPolicy,
+            'default_retained_cash_amount' => $defaultRetainedCashAmount,
+            'blind_close_shift' => $blindCloseShift,
             'receipt' => $receiptSetting,
         ];
     }

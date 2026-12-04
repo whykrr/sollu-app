@@ -29,6 +29,7 @@ use App\Enums\PromotionStatus;
 use App\Enums\PromotionTargetScope;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\PurchaseReturnStatus;
+use App\Enums\RetainedCashPolicyEnum;
 use App\Enums\RoleEnum;
 use App\Enums\RoleTemplateEnum;
 use App\Enums\SalesChannelEnum;
@@ -84,6 +85,7 @@ class FrontendEnumProvider
         PromotionTargetScope::class,
         PurchaseOrderStatus::class,
         PurchaseReturnStatus::class,
+        RetainedCashPolicyEnum::class,
         RoleEnum::class,
         RoleTemplateEnum::class,
         SalesChannelEnum::class,

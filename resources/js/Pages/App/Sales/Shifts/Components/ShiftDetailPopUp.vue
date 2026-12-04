@@ -50,6 +50,35 @@
                 <span class="text-slate-500">Saldo Awal Buka Shift</span>
                 <span class="font-medium">{{ formatCurrency(shift.opening_cash) }}</span>
             </div>
+            <div
+                v-if="shift.expected_opening_cash !== null && shift.expected_opening_cash !== undefined"
+                class="flex justify-between text-xs pl-3"
+            >
+                <span class="text-slate-400">
+                    Bawaan Shift Sebelumnya
+                    <template v-if="shift.previous_shift?.shift_number">
+                        ({{ shift.previous_shift.shift_number }})
+                    </template>
+                </span>
+                <span class="text-slate-600">
+                    {{ formatCurrency(shift.expected_opening_cash) }}
+                    <span
+                        v-if="Number(shift.opening_discrepancy || 0) !== 0"
+                        class="font-semibold ml-1"
+                        :class="
+                            Number(shift.opening_discrepancy) > 0
+                                ? 'text-amber-600'
+                                : 'text-rose-600'
+                        "
+                    >
+                        ({{ Number(shift.opening_discrepancy) > 0 ? '+' : ''
+                        }}{{ formatCurrency(shift.opening_discrepancy) }})
+                    </span>
+                </span>
+            </div>
+            <div v-if="shift.opening_note" class="text-xs text-slate-500 pl-3 italic">
+                Catatan Buka: "{{ shift.opening_note }}"
+            </div>
             <div class="flex justify-between">
                 <span class="text-slate-500">Total Penjualan</span>
                 <span class="font-medium">{{ formatCurrency(shift.total_sales) }}</span>
@@ -72,6 +101,28 @@
                 <div class="flex justify-between font-semibold pt-1">
                     <span class="text-slate-700">Kas Aktual (Closing)</span>
                     <span class="text-slate-900">{{ formatCurrency(shift.closing_cash) }}</span>
+                </div>
+
+                <div class="pt-2 mt-2 border-t border-dashed border-slate-200 space-y-1.5">
+                    <div class="text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
+                        Alokasi Kas Akhir Laci
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-slate-500">Kas Disetor / Diambil</span>
+                        <span class="font-semibold text-emerald-700">{{
+                            formatCurrency(shift.deposited_cash ?? 0)
+                        }}</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-slate-500">Saldo Kas Ditahan (Modal Next)</span>
+                        <span class="font-semibold text-sky-700">{{
+                            formatCurrency(shift.retained_cash ?? 0)
+                        }}</span>
+                    </div>
+                </div>
+
+                <div v-if="shift.closing_note" class="text-xs text-slate-600 pt-1 italic">
+                    Catatan Tutup: "{{ shift.closing_note }}"
                 </div>
 
                 <div class="p-3 mt-3 rounded-lg border" :class="discrepancyClass">

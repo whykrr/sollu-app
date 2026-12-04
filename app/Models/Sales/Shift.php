@@ -25,12 +25,19 @@ class Shift extends Model
     protected $fillable = [
         'outlet_id',
         'user_id',
+        'previous_shift_id',
         'shift_number',
         'opening_cash',
+        'expected_opening_cash',
+        'opening_discrepancy',
         'closing_cash',
+        'retained_cash',
+        'deposited_cash',
         'expected_cash',
         'total_sales',
         'status',
+        'opening_note',
+        'closing_note',
         'closed_at',
     ];
 
@@ -38,6 +45,8 @@ class Shift extends Model
         'shift_number',
         'opening_cash',
         'closing_cash',
+        'retained_cash',
+        'deposited_cash',
         'expected_cash',
         'total_sales',
         'status',
@@ -49,7 +58,11 @@ class Shift extends Model
     {
         return [
             'opening_cash' => 'float',
+            'expected_opening_cash' => 'float',
+            'opening_discrepancy' => 'float',
             'closing_cash' => 'float',
+            'retained_cash' => 'float',
+            'deposited_cash' => 'float',
             'expected_cash' => 'float',
             'total_sales' => 'float',
             'status' => ShiftStatus::class,
@@ -65,6 +78,11 @@ class Shift extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function previousShift(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'previous_shift_id');
     }
 
     public function cashLogs(): HasMany

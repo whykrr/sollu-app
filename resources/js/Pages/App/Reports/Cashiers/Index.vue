@@ -71,6 +71,16 @@
                     formatIDR(row.actual_ending_cash)
                 }}</span>
             </template>
+            <template #deposited_cash="{ row }">
+                <span class="text-xs font-medium text-emerald-700">{{
+                    formatIDR(row.deposited_cash || 0)
+                }}</span>
+            </template>
+            <template #retained_cash="{ row }">
+                <span class="text-xs font-medium text-sky-700">{{
+                    formatIDR(row.retained_cash || 0)
+                }}</span>
+            </template>
             <template #difference="{ row }">
                 <span
                     class="text-xs font-bold"
@@ -156,6 +166,8 @@ const headers = [
     { label: 'Kas Awal', field: 'starting_cash', slot: 'starting_cash', show: 'md' },
     { label: 'Kas Sistem', field: 'expected_ending_cash', slot: 'expected_ending_cash' },
     { label: 'Kas Fisik', field: 'actual_ending_cash', slot: 'actual_ending_cash' },
+    { label: 'Disetor', field: 'deposited_cash', slot: 'deposited_cash', show: 'md' },
+    { label: 'Ditahan (Next)', field: 'retained_cash', slot: 'retained_cash', show: 'md' },
     { label: 'Selisih', field: 'difference', slot: 'difference' },
     { label: 'Status', field: 'status', slot: 'status', show: 'sm' },
 ]

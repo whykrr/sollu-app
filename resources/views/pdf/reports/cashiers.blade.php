@@ -110,6 +110,8 @@
                 <th class="text-right">Kas Awal</th>
                 <th class="text-right">Expected (Sistem)</th>
                 <th class="text-right">Actual (Fisik)</th>
+                <th class="text-right">Disetor</th>
+                <th class="text-right">Ditahan</th>
                 <th class="text-right">Selisih</th>
             </tr>
         </thead>
@@ -118,6 +120,8 @@
                 $totalStart = 0;
                 $totalExpected = 0;
                 $totalActual = 0;
+                $totalDeposited = 0;
+                $totalRetained = 0;
                 $totalDiff = 0;
                 $shifts = $data ?? [];
             @endphp
@@ -127,6 +131,8 @@
                     $totalStart += $shift->starting_cash ?? 0;
                     $totalExpected += $shift->expected_ending_cash ?? 0;
                     $totalActual += $shift->actual_ending_cash ?? 0;
+                    $totalDeposited += $shift->deposited_cash ?? 0;
+                    $totalRetained += $shift->retained_cash ?? 0;
                     $totalDiff += $shift->difference ?? 0;
                 @endphp
                 <tr>
@@ -144,13 +150,15 @@
                     <td class="text-right">Rp {{ number_format($shift->starting_cash ?? 0, 0, ',', '.') }}</td>
                     <td class="text-right">Rp {{ number_format($shift->expected_ending_cash ?? 0, 0, ',', '.') }}</td>
                     <td class="text-right">Rp {{ number_format($shift->actual_ending_cash ?? 0, 0, ',', '.') }}</td>
+                    <td class="text-right">Rp {{ number_format($shift->deposited_cash ?? 0, 0, ',', '.') }}</td>
+                    <td class="text-right">Rp {{ number_format($shift->retained_cash ?? 0, 0, ',', '.') }}</td>
                     <td class="text-right font-bold {{ ($shift->difference ?? 0) < 0 ? 'text-danger' : (($shift->difference ?? 0) > 0 ? 'text-success' : '') }}">
                         {{ ($shift->difference ?? 0) > 0 ? '+' : '' }}Rp {{ number_format($shift->difference ?? 0, 0, ',', '.') }}
                     </td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="9" class="text-center text-muted">Tidak ada data shift kasir pada periode ini.</td>
+                    <td colspan="11" class="text-center text-muted">Tidak ada data shift kasir pada periode ini.</td>
                 </tr>
             @endforelse
 
@@ -160,6 +168,8 @@
                     <td class="text-right font-bold">Rp {{ number_format($totalStart, 0, ',', '.') }}</td>
                     <td class="text-right font-bold">Rp {{ number_format($totalExpected, 0, ',', '.') }}</td>
                     <td class="text-right font-bold">Rp {{ number_format($totalActual, 0, ',', '.') }}</td>
+                    <td class="text-right font-bold">Rp {{ number_format($totalDeposited, 0, ',', '.') }}</td>
+                    <td class="text-right font-bold">Rp {{ number_format($totalRetained, 0, ',', '.') }}</td>
                     <td class="text-right font-bold {{ $totalDiff < 0 ? 'text-danger' : ($totalDiff > 0 ? 'text-success' : '') }}">
                         {{ $totalDiff > 0 ? '+' : '' }}Rp {{ number_format($totalDiff, 0, ',', '.') }}
                     </td>

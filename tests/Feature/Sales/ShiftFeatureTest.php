@@ -274,9 +274,12 @@ class ShiftFeatureTest extends TestCase
             'shift_number' => 'SH-2026-JSON',
             'opening_cash' => 150000,
             'closing_cash' => 350000,
+            'retained_cash' => 100000,
+            'deposited_cash' => 250000,
             'expected_cash' => 350000,
             'total_sales' => 200000,
             'status' => ShiftStatus::Closed,
+            'closing_note' => 'Klop aman',
             'closed_at' => now(),
         ]);
 
@@ -296,10 +299,17 @@ class ShiftFeatureTest extends TestCase
                 'id',
                 'shift_number',
                 'opening_cash',
+                'expected_opening_cash',
+                'opening_discrepancy',
                 'closing_cash',
+                'retained_cash',
+                'deposited_cash',
                 'expected_cash',
+                'discrepancy',
                 'total_sales',
                 'status',
+                'opening_note',
+                'closing_note',
                 'user' => ['id', 'name', 'email'],
                 'outlet' => ['id', 'name'],
                 'cash_logs' => [
@@ -309,6 +319,9 @@ class ShiftFeatureTest extends TestCase
         ]);
 
         $this->assertEquals(150000.0, $response->json('data.opening_cash'));
+        $this->assertEquals(100000.0, $response->json('data.retained_cash'));
+        $this->assertEquals(250000.0, $response->json('data.deposited_cash'));
+        $this->assertEquals('Klop aman', $response->json('data.closing_note'));
         $this->assertEquals(50000.0, $response->json('data.cash_logs.0.amount'));
         $this->assertEquals('cash_in', $response->json('data.cash_logs.0.type'));
     }
