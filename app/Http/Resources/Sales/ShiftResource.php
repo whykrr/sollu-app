@@ -26,7 +26,9 @@ class ShiftResource extends JsonResource
         return [
             'id' => $this->id,
             'outlet_id' => $this->outlet_id,
+            'outlet_device_id' => $this->outlet_device_id,
             'user_id' => $this->user_id,
+            'closed_by' => $this->closed_by,
             'previous_shift_id' => $this->previous_shift_id,
             'shift_number' => $this->shift_number,
             'opening_cash' => $openingCash,
@@ -41,11 +43,27 @@ class ShiftResource extends JsonResource
             'status' => $this->status instanceof \BackedEnum ? $this->status->value : $this->status,
             'opening_note' => $this->opening_note,
             'closing_note' => $this->closing_note,
+            'live_summary' => $this->live_summary,
             'created_at' => $this->created_at,
             'closed_at' => $this->closed_at,
             'updated_at' => $this->updated_at,
 
             // Relationships
+            'outlet_device' => $this->whenLoaded('outletDevice', function () {
+                return [
+                    'id' => $this->outletDevice->id,
+                    'device_name' => $this->outletDevice->device_name,
+                    'device_type' => $this->outletDevice->device_type instanceof \BackedEnum
+                        ? $this->outletDevice->device_type->value
+                        : $this->outletDevice->device_type,
+                ];
+            }),
+            'closed_by_user' => $this->whenLoaded('closedBy', function () {
+                return [
+                    'id' => $this->closedBy->id,
+                    'name' => $this->closedBy->name,
+                ];
+            }),
             'previous_shift' => $this->whenLoaded('previousShift', function () {
                 return [
                     'id' => $this->previousShift->id,

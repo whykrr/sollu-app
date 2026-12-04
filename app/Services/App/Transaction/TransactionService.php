@@ -33,6 +33,7 @@ use App\Models\User;
 use App\Services\App\Inventory\InventoryCostingService;
 use App\Services\App\Transaction\Drivers\PosChannelDriver;
 use App\Services\App\Transaction\Drivers\WholesaleChannelDriver;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -839,6 +840,10 @@ class TransactionService
             $rawType = $data['type'] ?? 'walk_in';
             $resolvedType = TransactionTypeEnum::tryFrom((string) $rawType) ?? TransactionTypeEnum::WalkIn;
 
+            $transactionDate = ! empty($data['transaction_date'])
+                ? Carbon::parse($data['transaction_date'])
+                : (! empty($data['occurred_at']) ? Carbon::parse($data['occurred_at']) : now());
+
             $txAttributes = [
                 'business_id' => $outlet->business_id,
                 'outlet_id' => $outlet->id,
@@ -847,7 +852,7 @@ class TransactionService
                 'channel' => SalesChannelEnum::POS,
                 'type' => $resolvedType,
                 'transaction_number' => $transactionNumber,
-                'transaction_date' => now(),
+                'transaction_date' => $transactionDate,
                 'subtotal' => $data['subtotal'] ?? 0,
                 'discount_amount' => $data['discount_amount'] ?? 0,
                 'discount_type' => $data['discount_type'] ?? null,
@@ -956,7 +961,7 @@ class TransactionService
                         'amount' => $payment['amount'] ?? 0,
                         'change_amount' => $payment['change_amount'] ?? 0,
                         'payment_reference' => $payment['payment_reference'] ?? null,
-                        'payment_date' => now(),
+                        'payment_date' => ! empty($payment['paid_at']) ? Carbon::parse($payment['paid_at']) : $transactionDate,
                         'created_by' => $user->id,
                     ]);
                 }
@@ -1277,6 +1282,10 @@ class TransactionService
                 $rawType = $data['type'] ?? 'walk_in';
                 $resolvedType = TransactionTypeEnum::tryFrom((string) $rawType) ?? TransactionTypeEnum::WalkIn;
 
+                $transactionDate = ! empty($data['transaction_date'])
+                    ? Carbon::parse($data['transaction_date'])
+                    : (! empty($data['occurred_at']) ? Carbon::parse($data['occurred_at']) : now());
+
                 $tx = new Transaction([
                     'business_id' => $businessId,
                     'outlet_id' => $outlet->id,
@@ -1285,7 +1294,7 @@ class TransactionService
                     'channel' => SalesChannelEnum::POS,
                     'type' => $resolvedType,
                     'transaction_number' => $transactionNumber,
-                    'transaction_date' => now(),
+                    'transaction_date' => $transactionDate,
                     'subtotal' => $data['subtotal'] ?? 0,
                     'discount_amount' => $data['discount_amount'] ?? 0,
                     'discount_type' => $data['discount_type'] ?? null,
@@ -1369,7 +1378,7 @@ class TransactionService
                         'amount' => $payment['amount'] ?? 0,
                         'change_amount' => $payment['change_amount'] ?? 0,
                         'payment_reference' => $payment['payment_reference'] ?? null,
-                        'payment_date' => now(),
+                        'payment_date' => ! empty($payment['paid_at']) ? Carbon::parse($payment['paid_at']) : $transactionDate,
                         'created_by' => $user->id,
                     ]);
                 }

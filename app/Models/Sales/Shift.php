@@ -4,6 +4,7 @@ namespace App\Models\Sales;
 
 use App\Enums\ShiftStatus;
 use App\Models\Outlet;
+use App\Models\OutletDevice;
 use App\Models\User;
 use App\Trait\HasBusiness;
 use App\Trait\SortableModel;
@@ -24,7 +25,9 @@ class Shift extends Model
 
     protected $fillable = [
         'outlet_id',
+        'outlet_device_id',
         'user_id',
+        'closed_by',
         'previous_shift_id',
         'shift_number',
         'opening_cash',
@@ -80,6 +83,16 @@ class Shift extends Model
         return $this->belongsTo(User::class);
     }
 
+    public function outletDevice(): BelongsTo
+    {
+        return $this->belongsTo(OutletDevice::class);
+    }
+
+    public function closedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'closed_by');
+    }
+
     public function previousShift(): BelongsTo
     {
         return $this->belongsTo(self::class, 'previous_shift_id');
@@ -114,6 +127,13 @@ class Shift extends Model
         return $query->whereIn($this->qualifyColumn('outlet_id'), $ids);
     }
 
+    public function scopeOpenForDevice(Builder $query, string $outletId, string $deviceId): Builder
+    {
+        return $query->where($this->qualifyColumn('outlet_id'), $outletId)
+            ->where($this->qualifyColumn('outlet_device_id'), $deviceId)
+            ->where($this->qualifyColumn('status'), ShiftStatus::Open->value);
+    }
+
     public function scopeFilters(Builder $query, array $filters): void
     {
         $user = Auth::user();
@@ -124,6 +144,8 @@ class Shift extends Model
 
         $query->when($filters['outlet_id'] ?? null, function (Builder $query, $outletId) {
             $query->where('outlet_id', $outletId);
+        })->when($filters['outlet_device_id'] ?? null, function (Builder $query, $deviceId) {
+            $query->where('outlet_device_id', $deviceId);
         })->when($filters['search'] ?? null, function (Builder $query, $search) {
             $query->where(function (Builder $query) use ($search) {
                 $query->where('shift_number', 'like', '%'.$search.'%')

@@ -174,7 +174,7 @@ const currentStepIndex = computed(() => {
     return idx >= 0 ? idx : 0
 })
 
-const isStepCompleted = index => index < currentStepIndex.value
+const isStepCompleted = index => index < currentStepIndex.value || index === props.steps.length - 1
 const isStepCurrent = index => index === currentStepIndex.value
 
 const voidUserName = computed(() => {

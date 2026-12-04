@@ -95,6 +95,7 @@ class CashierShiftReportService
         $paginator = DB::table('shifts')
             ->join('outlets', 'shifts.outlet_id', '=', 'outlets.id')
             ->join('users', 'shifts.user_id', '=', 'users.id')
+            ->leftJoin('outlet_devices', 'shifts.outlet_device_id', '=', 'outlet_devices.id')
             ->where('outlets.business_id', $businessId)
             ->whereBetween('shifts.created_at', [$startDate, $endDate])
             ->when(! empty($outletIds), function ($query) use ($outletIds) {
@@ -113,6 +114,7 @@ class CashierShiftReportService
                 'shifts.closed_at',
                 'users.name as cashier_name',
                 'outlets.name as outlet_name',
+                'outlet_devices.device_name as device_name',
                 'shifts.opening_cash as starting_cash',
                 'shifts.expected_cash as expected_ending_cash',
                 'shifts.closing_cash as actual_ending_cash',
@@ -134,6 +136,7 @@ class CashierShiftReportService
                 'closed_at' => $item->closed_at ? (string) $item->closed_at : null,
                 'cashier_name' => (string) $item->cashier_name,
                 'outlet_name' => (string) $item->outlet_name,
+                'device_name' => $item->device_name ? (string) $item->device_name : null,
                 'starting_cash' => (float) $item->starting_cash,
                 'expected_ending_cash' => (float) $item->expected_ending_cash,
                 'actual_ending_cash' => (float) $item->actual_ending_cash,

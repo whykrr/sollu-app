@@ -24,6 +24,7 @@ use Illuminate\Support\Carbon;
  * @property string $outlet_id
  * @property string $adjustment_number
  * @property AdjustmentStatus $status
+ * @property bool $requires_approval
  * @property string|null $notes
  * @property string $created_by
  * @property string|null $approved_by
@@ -51,6 +52,7 @@ class StockAdjustment extends Model
         'outlet_id',
         'adjustment_number',
         'status',
+        'requires_approval',
         'notes',
         'created_by',
         'approved_by',
@@ -70,6 +72,7 @@ class StockAdjustment extends Model
     {
         return [
             'status' => AdjustmentStatus::class,
+            'requires_approval' => 'boolean',
             'approved_at' => 'datetime',
             'voided_at' => 'datetime',
         ];

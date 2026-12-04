@@ -23,59 +23,146 @@ class StockAdjustmentService
     ) {}
 
     /**
-     * Create a new draft or auto-approved stock adjustment.
+     * Create a new draft, pending-approval, or auto-approved stock adjustment.
      */
     public function create(array $data, User $user): StockAdjustment
     {
         return DB::transaction(function () use ($data, $user) {
             $outlet = Outlet::where('business_id', $user->business_id)->findOrFail($data['outlet_id']);
 
-            $canBypass = $this->inventorySodService->canBypass($user->business, $user);
-            $requiresSupervision = ! $canBypass && $this->inventorySodService->isSupervisionEnabledFor($user->business, 'adjustment');
-            $isDraft = $requiresSupervision || (bool) ($data['is_draft'] ?? true);
+            $saveAsDraft = (bool) ($data['is_draft'] ?? true);
+            $requiresSupervision = ! $saveAsDraft
+                && ! $this->inventorySodService->canBypass($user->business, $user)
+                && $this->inventorySodService->isSupervisionEnabledFor($user->business, 'adjustment');
+
+            $status = match (true) {
+                $saveAsDraft => AdjustmentStatus::Draft,
+                $requiresSupervision => AdjustmentStatus::PendingApproval,
+                default => AdjustmentStatus::Approved,
+            };
 
             $adjustment = StockAdjustment::create([
                 'business_id' => $user->business_id,
                 'outlet_id' => $outlet->id,
                 'adjustment_number' => $this->generateAdjustmentNumber(),
-                'status' => $isDraft ? AdjustmentStatus::Draft : AdjustmentStatus::Approved,
+                'status' => $status,
+                'requires_approval' => $requiresSupervision,
                 'notes' => $data['notes'] ?? null,
                 'created_by' => $user->id,
-                'approved_by' => $isDraft ? null : $user->id,
-                'approved_at' => $isDraft ? null : now(),
+                'approved_by' => $status === AdjustmentStatus::Approved ? $user->id : null,
+                'approved_at' => $status === AdjustmentStatus::Approved ? now() : null,
             ]);
 
-            foreach ($data['items'] as $itemData) {
-                $reasonEnum = AdjustmentReason::from($itemData['reason']);
-                if ($reasonEnum === AdjustmentReason::InitialStock) {
-                    throw new \InvalidArgumentException('Alasan Stok Awal tidak tersedia untuk penyesuaian stok manual.');
-                }
+            $this->syncItems($adjustment, $data['items']);
 
-                $movementType = in_array($reasonEnum, [AdjustmentReason::Waste, AdjustmentReason::Expired], true)
-                    ? InventoryMovementType::Waste
-                    : InventoryMovementType::Adjustment;
-
-                $adjustment->items()->create([
-                    'inventory_item_id' => $itemData['inventory_item_id'],
-                    'reason' => $reasonEnum,
-                    'movement_type' => $movementType,
-                    'qty_change' => $itemData['qty_change'],
-                    'unit_cost' => (isset($itemData['unit_cost']) && $itemData['qty_change'] > 0)
-                                            ? $itemData['unit_cost']
-                                            : null,
-                    'description' => filled($itemData['description'] ?? null) ? $itemData['description'] : null,
-                ]);
-            }
-
-            if ($isDraft) {
-                $this->activityLogService->log($adjustment, 'created', $user);
-            } else {
-                $this->applyStockMutations($adjustment, $user);
-                $this->activityLogService->log($adjustment, 'created_and_approved', $user);
-            }
+            match ($status) {
+                AdjustmentStatus::Draft => $this->activityLogService->log($adjustment, 'created', $user),
+                AdjustmentStatus::PendingApproval => $this->activityLogService->log($adjustment, 'submitted', $user),
+                AdjustmentStatus::Approved => (function () use ($adjustment, $user) {
+                    $this->applyStockMutations($adjustment, $user);
+                    $this->activityLogService->log($adjustment, 'created_and_approved', $user);
+                })(),
+                default => null,
+            };
 
             return $adjustment;
         });
+    }
+
+    /**
+     * Update a draft stock adjustment, and optionally submit for approval or apply immediately.
+     */
+    public function update(StockAdjustment $adjustment, array $data, User $user): StockAdjustment
+    {
+        if ($adjustment->status !== AdjustmentStatus::Draft) {
+            throw new \DomainException('Hanya penyesuaian berstatus Draf yang dapat diubah.');
+        }
+
+        return DB::transaction(function () use ($adjustment, $data, $user) {
+            $outlet = Outlet::where('business_id', $user->business_id)->findOrFail($data['outlet_id']);
+
+            $saveAsDraft = (bool) ($data['is_draft'] ?? true);
+            $requiresSupervision = ! $saveAsDraft
+                && ! $this->inventorySodService->canBypass($user->business, $user)
+                && $this->inventorySodService->isSupervisionEnabledFor($user->business, 'adjustment');
+
+            $status = match (true) {
+                $saveAsDraft => AdjustmentStatus::Draft,
+                $requiresSupervision => AdjustmentStatus::PendingApproval,
+                default => AdjustmentStatus::Approved,
+            };
+
+            $adjustment->update([
+                'outlet_id' => $outlet->id,
+                'status' => $status,
+                'requires_approval' => $requiresSupervision,
+                'notes' => $data['notes'] ?? null,
+                'approved_by' => $status === AdjustmentStatus::Approved ? $user->id : null,
+                'approved_at' => $status === AdjustmentStatus::Approved ? now() : null,
+            ]);
+
+            $this->syncItems($adjustment, $data['items'], replace: true);
+
+            match ($status) {
+                AdjustmentStatus::Draft => $this->activityLogService->log($adjustment, 'updated', $user),
+                AdjustmentStatus::PendingApproval => $this->activityLogService->log($adjustment, 'submitted', $user),
+                AdjustmentStatus::Approved => (function () use ($adjustment, $user) {
+                    $this->applyStockMutations($adjustment, $user);
+                    $this->activityLogService->log($adjustment, 'updated_and_approved', $user);
+                })(),
+                default => null,
+            };
+
+            return $adjustment->fresh();
+        });
+    }
+
+    /**
+     * Delete a draft stock adjustment permanently.
+     */
+    public function delete(StockAdjustment $adjustment, User $user): void
+    {
+        if ($adjustment->status !== AdjustmentStatus::Draft) {
+            throw new \DomainException('Hanya penyesuaian berstatus Draf yang dapat dihapus.');
+        }
+
+        DB::transaction(function () use ($adjustment, $user) {
+            $this->activityLogService->log($adjustment, 'deleted', $user);
+            $adjustment->items()->delete();
+            $adjustment->delete();
+        });
+    }
+
+    /**
+     * Validate and persist adjustment line items.
+     */
+    protected function syncItems(StockAdjustment $adjustment, array $items, bool $replace = false): void
+    {
+        if ($replace) {
+            $adjustment->items()->delete();
+        }
+
+        foreach ($items as $itemData) {
+            $reasonEnum = AdjustmentReason::from($itemData['reason']);
+            if ($reasonEnum === AdjustmentReason::InitialStock) {
+                throw new \InvalidArgumentException('Alasan Stok Awal tidak tersedia untuk penyesuaian stok manual.');
+            }
+
+            $movementType = in_array($reasonEnum, [AdjustmentReason::Waste, AdjustmentReason::Expired], true)
+                ? InventoryMovementType::Waste
+                : InventoryMovementType::Adjustment;
+
+            $adjustment->items()->create([
+                'inventory_item_id' => $itemData['inventory_item_id'],
+                'reason' => $reasonEnum,
+                'movement_type' => $movementType,
+                'qty_change' => $itemData['qty_change'],
+                'unit_cost' => (isset($itemData['unit_cost']) && $itemData['qty_change'] > 0)
+                    ? $itemData['unit_cost']
+                    : null,
+                'description' => filled($itemData['description'] ?? null) ? $itemData['description'] : null,
+            ]);
+        }
     }
 
     /**
@@ -99,6 +186,7 @@ class StockAdjustmentService
                 'outlet_id' => $outlet->id,
                 'adjustment_number' => $this->generateAdjustmentNumber(),
                 'status' => AdjustmentStatus::Approved,
+                'requires_approval' => false,
                 'notes' => $description,
                 'created_by' => $actorId,
                 'approved_by' => $actorId,
@@ -208,12 +296,12 @@ class StockAdjustmentService
     }
 
     /**
-     * Approve a draft stock adjustment.
+     * Approve a pending-approval stock adjustment.
      */
     public function approve(StockAdjustment $adjustment, User $user): StockAdjustment
     {
-        if ($adjustment->status !== AdjustmentStatus::Draft) {
-            throw new \Exception('Hanya penyesuaian berstatus Draf yang dapat disetujui.');
+        if ($adjustment->status !== AdjustmentStatus::PendingApproval) {
+            throw new \Exception('Hanya penyesuaian berstatus Pengajuan yang dapat disetujui.');
         }
 
         $this->inventorySodService->assertCanApproveAdjustment($adjustment, $user);
@@ -223,6 +311,7 @@ class StockAdjustmentService
 
             $adjustment->update([
                 'status' => AdjustmentStatus::Approved,
+                'requires_approval' => true,
                 'approved_by' => $user->id,
                 'approved_at' => now(),
             ]);
@@ -234,17 +323,18 @@ class StockAdjustmentService
     }
 
     /**
-     * Reject a draft stock adjustment.
+     * Reject a pending-approval stock adjustment.
      */
     public function reject(StockAdjustment $adjustment, string $notes, User $user): StockAdjustment
     {
-        if ($adjustment->status !== AdjustmentStatus::Draft) {
-            throw new \Exception('Hanya penyesuaian berstatus Draf yang dapat ditolak.');
+        if ($adjustment->status !== AdjustmentStatus::PendingApproval) {
+            throw new \Exception('Hanya penyesuaian berstatus Pengajuan yang dapat ditolak.');
         }
 
         return DB::transaction(function () use ($adjustment, $notes, $user) {
             $adjustment->update([
                 'status' => AdjustmentStatus::Rejected,
+                'requires_approval' => true,
                 'notes' => $notes,
                 'approved_by' => $user->id,
                 'approved_at' => now(),

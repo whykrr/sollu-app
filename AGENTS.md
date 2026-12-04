@@ -17,7 +17,7 @@
 - `08-database-and-migrations.md`: Git Tag migration immutability, rollback symmetry, Expand-and-Contract, backup repair tables, `PaymentMethod` standards.
 
 ## 3. On-Demand Skills (`.agents/skills/`)
-- **Domains:** `sollu`, `domain-product`, `domain-inventory`, `domain-subscription`, `domain-access-and-feature-gating`, `domain-notifications`, `domain-audit-log`.
+- **Domains:** `sollu`, `domain-pos-sync`, `domain-product`, `domain-inventory`, `domain-subscription`, `domain-access-and-feature-gating`, `domain-notifications`, `domain-audit-log`.
 - **Stack:** `inertia-vue-development`, `laravel-best-practices`, `tailwindcss-development`, `query-optimization`, `testing-best-practices`, `configuring-horizon`, `echo-development`, `pulse-development`, `telescope-debugging`.
 
 ## 4. Essential Commands

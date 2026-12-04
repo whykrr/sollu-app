@@ -3,67 +3,151 @@
         <template #header>
             <MainPageHeader
                 title="Pengaturan Inventori"
-                description="Kelola kebijakan pemisahan tugas (kontrol internal) untuk transaksi persediaan di tokomu"
+                description="Atur apakah perubahan stok di tokomu langsung berlaku atau perlu persetujuan atasan lebih dulu."
             />
         </template>
 
-        <!-- Segregation of Duties (SoD) -->
+        <!-- Pengaturan Persetujuan Stok -->
         <div
             v-feature.mask="$enums.FeatureEnum.DOUBLE_AUTHORIZATION"
             class="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-12"
         >
-            <!-- Left Column: SoD Configuration -->
+            <!-- Left Column: Mode & Rules Configuration -->
             <div class="lg:col-span-8 flex flex-col gap-4">
-                <!-- Banner: Mode SoD Aktif -->
-                <div
-                    class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
-                >
-                    <div class="flex items-start gap-3.5">
-                        <div
-                            class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white font-bold"
-                            :class="formSod.enabled ? 'bg-sky-600' : 'bg-slate-600'"
-                        >
-                            <FontAwesomeIcon
-                                :icon="formSod.enabled ? faUserShield : faHandshake"
-                                class="text-lg"
-                            />
-                        </div>
-                        <div class="space-y-0.5">
-                            <div class="flex items-center gap-2">
-                                <span class="text-xs font-medium text-slate-500"
-                                    >Mode Kontrol:</span
-                                >
-                                <span
-                                    class="badge text-xs font-semibold px-2 py-0.5"
-                                    :class="formSod.enabled ? 'badge-info' : 'badge-gray'"
-                                >
-                                    {{
-                                        formSod.enabled
-                                            ? 'Supervisi & SoD Aktif'
-                                            : 'Mode Fleksibel (Langsung Selesai)'
-                                    }}
-                                </span>
-                            </div>
-                            <h3 class="text-base font-bold text-slate-800">
-                                {{
-                                    formSod.enabled
-                                        ? 'Validasi Supervisi & Pemisahan Tugas (Dual Control)'
-                                        : 'Fleksibilitas Penuh (Persetujuan Otomatis)'
-                                }}
-                            </h3>
-                            <p class="text-xs text-slate-500">
-                                {{
-                                    formSod.enabled
-                                        ? 'Transaksi inventori (Penyesuaian, Opname, Transfer, Pesanan Pembelian) mewajibkan persetujuan supervisor dan melarang persetujuan oleh pembuat transaksi.'
-                                        : 'Cocok untuk tim ramping / toko mandiri: staf operasional dapat langsung menyimpan dan menerapkan perubahan stok tanpa menunggu persetujuan kedua.'
-                                }}
+                <!-- 2-Card Mode Selector -->
+                <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-bold text-slate-800">Mode Persetujuan Stok</h3>
+                            <p class="text-xs text-slate-500 mt-0.5">
+                                Pilih alur kerja yang paling sesuai dengan operasional tokomu saat ini.
                             </p>
                         </div>
+                        <span
+                            class="badge text-xs font-semibold px-2.5 py-1"
+                            :class="formSod.enabled ? 'badge-info' : 'badge-gray'"
+                        >
+                            {{
+                                formSod.enabled
+                                    ? 'Aktif: Wajib Persetujuan'
+                                    : 'Aktif: Langsung Selesai'
+                            }}
+                        </span>
                     </div>
 
-                    <!-- Master Switch -->
-                    <div class="flex items-center gap-2 self-end sm:self-center">
-                        <Switch v-model="formSod.enabled" size="lg" />
+                    <div
+                        role="radiogroup"
+                        aria-label="Mode Persetujuan Stok"
+                        class="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                    >
+                        <!-- Option 1: Langsung Selesai -->
+                        <button
+                            type="button"
+                            role="radio"
+                            :aria-checked="!formSod.enabled"
+                            class="text-left rounded-xl border p-4 transition-colors cursor-pointer flex flex-col justify-between gap-3"
+                            :class="
+                                !formSod.enabled
+                                    ? 'border-slate-700 bg-slate-50/80 ring-1 ring-slate-700'
+                                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/40'
+                            "
+                            @click="formSod.enabled = false"
+                        >
+                            <div class="flex items-start justify-between gap-3">
+                                <div class="flex items-center gap-2.5">
+                                    <div
+                                        class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+                                        :class="
+                                            !formSod.enabled
+                                                ? 'bg-slate-700 text-white'
+                                                : 'bg-slate-100 text-slate-500'
+                                        "
+                                    >
+                                        <FontAwesomeIcon :icon="faBolt" class="text-sm" />
+                                    </div>
+                                    <div>
+                                        <div class="text-sm font-bold text-slate-800">
+                                            Langsung Selesai
+                                        </div>
+                                        <span class="text-[11px] font-medium text-slate-500">
+                                            Cocok untuk tim kecil
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <FontAwesomeIcon
+                                    v-if="!formSod.enabled"
+                                    :icon="faCircleCheck"
+                                    class="text-slate-700 text-base shrink-0 mt-0.5"
+                                />
+                                <span
+                                    v-else
+                                    class="h-4 w-4 rounded-full border border-slate-300 shrink-0 mt-0.5"
+                                />
+                            </div>
+
+                            <p class="text-xs text-slate-600 leading-relaxed">
+                                Staf bisa langsung menyimpan dan menerapkan perubahan stok tanpa
+                                menunggu persetujuan orang lain.
+                            </p>
+                        </button>
+
+                        <!-- Option 2: Wajib Persetujuan Supervisor -->
+                        <button
+                            type="button"
+                            role="radio"
+                            :aria-checked="formSod.enabled"
+                            class="text-left rounded-xl border p-4 transition-colors cursor-pointer flex flex-col justify-between gap-3"
+                            :class="
+                                formSod.enabled
+                                    ? 'border-sky-600 bg-sky-50/60 ring-1 ring-sky-600'
+                                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/40'
+                            "
+                            @click="formSod.enabled = true"
+                        >
+                            <div class="flex items-start justify-between gap-3">
+                                <div class="flex items-center gap-2.5">
+                                    <div
+                                        class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+                                        :class="
+                                            formSod.enabled
+                                                ? 'bg-sky-600 text-white'
+                                                : 'bg-slate-100 text-slate-500'
+                                        "
+                                    >
+                                        <FontAwesomeIcon :icon="faUserShield" class="text-sm" />
+                                    </div>
+                                    <div>
+                                        <div class="text-sm font-bold text-slate-800">
+                                            Wajib Persetujuan Supervisor
+                                        </div>
+                                        <span
+                                            class="text-[11px] font-medium"
+                                            :class="
+                                                formSod.enabled ? 'text-sky-700' : 'text-slate-500'
+                                            "
+                                        >
+                                            Kontrol lebih ketat
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <FontAwesomeIcon
+                                    v-if="formSod.enabled"
+                                    :icon="faCircleCheck"
+                                    class="text-sky-600 text-base shrink-0 mt-0.5"
+                                />
+                                <span
+                                    v-else
+                                    class="h-4 w-4 rounded-full border border-slate-300 shrink-0 mt-0.5"
+                                />
+                            </div>
+
+                            <p class="text-xs text-slate-600 leading-relaxed">
+                                Setiap perubahan stok harus diperiksa dan disetujui oleh atasan atau
+                                staf lain yang berwenang, bukan oleh pembuatnya sendiri.
+                            </p>
+                        </button>
                     </div>
                 </div>
 
@@ -72,10 +156,11 @@
                     <div class="border-b border-slate-100 pb-3">
                         <h4 class="text-sm font-bold text-slate-800 flex items-center gap-2">
                             <FontAwesomeIcon :icon="faSliders" class="text-main" />
-                            <span>Cakupan Alur Validasi Supervisi</span>
+                            <span>Cakupan Aturan per Transaksi</span>
                         </h4>
                         <p class="text-xs text-slate-500 mt-0.5">
-                            Pengaturan master ini berlaku seragam di seluruh modul inventori toko:
+                            Pengaturan mode di atas berlaku seragam untuk seluruh transaksi stok di
+                            tokomu:
                         </p>
                     </div>
 
@@ -85,13 +170,13 @@
                         >
                             <div class="text-xs font-bold text-slate-800 flex items-center gap-2">
                                 <FontAwesomeIcon :icon="faSliders" class="text-slate-500 text-xs" />
-                                <span>Penyesuaian Stok (Stock Adjustment)</span>
+                                <span>Penyesuaian Stok</span>
                             </div>
                             <p class="text-[11px] text-slate-500 leading-relaxed">
                                 {{
                                     formSod.enabled
-                                        ? 'Perubahan stok wajib diverifikasi oleh supervisor berizin khusus dan dilarang disetujui sendiri oleh pembuat draf.'
-                                        : 'Staf dapat memilih "Simpan & Terapkan" untuk langsung memperbarui saldo stok seketika, atau menyimpannya sebagai draf.'
+                                        ? 'Perubahan stok disimpan sebagai pengajuan dan baru mengubah saldo setelah disetujui supervisor.'
+                                        : 'Staf bisa langsung klik "Simpan & Terapkan" untuk mengubah jumlah stok seketika, atau simpan sebagai draf.'
                                 }}
                             </p>
                         </div>
@@ -104,13 +189,13 @@
                                     :icon="faBoxesStacked"
                                     class="text-slate-500 text-xs"
                                 />
-                                <span>Stock Opname & Rekonsiliasi</span>
+                                <span>Stok Opname</span>
                             </div>
                             <p class="text-[11px] text-slate-500 leading-relaxed">
                                 {{
                                     formSod.enabled
-                                        ? 'Hasil opname fisik diajukan sebagai draf review dan disetujui oleh supervisor sebelum mutasi selisih diterapkan.'
-                                        : 'Staf dapat menyimpan progres penghitungan fisik atau langsung menyelesaikan rekonsiliasi opname.'
+                                        ? 'Hasil hitung fisik diajukan untuk diperiksa dan disetujui supervisor sebelum selisih stok diterapkan.'
+                                        : 'Staf bisa langsung menyelesaikan hasil hitung fisik dan memperbarui selisih stok.'
                                 }}
                             </p>
                         </div>
@@ -125,8 +210,8 @@
                             <p class="text-[11px] text-slate-500 leading-relaxed">
                                 {{
                                     formSod.enabled
-                                        ? 'Permintaan transfer wajib disetujui terlebih dahulu sebelum dikirim, serta penerima di cabang tujuan harus berbeda dari pengirim.'
-                                        : 'Transfer otomatis berstatus disetujui saat dibuat sehingga langsung siap dikirim dan diterima staf cabang.'
+                                        ? 'Permintaan transfer perlu disetujui lebih dulu sebelum dikirim, dan penerima harus berbeda dari pengirim.'
+                                        : 'Transfer langsung berstatus disetujui saat dibuat sehingga bisa langsung dikirim dan diterima cabang.'
                                 }}
                             </p>
                         </div>
@@ -139,42 +224,41 @@
                                     :icon="faBagShopping"
                                     class="text-slate-500 text-xs"
                                 />
-                                <span>Pesanan Pembelian & Penerimaan Barang</span>
+                                <span>Pesanan Pembelian (PO) &amp; Penerimaan</span>
                             </div>
                             <p class="text-[11px] text-slate-500 leading-relaxed">
                                 {{
                                     formSod.enabled
-                                        ? 'Pengiriman PO ke vendor membutuhkan otorisasi supervisor, dan penerima fisik barang harus staf yang berbeda dari pembuat PO.'
-                                        : 'Staf pembuat PO dapat langsung memesan ke pemasok dan mencatat barang yang diterima di toko.'
+                                        ? 'PO ke pemasok perlu disetujui supervisor lebih dulu, dan penerimaan barang dicatat oleh staf berbeda.'
+                                        : 'Pembuat PO bisa langsung memesan ke pemasok sekaligus mencatat barang masuk di toko.'
                                 }}
                             </p>
                         </div>
                     </div>
                 </div>
 
-                <!-- Emergency Bypass Card -->
-                <div class="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+                <!-- Owner Bypass Card (Hanya tampil saat mode persetujuan aktif) -->
+                <div
+                    v-if="formSod.enabled"
+                    class="bg-white rounded-xl border border-slate-200 p-5 space-y-3"
+                >
                     <div class="flex items-start justify-between gap-4">
                         <div class="space-y-1">
                             <div class="text-xs font-bold text-slate-800 flex items-center gap-2">
                                 <FontAwesomeIcon :icon="faKey" class="text-amber-500" />
-                                <span>Izin Bypass Pemilik Usaha (Owner Emergency Override)</span>
+                                <span>Izinkan Pemilik Menyetujui Transaksi Sendiri</span>
                             </div>
                             <p class="text-[11px] text-slate-500 leading-relaxed">
-                                Izinkan pemilik usaha (Owner / Superadmin) menyetujui transaksi
-                                mereka sendiri dalam kondisi mendesak/darurat, meskipun supervisi
-                                dan pemisahan tugas sedang aktif.
+                                Dalam kondisi mendesak, pemilik usaha (Owner) tetap bisa menyetujui
+                                pengajuan stok yang dibuatnya sendiri meskipun mode persetujuan
+                                sedang aktif.
                             </p>
                         </div>
-                        <Switch
-                            v-model="formSod.allow_owner_bypass"
-                            size="md"
-                            :disabled="!formSod.enabled"
-                        />
+                        <Switch v-model="formSod.allow_owner_bypass" size="md" />
                     </div>
                 </div>
 
-                <!-- Sticky Bottom Action Bar SoD -->
+                <!-- Sticky Bottom Action Bar -->
                 <div
                     class="flex items-center justify-between sticky bottom-4 z-10 bg-white/95 backdrop-blur-xs p-4 rounded-xl border border-slate-200"
                 >
@@ -184,10 +268,10 @@
                             class="text-amber-600 font-medium flex items-center gap-1"
                         >
                             <FontAwesomeIcon :icon="faInfoCircle" />
-                            Ada perubahan pengaturan pemisahan tugas yang belum disimpan.
+                            Ada perubahan pengaturan yang belum disimpan.
                         </span>
                         <span v-else class="text-slate-400">
-                            Pengaturan sesuai dengan status tersimpan.
+                            Pengaturan sudah sesuai dengan data tersimpan.
                         </span>
                     </div>
 
@@ -204,7 +288,7 @@
                         />
                         <FontAwesomeIcon v-else :icon="faSave" />
                         <span>{{
-                            formSod.processing ? 'Menyimpan...' : 'Simpan Pengaturan SoD'
+                            formSod.processing ? 'Menyimpan...' : 'Simpan Perubahan'
                         }}</span>
                     </button>
                 </div>
@@ -212,13 +296,12 @@
 
             <!-- Right Column: Guide & Explanations -->
             <div class="lg:col-span-4 flex flex-col gap-4">
-                <!-- Info Card: Prinsip 4-Eyes -->
                 <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
                     <h4
                         class="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-2 flex items-center gap-2"
                     >
                         <FontAwesomeIcon :icon="faShieldHalved" class="text-main" />
-                        <span>Mengapa Butuh SoD?</span>
+                        <span>Kapan Perlu Persetujuan?</span>
                     </h4>
 
                     <div class="space-y-2.5 text-xs text-slate-600 leading-relaxed">
@@ -226,11 +309,11 @@
                             class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
                         >
                             <div class="font-semibold text-slate-700">
-                                Prinsip 4 Mata (Four-Eyes Principle)
+                                Kontrol Ganda (2 Orang Berbeda)
                             </div>
                             <p class="text-[11px] text-slate-500">
-                                Setiap transaksi yang mempengaruhi nilai saldo persediaan
-                                diverifikasi oleh setidaknya dua individu berbeda.
+                                Setiap transaksi yang mengubah nilai stok diperiksa oleh minimal dua
+                                orang berbeda.
                             </p>
                         </div>
 
@@ -238,21 +321,21 @@
                             class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
                         >
                             <div class="font-semibold text-slate-700">
-                                Mencegah Kecurangan & Selisih
+                                Cegah Selisih &amp; Penyalahgunaan
                             </div>
                             <p class="text-[11px] text-slate-500">
-                                Mengurangi risiko pencurian barang yang ditutupi dengan pembuatan
-                                penyesuaian stok rusak fiktif secara sepihak.
+                                Mengurangi risiko barang hilang yang ditutupi lewat penyesuaian stok
+                                rusak fiktif.
                             </p>
                         </div>
 
                         <div
                             class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
                         >
-                            <div class="font-semibold text-slate-700">Kepatuhan Standar Audit</div>
+                            <div class="font-semibold text-slate-700">Lebih Siap Saat Audit</div>
                             <p class="text-[11px] text-slate-500">
-                                Memenuhi syarat audit internal dan laporan pertanggungjawaban
-                                akuntansi bisnis modern.
+                                Riwayat pengajuan dan persetujuan tercatat rapi untuk
+                                pertanggungjawaban pembukuan toko.
                             </p>
                         </div>
                     </div>
@@ -277,7 +360,8 @@ import {
     faSave,
     faSpinner,
     faUserShield,
-    faHandshake,
+    faBolt,
+    faCircleCheck,
     faStore,
     faKey,
     faShieldHalved,
@@ -296,7 +380,7 @@ const props = defineProps({
 
 const toastStore = useToastStore()
 
-// SoD Settings Form
+// Inventory Approval Mode Form
 const formSod = useForm({
     enabled: props.sodSettings?.enabled ?? false,
     allow_owner_bypass: props.sodSettings?.allow_owner_bypass ?? true,
@@ -313,10 +397,10 @@ const saveSodSettings = () => {
     formSod.put(route('settings.inventory.sod.update'), {
         preserveScroll: true,
         onSuccess: () => {
-            toastStore.success('Pengaturan pemisahan tugas (SoD) berhasil diperbarui!')
+            toastStore.success('Pengaturan inventori berhasil disimpan!')
         },
         onError: () => {
-            toastStore.error('Gagal memperbarui pengaturan pemisahan tugas.')
+            toastStore.error('Gagal menyimpan pengaturan inventori. Coba lagi ya.')
         },
     })
 }

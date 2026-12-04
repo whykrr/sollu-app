@@ -134,7 +134,8 @@ class StockAdjustmentSupervisionTest extends TestCase
         ], $employee);
 
         $adj->refresh();
-        $this->assertEquals(AdjustmentStatus::Draft, $adj->status);
+        $this->assertEquals(AdjustmentStatus::PendingApproval, $adj->status);
+        $this->assertTrue($adj->requires_approval);
         $this->assertNull($adj->approved_by);
         $this->assertNull($adj->approved_at);
 
@@ -171,6 +172,7 @@ class StockAdjustmentSupervisionTest extends TestCase
 
         $adj->refresh();
         $this->assertEquals(AdjustmentStatus::Approved, $adj->status);
+        $this->assertFalse($adj->requires_approval);
         $this->assertEquals($rootUser->id, $adj->approved_by);
         $this->assertNotNull($adj->approved_at);
 
@@ -211,6 +213,7 @@ class StockAdjustmentSupervisionTest extends TestCase
 
         $adj->refresh();
         $this->assertEquals(AdjustmentStatus::Approved, $adj->status);
+        $this->assertFalse($adj->requires_approval);
         $this->assertEquals($owner->id, $adj->approved_by);
         $this->assertNotNull($adj->approved_at);
 
@@ -253,7 +256,8 @@ class StockAdjustmentSupervisionTest extends TestCase
         ], $owner);
 
         $adj->refresh();
-        $this->assertEquals(AdjustmentStatus::Draft, $adj->status);
+        $this->assertEquals(AdjustmentStatus::PendingApproval, $adj->status);
+        $this->assertTrue($adj->requires_approval);
         $this->assertNull($adj->approved_by);
     }
 }

@@ -75,5 +75,8 @@ Route::prefix('sales')->name('sales.')->group(function () {
 
     Route::middleware('plan.feature:'.FeatureEnum::SHIFT_CASHIER->value)->group(function () {
         Route::resource('shifts', ShiftController::class)->only(['index', 'show']);
+        Route::post('shifts/{shift}/force-close', [ShiftController::class, 'forceClose'])
+            ->middleware('permission:transaction.validation_supervision')
+            ->name('shifts.force-close');
     });
 });

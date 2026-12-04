@@ -192,6 +192,7 @@ class StockAdjustmentFeatureTest extends TestCase
             'business_id' => $this->business->id,
             'outlet_id' => $this->outlet->id,
             'status' => AdjustmentStatus::Draft->value,
+            'requires_approval' => false,
             'created_by' => $this->owner->id,
         ]);
 
@@ -231,6 +232,7 @@ class StockAdjustmentFeatureTest extends TestCase
             'business_id' => $this->business->id,
             'outlet_id' => $this->outlet->id,
             'status' => AdjustmentStatus::Approved->value,
+            'requires_approval' => false,
             'created_by' => $this->owner->id,
             'approved_by' => $this->owner->id,
         ]);
@@ -242,13 +244,14 @@ class StockAdjustmentFeatureTest extends TestCase
         $this->assertEquals(10, (float) $balance->current_stock);
     }
 
-    public function test_owner_can_approve_draft_adjustment()
+    public function test_owner_can_approve_pending_adjustment()
     {
         $adjustment = StockAdjustment::create([
             'business_id' => $this->business->id,
             'outlet_id' => $this->outlet->id,
             'adjustment_number' => 'ADJ-20260922-001',
-            'status' => AdjustmentStatus::Draft,
+            'status' => AdjustmentStatus::PendingApproval,
+            'requires_approval' => true,
             'created_by' => $this->supervisor->id,
         ]);
 
@@ -268,6 +271,7 @@ class StockAdjustmentFeatureTest extends TestCase
 
         $adjustment->refresh();
         $this->assertEquals(AdjustmentStatus::Approved, $adjustment->status);
+        $this->assertTrue($adjustment->requires_approval);
         $this->assertEquals($this->owner->id, $adjustment->approved_by);
 
         $balance = InventoryBalance::where('inventory_item_id', $this->inventoryItem->id)
@@ -286,8 +290,82 @@ class StockAdjustmentFeatureTest extends TestCase
         $pdfResponse->assertOk();
     }
 
-    public function test_staff_with_update_permission_can_approve_draft_adjustment_in_flexible_mode(): void
+    public function test_root_user_can_validate_another_users_pending_adjustment_and_receives_wildcard_permissions(): void
     {
+        $this->business->settings = [
+            'active_features' => [
+                FeatureEnum::INVENTORY_MANAGEMENT->value,
+                FeatureEnum::STOCK_ADJUSTMENTS->value,
+                FeatureEnum::DOUBLE_AUTHORIZATION->value,
+            ],
+            'inventory_sod' => [
+                'enabled' => true,
+                'allow_owner_bypass' => false,
+                'rules' => ['stock_adjustment' => true],
+            ],
+        ];
+        $this->business->save();
+
+        $rootUser = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Root User',
+            'email' => 'root_adj_'.uniqid().'@test.com',
+            'password' => bcrypt('password'),
+            'email_verified_at' => now(),
+            'is_root_user' => true,
+        ]);
+
+        $adjustment = StockAdjustment::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'adjustment_number' => 'ADJ-20260922-050',
+            'status' => AdjustmentStatus::PendingApproval,
+            'requires_approval' => true,
+            'created_by' => $this->supervisor->id,
+        ]);
+
+        $adjustment->items()->create([
+            'inventory_item_id' => $this->inventoryItem->id,
+            'reason' => AdjustmentReason::Correction,
+            'movement_type' => InventoryMovementType::Adjustment,
+            'qty_change' => 8,
+            'unit_cost' => 10000,
+            'description' => 'Menunggu validasi root',
+        ]);
+
+        $indexResponse = $this->actingAs($rootUser)
+            ->get("http://{$this->appDomain}/inventories/adjustments");
+
+        $indexResponse->assertOk();
+        $indexResponse->assertInertia(fn ($page) => $page
+            ->where('auth.is_root_user', true)
+            ->where('auth.permissions', ['*'])
+        );
+
+        $approveResponse = $this->actingAs($rootUser)
+            ->post("http://{$this->appDomain}/inventories/adjustments/{$adjustment->id}/approve");
+
+        $approveResponse->assertSessionHas('success');
+        $this->assertEquals(AdjustmentStatus::Approved, $adjustment->fresh()->status);
+        $this->assertEquals($rootUser->id, $adjustment->fresh()->approved_by);
+    }
+
+    public function test_staff_with_update_permission_can_edit_and_submit_draft_but_cannot_approve(): void
+    {
+        $this->business->settings = [
+            'active_features' => [
+                FeatureEnum::INVENTORY_MANAGEMENT->value,
+                FeatureEnum::STOCK_ADJUSTMENTS->value,
+                FeatureEnum::DOUBLE_AUTHORIZATION->value,
+            ],
+            'inventory_sod' => [
+                'enabled' => true,
+                'allow_owner_bypass' => false,
+                'rules' => ['stock_adjustment' => true],
+            ],
+        ];
+        $this->business->save();
+
         $staff = User::create([
             'business_id' => $this->business->id,
             'name' => 'Operator Staff',
@@ -303,7 +381,8 @@ class StockAdjustmentFeatureTest extends TestCase
             'outlet_id' => $this->outlet->id,
             'adjustment_number' => 'ADJ-20260922-099',
             'status' => AdjustmentStatus::Draft,
-            'created_by' => $this->supervisor->id,
+            'requires_approval' => false,
+            'created_by' => $staff->id,
         ]);
 
         $adjustment->items()->create([
@@ -312,57 +391,96 @@ class StockAdjustmentFeatureTest extends TestCase
             'movement_type' => InventoryMovementType::Adjustment,
             'qty_change' => 5,
             'unit_cost' => 10000,
-            'description' => 'Koreksi draf fleksibel',
+            'description' => 'Draf awal',
         ]);
 
-        $response = $this->actingAs($staff)
+        // Edit draft and submit for approval
+        $updateResponse = $this->actingAs($staff)
+            ->put("http://{$this->appDomain}/inventories/adjustments/{$adjustment->id}", [
+                'outlet_id' => $this->outlet->id,
+                'notes' => 'Diajukan ke supervisor',
+                'is_draft' => false,
+                'items' => [
+                    [
+                        'inventory_item_id' => $this->inventoryItem->id,
+                        'reason' => AdjustmentReason::Correction->value,
+                        'qty_change' => 7,
+                        'unit_cost' => 10000,
+                        'description' => 'Revisi qty',
+                    ],
+                ],
+            ]);
+
+        $updateResponse->assertSessionHas('success');
+        $adjustment->refresh();
+        $this->assertEquals(AdjustmentStatus::PendingApproval, $adjustment->status);
+        $this->assertTrue($adjustment->requires_approval);
+        $this->assertEquals(7, (float) $adjustment->items()->first()->qty_change);
+
+        // Staff with only update permission cannot approve (even in flexible mode)
+        $approveResponse = $this->actingAs($staff)
             ->post("http://{$this->appDomain}/inventories/adjustments/{$adjustment->id}/approve");
 
-        $response->assertSessionHas('success');
-        $this->assertEquals(AdjustmentStatus::Approved, $adjustment->fresh()->status);
+        $approveResponse->assertSessionHas('failed');
+        $this->assertEquals(AdjustmentStatus::PendingApproval, $adjustment->fresh()->status);
+
+        $approveJsonResponse = $this->actingAs($staff)
+            ->postJson("http://{$this->appDomain}/inventories/adjustments/{$adjustment->id}/approve");
+
+        $approveJsonResponse->assertForbidden();
     }
 
-    public function test_staff_without_validate_permission_cannot_approve_draft_adjustment_when_supervision_is_enabled(): void
+    public function test_staff_with_delete_permission_can_delete_draft_adjustment(): void
     {
-        $this->business->settings = [
-            'inventory_sod' => [
-                'enabled' => true,
-                'allow_owner_bypass' => false,
-            ],
-        ];
-        $this->business->save();
-
         $staff = User::create([
             'business_id' => $this->business->id,
-            'name' => 'Staff Without Validate',
-            'email' => 'staff_noval_'.uniqid().'@test.com',
+            'name' => 'Delete Staff',
+            'email' => 'delete_staff_'.uniqid().'@test.com',
             'password' => bcrypt('password'),
             'email_verified_at' => now(),
         ]);
         $staff->outlets()->attach($this->outlet->id);
-        $staff->givePermissionTo(PermissionEnum::INVENTORY_ADJUST_UPDATE->value);
+        $staff->givePermissionTo(PermissionEnum::INVENTORY_ADJUST_DELETE->value);
 
         $adjustment = StockAdjustment::create([
             'business_id' => $this->business->id,
             'outlet_id' => $this->outlet->id,
-            'adjustment_number' => 'ADJ-20260922-100',
+            'adjustment_number' => 'ADJ-20260922-101',
             'status' => AdjustmentStatus::Draft,
-            'created_by' => $this->supervisor->id,
+            'requires_approval' => false,
+            'created_by' => $this->owner->id,
         ]);
 
         $adjustment->items()->create([
             'inventory_item_id' => $this->inventoryItem->id,
             'reason' => AdjustmentReason::Correction,
             'movement_type' => InventoryMovementType::Adjustment,
-            'qty_change' => 5,
-            'description' => 'Koreksi draf',
+            'qty_change' => 3,
+            'description' => 'Hapus draf',
         ]);
 
         $response = $this->actingAs($staff)
-            ->post("http://{$this->appDomain}/inventories/adjustments/{$adjustment->id}/approve");
+            ->delete("http://{$this->appDomain}/inventories/adjustments/{$adjustment->id}");
 
-        $response->assertForbidden();
-        $this->assertEquals(AdjustmentStatus::Draft, $adjustment->fresh()->status);
+        $response->assertSessionHas('success');
+        $this->assertDatabaseMissing('stock_adjustments', ['id' => $adjustment->id]);
+    }
+
+    public function test_feature_flag_stock_adjustments_blocks_access_when_disabled(): void
+    {
+        $settings = $this->business->settings ?? [];
+        $settings['active_features'] = [
+            FeatureEnum::INVENTORY_MANAGEMENT->value,
+        ];
+        $this->business->update(['settings' => $settings]);
+        $this->business->clearMemoizedFeatures();
+        Business::clearCache($this->business->id);
+
+        $response = $this->actingAs($this->owner)
+            ->get("http://{$this->appDomain}/inventories/adjustments");
+
+        $response->assertRedirect();
+        $response->assertSessionHas('feature_locked');
     }
 
     public function test_supervisor_cannot_approve_their_own_adjustment()
@@ -381,7 +499,8 @@ class StockAdjustmentFeatureTest extends TestCase
             'business_id' => $this->business->id,
             'outlet_id' => $this->outlet->id,
             'adjustment_number' => 'ADJ-20260922-002',
-            'status' => AdjustmentStatus::Draft,
+            'status' => AdjustmentStatus::PendingApproval,
+            'requires_approval' => true,
             'created_by' => $this->supervisor->id,
         ]);
 
@@ -399,7 +518,7 @@ class StockAdjustmentFeatureTest extends TestCase
         $response->assertSessionHas('failed');
 
         $adjustment->refresh();
-        $this->assertEquals(AdjustmentStatus::Draft, $adjustment->status);
+        $this->assertEquals(AdjustmentStatus::PendingApproval, $adjustment->status);
     }
 
     public function test_owner_can_void_approved_adjustment_and_reverse_stock()
@@ -408,7 +527,8 @@ class StockAdjustmentFeatureTest extends TestCase
             'business_id' => $this->business->id,
             'outlet_id' => $this->outlet->id,
             'adjustment_number' => 'ADJ-20260922-003',
-            'status' => AdjustmentStatus::Draft,
+            'status' => AdjustmentStatus::PendingApproval,
+            'requires_approval' => true,
             'created_by' => $this->supervisor->id,
         ]);
 

@@ -6,9 +6,11 @@ use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Enums\AuditModuleEnum;
 use App\Enums\DeviceTypeEnum;
 use App\Enums\FeatureEnum;
+use App\Enums\ShiftStatus;
 use App\Models\Outlet;
 use App\Models\OutletAuditLog;
 use App\Models\OutletDevice;
+use App\Models\Sales\Shift;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -21,6 +23,56 @@ class ManageOutletDeviceService
         ?ActivityLoggerInterface $auditLogger = null
     ) {
         $this->auditLogger = $auditLogger ?? app(ActivityLoggerInterface::class);
+    }
+
+    public function findBlockingOpenShift(OutletDevice $device): ?Shift
+    {
+        $shift = Shift::query()
+            ->with('user:id,name')
+            ->where('outlet_id', $device->outlet_id)
+            ->where('outlet_device_id', $device->id)
+            ->where('status', ShiftStatus::Open->value)
+            ->latest('created_at')
+            ->first();
+
+        if ($shift) {
+            return $shift;
+        }
+
+        $deviceCount = OutletDevice::where('outlet_id', $device->outlet_id)->count();
+        if ($deviceCount <= 1) {
+            return Shift::query()
+                ->with('user:id,name')
+                ->where('outlet_id', $device->outlet_id)
+                ->whereNull('outlet_device_id')
+                ->where('status', ShiftStatus::Open->value)
+                ->latest('created_at')
+                ->first();
+        }
+
+        return null;
+    }
+
+    public function buildOpenShiftBlockMessage(OutletDevice $device, Shift $shift, string $actionLabel): string
+    {
+        $cashierName = $shift->user?->name ?? 'Kasir';
+
+        return "Perangkat \"{$device->device_name}\" tidak dapat {$actionLabel} karena Shift #{$shift->shift_number} (kasir: {$cashierName}) masih terbuka. Tutup shift terlebih dahulu di aplikasi POS atau gunakan Tutup Shift Paksa di menu Shift Kasir.";
+    }
+
+    public function assertNoOpenShift(OutletDevice $device, string $actionLabel): void
+    {
+        $blockingShift = $this->findBlockingOpenShift($device);
+        if (! $blockingShift) {
+            return;
+        }
+
+        $message = $this->buildOpenShiftBlockMessage($device, $blockingShift, $actionLabel);
+
+        throw ValidationException::withMessages([
+            'device' => $message,
+            'is_active' => $message,
+        ]);
     }
 
     public function createDevice(Outlet $outlet, array $data, $user)
@@ -73,7 +125,13 @@ class ManageOutletDeviceService
 
     public function updateDevice(OutletDevice $device, array $data, $user)
     {
-        if (isset($data['outlet_id']) && $data['outlet_id'] !== $device->outlet_id) {
+        $willDeactivate = array_key_exists('is_active', $data) && ! filter_var($data['is_active'], FILTER_VALIDATE_BOOLEAN);
+        $willMoveOutlet = isset($data['outlet_id']) && $data['outlet_id'] !== $device->outlet_id;
+        if ($willDeactivate || $willMoveOutlet) {
+            $this->assertNoOpenShift($device, $willMoveOutlet ? 'dipindahkan outletnya' : 'dinonaktifkan');
+        }
+
+        if ($willMoveOutlet) {
             $targetOutlet = Outlet::where('business_id', $user->business_id)->findOrFail($data['outlet_id']);
             $business = $targetOutlet->business ?? $user->business;
             if ($business && ! $business->hasPlanFeature(FeatureEnum::MULTI_DEVICE)) {
@@ -121,6 +179,8 @@ class ManageOutletDeviceService
 
     public function deleteDevice(OutletDevice $device, $user)
     {
+        $this->assertNoOpenShift($device, 'dihapus');
+
         return DB::transaction(function () use ($device, $user) {
             OutletAuditLog::create([
                 'outlet_id' => $device->outlet_id,

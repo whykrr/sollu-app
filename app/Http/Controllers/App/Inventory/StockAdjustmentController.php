@@ -10,6 +10,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\IndexStockAdjustmentRequest;
 use App\Http\Requests\App\Inventory\RejectStockAdjustmentRequest;
 use App\Http\Requests\App\Inventory\StoreStockAdjustmentRequest;
+use App\Http\Requests\App\Inventory\UpdateStockAdjustmentRequest;
+use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\StockAdjustment;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockAdjustmentService;
@@ -24,9 +26,10 @@ class StockAdjustmentController extends Controller
     /**
      * Display a listing of the stock adjustments.
      */
-    public function index(IndexStockAdjustmentRequest $request)
+    public function index(IndexStockAdjustmentRequest $request, InventorySodService $sodService)
     {
-        $businessId = Auth::user()->business_id;
+        $user = Auth::user();
+        $businessId = $user->business_id;
 
         $sort = $request->input('sort', 'created_at');
         $direction = $request->input('direction', 'desc');
@@ -49,15 +52,19 @@ class StockAdjustmentController extends Controller
             'direction' => $direction,
         ];
 
+        $requiresSupervision = ! $sodService->canBypass($user->business, $user)
+            && $sodService->isSupervisionEnabledFor($user->business, 'adjustment');
+
         return inertia('Inventory/Adjustment/Index', [
             'adjustments' => $adjustments,
             'filters' => $params,
             'params' => $params,
+            'requiresSupervision' => $requiresSupervision,
         ]);
     }
 
     /**
-     * Store a newly created draft adjustment.
+     * Store a newly created adjustment (draft, pending approval, or completed).
      */
     public function store(StoreStockAdjustmentRequest $request, StockAdjustmentService $service)
     {
@@ -69,9 +76,11 @@ class StockAdjustmentController extends Controller
             ]);
         }
 
-        $message = $adjustment->status === AdjustmentStatus::Approved
-            ? 'Penyesuaian stok berhasil disimpan dan diterapkan.'
-            : 'Penyesuaian berhasil disimpan sebagai draf. Menunggu persetujuan.';
+        $message = match ($adjustment->status) {
+            AdjustmentStatus::Approved => 'Penyesuaian stok berhasil disimpan dan diterapkan.',
+            AdjustmentStatus::PendingApproval => 'Penyesuaian stok berhasil diajukan dan menunggu persetujuan.',
+            default => 'Penyesuaian stok berhasil disimpan sebagai draf.',
+        };
 
         return redirect()->back()->with(FlashDataVariable::SUCCESS->value, $message);
     }
@@ -89,25 +98,68 @@ class StockAdjustmentController extends Controller
             ->where('business_id', $businessId)
             ->findOrFail($id);
 
+        $itemIds = $adjustmentDetail->items->pluck('inventory_item_id')->unique()->values();
+        $balances = InventoryBalance::query()
+            ->where('business_id', $businessId)
+            ->where('outlet_id', $adjustmentDetail->outlet_id)
+            ->whereIn('inventory_item_id', $itemIds)
+            ->pluck('current_stock', 'inventory_item_id');
+
+        $adjustmentDetail->items->each(function ($item) use ($balances) {
+            $item->setAttribute('current_stock', (float) ($balances[$item->inventory_item_id] ?? 0));
+        });
+
         return response()->json($adjustmentDetail);
     }
 
     /**
-     * Approve a draft adjustment.
+     * Update a draft stock adjustment.
      */
-    public function approve(StockAdjustment $stock_adjustment, StockAdjustmentService $service, InventorySodService $sodService)
+    public function update(UpdateStockAdjustmentRequest $request, StockAdjustment $stock_adjustment, StockAdjustmentService $service)
     {
-        $business = Auth::user()?->business;
+        abort_if($stock_adjustment->business_id !== Auth::user()->business_id, 404);
 
-        if ($sodService->isSupervisionEnabled($business)) {
-            abort_if(! Auth::user()?->can(PermissionEnum::INVENTORY_ADJUST_VALIDATE->value), 403, 'Kamu tidak memiliki wewenang supervisi untuk memvalidasi penyesuaian stok ini.');
-        } else {
-            abort_if(
-                ! Auth::user()?->can(PermissionEnum::INVENTORY_ADJUST_UPDATE->value) &&
-                ! Auth::user()?->can(PermissionEnum::INVENTORY_ADJUST_VALIDATE->value),
-                403
-            );
+        try {
+            $adjustment = $service->update($stock_adjustment, $request->validated(), Auth::user());
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            throw ValidationException::withMessages([
+                'items' => $e->getMessage(),
+            ]);
         }
+
+        $message = match ($adjustment->status) {
+            AdjustmentStatus::Approved => 'Penyesuaian stok berhasil diperbarui dan diterapkan.',
+            AdjustmentStatus::PendingApproval => 'Penyesuaian stok berhasil diajukan dan menunggu persetujuan.',
+            default => 'Draf penyesuaian stok berhasil diperbarui.',
+        };
+
+        return redirect()->back()->with(FlashDataVariable::SUCCESS->value, $message);
+    }
+
+    /**
+     * Delete a draft stock adjustment.
+     */
+    public function destroy(StockAdjustment $stock_adjustment, StockAdjustmentService $service)
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_ADJUST_DELETE->value);
+        abort_if($stock_adjustment->business_id !== Auth::user()->business_id, 404);
+
+        try {
+            $service->delete($stock_adjustment, Auth::user());
+
+            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Draf penyesuaian stok berhasil dihapus.');
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
+    }
+
+    /**
+     * Approve a pending-approval adjustment.
+     */
+    public function approve(StockAdjustment $stock_adjustment, StockAdjustmentService $service)
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_ADJUST_VALIDATE->value);
+        abort_if($stock_adjustment->business_id !== Auth::user()->business_id, 404);
 
         try {
             $service->approve($stock_adjustment, Auth::user());
@@ -119,10 +171,12 @@ class StockAdjustmentController extends Controller
     }
 
     /**
-     * Reject a draft adjustment.
+     * Reject a pending-approval adjustment.
      */
     public function reject(RejectStockAdjustmentRequest $request, StockAdjustment $stock_adjustment, StockAdjustmentService $service)
     {
+        abort_if($stock_adjustment->business_id !== Auth::user()->business_id, 404);
+
         try {
             $service->reject($stock_adjustment, $request->input('notes'), Auth::user());
 
@@ -138,6 +192,7 @@ class StockAdjustmentController extends Controller
     public function void(Request $request, StockAdjustment $stock_adjustment, StockAdjustmentService $service)
     {
         Gate::authorize(PermissionEnum::INVENTORY_ADJUST_DELETE->value);
+        abort_if($stock_adjustment->business_id !== Auth::user()->business_id, 404);
 
         // Middleware `EnsureStockNotFrozen` is applied on route
 

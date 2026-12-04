@@ -46,6 +46,7 @@ class ShiftController extends Controller
 
         $shift->fill([
             'outlet_id' => $device->outlet_id,
+            'outlet_device_id' => $shift->outlet_device_id ?? $device->id,
             'user_id' => $validated['user_id'],
             'previous_shift_id' => $validated['previous_shift_id'] ?? $shift->previous_shift_id,
             'shift_number' => $isNew ? ('SH-'.$openedAt->format('YmdHis')) : $shift->shift_number,
@@ -124,6 +125,7 @@ class ShiftController extends Controller
             $shift->created_at = $openedAt;
             $shift->fill([
                 'outlet_id' => $device->outlet_id,
+                'outlet_device_id' => $device->id,
                 'user_id' => $validated['user_id'],
                 'previous_shift_id' => $validated['previous_shift_id'] ?? null,
                 'shift_number' => 'SH-'.$openedAt->format('YmdHis'),
@@ -154,6 +156,7 @@ class ShiftController extends Controller
         }
 
         $shift->update([
+            'outlet_device_id' => $shift->outlet_device_id ?? $device->id,
             'closing_cash' => $closingCash,
             'retained_cash' => $retainedCash,
             'deposited_cash' => $depositedCash,
@@ -165,6 +168,7 @@ class ShiftController extends Controller
                 : $shift->total_sales,
             'closing_note' => $validated['closing_note'] ?? $shift->closing_note,
             'closed_at' => ! empty($validated['closed_at']) ? Carbon::parse($validated['closed_at']) : now(),
+            'closed_by' => $validated['user_id'] ?? $shift->user_id,
             'status' => 'closed',
         ]);
 
@@ -297,6 +301,7 @@ class ShiftController extends Controller
                         $shift->created_at = $orphanOpen->created_at ?? $openedAt;
                         $shift->fill([
                             'outlet_id' => $device->outlet_id,
+                            'outlet_device_id' => $device->id,
                             'user_id' => $shiftData['user_id'],
                             'previous_shift_id' => $shiftData['previous_shift_id'] ?? $orphanOpen->previous_shift_id,
                             'shift_number' => $mergedShiftNumber,
@@ -338,6 +343,7 @@ class ShiftController extends Controller
 
                 $shift->fill([
                     'outlet_id' => $device->outlet_id,
+                    'outlet_device_id' => $shift->outlet_device_id ?? $device->id,
                     'user_id' => $shiftData['user_id'],
                     'previous_shift_id' => $shiftData['previous_shift_id'] ?? null,
                     'shift_number' => $resolvedShiftNumber,
@@ -353,6 +359,7 @@ class ShiftController extends Controller
                     'opening_note' => $shiftData['opening_note'] ?? null,
                     'closing_note' => $shiftData['closing_note'] ?? null,
                     'closed_at' => $closedAt,
+                    'closed_by' => $shiftData['status'] === 'closed' ? ($shift->closed_by ?? $shiftData['user_id']) : null,
                 ]);
                 $shift->save();
 
@@ -363,7 +370,7 @@ class ShiftController extends Controller
                             [
                                 'type' => $logData['type'],
                                 'amount' => $logData['amount'],
-                                'note' => $logData['note'] ?? null,
+                                'description' => $logData['note'] ?? $logData['description'] ?? null,
                                 'created_at' => $logData['created_at'],
                             ]
                         );

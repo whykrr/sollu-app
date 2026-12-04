@@ -15,15 +15,15 @@
             </div>
         </div>
         <div v-else-if="adjustment" class="space-y-3">
-            <!-- Stepper Progress & Alert Banner -->
+            <!-- Stepper Progress & Alert Banner (hanya tampil jika butuh persetujuan atau ditolak/dibatalkan) -->
             <DocumentProgressStepper
+                v-if="showProgressStepper"
                 :steps="[
                     { key: 'draft', label: 'Draf' },
-                    { key: 'approved', label: 'Disetujui' },
+                    { key: 'pending_approval', label: 'Pengajuan' },
+                    { key: 'approved', label: 'Selesai' },
                 ]"
-                :current-step="
-                    adjustment.status === $enums.AdjustmentStatus.Approved ? 'approved' : 'draft'
-                "
+                :current-step="currentStepperStep"
                 :is-voided="adjustment.status === $enums.AdjustmentStatus.Voided"
                 :void-info="{
                     voided_at: adjustment.voided_at,
@@ -168,9 +168,24 @@
         </div>
 
         <Teleport v-if="isMounted" to="#popUpFooter">
-            <!-- Left action: Void button when Approved -->
+            <!-- Left action: Delete button when Draft -->
             <button
                 v-if="
+                    adjustment && adjustment.status === $enums.AdjustmentStatus.Draft && canDelete
+                "
+                type="button"
+                class="btn btn-flat text-danger mr-auto cursor-pointer"
+                title="Hapus draf penyesuaian stok ini"
+                aria-label="Hapus Draf"
+                :disabled="isProcessing"
+                @click="confirmDelete"
+            >
+                <FontAwesomeIcon :icon="faTrash" /> Hapus Draf
+            </button>
+
+            <!-- Left action: Void button when Approved (Selesai) -->
+            <button
+                v-else-if="
                     adjustment && adjustment.status === $enums.AdjustmentStatus.Approved && canVoid
                 "
                 type="button"
@@ -208,10 +223,25 @@
                 Tutup
             </button>
 
-            <!-- Right actions: Reject & Approve when Draft -->
+            <!-- Right action: Edit Draft -->
+            <button
+                v-if="adjustment && adjustment.status === $enums.AdjustmentStatus.Draft && canEdit"
+                type="button"
+                class="btn btn-main cursor-pointer"
+                title="Edit atau ajukan draf penyesuaian stok ini"
+                aria-label="Edit Draf"
+                :disabled="isProcessing"
+                @click="openEdit"
+            >
+                <FontAwesomeIcon :icon="faPencil" /> Edit Draf
+            </button>
+
+            <!-- Right actions: Reject & Approve when PendingApproval (Pengajuan) -->
             <template
                 v-if="
-                    adjustment && adjustment.status === $enums.AdjustmentStatus.Draft && canApprove
+                    adjustment &&
+                    adjustment.status === $enums.AdjustmentStatus.PendingApproval &&
+                    canApprove
                 "
             >
                 <button
@@ -241,20 +271,30 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { router, usePage } from '@inertiajs/vue3'
-import { faCheck, faTimes, faBan, faFilePdf } from '@fortawesome/free-solid-svg-icons'
+import { router } from '@inertiajs/vue3'
+import {
+    faCheck,
+    faTimes,
+    faBan,
+    faFilePdf,
+    faPencil,
+    faTrash,
+} from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import ReasonPromptModal from '@/Components/Modals/ReasonPromptModal.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
+import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
 
-const page = usePage()
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
-const { getLabel, getColor } = useEnum()
+const { can } = useAuth()
+const { getLabel, getColor, enums } = useEnum()
+
+const emit = defineEmits(['edit'])
 
 const isMounted = ref(false)
 onMounted(() => {
@@ -274,23 +314,69 @@ const props = defineProps({
 
 const isProcessing = ref(false)
 
-const can = permission => {
-    return (
-        page.props.auth?.permissions?.includes(permission) ||
-        page.props.auth?.permissions?.includes('inventory.*') ||
-        page.props.auth?.permissions?.includes('business.*') ||
-        Boolean(page.props.auth?.user?.is_root_user)
-    )
+const canEdit = computed(() =>
+    can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_UPDATE || 'inventory.adjust.update')
+)
+const canApprove = computed(() =>
+    can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_VALIDATE || 'inventory.adjust.validate')
+)
+const canDelete = computed(() =>
+    can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_DELETE || 'inventory.adjust.delete')
+)
+const canVoid = computed(() =>
+    can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_DELETE || 'inventory.adjust.delete')
+)
+const canExport = computed(() =>
+    can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_VIEW || 'inventory.adjust.view')
+)
+
+const showProgressStepper = computed(() => {
+    if (!props.adjustment) return false
+    const status = props.adjustment.status
+    const rejected = enums.value?.AdjustmentStatus?.Rejected || 'rejected'
+    const voided = enums.value?.AdjustmentStatus?.Voided || 'voided'
+    return Boolean(props.adjustment.requires_approval) || status === rejected || status === voided
+})
+
+const currentStepperStep = computed(() => {
+    const status = props.adjustment?.status
+    if (status === (enums.value?.AdjustmentStatus?.Approved || 'approved')) {
+        return 'approved'
+    }
+    if (status === (enums.value?.AdjustmentStatus?.PendingApproval || 'pending_approval')) {
+        return 'pending_approval'
+    }
+    return 'draft'
+})
+
+const openEdit = () => {
+    if (!props.adjustment) return
+    emit('edit', props.adjustment)
 }
 
-const canApprove = computed(
-    () =>
-        can('inventory.adjust.validate') ||
-        can('inventory.adjust.update') ||
-        can('inventory.adjustment.approve')
-)
-const canVoid = computed(() => can('inventory.adjust.delete') || can('inventory.adjustment.void'))
-const canExport = computed(() => can('inventory.adjustment.export') || can('inventory.adjust.view'))
+const confirmDelete = () => {
+    modalStore.confirm({
+        title: 'Hapus Draf Penyesuaian Stok',
+        message: 'Draf penyesuaian stok ini akan dihapus secara permanen. Lanjutkan?',
+        type: 'danger',
+        confirmText: 'Ya, Hapus Draf',
+        onConfirm: () => {
+            isProcessing.value = true
+            router.delete(route('inventory.adjustments.destroy', props.adjustment.id), {
+                preserveScroll: true,
+                onSuccess: page => {
+                    const flash = page.props.app?.flash || {}
+                    if (!flash.failed) {
+                        close()
+                    }
+                },
+                onFinish: () => {
+                    isProcessing.value = false
+                },
+            })
+        },
+    })
+}
 
 const exportPdf = () => {
     if (!props.adjustment?.id) return

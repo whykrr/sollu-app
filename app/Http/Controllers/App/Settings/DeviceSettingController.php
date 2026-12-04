@@ -6,6 +6,7 @@ use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
+use App\Events\Pos\PosDeviceUnpairedEvent;
 use App\Helpers\SelectedOutlet;
 use App\Helpers\SummaryUser;
 use App\Http\Controllers\Controller;
@@ -17,6 +18,7 @@ use App\Services\App\Outlet\ManageOutletDeviceService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -45,7 +47,7 @@ class DeviceSettingController extends Controller
 
         $query = OutletDevice::query()
             ->with(['outlet:id,name,slug'])
-            ->withCount('tokens');
+            ->withCount(['tokens', 'openShifts']);
 
         if ($filterOutletId) {
             $query->where('outlet_id', $filterOutletId);
@@ -152,7 +154,14 @@ class DeviceSettingController extends Controller
             abort(403);
         }
 
-        $this->service->deleteDevice($device, $request->user());
+        try {
+            $this->service->deleteDevice($device, $request->user());
+        } catch (ValidationException $e) {
+            return redirect()->back()->with(
+                FlashDataVariable::FAILED->value,
+                $e->getMessage()
+            );
+        }
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,
@@ -192,12 +201,25 @@ class DeviceSettingController extends Controller
             abort(403);
         }
 
+        $blockingShift = $this->service->findBlockingOpenShift($device);
+        if ($blockingShift) {
+            return redirect()->back()->with(
+                FlashDataVariable::FAILED->value,
+                $this->service->buildOpenShiftBlockMessage($device, $blockingShift, 'diputuskan koneksinya')
+            );
+        }
+
         $device->tokens()->delete();
         Cache::forget("pos_device_{$device->id}");
         $device->update([
+            'is_active' => false,
+            'unpaired_at' => now(),
+            'unpaired_by' => $request->user()->id,
             'client_device_uuid' => null,
             'hardware_fingerprint' => null,
         ]);
+
+        event(new PosDeviceUnpairedEvent($device, $request->user()));
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,

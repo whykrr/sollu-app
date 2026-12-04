@@ -44,7 +44,7 @@
 
         <template #create>
             <button
-                v-if="can('inventory.adjust.create') || can('inventory.adjustment.create')"
+                v-if="can($enums.PermissionEnum.INVENTORY_ADJUST_CREATE)"
                 type="button"
                 class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
                 @click="$emit('create')"
@@ -80,7 +80,7 @@ const props = defineProps({
 const emit = defineEmits(['create', 'freeze'])
 
 const { outlets: userOutlets, selectedOutlet, can } = useAuth()
-const { getOptions } = useEnum()
+const { getOptions, enums } = useEnum()
 
 const outletOptions = computed(() =>
     (userOutlets.value || []).map(store => ({
@@ -94,10 +94,10 @@ const statusOptions = computed(() => getOptions('AdjustmentStatus'))
 const toolItems = computed(() => {
     const items = []
     if (
-        can('inventory.adjust.validate') ||
-        can('inventory.opname.validate') ||
-        can('inventory.adjustment.freeze') ||
-        can('inventory.opname.freeze')
+        can(
+            enums.value?.PermissionEnum?.INVENTORY_ADJUST_VALIDATE || 'inventory.adjust.validate'
+        ) ||
+        can(enums.value?.PermissionEnum?.INVENTORY_OPNAME_VALIDATE || 'inventory.opname.validate')
     ) {
         items.push({
             label: 'Kelola Pembekuan Stok',

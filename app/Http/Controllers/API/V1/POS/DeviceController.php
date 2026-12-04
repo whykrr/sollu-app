@@ -9,6 +9,7 @@ use App\Http\Requests\API\V1\POS\ConnectDeviceRequest;
 use App\Http\Requests\API\V1\POS\UnpairPosDeviceRequest;
 use App\Models\OutletDevice;
 use App\Models\User;
+use App\Services\App\Outlet\ManageOutletDeviceService;
 use App\Services\Auth\UserPermissionCacheService;
 use App\Services\Pos\PosDeviceAuthCacheService;
 use Illuminate\Http\Request;
@@ -153,6 +154,21 @@ class DeviceController extends Controller
             if (! $permissionCacheService->hasPermission($authorizedUser, PermissionEnum::SETTING_DEVICE->value, $outlet->business_id)) {
                 return $this->errorResponse('Anda tidak memiliki hak akses untuk memutus perangkat ini.', [], 403);
             }
+        }
+
+        $blockingShift = app(ManageOutletDeviceService::class)->findBlockingOpenShift($device);
+        if ($blockingShift) {
+            $cashierName = $blockingShift->user?->name ?? 'Kasir';
+
+            return response()->json([
+                'success' => false,
+                'message' => "Perangkat tidak dapat diputuskan karena Shift #{$blockingShift->shift_number} ({$cashierName}) masih terbuka. Tutup shift terlebih dahulu sebelum memutus perangkat.",
+                'error_code' => 'OPEN_SHIFT_EXISTS',
+                'data' => [
+                    'shift_id' => $blockingShift->id,
+                    'shift_number' => $blockingShift->shift_number,
+                ],
+            ], 409);
         }
 
         $device->update([

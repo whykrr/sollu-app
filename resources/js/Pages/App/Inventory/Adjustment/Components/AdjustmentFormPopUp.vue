@@ -1,8 +1,8 @@
 <template>
     <div>
         <form class="space-y-3" @submit.prevent="submit">
-            <!-- Pilihan Outlet: HANYA jika outlet user > 1 DAN tidak ada selectedOutlet aktif di sidebar -->
-            <div v-if="outletOptions.length > 1 && !selectedOutlet">
+            <!-- Pilihan Outlet: HANYA jika buat baru, outlet user > 1 DAN tidak ada selectedOutlet aktif di sidebar -->
+            <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
                 <SearchableDropdownField
                     id="outlet_id"
                     v-model="form.outlet_id"
@@ -36,7 +36,8 @@
                     <div>
                         <h3 class="text-sm font-bold text-slate-800">Daftar Barang Penyesuaian</h3>
                         <p class="text-xs text-slate-500">
-                            Pilih barang, alasan, kuantitas perubahan, dan catatan untuk masing-masing item.
+                            Pilih barang, alasan, kuantitas perubahan, dan catatan untuk
+                            masing-masing item.
                         </p>
                     </div>
                     <div>
@@ -285,12 +286,16 @@
             <button
                 type="button"
                 class="btn btn-main cursor-pointer"
-                title="Terapkan penyesuaian stok ke buku besar"
-                aria-label="Terapkan"
+                :title="
+                    requiresSupervision
+                        ? 'Ajukan penyesuaian stok untuk persetujuan supervisor'
+                        : 'Terapkan penyesuaian stok ke buku besar'
+                "
+                :aria-label="requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan'"
                 :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
                 @click="submit(false)"
             >
-                Terapkan
+                {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan' }}
             </button>
         </Teleport>
     </div>
@@ -312,11 +317,23 @@ import TextField from '@/Components/Form/TextField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
 
+const props = defineProps({
+    adjustment: {
+        type: Object,
+        default: null,
+    },
+    requiresSupervision: {
+        type: Boolean,
+        default: false,
+    },
+})
+
 const { outlets: userOutlets, selectedOutlet } = useAuth()
 const { getOptions, enums } = useEnum()
 
 const isMounted = ref(false)
 const showItemPicker = ref(false)
+const isEditMode = computed(() => Boolean(props.adjustment?.id))
 
 onMounted(() => {
     isMounted.value = true
@@ -336,20 +353,31 @@ const manualReasonOptions = computed(() => {
 
 const form = useForm({
     outlet_id:
+        props.adjustment?.outlet_id ||
         selectedOutlet.value?.id ||
         (userOutlets.value?.length === 1 ? userOutlets.value[0].id : ''),
-    notes: '',
+    notes: props.adjustment?.notes || '',
     is_draft: false,
-    items: [],
+    items: (props.adjustment?.items || []).map(item => ({
+        inventory_item_id: item.inventory_item_id,
+        name: item.inventory_item?.name || '-',
+        sku: item.inventory_item?.sku || '-',
+        uom: item.inventory_item?.uom?.name || '-',
+        current_stock: Number(item.current_stock ?? 0),
+        reason: item.reason || '',
+        qty_change: item.qty_change ?? '',
+        unit_cost: item.unit_cost ?? '',
+        description: item.description || '',
+    })),
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 
-// Watch outlet changes: reset items if outlet changes
+// Watch outlet changes on create mode: reset items if outlet changes
 watch(
     () => form.outlet_id,
     (newVal, oldVal) => {
-        if (oldVal && newVal !== oldVal) {
+        if (!isEditMode.value && oldVal && newVal !== oldVal) {
             form.items = []
         }
     }
@@ -390,6 +418,15 @@ const removeItem = index => {
 
 const submit = (asDraft = false) => {
     form.is_draft = asDraft
+    if (isEditMode.value) {
+        form.put(route('inventory.adjustments.update', props.adjustment.id), {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => forceClose(),
+        })
+        return
+    }
+
     form.post(route('inventory.adjustments.store'), {
         preserveScroll: true,
         preserveState: true,

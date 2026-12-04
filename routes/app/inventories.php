@@ -99,10 +99,12 @@ Route::prefix('inventories')->group(function () {
                 Route::get('adjustments', [StockAdjustmentController::class, 'index'])->name('adjustments.index');
                 Route::get('adjustments/{id}/pdf', [StockAdjustmentController::class, 'exportPdf'])->name('adjustments.export.pdf');
                 Route::get('adjustments/{id}', [StockAdjustmentController::class, 'show'])->name('adjustments.show');
+                Route::delete('adjustments/{stock_adjustment}', [StockAdjustmentController::class, 'destroy'])->name('adjustments.destroy');
                 Route::post('adjustments/{stock_adjustment}/reject', [StockAdjustmentController::class, 'reject'])->name('adjustments.reject');
 
                 Route::middleware(['stock.not.frozen'])->group(function () {
                     Route::post('adjustments', [StockAdjustmentController::class, 'store'])->name('adjustments.store');
+                    Route::put('adjustments/{stock_adjustment}', [StockAdjustmentController::class, 'update'])->name('adjustments.update');
                     Route::post('adjustments/{stock_adjustment}/approve', [StockAdjustmentController::class, 'approve'])->name('adjustments.approve');
                     Route::post('adjustments/{stock_adjustment}/void', [StockAdjustmentController::class, 'void'])->name('adjustments.void');
                 });

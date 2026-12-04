@@ -99,14 +99,22 @@
                 </template>
 
                 <template #connection="{ row }">
-                    <span
-                        v-if="row.tokens_count > 0"
-                        class="text-xs text-emerald-600 font-medium inline-flex items-center gap-1.5"
-                    >
-                        <span class="size-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                        Terhubung
-                    </span>
-                    <span v-else class="text-xs text-slate-400"> Belum Terhubung </span>
+                    <div class="flex flex-col items-start gap-1">
+                        <span
+                            v-if="row.tokens_count > 0"
+                            class="text-xs text-emerald-600 font-medium inline-flex items-center gap-1.5"
+                        >
+                            <span class="size-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                            Terhubung
+                        </span>
+                        <span v-else class="text-xs text-slate-400"> Belum Terhubung </span>
+                        <span
+                            v-if="row.open_shifts_count > 0"
+                            class="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200"
+                        >
+                            Shift Terbuka ({{ row.open_shifts_count }})
+                        </span>
+                    </div>
                 </template>
 
                 <template #is_active="{ row }">
@@ -136,8 +144,13 @@
                         <button
                             v-if="row.tokens_count > 0"
                             type="button"
-                            class="btn btn-highlight-warning btn-xs rounded-lg cursor-pointer"
-                            title="Putuskan koneksi (Unpair)"
+                            class="btn btn-highlight-warning btn-xs rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            :disabled="row.open_shifts_count > 0"
+                            :title="
+                                row.open_shifts_count > 0
+                                    ? 'Tidak dapat memutus koneksi saat masih ada shift terbuka'
+                                    : 'Putuskan koneksi (Unpair)'
+                            "
                             @click.stop="unpairDevice(row.id)"
                         >
                             <FontAwesomeIcon :icon="faUnlink" />
@@ -154,8 +167,13 @@
 
                         <button
                             type="button"
-                            class="btn btn-highlight-danger btn-xs rounded-lg cursor-pointer"
-                            title="Hapus Perangkat"
+                            class="btn btn-highlight-danger btn-xs rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            :disabled="row.open_shifts_count > 0"
+                            :title="
+                                row.open_shifts_count > 0
+                                    ? 'Tutup shift terbuka terlebih dahulu sebelum menghapus perangkat'
+                                    : 'Hapus Perangkat'
+                            "
                             @click.stop="deleteDevice(row.id)"
                         >
                             <FontAwesomeIcon :icon="faTrash" />

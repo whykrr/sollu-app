@@ -86,30 +86,95 @@ const { selectedOutlet, can } = useAuth()
 const isEdit = computed(() => props.editMode)
 const canSubmit = computed(() => (isEdit.value ? can('product.update') : can('product.create')))
 const isMounted = ref(false)
+const isReady = ref(false)
 
-const getInitialUomId = () => {
-    const items = props.product?.product_items || props.product?.inventory_items || []
-    if (items.length > 0) {
-        const item = items.find(item => item.uom_id)
-        return item ? item.uom_id : ''
-    }
-    return ''
+const isBinaryLike = value => {
+    if (typeof File !== 'undefined' && value instanceof File) return true
+    if (typeof Blob !== 'undefined' && value instanceof Blob) return true
+    return false
 }
 
-const getInitialBarcode = () => {
-    const items = props.product?.product_items || props.product?.inventory_items || []
+const cloneFormSnapshot = value => {
+    if (value === null || typeof value !== 'object') return value
+    if (isBinaryLike(value)) return value
+    if (value instanceof Date) return new Date(value.getTime())
+    if (Array.isArray(value)) return value.map(cloneFormSnapshot)
+
+    const cloned = {}
+    for (const key of Object.keys(value)) {
+        cloned[key] = cloneFormSnapshot(value[key])
+    }
+    return cloned
+}
+
+const isSnapshotEqual = (a, b) => {
+    if (Object.is(a, b)) return true
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+        return false
+    }
+    if (isBinaryLike(a) || isBinaryLike(b)) {
+        if (!isBinaryLike(a) || !isBinaryLike(b)) return false
+        return (
+            a === b || (a.name === b.name && a.size === b.size && a.lastModified === b.lastModified)
+        )
+    }
+    if (a instanceof Date || b instanceof Date) {
+        return a instanceof Date && b instanceof Date && a.getTime() === b.getTime()
+    }
+    if (Array.isArray(a) !== Array.isArray(b)) return false
+    if (Array.isArray(a)) {
+        if (a.length !== b.length) return false
+        return a.every((item, idx) => isSnapshotEqual(item, b[idx]))
+    }
+    const keysA = Object.keys(a)
+    const keysB = Object.keys(b)
+    if (keysA.length !== keysB.length) return false
+    return keysA.every(
+        key => Object.prototype.hasOwnProperty.call(b, key) && isSnapshotEqual(a[key], b[key])
+    )
+}
+
+const getInitialUomId = (product = props.product) => {
+    const items = product?.product_items || product?.inventory_items || []
     if (items.length > 0) {
+        const defaultItem = !product?.has_variant
+            ? items.find(item => !item.variant_combination) || items[0]
+            : null
+        const resolveUom = item =>
+            item?.uom_id || item?.uom?.id || item?.inventory_item?.uom_id || ''
+        if (defaultItem && resolveUom(defaultItem)) {
+            return resolveUom(defaultItem)
+        }
+        const itemWithUom = items.find(item => resolveUom(item))
+        if (itemWithUom) return resolveUom(itemWithUom)
+    }
+    return product?.uom_id || ''
+}
+
+const getInitialBarcode = (product = props.product) => {
+    const items = product?.product_items || product?.inventory_items || []
+    if (items.length > 0) {
+        if (!product?.has_variant) {
+            const defaultItem = items.find(item => !item.variant_combination) || items[0]
+            if (defaultItem?.barcode) return defaultItem.barcode
+        }
         const item = items.find(item => item.barcode)
-        return item ? item.barcode : ''
+        if (item?.barcode) return item.barcode
     }
-    return ''
+    return product?.barcode || ''
 }
 
-const getInitialRecipeItems = () => {
+const getInitialTrackInventory = (product = props.product) => {
+    if (product?.track_inventory) return true
+    const items = product?.product_items || product?.inventory_items || []
+    return items.some(item => item.is_active !== false && Boolean(item.track_inventory))
+}
+
+const getInitialRecipeItems = (product = props.product) => {
     const rawItems =
-        props.product?.active_recipe?.items ||
-        props.product?.recipe_versions?.[0]?.items ||
-        props.product?.recipe_items ||
+        product?.active_recipe?.items ||
+        product?.recipe_versions?.[0]?.items ||
+        product?.recipe_items ||
         []
     return rawItems.map(item => ({
         product_item_id: item.product_item_id,
@@ -118,34 +183,31 @@ const getInitialRecipeItems = () => {
     }))
 }
 
-const getInitialModifierGroupIds = () => {
-    if (Array.isArray(props.product?.modifier_groups)) {
-        return props.product.modifier_groups.map(g => g.id)
+const getInitialModifierGroupIds = (product = props.product) => {
+    if (Array.isArray(product?.modifier_groups)) {
+        return product.modifier_groups.map(g => g.id)
     }
     return []
 }
 
 const form = useForm({
-    id: props.product?.id || null,
-    name: props.product?.name || '',
-    code: props.product?.code || '',
-    product_category_id: props.product?.product_category_id || '',
-    description: props.product?.description || '',
-    product_type: props.product?.product_type || 'basic',
-    is_show: props.product?.is_show ?? true,
-    sellable: props.product?.sellable ?? true,
-    purchasable: props.product?.purchasable ?? false,
-    has_variant: Boolean(props.product?.has_variant),
-    track_inventory: Boolean(props.product?.track_inventory),
-    has_recipe: Boolean(props.product?.has_recipe),
-    has_modifier: Boolean(props.product?.has_modifier),
-    uom_id: getInitialUomId(),
-    barcode: getInitialBarcode(),
+    id: null,
+    name: '',
+    code: '',
+    product_category_id: '',
+    description: '',
+    product_type: 'basic',
+    is_show: true,
+    sellable: true,
+    purchasable: false,
+    has_variant: false,
+    track_inventory: false,
+    has_recipe: false,
+    has_modifier: false,
+    uom_id: '',
+    barcode: '',
     base_price: '',
-    minimum_stock:
-        props.product?.minimum_stock !== undefined && props.product?.minimum_stock !== null
-            ? String(props.product.minimum_stock)
-            : '',
+    minimum_stock: '',
     can_edit_initial_stock: true,
     initial_stock: '',
     purchase_price: '',
@@ -154,19 +216,12 @@ const form = useForm({
     outlets: [],
     variants: [],
     variant_combinations: [],
-    recipe_items: getInitialRecipeItems(),
+    recipe_items: [],
     recipes: [],
-    modifier_group_ids: getInitialModifierGroupIds(),
+    modifier_group_ids: [],
     modifier_groups: [],
-    images: props.product?.images || [],
+    images: [],
 })
-
-const isReady = ref(false)
-
-if (isEdit.value && props.product?.prices) {
-    const bp = props.product.prices.find(p => !p.outlet_id)
-    if (bp) form.base_price = String(bp.amount)
-}
 
 const outletPriceMap = ref({})
 const outletStatusMap = ref({})
@@ -175,10 +230,24 @@ const customizeVariantPrices = ref(false)
 const customizeOutletPrices = ref(false)
 const syncAllOutlets = ref(false)
 
+// Progressive Disclosure Cards State
+const isInventoryOpen = ref(false)
+const isVariantOpen = ref(false)
+const isPricingOpen = ref(false)
+const isRecipeOpen = ref(false)
+const isModifierOpen = ref(false)
+
 const getComboKey = comboOptions => {
     return Object.keys(comboOptions)
         .sort()
         .map(k => `${k}:${comboOptions[k]}`)
+        .join('|')
+}
+
+const getComboValuesKey = comboOptions => {
+    return Object.values(comboOptions)
+        .map(v => String(v).trim().toLowerCase())
+        .sort()
         .join('|')
 }
 
@@ -219,13 +288,18 @@ const generateSku = comboOptions => {
 const updateCombinations = () => {
     const newCombos = generateCombinations(form.variants)
     const existingMap = {}
+    const existingValuesMap = {}
     form.variant_combinations.forEach(combo => {
         existingMap[getComboKey(combo.options)] = combo
+        const valuesKey = getComboValuesKey(combo.options)
+        if (!existingValuesMap[valuesKey]) {
+            existingValuesMap[valuesKey] = combo
+        }
     })
 
     form.variant_combinations = newCombos.map(options => {
         const key = getComboKey(options)
-        const existing = existingMap[key]
+        const existing = existingMap[key] || existingValuesMap[getComboValuesKey(options)]
         if (!variantOutletPriceMap.value[key]) variantOutletPriceMap.value[key] = {}
         return {
             options: options,
@@ -250,184 +324,301 @@ const autoGenerateAllSkus = () => {
     })
 }
 
-if (isEdit.value && props.product) {
-    let hasCustomOutletPrices = false
-    const hasPivotOutlets = Array.isArray(props.product.outlets) && props.product.outlets.length > 0
-    props.outlets.forEach(o => {
-        const p = props.product.prices.find(pr => pr.outlet_id === o.id)
-        if (p) {
-            outletPriceMap.value[o.id] = p.amount
-            hasCustomOutletPrices = true
+const hydrateForm = product => {
+    outletPriceMap.value = {}
+    outletStatusMap.value = {}
+    variantOutletPriceMap.value = {}
+    customizeVariantPrices.value = false
+    customizeOutletPrices.value = false
+    syncAllOutlets.value = false
+
+    form.id = product?.id || null
+    form.name = product?.name || ''
+    form.code = product?.code || ''
+    form.product_category_id = product?.product_category_id || ''
+    form.description = product?.description || ''
+    form.product_type = product?.product_type || 'basic'
+    form.is_show = product?.is_show ?? true
+    form.sellable = product?.sellable ?? true
+    form.purchasable = product?.purchasable ?? false
+    form.has_variant = Boolean(product?.has_variant)
+    form.track_inventory = getInitialTrackInventory(product)
+    form.has_recipe = Boolean(product?.has_recipe)
+    form.has_modifier = Boolean(product?.has_modifier)
+    form.uom_id = getInitialUomId(product)
+    form.barcode = getInitialBarcode(product)
+    form.base_price = ''
+    form.minimum_stock =
+        product?.minimum_stock !== undefined && product?.minimum_stock !== null
+            ? String(product.minimum_stock)
+            : ''
+    form.can_edit_initial_stock = true
+    form.initial_stock = ''
+    form.purchase_price = ''
+    form.initial_stocks = []
+    form.outlet_prices = []
+    form.outlets = []
+    form.variants = []
+    form.variant_combinations = []
+    form.recipe_items = getInitialRecipeItems(product)
+    form.recipes = []
+    form.modifier_group_ids = getInitialModifierGroupIds(product)
+    form.modifier_groups = []
+    form.images = Array.isArray(product?.images) ? product.images.map(img => ({ ...img })) : []
+
+    if (isEdit.value && Array.isArray(product?.prices)) {
+        const bp =
+            product.prices.find(p => !p.outlet_id && !p.product_item_id) ||
+            product.prices.find(p => !p.outlet_id)
+        if (bp && bp.amount !== undefined && bp.amount !== null) {
+            form.base_price = String(bp.amount)
         }
-        const out = props.product.outlets?.find(out => out.id === o.id)
-        outletStatusMap.value[o.id] = out ? Boolean(out.pivot.is_enabled) : !hasPivotOutlets
-    })
-    if (hasCustomOutletPrices) customizeOutletPrices.value = true
+    }
 
-    if (props.product.variant_groups && props.product.variant_groups.length > 0) {
-        form.variants = props.product.variant_groups.map(vg => ({
-            name: vg.name,
-            options: vg.options.map(opt => ({ name: opt.name })),
-        }))
-        const items = props.product.product_items || props.product.inventory_items || []
-        const variantItems = items.filter(item => item.item_type === 'variant_sku')
+    if (isEdit.value && product) {
+        const items = product.product_items || product.inventory_items || []
+        const defaultProductItem = items.find(item => !item.variant_combination) || items[0]
 
-        const generatedCombos = generateCombinations(form.variants)
-        let hasCustomPrices = false
+        let hasCustomOutletPrices = false
+        const hasPivotOutlets = Array.isArray(product.outlets) && product.outlets.length > 0
+        props.outlets.forEach(o => {
+            const prices = product.prices || []
+            const p = product.has_variant
+                ? prices.find(pr => pr.outlet_id === o.id && !pr.product_item_id)
+                : prices.find(
+                      pr =>
+                          pr.outlet_id === o.id &&
+                          (!pr.product_item_id || pr.product_item_id === defaultProductItem?.id)
+                  ) || prices.find(pr => pr.outlet_id === o.id)
+            if (p) {
+                outletPriceMap.value[o.id] = p.amount
+                hasCustomOutletPrices = true
+            }
+            const out = product.outlets?.find(out => out.id === o.id)
+            outletStatusMap.value[o.id] = out
+                ? Boolean(out.pivot?.is_enabled ?? true)
+                : !hasPivotOutlets
+        })
+        if (hasCustomOutletPrices) customizeOutletPrices.value = true
 
-        form.variant_combinations = generatedCombos.map(comboOptions => {
-            const comboKey = getComboKey(comboOptions)
-            const optionValues = Object.values(comboOptions)
-            const comboSuffix = optionValues.join(' - ')
-            const expectedFullName = `${props.product.name} - ${comboSuffix}`
+        if (product.variant_groups && product.variant_groups.length > 0) {
+            form.variants = product.variant_groups.map(vg => ({
+                name: vg.name,
+                options: vg.options.map(opt => ({ name: opt.name })),
+            }))
+            const variantItems = items.filter(
+                item => item.item_type === 'variant_sku' || Boolean(item.variant_combination)
+            )
 
-            const matchingItem =
-                variantItems.find(item => item.name === expectedFullName) ||
-                variantItems.find(item => item.name && item.name.endsWith(comboSuffix)) ||
-                variantItems.find(item => item.sku === generateSku(comboOptions))
+            const generatedCombos = generateCombinations(form.variants)
+            let hasCustomPrices = false
 
-            let price = form.base_price
-            let imageUrl = null
+            form.variant_combinations = generatedCombos.map(comboOptions => {
+                const comboKey = getComboKey(comboOptions)
+                const optionValues = Object.values(comboOptions)
+                const comboSuffix = optionValues.join(' - ')
+                const comboSuffixLower = comboSuffix.toLowerCase()
+                const expectedFullName = `${product.name} - ${comboSuffix}`
 
-            variantOutletPriceMap.value[comboKey] = {}
+                const matchingItem =
+                    variantItems.find(
+                        item =>
+                            item.variant_combination &&
+                            item.variant_combination.trim() === comboSuffix
+                    ) ||
+                    variantItems.find(
+                        item =>
+                            item.variant_combination &&
+                            item.variant_combination.trim().toLowerCase() === comboSuffixLower
+                    ) ||
+                    variantItems.find(item => item.name === expectedFullName) ||
+                    variantItems.find(
+                        item => item.name && item.name.endsWith(` - ${comboSuffix}`)
+                    ) ||
+                    variantItems.find(item => item.sku === generateSku(comboOptions))
 
-            if (matchingItem) {
-                const priceObj = props.product.prices?.find(
-                    p =>
-                        (p.product_item_id === matchingItem.id ||
-                            p.inventory_item_id === matchingItem.id) &&
-                        !p.outlet_id
-                )
-                if (priceObj) {
-                    price = priceObj.amount
-                    if (Number(priceObj.amount) !== Number(form.base_price)) {
-                        hasCustomPrices = true
-                    }
-                }
+                let price = form.base_price
+                let imageUrl = null
 
-                const itemImage = props.product.images?.find(
-                    img =>
-                        img.product_item_id === matchingItem.id ||
-                        img.inventory_item_id === matchingItem.id
-                )
-                if (itemImage) {
-                    imageUrl = itemImage.image_url
-                }
+                variantOutletPriceMap.value[comboKey] = {}
 
-                props.outlets.forEach(outlet => {
-                    const op = props.product.prices?.find(
+                if (matchingItem) {
+                    const priceObj = product.prices?.find(
                         p =>
                             (p.product_item_id === matchingItem.id ||
                                 p.inventory_item_id === matchingItem.id) &&
-                            p.outlet_id === outlet.id
+                            !p.outlet_id
                     )
-                    if (op) {
-                        variantOutletPriceMap.value[comboKey][outlet.id] = op.amount
-                        hasCustomPrices = true
+                    if (priceObj) {
+                        price = priceObj.amount
+                        if (Number(priceObj.amount) !== Number(form.base_price)) {
+                            hasCustomPrices = true
+                        }
                     }
-                })
-            }
 
+                    const itemImage = product.images?.find(
+                        img =>
+                            img.product_item_id === matchingItem.id ||
+                            img.inventory_item_id === matchingItem.id
+                    )
+                    if (itemImage) {
+                        imageUrl = itemImage.image_url
+                    }
+
+                    props.outlets.forEach(outlet => {
+                        const op = product.prices?.find(
+                            p =>
+                                (p.product_item_id === matchingItem.id ||
+                                    p.inventory_item_id === matchingItem.id) &&
+                                p.outlet_id === outlet.id
+                        )
+                        if (op) {
+                            variantOutletPriceMap.value[comboKey][outlet.id] = op.amount
+                            hasCustomPrices = true
+                        }
+                    })
+                }
+
+                return {
+                    options: comboOptions,
+                    sku: matchingItem ? matchingItem.sku || '' : generateSku(comboOptions),
+                    barcode: matchingItem ? matchingItem.barcode || '' : '',
+                    price: String(price),
+                    initial_stock: matchingItem?.initial_stock
+                        ? String(matchingItem.initial_stock)
+                        : '',
+                    purchase_price: matchingItem?.purchase_price
+                        ? String(matchingItem.purchase_price)
+                        : '',
+                    can_edit_initial_stock: matchingItem?.can_edit_initial_stock ?? true,
+                    track_inventory: matchingItem
+                        ? Boolean(matchingItem.track_inventory)
+                        : Boolean(form.track_inventory),
+                    sellable: matchingItem
+                        ? Boolean(matchingItem.sellable)
+                        : Boolean(form.sellable),
+                    is_active: matchingItem ? Boolean(matchingItem.is_active) : true,
+                    is_show: matchingItem ? Boolean(matchingItem.is_show) : Boolean(form.is_show),
+                    image_url: imageUrl,
+                }
+            })
+
+            if (hasCustomPrices) customizeVariantPrices.value = true
+        } else {
+            form.variants = [{ name: '', options: [{ name: '' }] }]
+            if (defaultProductItem) {
+                form.can_edit_initial_stock = defaultProductItem.can_edit_initial_stock ?? true
+                form.initial_stock = defaultProductItem.initial_stock
+                    ? String(defaultProductItem.initial_stock)
+                    : ''
+                form.purchase_price = defaultProductItem.purchase_price
+                    ? String(defaultProductItem.purchase_price)
+                    : ''
+            }
+        }
+
+        const stocksMap = defaultProductItem?.initial_stocks_by_outlet || {}
+
+        form.initial_stocks = props.outlets.map(o => {
+            const existingStock = stocksMap[o.id]
             return {
-                options: comboOptions,
-                sku: matchingItem ? matchingItem.sku || '' : generateSku(comboOptions),
-                barcode: matchingItem ? matchingItem.barcode || '' : '',
-                price: String(price),
-                initial_stock: matchingItem?.initial_stock
-                    ? String(matchingItem.initial_stock)
+                outlet_id: o.id,
+                outlet_name: o.name,
+                initial_stock: existingStock?.initial_stock
+                    ? String(existingStock.initial_stock)
                     : '',
-                purchase_price: matchingItem?.purchase_price
-                    ? String(matchingItem.purchase_price)
+                purchase_price: existingStock?.purchase_price
+                    ? String(existingStock.purchase_price)
                     : '',
-                can_edit_initial_stock: matchingItem?.can_edit_initial_stock ?? true,
-                track_inventory: matchingItem
-                    ? Boolean(matchingItem.track_inventory)
-                    : Boolean(form.track_inventory),
-                sellable: matchingItem ? Boolean(matchingItem.sellable) : Boolean(form.sellable),
-                is_active: matchingItem ? Boolean(matchingItem.is_active) : true,
-                is_show: matchingItem ? Boolean(matchingItem.is_show) : Boolean(form.is_show),
-                image_url: imageUrl,
+                can_edit: existingStock ? Boolean(existingStock.can_edit_initial_stock) : true,
             }
         })
-
-        if (hasCustomPrices) customizeVariantPrices.value = true
     } else {
-        form.variants = [{ name: '', options: [{ name: '' }] }]
-        const defaultItem =
-            props.product.product_items?.find(item => !item.variant_combination) ||
-            props.product.product_items?.[0]
-        if (defaultItem) {
-            form.can_edit_initial_stock = defaultItem.can_edit_initial_stock ?? true
-            form.initial_stock = defaultItem.initial_stock ? String(defaultItem.initial_stock) : ''
-            form.purchase_price = defaultItem.purchase_price
-                ? String(defaultItem.purchase_price)
-                : ''
+        if (selectedOutlet.value) {
+            props.outlets.forEach(o => {
+                outletStatusMap.value[o.id] = o.id === selectedOutlet.value.id
+            })
+        } else {
+            props.outlets.forEach(o => {
+                outletStatusMap.value[o.id] = true
+            })
         }
-    }
+        form.variants = [{ name: '', options: [{ name: '' }] }]
 
-    const defaultProductItem =
-        props.product?.product_items?.find(item => !item.variant_combination) ||
-        props.product?.product_items?.[0]
-    const stocksMap = defaultProductItem?.initial_stocks_by_outlet || {}
-
-    form.initial_stocks = props.outlets.map(o => {
-        const existingStock = stocksMap[o.id]
-        return {
+        form.initial_stocks = props.outlets.map(o => ({
             outlet_id: o.id,
             outlet_name: o.name,
-            initial_stock: existingStock?.initial_stock ? String(existingStock.initial_stock) : '',
-            purchase_price: existingStock?.purchase_price
-                ? String(existingStock.purchase_price)
-                : '',
-            can_edit: existingStock ? Boolean(existingStock.can_edit_initial_stock) : true,
-        }
-    })
-} else {
-    if (selectedOutlet.value) {
-        props.outlets.forEach(o => {
-            outletStatusMap.value[o.id] = o.id === selectedOutlet.value.id
-        })
-    } else {
-        props.outlets.forEach(o => {
-            outletStatusMap.value[o.id] = true
-        })
+            initial_stock: '',
+            purchase_price: '',
+            can_edit: true,
+        }))
     }
-    form.variants = [{ name: '', options: [{ name: '' }] }]
 
-    form.initial_stocks = props.outlets.map(o => ({
-        outlet_id: o.id,
-        outlet_name: o.name,
-        initial_stock: '',
-        purchase_price: '',
-        can_edit: true,
-    }))
+    isInventoryOpen.value = Boolean(form.track_inventory)
+    isVariantOpen.value = Boolean(form.has_variant)
+    isPricingOpen.value = Boolean(customizeOutletPrices.value || customizeVariantPrices.value)
+    isRecipeOpen.value = Boolean(form.has_recipe)
+    isModifierOpen.value = Boolean(form.has_modifier)
 }
 
-// Establish clean snapshot after all initial data is hydrated
-form.defaults()
+const initialFormSnapshot = ref({})
+const initialOutletPriceMap = ref('{}')
+const initialVariantOutletPriceMap = ref('{}')
+const initialOutletStatusMap = ref('{}')
+const initialCustomizeOutlet = ref(false)
+const initialCustomizeVariant = ref(false)
 
-const initialOutletPriceMap = JSON.stringify(outletPriceMap.value)
-const initialVariantOutletPriceMap = JSON.stringify(variantOutletPriceMap.value)
-const initialOutletStatusMap = JSON.stringify(outletStatusMap.value)
-const initialCustomizeOutlet = customizeOutletPrices.value
-const initialCustomizeVariant = customizeVariantPrices.value
+const syncCleanSnapshot = () => {
+    const cleanData = cloneFormSnapshot(form.data())
+    initialFormSnapshot.value = cleanData
+    // Pass deep-cloned defaults so nested arrays/objects do not share references with Inertia baseline
+    form.defaults(cloneFormSnapshot(cleanData))
+    form.isDirty = false
+
+    initialOutletPriceMap.value = JSON.stringify(outletPriceMap.value)
+    initialVariantOutletPriceMap.value = JSON.stringify(variantOutletPriceMap.value)
+    initialOutletStatusMap.value = JSON.stringify(outletStatusMap.value)
+    initialCustomizeOutlet.value = customizeOutletPrices.value
+    initialCustomizeVariant.value = customizeVariantPrices.value
+}
+
+hydrateForm(props.product)
+syncCleanSnapshot()
 
 const isPricingDirty = computed(() => {
     if (!isReady.value) return false
     return (
-        customizeOutletPrices.value !== initialCustomizeOutlet ||
-        customizeVariantPrices.value !== initialCustomizeVariant ||
-        JSON.stringify(outletPriceMap.value) !== initialOutletPriceMap ||
-        JSON.stringify(variantOutletPriceMap.value) !== initialVariantOutletPriceMap ||
-        JSON.stringify(outletStatusMap.value) !== initialOutletStatusMap
+        customizeOutletPrices.value !== initialCustomizeOutlet.value ||
+        customizeVariantPrices.value !== initialCustomizeVariant.value ||
+        JSON.stringify(outletPriceMap.value) !== initialOutletPriceMap.value ||
+        JSON.stringify(variantOutletPriceMap.value) !== initialVariantOutletPriceMap.value ||
+        JSON.stringify(outletStatusMap.value) !== initialOutletStatusMap.value
     )
 })
 
 const isProductFormDirty = computed(() => {
-    return isReady.value && (Boolean(form.isDirty) || isPricingDirty.value)
+    if (!isReady.value) return false
+    return (
+        Boolean(form.isDirty) ||
+        !isSnapshotEqual(form.data(), initialFormSnapshot.value) ||
+        isPricingDirty.value
+    )
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form, isDirty: isProductFormDirty })
+
+watch(
+    () => [props.product, props.editMode, props.outlets],
+    () => {
+        isReady.value = false
+        hydrateForm(props.product)
+        syncCleanSnapshot()
+        nextTick(() => {
+            isReady.value = true
+        })
+    },
+    { deep: true }
+)
 
 const localCategories = ref([...props.categories])
 
@@ -524,16 +715,55 @@ watch(
     }
 )
 
+watch(
+    outletPriceMap,
+    newMap => {
+        if (!isReady.value || form.has_variant || customizeOutletPrices.value) return
+        const hasAnyVal = Object.values(newMap).some(
+            val => val !== '' && val !== null && val !== undefined
+        )
+        if (hasAnyVal) {
+            customizeOutletPrices.value = true
+        }
+    },
+    { deep: true }
+)
+
+watch(
+    variantOutletPriceMap,
+    newMap => {
+        if (!isReady.value || !form.has_variant || customizeVariantPrices.value) return
+        const hasAnyVal = Object.values(newMap).some(outletMap =>
+            Object.values(outletMap || {}).some(
+                val => val !== '' && val !== null && val !== undefined
+            )
+        )
+        if (hasAnyVal) {
+            customizeVariantPrices.value = true
+        }
+    },
+    { deep: true }
+)
+
+watch(
+    () => form.variant_combinations.map(c => c.price),
+    (newPrices, oldPrices = []) => {
+        if (!isReady.value || !form.has_variant || customizeVariantPrices.value) return
+        if (newPrices.length !== oldPrices.length) return
+        const hasChangedCustomPrice = newPrices.some((price, idx) => {
+            if (price === oldPrices[idx]) return false
+            if (price === '' || price === null || price === undefined) return false
+            return Number(price) !== Number(form.base_price || 0)
+        })
+        if (hasChangedCustomPrice) {
+            customizeVariantPrices.value = true
+        }
+    }
+)
+
 const showPricingMatrix = computed(() => {
     return (props.outlets && props.outlets.length > 1) || Boolean(form.has_variant)
 })
-
-// Progressive Disclosure Cards State
-const isInventoryOpen = ref(Boolean(form.track_inventory))
-const isVariantOpen = ref(Boolean(form.has_variant))
-const isPricingOpen = ref(Boolean(customizeOutletPrices.value || customizeVariantPrices.value))
-const isRecipeOpen = ref(Boolean(form.has_recipe))
-const isModifierOpen = ref(Boolean(form.has_modifier))
 
 const scrollToElement = id => {
     const el = document.getElementById(id)
@@ -575,6 +805,7 @@ watch(
 onMounted(() => {
     isMounted.value = true
     nextTick(() => {
+        syncCleanSnapshot()
         isReady.value = true
     })
     if (props.targetStepId) {
@@ -632,46 +863,59 @@ watch(
     { deep: true }
 )
 
-const submit = () => {
-    if (!form.has_variant) {
+const buildSubmitPayload = data => {
+    const payload = cloneFormSnapshot(data)
+
+    if (!payload.has_variant) {
         if (customizeOutletPrices.value) {
-            form.outlet_prices = Object.keys(outletPriceMap.value)
-                .filter(k => outletPriceMap.value[k])
+            payload.outlet_prices = Object.keys(outletPriceMap.value)
+                .filter(
+                    k =>
+                        outletPriceMap.value[k] !== undefined &&
+                        outletPriceMap.value[k] !== null &&
+                        outletPriceMap.value[k] !== ''
+                )
                 .map(k => ({
                     outlet_id: k,
                     amount: outletPriceMap.value[k],
                 }))
         } else {
-            form.outlet_prices = []
+            payload.outlet_prices = []
         }
-        form.variants = []
-        form.variant_combinations = []
+        payload.variants = []
+        payload.variant_combinations = []
     } else {
-        form.outlet_prices = []
+        payload.outlet_prices = []
         if (customizeVariantPrices.value) {
-            form.variant_combinations.forEach(combo => {
+            payload.variant_combinations = (payload.variant_combinations || []).map(combo => {
                 const key = getComboKey(combo.options)
                 const map = variantOutletPriceMap.value[key] || {}
-                combo.outlet_prices = Object.keys(map)
-                    .filter(oId => map[oId] !== undefined && map[oId] !== null && map[oId] !== '')
-                    .map(oId => ({ outlet_id: oId, amount: map[oId] }))
+                return {
+                    ...combo,
+                    outlet_prices: Object.keys(map)
+                        .filter(
+                            oId => map[oId] !== undefined && map[oId] !== null && map[oId] !== ''
+                        )
+                        .map(oId => ({ outlet_id: oId, amount: map[oId] })),
+                }
             })
         } else {
-            form.variant_combinations.forEach(combo => {
-                combo.price = form.base_price
-                combo.outlet_prices = []
-            })
+            payload.variant_combinations = (payload.variant_combinations || []).map(combo => ({
+                ...combo,
+                price: payload.base_price,
+                outlet_prices: [],
+            }))
         }
     }
 
-    form.outlets = Object.keys(outletStatusMap.value).map(k => ({
+    payload.outlets = Object.keys(outletStatusMap.value).map(k => ({
         outlet_id: k,
         is_enabled: outletStatusMap.value[k],
         is_available: outletStatusMap.value[k],
     }))
 
-    if (Array.isArray(form.initial_stocks) && form.initial_stocks.length > 0) {
-        form.initial_stocks = form.initial_stocks
+    if (Array.isArray(payload.initial_stocks) && payload.initial_stocks.length > 0) {
+        payload.initial_stocks = payload.initial_stocks
             .filter(s => outletStatusMap.value[s.outlet_id] !== false)
             .map(s => ({
                 outlet_id: s.outlet_id,
@@ -693,28 +937,28 @@ const submit = () => {
                         : null,
             }))
 
-        const firstStock = form.initial_stocks[0]
+        const firstStock = payload.initial_stocks[0]
         if (firstStock) {
-            form.initial_stock = firstStock.initial_stock
-            form.purchase_price = firstStock.purchase_price
+            payload.initial_stock = firstStock.initial_stock
+            payload.purchase_price = firstStock.purchase_price
         }
     }
 
     // Prepare modifier groups payload
-    form.has_modifier = Boolean(form.has_modifier)
-    if (form.has_modifier) {
-        form.modifier_groups = (form.modifier_group_ids || []).map(id => ({
+    payload.has_modifier = Boolean(payload.has_modifier)
+    if (payload.has_modifier) {
+        payload.modifier_groups = (payload.modifier_group_ids || []).map(id => ({
             modifier_group_id: id,
         }))
     } else {
-        form.modifier_groups = []
-        form.modifier_group_ids = []
+        payload.modifier_groups = []
+        payload.modifier_group_ids = []
     }
 
     // Prepare recipe items (BOM) payload
-    form.has_recipe = Boolean(form.has_recipe)
-    if (form.has_recipe) {
-        form.recipes = (form.recipe_items || [])
+    payload.has_recipe = Boolean(payload.has_recipe)
+    if (payload.has_recipe) {
+        payload.recipes = (payload.recipe_items || [])
             .filter(item => item.product_item_id || item.qty)
             .map(item => ({
                 product_item_id: item.product_item_id,
@@ -722,11 +966,15 @@ const submit = () => {
                 uom: item.uom,
             }))
     } else {
-        form.recipes = []
+        payload.recipes = []
     }
 
+    return payload
+}
+
+const submit = () => {
     if (isEdit.value && props.product?.id) {
-        form.transform(data => ({ ...data, _method: 'PUT' })).post(
+        form.transform(data => ({ ...buildSubmitPayload(data), _method: 'PUT' })).post(
             route('master.products.update', props.product.id),
             {
                 preserveScroll: true,
@@ -735,7 +983,7 @@ const submit = () => {
             }
         )
     } else {
-        form.post(route('master.products.store'), {
+        form.transform(data => buildSubmitPayload(data)).post(route('master.products.store'), {
             preserveScroll: true,
             preserveState: true,
             onSuccess: () => forceClose(),

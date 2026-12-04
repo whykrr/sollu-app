@@ -38,6 +38,18 @@
                             }}</span>
                         </div>
                         <div>
+                            <span class="text-xs text-slate-500 block mb-0.5">Perangkat POS</span>
+                            <span class="font-medium text-slate-800">{{
+                                shift.outlet_device?.device_name || '-'
+                            }}</span>
+                        </div>
+                        <div v-if="shift.closed_by_user?.name || shift.closed_by?.name">
+                            <span class="text-xs text-slate-500 block mb-0.5">Ditutup Oleh</span>
+                            <span class="font-medium text-slate-800">{{
+                                shift.closed_by_user?.name || shift.closed_by?.name
+                            }}</span>
+                        </div>
+                        <div>
                             <span class="text-xs text-slate-500 block mb-0.5">Status</span>
                             <span
                                 class="badge"
@@ -264,9 +276,19 @@
                         </template>
                         <template v-else>
                             <div
-                                class="p-3 mt-3 bg-blue-50 text-blue-700 rounded-lg text-center text-xs border border-blue-200"
+                                class="p-3 mt-3 bg-blue-50 text-blue-700 rounded-lg text-center text-xs border border-blue-200 space-y-2"
                             >
-                                Shift masih aktif. Saldo aktual belum diinput oleh kasir.
+                                <p>
+                                    Shift masih aktif. Saldo aktual belum diinput oleh kasir.
+                                </p>
+                                <button
+                                    v-can="'transaction.validation_supervision'"
+                                    type="button"
+                                    class="btn btn-danger btn-xs cursor-pointer"
+                                    @click="openForceClose"
+                                >
+                                    Tutup Shift Paksa
+                                </button>
                             </div>
                         </template>
                     </div>
@@ -286,13 +308,35 @@ import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
 import { formatIDR as formatCurrency } from '@/Composable/currency-format.js'
 import { useEnum } from '@/Composable/useEnum'
+import { usePopUpStore } from '@/store/popup'
+import ForceCloseShiftPopUp from './Components/ForceCloseShiftPopUp.vue'
 
 const props = defineProps({
     shift: {
         type: Object,
         required: true,
     },
+    liveSummary: {
+        type: Object,
+        default: null,
+    },
 })
+
+const popUpStore = usePopUpStore()
+useEnum()
+
+const openForceClose = () => {
+    popUpStore.open({
+        title: 'Tutup Shift Paksa',
+        subTitle: `Shift #${props.shift.shift_number}`,
+        size: 'md',
+        component: ForceCloseShiftPopUp,
+        props: {
+            shift: props.shift,
+            liveSummary: props.liveSummary,
+        },
+    })
+}
 
 const { enums } = useEnum()
 

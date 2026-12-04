@@ -1,5 +1,5 @@
 <template>
-    <MainPage>
+    <MainPage v-feature="$enums.FeatureEnum.STOCK_ADJUSTMENTS">
         <template #header>
             <MainPageHeader
                 title="Penyesuaian Stok"
@@ -41,11 +41,26 @@
             </template>
             <template #actions="{ row }">
                 <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
-                    <!-- Review Supervisi (Draft) -->
+                    <!-- Edit Draf -->
                     <button
                         v-if="
                             row.status === $enums.AdjustmentStatus.Draft &&
-                            (can('inventory.adjust.validate') || can('inventory.adjust.view'))
+                            can($enums.PermissionEnum.INVENTORY_ADJUST_UPDATE)
+                        "
+                        type="button"
+                        class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Edit atau Ajukan Draf Penyesuaian"
+                        @click="openForm(row)"
+                    >
+                        <FontAwesomeIcon :icon="faPencil" />
+                        <span>Edit</span>
+                    </button>
+
+                    <!-- Review Supervisi (Pengajuan) -->
+                    <button
+                        v-if="
+                            row.status === $enums.AdjustmentStatus.PendingApproval &&
+                            can($enums.PermissionEnum.INVENTORY_ADJUST_VALIDATE)
                         "
                         type="button"
                         class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
@@ -54,18 +69,6 @@
                     >
                         <FontAwesomeIcon :icon="faCheck" />
                         <span>Review</span>
-                    </button>
-
-                    <!-- Cetak Berita Acara PDF -->
-                    <button
-                        v-if="can('inventory.adjust.view')"
-                        type="button"
-                        class="btn btn-flat btn-sm text-slate-600 hover:text-red-600 h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
-                        title="Cetak Berita Acara Penyesuaian"
-                        @click="exportPdf(row.id)"
-                    >
-                        <FontAwesomeIcon :icon="faFilePdf" />
-                        <span>Cetak</span>
                     </button>
                 </div>
             </template>
@@ -84,7 +87,7 @@
 
 <script setup>
 import { ref } from 'vue'
-import { faFilePdf, faCheck } from '@fortawesome/free-solid-svg-icons'
+import { faCheck, faPencil } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import axios from 'axios'
 import MainPage from '@/Components/UI/MainPage.vue'
@@ -104,11 +107,7 @@ const popUpStore = usePopUpStore()
 const { can } = useAuth()
 const { getLabel, getColor } = useEnum()
 
-const exportPdf = id => {
-    window.open(route('inventory.adjustments.export.pdf', id), '_blank')
-}
-
-defineProps({
+const props = defineProps({
     adjustments: {
         type: Object,
         default: () => ({ data: [], links: [] }),
@@ -116,6 +115,10 @@ defineProps({
     filters: {
         type: Object,
         default: () => ({}),
+    },
+    requiresSupervision: {
+        type: Boolean,
+        default: false,
     },
 })
 
@@ -140,12 +143,40 @@ const headers = [
 
 const isLoadingDetail = ref(false)
 
-const openForm = () => {
-    popUpStore.open({
-        title: 'Buat Draf Penyesuaian Stok',
-        size: '2xl',
-        component: AdjustmentFormPopUp,
-    })
+const openForm = async (item = null) => {
+    if (item?.id) {
+        isLoadingDetail.value = true
+        try {
+            let detail = item
+            if (!Array.isArray(item.items)) {
+                const response = await axios.get(route('inventory.adjustments.show', item.id))
+                detail = response.data
+            }
+            popUpStore.open({
+                title: 'Edit Draf Penyesuaian Stok',
+                size: '2xl',
+                component: AdjustmentFormPopUp,
+                props: {
+                    adjustment: detail,
+                    requiresSupervision: props.requiresSupervision,
+                },
+            })
+        } catch (error) {
+            console.error('Failed to load draft:', error)
+        } finally {
+            isLoadingDetail.value = false
+        }
+    } else {
+        popUpStore.open({
+            title: 'Buat Penyesuaian Stok',
+            size: '2xl',
+            component: AdjustmentFormPopUp,
+            props: {
+                adjustment: null,
+                requiresSupervision: props.requiresSupervision,
+            },
+        })
+    }
 }
 
 const openDetail = async item => {
@@ -158,6 +189,9 @@ const openDetail = async item => {
             size: 'lg',
             component: AdjustmentDetailPopUp,
             props: { adjustment: response.data },
+            events: {
+                edit: adjustment => openForm(adjustment),
+            },
         })
     } catch (error) {
         console.error('Failed to load detail:', error)

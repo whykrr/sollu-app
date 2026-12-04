@@ -30,6 +30,9 @@
             <template #outlet="{ row }">
                 <span>{{ row.outlet?.name || '-' }}</span>
             </template>
+            <template #outlet_device="{ row }">
+                <span class="text-slate-700">{{ row.outlet_device?.device_name || '-' }}</span>
+            </template>
             <template #status="{ row }">
                 <span
                     class="badge"
@@ -101,6 +104,7 @@ const headers = [
     },
     { label: 'Kasir', field: 'user_id', slot: 'user', sortable: false },
     { label: 'Outlet', field: 'outlet_id', slot: 'outlet', sortable: false },
+    { label: 'Perangkat POS', field: 'outlet_device_id', slot: 'outlet_device', sortable: false },
     { label: 'Status', field: 'status', slot: 'status', sortable: true },
     {
         label: 'Saldo Awal',

@@ -4,6 +4,7 @@ namespace Tests\Integration\Services\App\Inventory;
 
 use App\Enums\AdjustmentReason;
 use App\Enums\AdjustmentStatus;
+use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
 use App\Enums\SubscriptionStatus;
@@ -158,6 +159,7 @@ class StockAdjustmentServiceTest extends TestCase
         $data = [
             'outlet_id' => $outlet->id,
             'notes' => 'Test',
+            'is_draft' => false,
             'items' => [
                 [
                     'inventory_item_id' => $inventoryItem->id,
@@ -169,7 +171,19 @@ class StockAdjustmentServiceTest extends TestCase
             ],
         ];
 
+        $business->settings = [
+            'inventory_sod' => [
+                'enabled' => true,
+                'allow_owner_bypass' => false,
+                'rules' => ['stock_adjustment' => true],
+            ],
+        ];
+        $business->save();
+
+        $user->update(['is_root_user' => false]);
         $adj = $this->service->create($data, $user);
+        $this->assertEquals(AdjustmentStatus::PendingApproval, $adj->status);
+
         $user->update(['is_root_user' => true]);
         $approvedAdj = $this->service->approve($adj, $user);
 
@@ -202,6 +216,7 @@ class StockAdjustmentServiceTest extends TestCase
         $data = [
             'outlet_id' => $outlet->id,
             'notes' => 'Self created',
+            'is_draft' => false,
             'items' => [
                 [
                     'inventory_item_id' => $inventoryItem->id,
@@ -212,9 +227,10 @@ class StockAdjustmentServiceTest extends TestCase
                 ],
             ],
         ];
-        $adj = $this->service->create($data, $user);
-
         $user->update(['is_root_user' => false]);
+        $adj = $this->service->create($data, $user);
+        $this->assertEquals(AdjustmentStatus::PendingApproval, $adj->status);
+
         $this->service->approve($adj, $user);
     }
 
@@ -231,20 +247,22 @@ class StockAdjustmentServiceTest extends TestCase
 
         $user->update(['is_root_user' => false]);
 
-        $data = [
+        $adj = StockAdjustment::create([
+            'business_id' => $business->id,
             'outlet_id' => $outlet->id,
-            'notes' => 'Self created with SoD disabled',
-            'items' => [
-                [
-                    'inventory_item_id' => $inventoryItem->id,
-                    'reason' => AdjustmentReason::Correction->value,
-                    'qty_change' => 5,
-                    'unit_cost' => 100,
-                    'description' => 'Add 5',
-                ],
-            ],
-        ];
-        $adj = $this->service->create($data, $user);
+            'adjustment_number' => 'ADJ-TEST-SELF-001',
+            'status' => AdjustmentStatus::PendingApproval,
+            'requires_approval' => true,
+            'created_by' => $user->id,
+        ]);
+        $adj->items()->create([
+            'inventory_item_id' => $inventoryItem->id,
+            'reason' => AdjustmentReason::Correction,
+            'movement_type' => InventoryMovementType::Adjustment,
+            'qty_change' => 5,
+            'unit_cost' => 100,
+            'description' => 'Add 5',
+        ]);
         $approvedAdj = $this->service->approve($adj, $user);
 
         $this->assertEquals(AdjustmentStatus::Approved, $approvedAdj->status);
@@ -257,20 +275,22 @@ class StockAdjustmentServiceTest extends TestCase
 
         [$user, $business, $outlet, $inventoryItem] = $this->setupBaseData();
 
-        $data = [
+        $adj = StockAdjustment::create([
+            'business_id' => $business->id,
             'outlet_id' => $outlet->id,
-            'notes' => 'Test',
-            'items' => [
-                [
-                    'inventory_item_id' => $inventoryItem->id,
-                    'reason' => AdjustmentReason::Waste->value,
-                    'qty_change' => -5,
-                    'unit_cost' => null,
-                    'description' => 'Remove 5',
-                ],
-            ],
-        ];
-        $adj = $this->service->create($data, $user);
+            'adjustment_number' => 'ADJ-TEST-NEG-001',
+            'status' => AdjustmentStatus::PendingApproval,
+            'requires_approval' => true,
+            'created_by' => $user->id,
+        ]);
+        $adj->items()->create([
+            'inventory_item_id' => $inventoryItem->id,
+            'reason' => AdjustmentReason::Waste,
+            'movement_type' => InventoryMovementType::Waste,
+            'qty_change' => -5,
+            'unit_cost' => null,
+            'description' => 'Remove 5',
+        ]);
 
         $this->service->approve($adj, $user);
     }
@@ -279,20 +299,22 @@ class StockAdjustmentServiceTest extends TestCase
     {
         [$user, $business, $outlet, $inventoryItem] = $this->setupBaseData();
 
-        $data = [
+        $adj = StockAdjustment::create([
+            'business_id' => $business->id,
             'outlet_id' => $outlet->id,
-            'notes' => 'Test',
-            'items' => [
-                [
-                    'inventory_item_id' => $inventoryItem->id,
-                    'reason' => AdjustmentReason::Correction->value,
-                    'qty_change' => 5,
-                    'unit_cost' => 100,
-                    'description' => 'Add 5',
-                ],
-            ],
-        ];
-        $adj = $this->service->create($data, $user);
+            'adjustment_number' => 'ADJ-TEST-REJ-001',
+            'status' => AdjustmentStatus::PendingApproval,
+            'requires_approval' => true,
+            'created_by' => $user->id,
+        ]);
+        $adj->items()->create([
+            'inventory_item_id' => $inventoryItem->id,
+            'reason' => AdjustmentReason::Correction,
+            'movement_type' => InventoryMovementType::Adjustment,
+            'qty_change' => 5,
+            'unit_cost' => 100,
+            'description' => 'Add 5',
+        ]);
 
         $rejectedAdj = $this->service->reject($adj, 'Wrong items', $user);
 
@@ -307,6 +329,7 @@ class StockAdjustmentServiceTest extends TestCase
         $data = [
             'outlet_id' => $outlet->id,
             'notes' => 'Test',
+            'is_draft' => false,
             'items' => [
                 [
                     'inventory_item_id' => $inventoryItem->id,
@@ -318,7 +341,7 @@ class StockAdjustmentServiceTest extends TestCase
             ],
         ];
         $adj = $this->service->create($data, $user);
-        $this->service->approve($adj, $user);
+        $this->assertEquals(AdjustmentStatus::Approved, $adj->status);
 
         $balanceBefore = InventoryBalance::where('inventory_item_id', $inventoryItem->id)->first()->current_stock;
         $this->assertEquals(10, $balanceBefore);

@@ -76,7 +76,7 @@
             <td>
                 <strong>Nomor Referensi:</strong> {{ $adjustment->adjustment_number }}<br>
                 <strong>Tanggal Dibuat:</strong> {{ $adjustment->created_at->format('d M Y H:i') }}<br>
-                <strong>Status:</strong> <span style="text-transform: capitalize;">{{ $adjustment->status?->value ?? $adjustment->status }}</span>
+                <strong>Status:</strong> <span>{{ $adjustment->status?->label() ?? $adjustment->status }}</span>
             </td>
             <td>
                 <strong>Outlet:</strong> {{ $outlet ? $outlet->name : '-' }}<br>

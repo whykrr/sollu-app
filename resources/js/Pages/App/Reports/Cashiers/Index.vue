@@ -47,6 +47,9 @@
                     <span v-if="row.outlet_name" class="text-[11px] text-neutral-500">{{
                         row.outlet_name
                     }}</span>
+                    <span v-if="row.device_name" class="text-[11px] text-slate-400">
+                        POS: {{ row.device_name }}
+                    </span>
                 </div>
             </template>
             <template #shift_time="{ row }">

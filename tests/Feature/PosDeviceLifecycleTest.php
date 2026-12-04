@@ -6,10 +6,12 @@ use App\Enums\DeviceTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
+use App\Enums\ShiftStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Outlet;
 use App\Models\OutletDevice;
+use App\Models\Sales\Shift;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
@@ -256,5 +258,60 @@ class PosDeviceLifecycleTest extends TestCase
             'key' => 'allow_negative_stock',
             'value' => 'true',
         ]);
+    }
+
+    public function test_client_unpair_is_blocked_with_409_when_open_shift_exists_and_succeeds_after_close(): void
+    {
+        $this->device->update([
+            'client_device_uuid' => 'dev-uuid-001',
+            'hardware_fingerprint' => 'hw-sig-001',
+            'is_active' => true,
+        ]);
+        $this->cacheService->putDevice($this->device);
+
+        $shift = Shift::create([
+            'outlet_id' => $this->outlet->id,
+            'outlet_device_id' => $this->device->id,
+            'user_id' => $this->user->id,
+            'shift_number' => 'SH-GUARD-01',
+            'opening_cash' => 100000,
+            'status' => ShiftStatus::Open,
+        ]);
+
+        Sanctum::actingAs($this->device, ['pos:access']);
+
+        $blockedResponse = $this->withHeaders([
+            'X-DEVICE-UUID' => 'dev-uuid-001',
+            'X-HARDWARE-SIGNATURE' => 'hw-sig-001',
+        ])->postJson('http://api.sollu.test/pos/device/unpair', [
+            'pin' => '123456',
+        ]);
+
+        $blockedResponse->assertStatus(409)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error_code', 'OPEN_SHIFT_EXISTS')
+            ->assertJsonPath('data.shift_id', $shift->id);
+
+        $this->device->refresh();
+        $this->assertTrue((bool) $this->device->is_active);
+        $this->assertNull($this->device->unpaired_at);
+
+        // Close shift -> unpair should now pass
+        $shift->update([
+            'status' => ShiftStatus::Closed,
+            'closing_cash' => 100000,
+            'closed_at' => now(),
+        ]);
+
+        $okResponse = $this->withHeaders([
+            'X-DEVICE-UUID' => 'dev-uuid-001',
+            'X-HARDWARE-SIGNATURE' => 'hw-sig-001',
+        ])->postJson('http://api.sollu.test/pos/device/unpair', [
+            'pin' => '123456',
+        ]);
+
+        $okResponse->assertStatus(200)
+            ->assertJsonPath('message', 'Perangkat berhasil diputus dari outlet.');
+        $this->assertFalse((bool) $this->device->fresh()->is_active);
     }
 }

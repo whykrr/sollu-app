@@ -14,6 +14,7 @@ use App\Models\OutletDevice;
 use App\Services\App\Outlet\ManageOutletDeviceService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\ValidationException;
 
 class OutletDeviceController extends Controller
 {
@@ -43,7 +44,14 @@ class OutletDeviceController extends Controller
 
     public function destroy(Request $request, Outlet $outlet, OutletDevice $device)
     {
-        $this->service->deleteDevice($device, $request->user());
+        try {
+            $this->service->deleteDevice($device, $request->user());
+        } catch (ValidationException $e) {
+            return redirect()->back()->with(
+                FlashDataVariable::FAILED->value,
+                $e->getMessage()
+            );
+        }
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,
@@ -80,6 +88,14 @@ class OutletDeviceController extends Controller
             403,
             'Anda tidak memiliki izin untuk memutus koneksi perangkat.'
         );
+
+        $blockingShift = $this->service->findBlockingOpenShift($device);
+        if ($blockingShift) {
+            return redirect()->back()->with(
+                FlashDataVariable::FAILED->value,
+                $this->service->buildOpenShiftBlockMessage($device, $blockingShift, 'diputuskan koneksinya')
+            );
+        }
 
         $device->tokens()->delete();
         $device->update([

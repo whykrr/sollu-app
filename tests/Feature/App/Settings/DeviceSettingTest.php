@@ -2,14 +2,17 @@
 
 namespace Tests\Feature\App\Settings;
 
+use App\Constants\FlashDataVariable;
 use App\Enums\DeviceTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
+use App\Enums\ShiftStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Feature;
 use App\Models\Outlet;
 use App\Models\OutletDevice;
+use App\Models\Sales\Shift;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
@@ -292,6 +295,72 @@ class DeviceSettingTest extends TestCase
             ->delete("http://{$this->appDomain}/settings/devices/{$device->id}");
 
         $response->assertRedirect();
+        $this->assertDatabaseMissing('outlet_devices', ['id' => $device->id]);
+    }
+
+    public function test_it_blocks_backoffice_unpair_deactivate_and_delete_when_device_has_open_shift()
+    {
+        $device = OutletDevice::create([
+            'outlet_id' => $this->outletA->id,
+            'device_name' => 'Kasir Shift Aktif',
+            'device_type' => DeviceTypeEnum::POS_TERMINAL->value,
+            'client_device_uuid' => 'uuid-shift-lock',
+            'hardware_fingerprint' => 'fp-shift-lock',
+            'is_active' => true,
+        ]);
+        $device->createToken('pos-client');
+
+        $shift = Shift::create([
+            'outlet_id' => $this->outletA->id,
+            'outlet_device_id' => $device->id,
+            'user_id' => $this->user->id,
+            'shift_number' => 'SH-LOCK-01',
+            'opening_cash' => 150000,
+            'status' => ShiftStatus::Open,
+        ]);
+
+        // 1. Unpair must be blocked
+        $unpairResp = $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/settings/devices/{$device->id}/unpair");
+        $unpairResp->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::FAILED->value);
+        $this->assertCount(1, $device->fresh()->tokens);
+        $this->assertTrue((bool) $device->fresh()->is_active);
+
+        // 2. Deactivate must be blocked
+        $deactivateResp = $this->actingAs($this->user, 'business')
+            ->put("http://{$this->appDomain}/settings/devices/{$device->id}", [
+                'device_name' => 'Kasir Shift Aktif',
+                'device_type' => DeviceTypeEnum::POS_TERMINAL->value,
+                'is_active' => false,
+            ]);
+        $deactivateResp->assertSessionHasErrors('is_active');
+        $this->assertTrue((bool) $device->fresh()->is_active);
+
+        // 3. Delete must be blocked
+        $deleteResp = $this->actingAs($this->user, 'business')
+            ->delete("http://{$this->appDomain}/settings/devices/{$device->id}");
+        $deleteResp->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::FAILED->value);
+        $this->assertDatabaseHas('outlet_devices', ['id' => $device->id]);
+
+        // 4. Close shift -> unpair & delete succeed
+        $shift->update([
+            'status' => ShiftStatus::Closed,
+            'closing_cash' => 150000,
+            'closed_at' => now(),
+        ]);
+
+        $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/settings/devices/{$device->id}/unpair")
+            ->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value);
+        $this->assertCount(0, $device->fresh()->tokens);
+
+        $this->actingAs($this->user, 'business')
+            ->delete("http://{$this->appDomain}/settings/devices/{$device->id}")
+            ->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value);
         $this->assertDatabaseMissing('outlet_devices', ['id' => $device->id]);
     }
 }

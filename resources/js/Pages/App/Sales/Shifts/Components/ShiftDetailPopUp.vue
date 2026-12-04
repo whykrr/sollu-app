@@ -38,6 +38,16 @@
                 <span class="text-xs text-slate-500 block mb-0.5">Outlet</span>
                 <span class="font-medium text-slate-800">{{ shift.outlet?.name || '-' }}</span>
             </div>
+            <div>
+                <span class="text-xs text-slate-500 block mb-0.5">Perangkat POS</span>
+                <span class="font-medium text-slate-800">{{
+                    shift.outlet_device?.device_name || '-'
+                }}</span>
+            </div>
+            <div v-if="shift.closed_by_user?.name">
+                <span class="text-xs text-slate-500 block mb-0.5">Ditutup Oleh</span>
+                <span class="font-medium text-slate-800">{{ shift.closed_by_user.name }}</span>
+            </div>
         </div>
 
         <!-- Ringkasan Kas (X/Z Report Summary) -->
@@ -208,7 +218,17 @@
 
         <!-- Teleport Actions to Drawer Footer -->
         <Teleport v-if="isMounted" to="#popUpFooter">
-            <div class="flex items-center justify-end w-full">
+            <div class="flex items-center justify-between gap-2 w-full">
+                <button
+                    v-if="shift?.status === $enums.ShiftStatus.Open"
+                    v-can="'transaction.validation_supervision'"
+                    type="button"
+                    class="btn btn-danger btn-sm cursor-pointer"
+                    @click="openForceClose"
+                >
+                    Tutup Shift Paksa
+                </button>
+                <span v-else></span>
                 <button type="button" class="btn btn-flat btn-sm" @click="popUpStore.close()">
                     Tutup
                 </button>
@@ -233,6 +253,7 @@ import { useModalStore } from '@/store/notification'
 import { formatDateTimeSimple } from '@/Composable/date'
 import { formatIDR as formatCurrency } from '@/Composable/currency-format'
 import { useEnum } from '@/Composable/useEnum'
+import ForceCloseShiftPopUp from './ForceCloseShiftPopUp.vue'
 
 const props = defineProps({
     shiftId: {
@@ -243,6 +264,19 @@ const props = defineProps({
 
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
+
+const openForceClose = () => {
+    if (!shift.value) return
+    popUpStore.open({
+        title: 'Tutup Shift Paksa',
+        subTitle: `Shift #${shift.value.shift_number}`,
+        size: 'md',
+        component: ForceCloseShiftPopUp,
+        props: {
+            shift: shift.value,
+        },
+    })
+}
 const { enums } = useEnum()
 
 const isMounted = ref(false)
