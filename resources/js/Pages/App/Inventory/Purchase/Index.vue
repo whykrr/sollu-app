@@ -239,7 +239,7 @@ const openForm = async (mode = 'po', item = null) => {
               ? 'Pembelian Langsung (Direct Purchase)'
               : 'Pesanan Pembelian Baru (PO)',
         subTitle: item ? '#' + item.po_number : undefined,
-        size: 'xl',
+        size: '2xl',
         component: Form,
         props: {
             purchase: data,
@@ -256,7 +256,7 @@ const openReceive = async item => {
     popUpStore.open({
         title: 'Penerimaan Barang',
         subTitle: '#' + data.po_number,
-        size: 'xl',
+        size: '2xl',
         component: Receive,
         props: { purchase: data },
     })
@@ -270,7 +270,7 @@ const openReturn = async (item, selectedReceipt = null) => {
         subTitle: selectedReceipt
             ? `#${data.po_number} (${selectedReceipt.delivery_order_number || selectedReceipt.receipt_number})`
             : '#' + data.po_number,
-        size: 'xl',
+        size: '2xl',
         component: ReturnFormPopUp,
         props: {
             purchase: data,

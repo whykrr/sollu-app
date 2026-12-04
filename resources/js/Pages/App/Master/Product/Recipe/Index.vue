@@ -178,7 +178,7 @@ const openModal = (recipe = null) => {
         subTitle: recipe
             ? 'Memperbarui resep akan membuat nomor versi baru dan menonaktifkan versi sebelumnya'
             : 'Tentukan formula resep dan bahan baku produk',
-        size: 'lg',
+        size: 'xl',
         component: Form,
         props: {
             recipe,

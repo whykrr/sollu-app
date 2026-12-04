@@ -43,79 +43,85 @@
             </div>
 
             <!-- Recipe Table -->
-            <div v-else class="overflow-x-auto touch-pan-x">
-                <table class="w-full text-left text-xs min-w-[550px]">
-                    <thead>
-                        <tr
-                            class="border-b border-slate-200 text-slate-500 font-semibold bg-slate-50/50"
+            <div v-else class="space-y-2">
+                <div
+                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+                >
+                    <table class="w-full text-left text-xs min-w-[680px] border-collapse">
+                        <thead
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
                         >
-                            <th class="p-2">Bahan Baku</th>
-                            <th class="p-2 w-28">Jumlah (Qty)</th>
-                            <th class="p-2 w-20">Satuan</th>
-                            <th class="p-2 w-32 text-right">Estimasi Biaya</th>
-                            <th class="p-2 w-12 text-center">Aksi</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-100">
-                        <tr
-                            v-for="(item, index) in form.recipe_items"
-                            :key="index"
-                            class="hover:bg-slate-50/50 transition-colors"
-                        >
-                            <td class="p-2">
-                                <SearchableDropdownField
-                                    v-model="item.product_item_id"
-                                    :options="rawMaterialOptions"
-                                    placeholder="Pilih Bahan Baku"
-                                    search-placeholder="Cari bahan baku..."
-                                    class="w-full"
-                                    :error="form.errors[`recipes.${index}.product_item_id`]"
-                                    @update:model-value="onRawMaterialChange(item)"
-                                />
-                            </td>
-                            <td class="p-2">
-                                <NumberField
-                                    v-model="item.qty"
-                                    placeholder="0.0"
-                                    step="0.001"
-                                    min="0.0001"
-                                    :error="form.errors[`recipes.${index}.qty`]"
-                                />
-                            </td>
-                            <td class="p-2">
-                                <span
-                                    class="inline-block px-2 py-1 rounded bg-slate-100 text-slate-700 font-medium text-xs"
-                                >
-                                    {{ item.uom || '-' }}
-                                </span>
-                            </td>
-                            <td class="p-2 text-right font-medium text-slate-700">
-                                {{ formatIDR(getItemCost(item)) }}
-                            </td>
-                            <td class="p-2 text-center">
-                                <button
-                                    type="button"
-                                    class="p-1 text-slate-400 hover:text-red-500 transition-colors cursor-pointer"
-                                    title="Hapus baris"
-                                    @click="removeIngredient(index)"
-                                >
-                                    <FontAwesomeIcon :icon="faTrash" />
-                                </button>
-                            </td>
-                        </tr>
-                    </tbody>
-                    <tfoot>
-                        <tr class="border-t-2 border-slate-200 font-semibold bg-slate-50">
-                            <td colspan="3" class="p-2.5 text-right text-slate-700">
-                                Total Estimasi HPP Bahan Baku:
-                            </td>
-                            <td class="p-2.5 text-right text-main font-bold">
-                                {{ formatIDR(totalEstimatedCost) }}
-                            </td>
-                            <td></td>
-                        </tr>
-                    </tfoot>
-                </table>
+                            <tr>
+                                <th class="px-2.5 py-2 min-w-[230px]">Bahan Baku</th>
+                                <th class="px-2.5 py-2 min-w-[125px]">Jumlah (Qty)</th>
+                                <th class="px-2.5 py-2 min-w-[85px] text-center">Satuan</th>
+                                <th class="px-2.5 py-2 min-w-[130px] text-right">Estimasi Biaya</th>
+                                <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 bg-white">
+                            <tr
+                                v-for="(item, index) in form.recipe_items"
+                                :key="index"
+                                class="align-top whitespace-nowrap hover:bg-slate-50/60 transition-colors"
+                            >
+                                <td class="px-2 py-2">
+                                    <SearchableDropdownField
+                                        v-model="item.product_item_id"
+                                        size="sm"
+                                        :options="rawMaterialOptions"
+                                        placeholder="Pilih Bahan Baku"
+                                        search-placeholder="Cari bahan baku..."
+                                        :error="form.errors[`recipes.${index}.product_item_id`]"
+                                        @update:model-value="onRawMaterialChange(item)"
+                                    />
+                                </td>
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        v-model="item.qty"
+                                        size="sm"
+                                        placeholder="0.0"
+                                        step="0.001"
+                                        min="0.0001"
+                                        :error="form.errors[`recipes.${index}.qty`]"
+                                    />
+                                </td>
+                                <td class="px-2.5 py-2.5 text-center">
+                                    <span
+                                        class="inline-block px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium text-xs"
+                                    >
+                                        {{ item.uom || '-' }}
+                                    </span>
+                                </td>
+                                <td class="px-2.5 py-2.5 text-right font-medium text-slate-700">
+                                    {{ formatIDR(getItemCost(item)) }}
+                                </td>
+                                <td class="px-2 py-2 text-center">
+                                    <button
+                                        type="button"
+                                        class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
+                                        title="Hapus baris"
+                                        @click="removeIngredient(index)"
+                                    >
+                                        <FontAwesomeIcon :icon="faTrash" />
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Ringkasan Total Estimasi HPP Bahan Baku (di luar container table) -->
+                <div
+                    class="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                    <span class="text-xs font-semibold text-slate-700">
+                        Total Estimasi HPP Bahan Baku
+                    </span>
+                    <span class="text-sm font-bold text-main">
+                        {{ formatIDR(totalEstimatedCost) }}
+                    </span>
+                </div>
             </div>
 
             <div v-if="recipeErrorMessage" class="text-xs text-red-500 mt-1">

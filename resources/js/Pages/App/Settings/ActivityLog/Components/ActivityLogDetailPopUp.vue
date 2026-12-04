@@ -75,31 +75,41 @@
                 >
                     Perubahan Data
                 </span>
-                <div class="border border-slate-200 rounded-lg overflow-hidden">
-                    <table class="w-full text-xs text-left">
+                <div class="border border-slate-200 rounded-lg overflow-x-auto floating-scroll">
+                    <table class="w-full text-xs text-left min-w-[640px] border-collapse">
                         <thead
-                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold"
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
-                                <th class="py-2 px-3">Field / Kolom</th>
-                                <th class="py-2 px-3">Nilai Sebelum</th>
-                                <th class="py-2 px-3">Nilai Sesudah</th>
+                                <th class="px-3 py-2 min-w-[160px]">Field / Kolom</th>
+                                <th class="px-3 py-2 min-w-[220px]">Nilai Sebelum</th>
+                                <th class="px-3 py-2 min-w-[220px]">Nilai Sesudah</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100">
+                        <tbody class="divide-y divide-slate-100 bg-white">
                             <tr
                                 v-for="item in diffItems"
                                 :key="item.key"
-                                class="hover:bg-slate-50/50"
+                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
                             >
-                                <td class="py-2 px-3 font-mono font-medium text-slate-700">
+                                <td class="px-3 py-2 font-mono font-medium text-slate-700">
                                     {{ item.key }}
                                 </td>
-                                <td class="py-2 px-3 text-danger bg-danger/5 font-mono">
-                                    {{ formatValue(item.old) }}
+                                <td class="px-3 py-2 text-danger bg-danger/5 font-mono">
+                                    <div
+                                        class="max-w-[220px] truncate"
+                                        :title="formatValue(item.old)"
+                                    >
+                                        {{ formatValue(item.old) }}
+                                    </div>
                                 </td>
-                                <td class="py-2 px-3 text-success bg-success/5 font-mono">
-                                    {{ formatValue(item.new) }}
+                                <td class="px-3 py-2 text-success bg-success/5 font-mono">
+                                    <div
+                                        class="max-w-[220px] truncate"
+                                        :title="formatValue(item.new)"
+                                    >
+                                        {{ formatValue(item.new) }}
+                                    </div>
                                 </td>
                             </tr>
                         </tbody>

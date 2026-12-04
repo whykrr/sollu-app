@@ -290,32 +290,43 @@
                     </h3>
                 </div>
 
-                <div class="border border-slate-200 rounded-lg overflow-x-auto -mx-1 sm:mx-0">
-                    <table class="w-full text-xs text-left min-w-[640px]">
+                <div
+                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+                >
+                    <table class="w-full text-xs text-left min-w-[640px] border-collapse">
                         <thead
-                            class="bg-slate-100 text-slate-600 font-medium border-b border-slate-200"
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
                         >
                             <tr>
-                                <th class="py-2 px-3 w-10 text-center">No</th>
-                                <th class="py-2 px-3">Item / Bahan</th>
-                                <th class="py-2 px-3 w-20 text-center">Satuan</th>
-                                <th class="py-2 px-3 w-24 text-right">Qty Dikirim</th>
-                                <th v-if="isReceived" class="py-2 px-3 w-24 text-right">
+                                <th class="px-2.5 py-2 w-10 text-center">#</th>
+                                <th class="px-2.5 py-2 min-w-[220px]">Item / Bahan</th>
+                                <th class="px-2.5 py-2 min-w-[90px] text-center">Satuan</th>
+                                <th class="px-2.5 py-2 min-w-[110px] text-right">Qty Dikirim</th>
+                                <th v-if="isReceived" class="px-2.5 py-2 min-w-[110px] text-right">
                                     Qty Diterima
                                 </th>
-                                <th v-if="isReceived" class="py-2 px-3 w-20 text-right">Selisih</th>
+                                <th v-if="isReceived" class="px-2.5 py-2 min-w-[110px] text-right">
+                                    Selisih
+                                </th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-100 bg-white">
                             <tr
                                 v-for="(item, idx) in transferData.items"
                                 :key="item.id"
-                                class="hover:bg-slate-50 transition-colors"
+                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
                             >
-                                <td class="py-2 px-3 text-center text-slate-400">{{ idx + 1 }}</td>
-                                <td class="py-2 px-3">
+                                <td class="px-2.5 py-2 text-center font-semibold text-slate-400">
+                                    {{ idx + 1 }}
+                                </td>
+                                <td class="px-2.5 py-2">
                                     <div
-                                        class="font-semibold text-slate-800 break-words whitespace-normal leading-snug"
+                                        class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                        :title="
+                                            item.inventory_item?.name ||
+                                            item.inventoryItem?.name ||
+                                            '-'
+                                        "
                                     >
                                         {{
                                             item.inventory_item?.name ||
@@ -331,23 +342,23 @@
                                         {{ item.inventory_item?.sku || item.inventoryItem?.sku }}
                                     </div>
                                 </td>
-                                <td class="py-2 px-3 text-center text-slate-600">
+                                <td class="px-2.5 py-2 text-center text-slate-600">
                                     {{
                                         item.inventory_item?.uom?.name ||
                                         item.inventoryItem?.uom?.name ||
                                         '-'
                                     }}
                                 </td>
-                                <td class="py-2 px-3 text-right font-medium text-slate-800">
+                                <td class="px-2.5 py-2 text-right font-medium text-slate-800">
                                     {{ item.qty_formatted }}
                                 </td>
                                 <td
                                     v-if="isReceived"
-                                    class="py-2 px-3 text-right font-medium text-emerald-700"
+                                    class="px-2.5 py-2 text-right font-medium text-emerald-700"
                                 >
                                     {{ item.qty_received_formatted || '0' }}
                                 </td>
-                                <td v-if="isReceived" class="py-2 px-3 text-right">
+                                <td v-if="isReceived" class="px-2.5 py-2 text-right">
                                     <span
                                         class="font-semibold"
                                         :class="
@@ -365,7 +376,8 @@
                                     </span>
                                     <div
                                         v-if="item.difference_reason"
-                                        class="text-[10px] text-rose-500 italic mt-0.5"
+                                        class="text-[10px] text-rose-500 italic mt-0.5 max-w-[160px] truncate ml-auto"
+                                        :title="item.difference_reason"
                                     >
                                         {{ item.difference_reason }}
                                     </div>

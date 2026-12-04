@@ -115,6 +115,10 @@
                 </div>
             </div>
 
+            <div v-if="form.errors.items" class="text-danger text-xs mb-1">
+                {{ form.errors.items }}
+            </div>
+
             <!-- Petunjuk Jika Outlet Belum Terpilih -->
             <div
                 v-if="!form.outlet_id"
@@ -140,201 +144,204 @@
                 </button>
             </div>
 
-            <!-- Daftar Item -->
-            <div v-else class="space-y-2 max-h-96 overflow-y-auto pr-1">
+            <!-- Daftar Item (Tabel Single-Line Horizontal Scroll) -->
+            <div v-else class="space-y-2">
                 <div
-                    v-for="(item, index) in form.items"
-                    :key="item.inventory_item_id || index"
-                    class="p-2.5 border border-slate-200 rounded-lg bg-white space-y-2"
+                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
                 >
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-2 min-w-0">
-                            <span class="text-xs font-bold text-slate-400 w-5 text-center">
-                                {{ index + 1 }}.
-                            </span>
-                            <div class="min-w-0">
-                                <div
-                                    class="font-bold text-xs text-slate-800 break-words whitespace-normal leading-snug"
-                                >
-                                    {{ item.name }}
-                                </div>
-                                <div class="text-[11px] text-slate-400 truncate">
-                                    SKU: {{ item.sku || '-' }} | Satuan Dasar:
-                                    <span class="font-medium text-slate-600">{{
-                                        item.base_uom_name || '-'
-                                    }}</span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <button
-                            type="button"
-                            class="btn btn-flat btn-sm text-danger h-7 w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
-                            title="Hapus barang"
-                            @click="removeItem(index)"
-                        >
-                            <FontAwesomeIcon :icon="faTrash" />
-                        </button>
-                    </div>
-
-                    <!-- Input Grid: Satuan Beli, Kuantitas, Harga Beli, Diskon, Pajak -->
-                    <div class="grid grid-cols-12 gap-2 items-end pt-1.5 border-t border-slate-100">
-                        <!-- Satuan Pembelian (UOM) -->
-                        <div class="col-span-12 sm:col-span-3">
-                            <SearchableDropdownField
-                                :id="'uom_' + index"
-                                v-model="item.uom_id"
-                                label="Satuan Beli"
-                                size="sm"
-                                placeholder="Pilih Satuan..."
-                                search-placeholder="Cari satuan..."
-                                :options="uomOptions"
-                                :searchable="true"
-                                :error="form.errors[`items.${index}.uom_id`]"
-                                required
-                            />
-                        </div>
-
-                        <!-- Kuantitas Pesan -->
-                        <div class="col-span-6 sm:col-span-2">
-                            <NumberField
-                                :id="'qty_' + index"
-                                v-model="item.qty_ordered"
-                                label="Kuantitas"
-                                class="sm"
-                                min="0.0001"
-                                step="any"
-                                :class="{
-                                    'is-invalid': form.errors[`items.${index}.qty_ordered`],
-                                }"
-                                :error="form.errors[`items.${index}.qty_ordered`]"
-                                required
-                            />
-                        </div>
-
-                        <!-- Harga Satuan Beli -->
-                        <div class="col-span-6 sm:col-span-3">
-                            <NumberField
-                                :id="'price_' + index"
-                                v-model="item.purchase_price"
-                                label="Harga Satuan (Rp)"
-                                class="sm"
-                                min="0"
-                                step="any"
-                                :class="{
-                                    'is-invalid': form.errors[`items.${index}.purchase_price`],
-                                }"
-                                :error="form.errors[`items.${index}.purchase_price`]"
-                                required
-                            />
-                        </div>
-
-                        <!-- Potongan Diskon (Rp) -->
-                        <div class="col-span-6 sm:col-span-2">
-                            <NumberField
-                                :id="'disc_' + index"
-                                v-model="item.discount_amount"
-                                label="Diskon (Rp)"
-                                class="sm"
-                                min="0"
-                                step="any"
-                                :class="{
-                                    'is-invalid': form.errors[`items.${index}.discount_amount`],
-                                }"
-                                :error="form.errors[`items.${index}.discount_amount`]"
-                            />
-                        </div>
-
-                        <!-- Pajak (Rp) -->
-                        <div class="col-span-6 sm:col-span-2">
-                            <NumberField
-                                :id="'tax_' + index"
-                                v-model="item.tax_amount"
-                                label="Pajak (Rp)"
-                                class="sm"
-                                min="0"
-                                step="any"
-                                :class="{
-                                    'is-invalid': form.errors[`items.${index}.tax_amount`],
-                                }"
-                                :error="form.errors[`items.${index}.tax_amount`]"
-                            />
-                        </div>
-                    </div>
-
-                    <!-- Konversi Satuan untuk Mode Beli Langsung & Subtotal Row -->
-                    <div
-                        class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-dashed border-slate-100 bg-slate-50/50 p-2 rounded"
+                    <table
+                        class="w-full text-xs text-left border-collapse"
+                        :class="purchaseMode === 'direct' ? 'min-w-[1180px]' : 'min-w-[1000px]'"
                     >
-                        <div v-if="purchaseMode === 'direct'" class="flex items-center gap-2">
-                            <div class="w-32">
-                                <NumberField
-                                    :id="'conv_' + index"
-                                    v-model="item.conversion_factor"
-                                    label="Faktor Konversi"
-                                    class="sm"
-                                    min="0.0001"
-                                    step="any"
-                                    :class="{
-                                        'is-invalid':
-                                            form.errors[`items.${index}.conversion_factor`],
-                                    }"
-                                    :error="form.errors[`items.${index}.conversion_factor`]"
-                                    required
-                                />
-                            </div>
-                            <div class="text-[11px] text-slate-500 self-end pb-1">
-                                Masuk Stok:
-                                <span class="font-bold text-emerald-600"
-                                    >{{
+                        <thead
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        >
+                            <tr>
+                                <th class="px-2.5 py-2 w-10 text-center">#</th>
+                                <th class="px-2.5 py-2 min-w-[210px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[155px]">
+                                    Satuan Beli <span class="text-danger">*</span>
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[105px]">
+                                    Qty <span class="text-danger">*</span>
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[140px]">
+                                    Harga Satuan (Rp) <span class="text-danger">*</span>
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[120px]">Diskon (Rp)</th>
+                                <th class="px-2.5 py-2 min-w-[120px]">Pajak (Rp)</th>
+                                <th
+                                    v-if="purchaseMode === 'direct'"
+                                    class="px-2.5 py-2 min-w-[130px]"
+                                >
+                                    Faktor Konversi <span class="text-danger">*</span>
+                                </th>
+                                <th
+                                    v-if="purchaseMode === 'direct'"
+                                    class="px-2.5 py-2 min-w-[115px] text-right"
+                                >
+                                    Masuk Stok
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[125px] text-right">Subtotal</th>
+                                <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 bg-white">
+                            <tr
+                                v-for="(item, index) in form.items"
+                                :key="item.inventory_item_id || index"
+                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                            >
+                                <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
+                                    {{ index + 1 }}
+                                </td>
+
+                                <td class="px-2.5 py-2">
+                                    <div
+                                        class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                        :title="item.name"
+                                    >
+                                        {{ item.name }}
+                                    </div>
+                                    <div class="text-[11px] text-slate-400">
+                                        SKU: {{ item.sku || '-' }} • Dasar:
+                                        <span class="font-medium text-slate-600">
+                                            {{ item.base_uom_name || '-' }}
+                                        </span>
+                                    </div>
+                                </td>
+
+                                <td class="px-2 py-2">
+                                    <SearchableDropdownField
+                                        :id="'uom_' + index"
+                                        v-model="item.uom_id"
+                                        size="sm"
+                                        placeholder="Pilih Satuan..."
+                                        search-placeholder="Cari satuan..."
+                                        :options="uomOptions"
+                                        :searchable="true"
+                                        :error="form.errors[`items.${index}.uom_id`]"
+                                        required
+                                    />
+                                </td>
+
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        :id="'qty_' + index"
+                                        v-model="item.qty_ordered"
+                                        size="sm"
+                                        min="0.0001"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.qty_ordered`]"
+                                        required
+                                    />
+                                </td>
+
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        :id="'price_' + index"
+                                        v-model="item.purchase_price"
+                                        size="sm"
+                                        min="0"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.purchase_price`]"
+                                        required
+                                    />
+                                </td>
+
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        :id="'disc_' + index"
+                                        v-model="item.discount_amount"
+                                        size="sm"
+                                        min="0"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.discount_amount`]"
+                                    />
+                                </td>
+
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        :id="'tax_' + index"
+                                        v-model="item.tax_amount"
+                                        size="sm"
+                                        min="0"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.tax_amount`]"
+                                    />
+                                </td>
+
+                                <td v-if="purchaseMode === 'direct'" class="px-2 py-2">
+                                    <NumberField
+                                        :id="'conv_' + index"
+                                        v-model="item.conversion_factor"
+                                        size="sm"
+                                        min="0.0001"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.conversion_factor`]"
+                                        required
+                                    />
+                                    <div
+                                        v-if="
+                                            item.uom_id !== item.base_uom_id &&
+                                            Number(item.conversion_factor) === 1
+                                        "
+                                        class="text-[10px] text-amber-600 font-medium mt-0.5 flex items-center gap-1"
+                                        :title="`Satuan beli berbeda dengan satuan dasar (${item.base_uom_name}), faktor konversi masih 1`"
+                                    >
+                                        <FontAwesomeIcon :icon="faExclamationTriangle" />
+                                        <span>Cek konversi</span>
+                                    </div>
+                                </td>
+
+                                <td
+                                    v-if="purchaseMode === 'direct'"
+                                    class="px-2.5 py-2.5 text-right font-bold text-emerald-600"
+                                >
+                                    {{
                                         formatQuantity(
                                             Number(item.qty_ordered || 0) *
                                                 Number(item.conversion_factor || 1)
                                         )
                                     }}
-                                    {{ item.base_uom_name }}</span
-                                >
-                            </div>
-                        </div>
-                        <div v-else class="text-[11px] text-slate-400">
-                            Subtotal = (Qty × Harga) - Diskon + Pajak
-                        </div>
+                                    <span class="font-normal text-slate-400">
+                                        {{ item.base_uom_name }}
+                                    </span>
+                                </td>
 
-                        <div class="text-right">
-                            <span class="text-[11px] text-slate-400 mr-2">Subtotal Baris:</span>
-                            <span class="font-bold text-xs text-slate-800">
-                                {{ formatCurrency(calculateRowSubtotal(item)) }}
-                            </span>
-                        </div>
-                    </div>
+                                <td class="px-2.5 py-2.5 text-right font-bold text-slate-800">
+                                    {{ formatCurrency(calculateRowSubtotal(item)) }}
+                                </td>
 
-                    <!-- Peringatan Faktor Konversi Jika Satuan Berbeda Tapi Nilai 1 (Beli Langsung) -->
-                    <div
-                        v-if="
-                            purchaseMode === 'direct' &&
-                            item.uom_id !== item.base_uom_id &&
-                            Number(item.conversion_factor) === 1
-                        "
-                        class="p-2 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-800 flex items-start gap-1.5"
-                    >
-                        <FontAwesomeIcon
-                            :icon="faExclamationTriangle"
-                            class="text-amber-500 mt-0.5 shrink-0"
-                        />
-                        <div>
-                            <span class="font-semibold">Perhatian:</span> Satuan beli yang dipilih
-                            berbeda dengan satuan dasar inventori (<strong>{{
-                                item.base_uom_name
-                            }}</strong
-                            >), tetapi faktor konversi masih bernilai 1. Pastikan isi konversinya
-                            sudah benar.
-                        </div>
-                    </div>
+                                <td class="px-2 py-2 text-center">
+                                    <button
+                                        type="button"
+                                        class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
+                                        title="Hapus barang"
+                                        @click="removeItem(index)"
+                                    >
+                                        <FontAwesomeIcon :icon="faTrash" />
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
 
-                <!-- Error Global Items Jika Ada -->
-                <div v-if="form.errors.items" class="text-danger text-xs mt-1">
-                    {{ form.errors.items }}
+                <!-- Peringatan Faktor Konversi Satuan -->
+                <div
+                    v-if="hasConversionMismatch"
+                    class="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800 flex items-start gap-1.5"
+                >
+                    <FontAwesomeIcon
+                        :icon="faExclamationTriangle"
+                        class="text-amber-500 mt-0.5 shrink-0"
+                    />
+                    <div>
+                        <span class="font-semibold">Perhatian:</span> Ada item dengan satuan beli
+                        berbeda dari satuan dasar inventori, tetapi faktor konversi masih bernilai
+                        1. Pastikan nilai konversi sudah sesuai.
+                    </div>
                 </div>
             </div>
 
@@ -532,6 +539,13 @@ const totalAmount = computed(() => {
 
 const totalQty = computed(() => {
     return form.items.reduce((sum, item) => sum + Number(item.qty_ordered || 0), 0)
+})
+
+const hasConversionMismatch = computed(() => {
+    if (purchaseMode.value !== 'direct') return false
+    return form.items.some(
+        item => item.uom_id !== item.base_uom_id && Number(item.conversion_factor) === 1
+    )
 })
 
 const formatCurrency = value => {

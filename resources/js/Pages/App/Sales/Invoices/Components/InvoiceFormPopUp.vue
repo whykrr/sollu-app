@@ -128,52 +128,57 @@
                 Pilih outlet penjualan terlebih dahulu untuk mencari dan memilih produk.
             </div>
 
-            <!-- Items Table -->
-            <div class="overflow-x-auto border border-slate-200 rounded-lg">
-                <table class="table-compact w-full text-xs">
+            <!-- Empty State Jika Belum Ada Item -->
+            <div
+                v-if="form.items.length === 0"
+                class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50 space-y-2"
+            >
+                <FontAwesomeIcon
+                    :icon="faBoxesStacked"
+                    class="text-2xl text-slate-300 block mx-auto"
+                />
+                <p>Belum ada item ditambahkan. Klik tombol di atas untuk memilih barang.</p>
+            </div>
+
+            <!-- Items Table (Single-Line Horizontally-Scrollable) -->
+            <div
+                v-else
+                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+            >
+                <table class="w-full text-xs text-left min-w-[900px] border-collapse">
                     <thead
-                        class="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200"
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
                     >
                         <tr>
-                            <th class="w-8 text-center py-2 px-2">No</th>
-                            <th class="py-2 px-3">Deskripsi Produk</th>
-                            <th class="w-36 py-2 px-2">Harga Satuan (Rp)</th>
-                            <th class="w-20 py-2 px-2 text-center">Qty</th>
-                            <th class="w-36 py-2 px-2 text-center">Diskon Baris</th>
-                            <th class="w-32 py-2 px-3 text-right">Subtotal</th>
-                            <th class="w-10 text-center py-2 px-2"></th>
+                            <th class="px-2.5 py-2 w-10 text-center">#</th>
+                            <th class="px-2.5 py-2 min-w-[220px]">Deskripsi Produk</th>
+                            <th class="px-2.5 py-2 min-w-[155px]">Harga Satuan (Rp)</th>
+                            <th class="px-2.5 py-2 min-w-[105px]">Qty</th>
+                            <th class="px-2.5 py-2 min-w-[145px] text-center">Diskon Baris</th>
+                            <th class="px-2.5 py-2 min-w-[125px] text-right">Subtotal</th>
+                            <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-100">
-                        <tr v-if="form.items.length === 0">
-                            <td colspan="7" class="text-center text-slate-400 py-8">
-                                <FontAwesomeIcon
-                                    :icon="faBoxesStacked"
-                                    class="text-2xl text-slate-300 mb-1"
-                                />
-                                <div>
-                                    Belum ada item ditambahkan. Klik tombol di atas untuk memilih
-                                    barang.
-                                </div>
-                            </td>
-                        </tr>
-
+                    <tbody class="divide-y divide-slate-100 bg-white">
                         <tr
                             v-for="(item, index) in form.items"
-                            :key="index"
-                            class="hover:bg-slate-50/70"
+                            :key="item.selected_id || index"
+                            class="align-top whitespace-nowrap hover:bg-slate-50/60"
                         >
-                            <td class="text-center text-slate-400 font-medium px-2">
+                            <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
                                 {{ index + 1 }}
                             </td>
-                            <td class="px-3 py-2">
-                                <div class="font-semibold text-slate-800">
+                            <td class="px-2.5 py-2">
+                                <div
+                                    class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                    :title="item.product_name"
+                                >
                                     {{ item.product_name }}
                                 </div>
-                                <div class="text-[10px] text-slate-500 flex items-center gap-1.5">
+                                <div class="text-[11px] text-slate-500 flex items-center gap-1.5">
                                     <span>SKU: {{ item.sku || '-' }}</span>
                                     <span>•</span>
-                                    <span>Satuan: {{ item.uom_name || 'Pcs' }}</span>
+                                    <span>{{ item.uom_name || 'Pcs' }}</span>
                                     <template v-if="item.product_type === 'service'">
                                         <span>•</span>
                                         <span class="text-amber-600 font-medium"
@@ -190,18 +195,23 @@
                                 <!-- Auto promo badge if applied -->
                                 <div v-if="item.auto_promo_name" class="mt-0.5">
                                     <span
-                                        class="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 max-w-[220px] truncate"
+                                        :title="item.auto_promo_name"
                                     >
-                                        <FontAwesomeIcon :icon="faTag" class="text-[8px]" />
-                                        {{ item.auto_promo_name }}
+                                        <FontAwesomeIcon
+                                            :icon="faTag"
+                                            class="text-[8px] shrink-0"
+                                        />
+                                        <span class="truncate">{{ item.auto_promo_name }}</span>
                                     </span>
                                 </div>
                             </td>
-                            <td class="px-2 py-1.5 w-36">
+                            <td class="px-2 py-2">
                                 <NumberField
+                                    :id="'inv_price_' + index"
                                     v-model="item.price"
                                     size="sm"
-                                    class="w-full text-right"
+                                    :error="form.errors[`items.${index}.price`]"
                                     @update:model-value="onItemFinancialChange"
                                 />
                                 <div
@@ -219,18 +229,19 @@
                                     </span>
                                 </div>
                             </td>
-                            <td class="px-2 py-1.5">
+                            <td class="px-2 py-2">
                                 <NumberField
+                                    :id="'inv_qty_' + index"
                                     v-model="item.qty"
                                     size="sm"
-                                    class="w-full"
+                                    :error="form.errors[`items.${index}.qty`]"
                                     @update:model-value="onItemFinancialChange"
                                 />
                             </td>
-                            <td class="px-2 py-1.5 text-center">
+                            <td class="px-2 py-2 text-center">
                                 <button
                                     type="button"
-                                    class="w-full py-1 px-2 rounded-lg text-xs font-medium transition cursor-pointer flex items-center justify-between border"
+                                    class="w-full h-[30px] px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center justify-between border"
                                     :class="
                                         item.auto_promo_name
                                             ? 'bg-emerald-50 text-emerald-700 border-emerald-300 font-semibold ring-1 ring-emerald-200'
@@ -251,11 +262,11 @@
                                     <span v-else class="text-slate-400"> + Diskon </span>
                                     <FontAwesomeIcon
                                         :icon="item.auto_promo_name ? faLock : faPencil"
-                                        class="text-[10px] opacity-70 ml-1"
+                                        class="text-[10px] opacity-70 ml-1 shrink-0"
                                     />
                                 </button>
                             </td>
-                            <td class="px-3 py-2 text-right font-bold text-slate-800">
+                            <td class="px-2.5 py-2.5 text-right font-bold text-slate-800">
                                 {{
                                     formatCurrency(
                                         Math.max(
@@ -269,7 +280,7 @@
                             <td class="px-2 py-2 text-center">
                                 <button
                                     type="button"
-                                    class="text-slate-400 hover:text-rose-600 p-1 rounded-md transition cursor-pointer"
+                                    class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
                                     title="Hapus baris"
                                     @click="removeItem(index)"
                                 >

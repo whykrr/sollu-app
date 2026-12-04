@@ -84,113 +84,156 @@
                 Seluruh barang dalam pesanan pembelian ini telah diterima lengkap.
             </div>
 
-            <div v-else class="space-y-2 max-h-80 overflow-y-auto pr-1">
+            <div v-else class="space-y-2">
                 <div
-                    v-for="(item, index) in form.items"
-                    :key="item.purchase_order_item_id || index"
-                    class="p-2.5 border border-slate-200 rounded-lg bg-white space-y-2"
+                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
                 >
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <div
-                                class="font-bold text-xs text-slate-800 break-words whitespace-normal leading-snug"
+                    <table class="w-full text-xs text-left min-w-[920px] border-collapse">
+                        <thead
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        >
+                            <tr>
+                                <th class="px-2.5 py-2 w-10 text-center">#</th>
+                                <th class="px-2.5 py-2 min-w-[210px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[100px] text-right">Dipesan</th>
+                                <th class="px-2.5 py-2 min-w-[105px] text-right">Belum Tiba</th>
+                                <th class="px-2.5 py-2 min-w-[140px]">
+                                    Jml Diterima <span class="text-danger">*</span>
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[135px]">
+                                    Faktor Konversi <span class="text-danger">*</span>
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[120px] text-right">
+                                    Masuk Inventori
+                                </th>
+                                <th
+                                    v-if="form.items.length > 1"
+                                    class="px-2.5 py-2 w-10 text-center"
+                                >
+                                    Aksi
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 bg-white">
+                            <tr
+                                v-for="(item, index) in form.items"
+                                :key="item.purchase_order_item_id || index"
+                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
                             >
-                                {{ item.name }}
-                            </div>
-                            <div class="text-[11px] text-slate-500">
-                                Dipesan:
-                                <span class="font-semibold text-slate-700"
-                                    >{{ formatQuantity(item.qty_ordered) }}
-                                    {{ item.uom_name }}</span
-                                >
-                                | Belum Tiba:
-                                <span class="font-bold text-amber-600"
-                                    >{{ formatQuantity(item.outstanding_qty) }}
-                                    {{ item.uom_name }}</span
-                                >
-                            </div>
-                        </div>
-                        <button
-                            v-if="form.items.length > 1"
-                            type="button"
-                            class="text-slate-400 hover:text-danger text-xs cursor-pointer p-1"
-                            title="Jangan terima barang ini sekarang"
-                            @click="removeItem(index)"
-                        >
-                            <FontAwesomeIcon :icon="faTrash" />
-                        </button>
-                    </div>
+                                <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
+                                    {{ index + 1 }}
+                                </td>
 
-                    <div class="grid grid-cols-12 gap-2 items-end pt-1 border-t border-slate-100">
-                        <div class="col-span-12 sm:col-span-4">
-                            <NumberField
-                                :id="'qty_rcv_' + index"
-                                v-model="item.qty_received"
-                                :label="'Jml Diterima (' + item.uom_name + ')'"
-                                class="sm"
-                                min="0.0001"
-                                :max="Number(item.outstanding_qty)"
-                                step="any"
-                                :class="{
-                                    'is-invalid': form.errors[`items.${index}.qty_received`],
-                                }"
-                                :error="form.errors[`items.${index}.qty_received`]"
-                                required
-                            />
-                        </div>
+                                <td class="px-2.5 py-2">
+                                    <div
+                                        class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                        :title="item.name"
+                                    >
+                                        {{ item.name }}
+                                    </div>
+                                    <div class="text-[11px] text-slate-400">
+                                        Beli:
+                                        <span class="font-medium text-slate-600">
+                                            {{ item.uom_name }}
+                                        </span>
+                                        • Dasar:
+                                        <span class="font-medium text-slate-600">
+                                            {{ item.base_uom_name }}
+                                        </span>
+                                    </div>
+                                </td>
 
-                        <div class="col-span-12 sm:col-span-4">
-                            <NumberField
-                                :id="'conv_' + index"
-                                v-model="item.conversion_factor"
-                                label="Faktor Konversi"
-                                class="sm"
-                                min="0.0001"
-                                step="any"
-                                :class="{
-                                    'is-invalid': form.errors[`items.${index}.conversion_factor`],
-                                }"
-                                :error="form.errors[`items.${index}.conversion_factor`]"
-                                title="Faktor pengali ke satuan dasar inventori (contoh: 1 dus = 24 botol, isi 24)"
-                                required
-                            />
-                        </div>
+                                <td class="px-2.5 py-2.5 text-right font-medium text-slate-700">
+                                    {{ formatQuantity(item.qty_ordered) }}
+                                    <span class="font-normal text-slate-400">
+                                        {{ item.uom_name }}
+                                    </span>
+                                </td>
 
-                        <div class="col-span-12 sm:col-span-4 pb-1 text-right sm:text-right">
-                            <div class="text-[11px] text-slate-400">Masuk Inventori:</div>
-                            <div class="font-bold text-xs text-emerald-600">
-                                {{
-                                    formatQuantity(
-                                        Number(item.qty_received || 0) *
-                                            Number(item.conversion_factor || 1)
-                                    )
-                                }}
-                                {{ item.base_uom_name }}
-                            </div>
-                        </div>
+                                <td class="px-2.5 py-2.5 text-right font-bold text-amber-600">
+                                    {{ formatQuantity(item.outstanding_qty) }}
+                                    <span class="font-normal text-slate-400">
+                                        {{ item.uom_name }}
+                                    </span>
+                                </td>
 
-                        <!-- Peringatan Faktor Konversi Jika Satuan Berbeda Tapi Nilai 1 -->
-                        <div
-                            v-if="
-                                item.uom_name !== item.base_uom_name &&
-                                Number(item.conversion_factor) === 1
-                            "
-                            class="col-span-12 p-2 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-800 flex items-start gap-1.5"
-                        >
-                            <FontAwesomeIcon
-                                :icon="faExclamationTriangle"
-                                class="text-amber-500 mt-0.5 shrink-0"
-                            />
-                            <div>
-                                <span class="font-semibold">Perhatian:</span> Satuan beli (<strong
-                                    >{{ item.uom_name }}</strong
-                                >) berbeda dengan satuan dasar inventori (<strong>{{
-                                    item.base_uom_name
-                                }}</strong
-                                >), tetapi faktor konversi masih bernilai 1. Pastikan 1
-                                {{ item.uom_name }} memang berisi 1 {{ item.base_uom_name }}.
-                            </div>
-                        </div>
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        :id="'qty_rcv_' + index"
+                                        v-model="item.qty_received"
+                                        size="sm"
+                                        min="0.0001"
+                                        :max="Number(item.outstanding_qty)"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.qty_received`]"
+                                        required
+                                    />
+                                </td>
+
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        :id="'conv_' + index"
+                                        v-model="item.conversion_factor"
+                                        size="sm"
+                                        min="0.0001"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.conversion_factor`]"
+                                        title="Faktor pengali ke satuan dasar inventori (contoh: 1 dus = 24 botol, isi 24)"
+                                        required
+                                    />
+                                    <div
+                                        v-if="
+                                            item.uom_name !== item.base_uom_name &&
+                                            Number(item.conversion_factor) === 1
+                                        "
+                                        class="text-[10px] text-amber-600 font-medium mt-0.5 flex items-center gap-1"
+                                        :title="`Satuan beli (${item.uom_name}) berbeda dengan satuan dasar (${item.base_uom_name}), faktor konversi masih 1`"
+                                    >
+                                        <FontAwesomeIcon :icon="faExclamationTriangle" />
+                                        <span>Cek konversi</span>
+                                    </div>
+                                </td>
+
+                                <td class="px-2.5 py-2.5 text-right font-bold text-emerald-600">
+                                    {{
+                                        formatQuantity(
+                                            Number(item.qty_received || 0) *
+                                                Number(item.conversion_factor || 1)
+                                        )
+                                    }}
+                                    <span class="font-normal text-slate-400">
+                                        {{ item.base_uom_name }}
+                                    </span>
+                                </td>
+
+                                <td v-if="form.items.length > 1" class="px-2 py-2 text-center">
+                                    <button
+                                        type="button"
+                                        class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
+                                        title="Jangan terima barang ini sekarang"
+                                        @click="removeItem(index)"
+                                    >
+                                        <FontAwesomeIcon :icon="faTrash" />
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Peringatan Faktor Konversi Jika Satuan Berbeda Tapi Nilai 1 -->
+                <div
+                    v-if="hasConversionMismatch"
+                    class="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800 flex items-start gap-1.5"
+                >
+                    <FontAwesomeIcon
+                        :icon="faExclamationTriangle"
+                        class="text-amber-500 mt-0.5 shrink-0"
+                    />
+                    <div>
+                        <span class="font-semibold">Perhatian:</span> Terdapat item dengan satuan
+                        beli berbeda dari satuan dasar inventori, tetapi faktor konversi masih
+                        bernilai 1. Pastikan isi konversi sesuai jumlah satuan dasar per kemasan.
                     </div>
                 </div>
             </div>
@@ -220,7 +263,7 @@
 </template>
 
 <script setup>
-import { watch, ref, onMounted } from 'vue'
+import { watch, ref, computed, onMounted } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faTrash, faExclamationTriangle } from '@fortawesome/free-solid-svg-icons'
@@ -250,6 +293,12 @@ const form = useForm({
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+
+const hasConversionMismatch = computed(() => {
+    return form.items.some(
+        item => item.uom_name !== item.base_uom_name && Number(item.conversion_factor) === 1
+    )
+})
 
 const formatQuantity = value => {
     return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(Number(value || 0))
@@ -283,6 +332,7 @@ watch(
         } else {
             form.items = []
         }
+        form.defaults()
     },
     { immediate: true }
 )

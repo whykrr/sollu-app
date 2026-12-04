@@ -82,75 +82,90 @@
 
         <!-- Items Table -->
         <div class="space-y-2.5">
-            <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                Rincian Item
-            </h3>
-            <div class="overflow-x-auto border border-slate-200 rounded-xl">
-                <table class="table-compact w-full text-xs">
+            <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Rincian Item</h3>
+            <div
+                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+            >
+                <table class="w-full text-xs text-left min-w-[640px] border-collapse">
                     <thead
-                        class="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200"
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
                     >
                         <tr>
-                            <th class="w-8 text-center py-2 px-2">No</th>
-                            <th class="py-2 px-3">Item</th>
-                            <th class="w-20 text-center py-2 px-2">Qty</th>
-                            <th class="w-28 text-right py-2 px-2">Harga</th>
-                            <th class="w-24 text-right py-2 px-2">Diskon</th>
-                            <th class="w-28 text-right py-2 px-3">Subtotal</th>
+                            <th class="px-2.5 py-2 w-10 text-center">#</th>
+                            <th class="px-2.5 py-2 min-w-[220px]">Item</th>
+                            <th class="px-2.5 py-2 min-w-[90px] text-center">Qty</th>
+                            <th class="px-2.5 py-2 min-w-[115px] text-right">Harga</th>
+                            <th class="px-2.5 py-2 min-w-[105px] text-right">Diskon</th>
+                            <th class="px-2.5 py-2 min-w-[120px] text-right">Subtotal</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-100">
+                    <tbody class="divide-y divide-slate-100 bg-white">
                         <tr
                             v-for="(item, index) in transaction.items"
                             :key="item.id"
-                            class="hover:bg-slate-50/50"
+                            class="align-top whitespace-nowrap hover:bg-slate-50/60"
                         >
-                            <td class="text-center text-slate-400 font-medium px-2">
+                            <td class="px-2.5 py-2 text-center text-slate-400 font-semibold">
                                 {{ index + 1 }}
                             </td>
-                            <td class="px-3 py-2">
-                                <div class="font-semibold text-slate-800">
+                            <td class="px-2.5 py-2">
+                                <div
+                                    class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                    :title="item.product_name"
+                                >
                                     {{ item.product_name }}
                                 </div>
-                                <div class="text-[10px] text-slate-500 flex items-center gap-1.5">
+                                <div class="text-[11px] text-slate-500 flex items-center gap-1.5">
                                     <span>SKU: {{ item.sku || '-' }}</span>
                                     <span>•</span>
-                                    <span>Satuan: {{ item.uom_name || 'Pcs' }}</span>
+                                    <span>{{ item.uom_name || 'Pcs' }}</span>
                                 </div>
                                 <div
-                                    v-if="Array.isArray(item.modifiers) && item.modifiers.length > 0"
-                                    class="text-[10px] text-slate-500 mt-0.5"
+                                    v-if="
+                                        Array.isArray(item.modifiers) && item.modifiers.length > 0
+                                    "
+                                    class="text-[10px] text-slate-500 mt-0.5 max-w-[220px] truncate"
+                                    :title="
+                                        item.modifiers
+                                            .map(
+                                                m =>
+                                                    m.modifier_name || m.name || m.option_name || ''
+                                            )
+                                            .filter(Boolean)
+                                            .join(', ')
+                                    "
                                 >
                                     +
                                     {{
                                         item.modifiers
                                             .map(
                                                 m =>
-                                                    m.modifier_name ||
-                                                    m.name ||
-                                                    m.option_name ||
-                                                    ''
+                                                    m.modifier_name || m.name || m.option_name || ''
                                             )
                                             .filter(Boolean)
                                             .join(', ')
                                     }}
                                 </div>
-                                <div v-if="item.notes" class="text-[10px] text-slate-400 italic">
+                                <div
+                                    v-if="item.notes"
+                                    class="text-[10px] text-slate-400 italic max-w-[220px] truncate"
+                                    :title="item.notes"
+                                >
                                     Catatan: {{ item.notes }}
                                 </div>
                             </td>
-                            <td class="text-center px-2 py-2 font-medium">
+                            <td class="px-2.5 py-2 text-center font-medium">
                                 {{ Number(item.qty) }} {{ item.uom_name || '' }}
                             </td>
-                            <td class="text-right px-2 py-2">{{ formatCurrency(item.price) }}</td>
-                            <td class="text-right px-2 py-2 text-rose-600">
+                            <td class="px-2.5 py-2 text-right">{{ formatCurrency(item.price) }}</td>
+                            <td class="px-2.5 py-2 text-right text-rose-600">
                                 {{
                                     Number(item.discount_amount) > 0
                                         ? '-' + formatCurrency(item.discount_amount)
                                         : '-'
                                 }}
                             </td>
-                            <td class="text-right px-3 py-2 font-bold text-slate-800">
+                            <td class="px-2.5 py-2 text-right font-bold text-slate-800">
                                 {{ formatCurrency(item.subtotal) }}
                             </td>
                         </tr>

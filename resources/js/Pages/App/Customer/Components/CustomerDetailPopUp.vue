@@ -93,37 +93,63 @@
         </div>
 
         <!-- Riwayat Transaksi Terakhir -->
-        <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-            <div
-                class="p-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between"
-            >
+        <div class="space-y-2">
+            <div class="flex items-center justify-between">
                 <h4 class="font-semibold text-xs text-slate-700 uppercase tracking-wider">
                     Riwayat Transaksi Terakhir
                 </h4>
                 <span class="text-[11px] text-slate-500">Maks. 10 transaksi</span>
             </div>
-            <div class="divide-y divide-slate-100">
-                <div
-                    v-if="!detail?.recent_transactions?.length"
-                    class="p-6 text-center text-xs text-slate-400"
-                >
-                    Belum ada riwayat transaksi
-                </div>
-                <div
-                    v-for="tx in detail?.recent_transactions"
-                    :key="tx.id"
-                    class="p-3 flex items-center justify-between hover:bg-slate-50 transition text-xs"
-                >
-                    <div>
-                        <div class="font-semibold text-slate-800">{{ tx.invoice_number }}</div>
-                        <div class="text-[11px] text-slate-500 mt-0.5">
-                            {{ tx.date }} • {{ tx.outlet_name || '-' }}
-                        </div>
-                    </div>
-                    <div class="text-right">
-                        <div class="font-bold text-slate-900">{{ formatIDR(tx.grand_total) }}</div>
-                    </div>
-                </div>
+
+            <div
+                v-if="!detail?.recent_transactions?.length"
+                class="p-6 text-center text-xs text-slate-400 border border-dashed border-slate-300 rounded-lg bg-slate-50/50"
+            >
+                Belum ada riwayat transaksi
+            </div>
+
+            <div
+                v-else
+                class="border border-slate-200 rounded-lg overflow-x-auto floating-scroll bg-white"
+            >
+                <table class="w-full text-xs text-left min-w-[560px] border-collapse">
+                    <thead
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                    >
+                        <tr>
+                            <th class="px-2.5 py-2 w-10 text-center">#</th>
+                            <th class="px-2.5 py-2 min-w-[155px]">No. Faktur</th>
+                            <th class="px-2.5 py-2 min-w-[120px]">Tanggal</th>
+                            <th class="px-2.5 py-2 min-w-[140px]">Outlet</th>
+                            <th class="px-2.5 py-2 min-w-[120px] text-right">Grand Total</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 bg-white">
+                        <tr
+                            v-for="(tx, index) in detail.recent_transactions"
+                            :key="tx.id"
+                            class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                        >
+                            <td class="px-2.5 py-2 text-center font-semibold text-slate-400">
+                                {{ index + 1 }}
+                            </td>
+                            <td class="px-2.5 py-2 font-semibold text-slate-800 font-mono">
+                                {{ tx.invoice_number }}
+                            </td>
+                            <td class="px-2.5 py-2 text-slate-600">
+                                {{ tx.date }}
+                            </td>
+                            <td class="px-2.5 py-2 text-slate-700">
+                                <div class="max-w-[180px] truncate" :title="tx.outlet_name || '-'">
+                                    {{ tx.outlet_name || '-' }}
+                                </div>
+                            </td>
+                            <td class="px-2.5 py-2 text-right font-bold text-slate-900">
+                                {{ formatIDR(tx.grand_total) }}
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>

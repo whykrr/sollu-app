@@ -8,9 +8,10 @@
 - **Tinggi Seragam 30px:** Semua kontrol filter (`FilterSearch`, `FilterDropdown`, `FilterPresetDate`, `ExportDropdown`, `FilterSegmented`) & komponen form `:size="'sm'"` wajib tinggi `30px` (`h-[30px]`, `text-xs leading-4`, dilarang `sm:text-sm` pada trigger).
 
 ## 2. `<Table>`, 3-Tier Form & `useFormDirtyGuard`
-- **Tabel (`@/Components/Tables/Table.vue`):** Dilarang `<table>` mentah dan empty state manual.
+- **Tabel Halaman Utama (`@/Components/Tables/Table.vue`):** Pada `<MainPage>`, dilarang `<table>` mentah dan empty state manual (untuk tabel di dalam Side Drawer `<PopUpPage>`, ikuti standar Bagian 4).
   - *Single Action:* Wajib `@row-click="openDetail"` dengan `:action="false"`.
   - *Multiple Actions (`>= 2` tombol):* Set `:action="true"` + `<template #actions="{ row }">`.
+  - *Anti-Redundansi Tombol:* Aksi cetak/ekspor dokumen (`Cetak Berita Acara`, `Unduh PDF`) wajib ditempatkan di **satu lokasi saja** (utamakan di `#popUpFooter` / header detail `PopUpPage`), bukan diduplikasi di kolom `#actions` tabel dan detail sekaligus. Kolom `#actions` tabel hanya untuk aksi kontekstual spesifik status (misal `Edit` Draf vs `Review` Pengajuan).
   - *Sort:* Set `sortable: true` pada header dan teruskan `:sort` + `:sort-direction`.
 - **3-Tier Forms (`@/Components/Form/`):** Dilarang `<input>`/`<select>`/`<textarea>` mentah.
   - Tier 1 (`<= 5` fields): vertikal flat; Tier 2 (`6-12`): 80/20 via `<DisclosureSection>`; Tier 3 (`> 12`): Create `<FormStepper>` vs Edit `<FormTabs>`, tombol di `#popUpFooter`.
@@ -28,6 +29,10 @@
 ## 4. Drawer (`usePopUpStore`), Dialog (`useModalStore`), Modal Kredensial & Focus Ring
 - **Drawer vs Modal:** Formulir/detail/pembayaran wajib via `usePopUpStore` (`<PopUpPage>`, zero child outer padding). Konfirmasi/alert wajib via `useModalStore` (`ModalContainer.vue`) — dilarang tag `<Modal :show="...">` lokal.
   - Properti wajib `confirmText` & `cancelText` (dilarang `confirmButtonText`); tipe `'danger' | 'warning' | 'info' | 'confirm' | 'success'` (dilarang `'error'`). Konten review kustom: `modalStore.open({ component: markRaw(...), ... })`.
+- **Tabel Data pada Side Drawer (`<PopUpPage>`):** Setiap data bersifat daftar/tabular di dalam side drawer (baik form line-item maupun tabel detail read-only) **WAJIB** menggunakan satu konsep baku **Single-Line Horizontally-Scrollable Table** (dilarang memakai *stacked cards* bertumpuk):
+  - *Wrapper & Ukuran:* Bungkus `<table>` dengan `border border-slate-200 rounded-lg overflow-x-auto floating-scroll` (tambahkan `max-h-96 overflow-y-auto` jika daftar item panjang). Gunakan `min-w-[...]` memadai pada `<table>` (mis. `min-w-[640px]` detail read-only, `min-w-[900px]`+ form multi-kolom) serta `size: 'xl'` / `'2xl'` pada `popUpStore.open()` untuk form tabel lebar.
+  - *Single-Line Row & Header:* `<thead>` wajib `bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap` (`sticky top-0 z-10` bila vertikal-scrollable). Baris `<tbody>` wajib single-line (`whitespace-nowrap`, `align-top` agar sejajar saat error muncul); nama item panjang dipotong dengan `max-w-[220px] truncate` + `:title="item.name"`.
+  - *Kontrol Form Inline & Empty State:* Input di dalam sel wajib memakai komponen `@/Components/Form/` dengan `size="sm"` (`h-[30px]`) **tanpa `label`** (judul kolom di `<thead>`), lebar minimum per kolom (`min-w-[...]`), dan `:error` inline. Empty state dan ringkasan total diletakkan di luar container `<table>`.
 - **Kredensial & Async In-Modal:**
   - Modal kredensial sekali tampil wajib `closeOnBackdrop: false`, kotak `bg-slate-50 border-slate-200 select-all font-mono font-bold`.
   - Salin ke clipboard wajib punya fallback `<textarea>` + `document.execCommand('copy')` untuk HTTP non-secure (`http://app.sollu.test`), plus feedback visual + `toastStore.success()`.
@@ -35,3 +40,4 @@
   - Modal flash pasca-drawer (`EmployeeCredentialsModal.vue`) dirender di `Index.vue` (pantau `[flash, () => popUpStore.activePopUp.isVisible]`), bukan di dalam `<PopUpPage>`. `<Modal>` kustom di atas drawer wajib intersep `Escape` (`capture: true`, `e.stopImmediatePropagation()`).
 - **Focus Ring & Anti-Flash Transition:** Semua form control & kartu selektor scrollable wajib `outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main` dan `transition-colors duration-200 ease-in-out`. **DILARANG `transition-all`** pada kontrol formulir.
 - **Template Access Helpers:** Gunakan `v-can`, `v-feature` (`.hide` di sidebar, `.mask` di settings; jangan panggil `usePlanFeature` manual di script), serta `$can(...)`, `$hasFeature(...)`, `$feature(...)`.
+- **Stepper Dokumen Kondisional (`DocumentProgressStepper`):** Pada dokumen yang dapat selesai langsung tanpa persetujuan (mode fleksibel atau bypass), sembunyikan bulatan stepper persetujuan di `DetailPopUp`. Penentuan wajib menggunakan atribut historis eksplisit (`requires_approval` boolean di DB, bukan menebak dari `created_by === approved_by` atau setting aktif saat ini). Render `<DocumentProgressStepper>` hanya jika `requires_approval || status === Rejected || status === Voided` (saat `requires_approval === false` dan status `Voided`, komponen hanya menampilkan Alert Banner Void).

@@ -61,7 +61,10 @@
                 <span class="font-medium">{{ formatCurrency(shift.opening_cash) }}</span>
             </div>
             <div
-                v-if="shift.expected_opening_cash !== null && shift.expected_opening_cash !== undefined"
+                v-if="
+                    shift.expected_opening_cash !== null &&
+                    shift.expected_opening_cash !== undefined
+                "
                 class="flex justify-between text-xs pl-3"
             >
                 <span class="text-slate-400">
@@ -159,30 +162,43 @@
         </div>
 
         <!-- Riwayat Pergerakan Kas (Cash Logs) -->
-        <div class="space-y-3">
+        <div class="space-y-2">
             <h3 class="text-xs font-semibold text-slate-700 uppercase tracking-wider">
                 Riwayat Pergerakan Kas (Cash In / Out)
             </h3>
-            <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                <table class="w-full text-left border-collapse text-sm">
-                    <thead>
-                        <tr class="bg-slate-50 border-b border-slate-200">
-                            <th class="py-2.5 px-3 text-xs font-semibold text-slate-600">Waktu</th>
-                            <th class="py-2.5 px-3 text-xs font-semibold text-slate-600">Tipe</th>
-                            <th class="py-2.5 px-3 text-xs font-semibold text-slate-600">
-                                Keterangan
-                            </th>
-                            <th class="py-2.5 px-3 text-xs font-semibold text-slate-600 text-right">
-                                Nominal
-                            </th>
+
+            <div
+                v-if="!(shift.cash_logs?.length || shift.cashLogs?.length)"
+                class="text-center py-6 text-xs text-slate-400 border border-dashed border-slate-300 rounded-lg bg-slate-50/50"
+            >
+                Belum ada catatan pergerakan kas.
+            </div>
+
+            <div
+                v-else
+                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll bg-white"
+            >
+                <table class="w-full text-xs text-left min-w-[640px] border-collapse">
+                    <thead
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                    >
+                        <tr>
+                            <th class="px-2.5 py-2 min-w-[140px]">Waktu</th>
+                            <th class="px-2.5 py-2 min-w-[110px]">Tipe</th>
+                            <th class="px-2.5 py-2 min-w-[220px]">Keterangan</th>
+                            <th class="px-2.5 py-2 min-w-[125px] text-right">Nominal</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-100">
-                        <tr v-for="log in shift.cash_logs || shift.cashLogs" :key="log.id">
-                            <td class="py-2 px-3 text-xs text-slate-600">
+                    <tbody class="divide-y divide-slate-100 bg-white">
+                        <tr
+                            v-for="log in shift.cash_logs || shift.cashLogs"
+                            :key="log.id"
+                            class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                        >
+                            <td class="px-2.5 py-2 text-slate-600">
                                 {{ formatDateTimeSimple(log.created_at) }}
                             </td>
-                            <td class="py-2 px-3">
+                            <td class="px-2.5 py-2">
                                 <span
                                     class="badge"
                                     :class="
@@ -193,10 +209,15 @@
                                     {{ $enums.ShiftCashLogType._meta[log.type]?.label || log.type }}
                                 </span>
                             </td>
-                            <td class="py-2 px-3 text-xs text-slate-600">
-                                {{ log.description || log.note || '-' }}
+                            <td class="px-2.5 py-2 text-slate-600">
+                                <div
+                                    class="max-w-[220px] truncate"
+                                    :title="log.description || log.note || '-'"
+                                >
+                                    {{ log.description || log.note || '-' }}
+                                </div>
                             </td>
-                            <td class="py-2 px-3 text-right font-medium text-xs">
+                            <td class="px-2.5 py-2 text-right font-medium">
                                 <span
                                     v-if="log.type === $enums.ShiftCashLogType.CashOut"
                                     class="text-danger"
@@ -204,11 +225,6 @@
                                 >
                                 <span v-else class="text-success">+</span>
                                 {{ formatCurrency(log.amount) }}
-                            </td>
-                        </tr>
-                        <tr v-if="!(shift.cash_logs?.length || shift.cashLogs?.length)">
-                            <td colspan="4" class="py-6 text-center text-xs text-slate-400">
-                                Belum ada catatan pergerakan kas.
                             </td>
                         </tr>
                     </tbody>

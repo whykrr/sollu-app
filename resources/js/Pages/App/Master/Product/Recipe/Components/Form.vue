@@ -64,90 +64,100 @@
                     </div>
                 </div>
 
-                <!-- Ingredients Table -->
-                <div v-else class="overflow-x-auto">
-                    <table class="w-full text-left text-xs">
-                        <thead>
-                            <tr
-                                class="border-b border-slate-200 text-slate-500 font-semibold bg-slate-50/50"
+                <!-- Ingredients Table (Single-Line Horizontally-Scrollable) -->
+                <div v-else class="space-y-2">
+                    <div
+                        class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+                    >
+                        <table class="w-full text-xs text-left min-w-[740px] border-collapse">
+                            <thead
+                                class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
                             >
-                                <th class="p-2">Bahan Baku</th>
-                                <th class="p-2 w-28">Kuantitas</th>
-                                <th class="p-2 w-20">Satuan</th>
-                                <th class="p-2 w-32 text-right">Estimasi Biaya</th>
-                                <th class="p-2 w-12 text-center">Aksi</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            <tr
-                                v-for="(item, index) in form.items"
-                                :key="index"
-                                class="hover:bg-slate-50/50 transition-colors"
-                            >
-                                <td class="p-2">
-                                    <SearchableDropdownField
-                                        v-model="item.product_item_id"
-                                        :options="rawMaterialOptions"
-                                        placeholder="Pilih Bahan Baku"
-                                        search-placeholder="Cari bahan baku..."
-                                        class="w-full"
-                                        @update:model-value="onRawMaterialChange(item)"
-                                    />
-                                    <div
-                                        v-if="form.errors[`items.${index}.product_item_id`]"
-                                        class="text-[10px] text-red-500 mt-0.5"
+                                <tr>
+                                    <th class="px-2.5 py-2 w-10 text-center">#</th>
+                                    <th class="px-2.5 py-2 min-w-[240px]">
+                                        Bahan Baku <span class="text-danger">*</span>
+                                    </th>
+                                    <th class="px-2.5 py-2 min-w-[130px]">
+                                        Kuantitas <span class="text-danger">*</span>
+                                    </th>
+                                    <th class="px-2.5 py-2 min-w-[90px] text-center">Satuan</th>
+                                    <th class="px-2.5 py-2 min-w-[135px] text-right">
+                                        Estimasi Biaya
+                                    </th>
+                                    <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 bg-white">
+                                <tr
+                                    v-for="(item, index) in form.items"
+                                    :key="index"
+                                    class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                                >
+                                    <td
+                                        class="px-2.5 py-2.5 text-center font-semibold text-slate-400"
                                     >
-                                        {{ form.errors[`items.${index}.product_item_id`] }}
-                                    </div>
-                                </td>
-                                <td class="p-2">
-                                    <NumberField
-                                        v-model="item.qty"
-                                        placeholder="0.0"
-                                        step="0.0001"
-                                        min="0.0001"
-                                    />
-                                    <div
-                                        v-if="form.errors[`items.${index}.qty`]"
-                                        class="text-[10px] text-red-500 mt-0.5"
-                                    >
-                                        {{ form.errors[`items.${index}.qty`] }}
-                                    </div>
-                                </td>
-                                <td class="p-2">
-                                    <span
-                                        class="inline-block px-2 py-1 rounded bg-slate-100 text-slate-700 font-medium text-xs"
-                                    >
-                                        {{ item.uom || '-' }}
-                                    </span>
-                                </td>
-                                <td class="p-2 text-right font-medium text-slate-700">
-                                    {{ formatIDR(getLineCost(item)) }}
-                                </td>
-                                <td class="p-2 text-center">
-                                    <button
-                                        type="button"
-                                        class="p-1 text-slate-400 hover:text-red-500 transition-colors"
-                                        title="Hapus baris"
-                                        @click="removeIngredient(index)"
-                                    >
-                                        <FontAwesomeIcon :icon="faTrash" />
-                                    </button>
-                                </td>
-                            </tr>
-                        </tbody>
-                        <tfoot>
-                            <tr class="border-t-2 border-slate-200 font-semibold bg-slate-50">
-                                <td colspan="3" class="p-2.5 text-right text-slate-700">
-                                    Total Estimasi HPP Resep:
-                                </td>
-                                <td class="p-2.5 text-right text-main font-bold">
-                                    {{ formatIDR(totalEstimatedHpp) }}
-                                </td>
-                                <td></td>
-                            </tr>
-                        </tfoot>
-                    </table>
+                                        {{ index + 1 }}
+                                    </td>
+                                    <td class="px-2 py-2">
+                                        <SearchableDropdownField
+                                            :id="'recipe_rm_' + index"
+                                            v-model="item.product_item_id"
+                                            size="sm"
+                                            :options="rawMaterialOptions"
+                                            placeholder="Pilih Bahan Baku"
+                                            search-placeholder="Cari bahan baku..."
+                                            :error="form.errors[`items.${index}.product_item_id`]"
+                                            @update:model-value="onRawMaterialChange(item)"
+                                        />
+                                    </td>
+                                    <td class="px-2 py-2">
+                                        <NumberField
+                                            :id="'recipe_qty_' + index"
+                                            v-model="item.qty"
+                                            size="sm"
+                                            placeholder="0.0"
+                                            step="0.0001"
+                                            min="0.0001"
+                                            :error="form.errors[`items.${index}.qty`]"
+                                        />
+                                    </td>
+                                    <td class="px-2.5 py-2.5 text-center">
+                                        <span
+                                            class="inline-block px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium text-xs"
+                                        >
+                                            {{ item.uom || '-' }}
+                                        </span>
+                                    </td>
+                                    <td class="px-2.5 py-2.5 text-right font-medium text-slate-700">
+                                        {{ formatIDR(getLineCost(item)) }}
+                                    </td>
+                                    <td class="px-2 py-2 text-center">
+                                        <button
+                                            type="button"
+                                            class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
+                                            title="Hapus baris"
+                                            @click="removeIngredient(index)"
+                                        >
+                                            <FontAwesomeIcon :icon="faTrash" />
+                                        </button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Ringkasan Total Estimasi HPP (di luar container table) -->
+                    <div
+                        class="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-lg"
+                    >
+                        <span class="text-xs font-semibold text-slate-700">
+                            Total Estimasi HPP Resep
+                        </span>
+                        <span class="text-sm font-bold text-main">
+                            {{ formatIDR(totalEstimatedHpp) }}
+                        </span>
+                    </div>
                 </div>
 
                 <div v-if="form.errors.items" class="text-xs text-red-500 mt-1">
@@ -158,7 +168,9 @@
 
         <Teleport v-if="isMounted" to="#popUpFooter">
             <div class="flex justify-end gap-2 w-full">
-                <button type="button" class="btn btn-flat btn-sm" @click="closeModal">Batal</button>
+                <button type="button" class="btn btn-flat btn-sm" @click="handleCancel">
+                    Batal
+                </button>
                 <button
                     type="button"
                     :disabled="form.processing || !form.isDirty || !hasValidItems"
@@ -184,7 +196,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faPlus, faTrash, faSave } from '@fortawesome/free-solid-svg-icons'
-import { usePopUpStore } from '@/store/popup'
+import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
 import DropdownField from '@/Components/Form/DropdownField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
@@ -205,7 +217,6 @@ const props = defineProps({
     },
 })
 
-const popUpStore = usePopUpStore()
 const isMounted = ref(false)
 const isEdit = computed(() => Boolean(props.recipe && props.recipe.id))
 
@@ -225,6 +236,8 @@ const form = useForm({
     product_item_id: props.recipe?.product_item_id || '',
     items: initialItems(),
 })
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 
 const productOptions = computed(() => {
     return (props.products || []).map(p => ({
@@ -315,24 +328,21 @@ const hasValidItems = computed(() => {
 
 onMounted(() => {
     isMounted.value = true
+    form.defaults()
 })
-
-const closeModal = () => {
-    popUpStore.close()
-}
 
 const submit = () => {
     if (isEdit.value) {
         form.put(route('master.recipes.update', props.recipe.id), {
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => closeModal(),
+            onSuccess: () => forceClose(),
         })
     } else {
         form.post(route('master.recipes.store'), {
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => closeModal(),
+            onSuccess: () => forceClose(),
         })
     }
 }

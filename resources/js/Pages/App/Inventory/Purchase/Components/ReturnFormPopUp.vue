@@ -98,108 +98,141 @@
                 berakhir.
             </div>
 
-            <div v-else class="space-y-2 max-h-80 overflow-y-auto pr-1">
-                <div
-                    v-for="(item, index) in form.items"
-                    :key="item.goods_receipt_item_id || item.inventory_item_id || index"
-                    class="p-2.5 border border-slate-200 rounded-lg bg-white space-y-2"
-                >
-                    <div class="flex items-start justify-between gap-2">
-                        <div class="min-w-0 flex-1">
-                            <div
-                                class="font-bold text-xs text-slate-800 break-words whitespace-normal leading-snug"
-                            >
-                                {{ item.name }}
-                            </div>
-                            <div class="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
-                                <span
-                                    v-if="item.receipt_number"
-                                    class="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-medium border border-blue-200/60"
+            <div
+                v-else
+                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+            >
+                <table class="w-full text-xs text-left min-w-[980px] border-collapse">
+                    <thead
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                    >
+                        <tr>
+                            <th class="px-2.5 py-2 w-10 text-center">#</th>
+                            <th class="px-2.5 py-2 min-w-[210px]">Barang</th>
+                            <th class="px-2.5 py-2 min-w-[140px]">Surat Jalan / Batas</th>
+                            <th class="px-2.5 py-2 min-w-[100px] text-right">Maks. Retur</th>
+                            <th class="px-2.5 py-2 min-w-[145px]">
+                                Qty Retur <span class="text-danger">*</span>
+                            </th>
+                            <th class="px-2.5 py-2 min-w-[145px]">
+                                Harga Satuan (Rp) <span class="text-danger">*</span>
+                            </th>
+                            <th class="px-2.5 py-2 min-w-[115px] text-right">Potong Stok</th>
+                            <th class="px-2.5 py-2 min-w-[120px] text-right">Subtotal</th>
+                            <th v-if="form.items.length > 1" class="px-2.5 py-2 w-10 text-center">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 bg-white">
+                        <tr
+                            v-for="(item, index) in form.items"
+                            :key="item.goods_receipt_item_id || item.inventory_item_id || index"
+                            class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                        >
+                            <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
+                                {{ index + 1 }}
+                            </td>
+
+                            <td class="px-2.5 py-2">
+                                <div
+                                    class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                    :title="item.name"
                                 >
-                                    DO: {{ item.receipt_number }}
-                                </span>
-                                <span
-                                    v-if="item.remaining_days !== undefined"
-                                    class="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium border border-emerald-200/60"
-                                >
-                                    Masa Retur: {{ item.remaining_days }} hr lagi
-                                </span>
-                                <span class="text-slate-500"> SKU: {{ item.sku || '-' }} </span>
-                                <span class="text-slate-300">•</span>
-                                <span class="text-slate-600 font-medium">
-                                    1 {{ item.uom_name }} =
+                                    {{ item.name }}
+                                </div>
+                                <div class="text-[11px] text-slate-400">
+                                    SKU: {{ item.sku || '-' }} • 1 {{ item.uom_name }} =
                                     {{ formatQuantity(item.conversion_factor) }}
                                     {{ item.base_uom_name }}
-                                </span>
-                                <span
-                                    v-if="item.max_returnable_qty"
-                                    class="text-amber-700 font-medium"
+                                </div>
+                            </td>
+
+                            <td class="px-2.5 py-2">
+                                <div v-if="item.receipt_number" class="font-medium text-blue-700">
+                                    {{ item.receipt_number }}
+                                </div>
+                                <div
+                                    v-if="item.remaining_days !== undefined"
+                                    class="text-[11px] text-emerald-700"
                                 >
-                                    (Maks: {{ formatQuantity(item.max_returnable_qty) }}
-                                    {{ item.uom_name }})
+                                    Sisa {{ item.remaining_days }} hari
+                                </div>
+                                <span
+                                    v-if="!item.receipt_number && item.remaining_days === undefined"
+                                    class="text-slate-400"
+                                >
+                                    -
                                 </span>
-                            </div>
-                        </div>
+                            </td>
 
-                        <button
-                            v-if="form.items.length > 1"
-                            type="button"
-                            class="text-slate-400 hover:text-danger text-xs cursor-pointer p-1 shrink-0"
-                            title="Hapus dari daftar retur"
-                            @click="removeItem(index)"
-                        >
-                            <FontAwesomeIcon :icon="faTrash" />
-                        </button>
-                    </div>
+                            <td class="px-2.5 py-2.5 text-right font-medium text-amber-700">
+                                {{
+                                    item.max_returnable_qty
+                                        ? `${formatQuantity(item.max_returnable_qty)} ${item.uom_name}`
+                                        : '-'
+                                }}
+                            </td>
 
-                    <div class="grid grid-cols-12 gap-2 items-end pt-1 border-t border-slate-100">
-                        <div class="col-span-12 sm:col-span-4">
-                            <NumberField
-                                :id="'qty_ret_' + index"
-                                v-model="item.return_purchase_qty"
-                                :label="'Qty Retur (' + item.uom_name + ')'"
-                                class="sm"
-                                min="0.0001"
-                                :max="item.max_returnable_qty || undefined"
-                                step="any"
-                                :class="{
-                                    'is-invalid': form.errors[`items.${index}.return_purchase_qty`],
-                                }"
-                                :error="form.errors[`items.${index}.return_purchase_qty`]"
-                                required
-                            />
-                        </div>
+                            <td class="px-2 py-2">
+                                <NumberField
+                                    :id="'qty_ret_' + index"
+                                    v-model="item.return_purchase_qty"
+                                    size="sm"
+                                    min="0.0001"
+                                    :max="item.max_returnable_qty || undefined"
+                                    step="any"
+                                    :error="form.errors[`items.${index}.return_purchase_qty`]"
+                                    required
+                                />
+                            </td>
 
-                        <div class="col-span-12 sm:col-span-4">
-                            <NumberField
-                                :id="'cost_' + index"
-                                v-model="item.unit_cost"
-                                :label="'Harga Beli Satuan (' + item.uom_name + ')'"
-                                class="sm"
-                                min="0"
-                                step="any"
-                                :class="{
-                                    'is-invalid': form.errors[`items.${index}.unit_cost`],
-                                }"
-                                :error="form.errors[`items.${index}.unit_cost`]"
-                                required
-                            />
-                        </div>
+                            <td class="px-2 py-2">
+                                <NumberField
+                                    :id="'cost_' + index"
+                                    v-model="item.unit_cost"
+                                    size="sm"
+                                    min="0"
+                                    step="any"
+                                    :error="form.errors[`items.${index}.unit_cost`]"
+                                    required
+                                />
+                            </td>
 
-                        <div class="col-span-12 sm:col-span-4 pb-1 text-right sm:text-right">
-                            <div class="text-[11px] text-slate-400">Potong Stok Inventori:</div>
-                            <div class="font-bold text-xs text-danger">
+                            <td class="px-2.5 py-2.5 text-right font-bold text-danger">
                                 -{{
                                     formatQuantity(
                                         Number(item.return_purchase_qty || 0) *
                                             Number(item.conversion_factor || 1)
                                     )
                                 }}
-                                {{ item.base_uom_name }}
-                            </div>
-                        </div>
-                    </div>
-                </div>
+                                <span class="font-normal text-slate-400">
+                                    {{ item.base_uom_name }}
+                                </span>
+                            </td>
+
+                            <td class="px-2.5 py-2.5 text-right font-bold text-slate-800">
+                                {{
+                                    formatCurrency(
+                                        Number(item.return_purchase_qty || 0) *
+                                            Number(item.unit_cost || 0)
+                                    )
+                                }}
+                            </td>
+
+                            <td v-if="form.items.length > 1" class="px-2 py-2 text-center">
+                                <button
+                                    type="button"
+                                    class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
+                                    title="Hapus dari daftar retur"
+                                    @click="removeItem(index)"
+                                >
+                                    <FontAwesomeIcon :icon="faTrash" />
+                                </button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
 
             <!-- Ringkasan Retur -->

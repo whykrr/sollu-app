@@ -126,38 +126,40 @@
                 </div>
 
                 <div
-                    class="overflow-x-auto touch-pan-x border border-slate-200 rounded-xl bg-white"
+                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll bg-white"
                 >
-                    <table class="w-full text-left text-xs min-w-[600px]">
-                        <thead>
-                            <tr class="bg-slate-50/80 border-b border-slate-200 text-slate-600">
-                                <th class="p-2 font-semibold w-12 text-center">Foto</th>
-                                <th class="p-2 font-semibold">Kombinasi</th>
-                                <th class="p-2 font-semibold w-32">SKU</th>
-                                <th class="p-2 font-semibold w-28">Barcode</th>
+                    <table class="w-full text-left text-xs min-w-[760px] border-collapse">
+                        <thead
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        >
+                            <tr>
+                                <th class="px-2.5 py-2 w-12 text-center">Foto</th>
+                                <th class="px-2.5 py-2 min-w-[180px]">Kombinasi</th>
+                                <th class="px-2.5 py-2 min-w-[140px]">SKU</th>
+                                <th class="px-2.5 py-2 min-w-[130px]">Barcode</th>
                                 <th
                                     v-if="form.track_inventory"
-                                    class="p-2 font-semibold w-24 text-center"
+                                    class="px-2.5 py-2 w-24 text-center"
                                 >
                                     Lacak Stok
                                 </th>
                                 <th
-                                    class="p-2 font-semibold w-28 text-center"
+                                    class="px-2.5 py-2 w-28 text-center"
                                     title="Tampilkan di Faktur Penjualan"
                                 >
                                     Faktur Penjualan
                                 </th>
-                                <th class="p-2 font-semibold w-20 text-center">Status</th>
+                                <th class="px-2.5 py-2 w-20 text-center">Status</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100">
+                        <tbody class="divide-y divide-slate-100 bg-white">
                             <tr
                                 v-for="(combo, cIdx) in form.variant_combinations"
                                 :key="cIdx"
-                                class="hover:bg-slate-50/50 transition-colors"
+                                class="align-top whitespace-nowrap hover:bg-slate-50/60 transition-colors"
                                 :class="{ 'opacity-60 bg-slate-50/60': !combo.is_active }"
                             >
-                                <td class="p-1.5 text-center">
+                                <td class="px-2 py-2 text-center">
                                     <div
                                         class="size-8 mx-auto bg-slate-100 rounded-lg flex items-center justify-center border border-slate-200 overflow-hidden text-slate-400"
                                     >
@@ -170,10 +172,15 @@
                                         <FontAwesomeIcon v-else :icon="faImage" class="text-xs" />
                                     </div>
                                 </td>
-                                <td class="p-2 font-medium text-slate-800">
-                                    {{ Object.values(combo.options).join(' / ') }}
+                                <td class="px-2.5 py-2.5 font-medium text-slate-800">
+                                    <div
+                                        class="max-w-[220px] truncate"
+                                        :title="Object.values(combo.options).join(' / ')"
+                                    >
+                                        {{ Object.values(combo.options).join(' / ') }}
+                                    </div>
                                 </td>
-                                <td class="p-1.5">
+                                <td class="px-2 py-2">
                                     <TextField
                                         v-model="combo.sku"
                                         size="sm"
@@ -181,7 +188,7 @@
                                         :disabled="!combo.is_active"
                                     />
                                 </td>
-                                <td class="p-1.5">
+                                <td class="px-2 py-2">
                                     <TextField
                                         v-model="combo.barcode"
                                         size="sm"
@@ -189,22 +196,28 @@
                                         :disabled="!combo.is_active"
                                     />
                                 </td>
-                                <td v-if="form.track_inventory" class="p-1.5 text-center">
-                                    <Switch
-                                        v-model="combo.track_inventory"
-                                        size="sm"
-                                        :disabled="!combo.is_active"
-                                    />
+                                <td v-if="form.track_inventory" class="px-2 py-2.5 text-center">
+                                    <div class="inline-flex items-center justify-center">
+                                        <Switch
+                                            v-model="combo.track_inventory"
+                                            size="sm"
+                                            :disabled="!combo.is_active"
+                                        />
+                                    </div>
                                 </td>
-                                <td class="p-1.5 text-center">
-                                    <Switch
-                                        v-model="combo.sellable"
-                                        size="sm"
-                                        :disabled="!combo.is_active"
-                                    />
+                                <td class="px-2 py-2.5 text-center">
+                                    <div class="inline-flex items-center justify-center">
+                                        <Switch
+                                            v-model="combo.sellable"
+                                            size="sm"
+                                            :disabled="!combo.is_active"
+                                        />
+                                    </div>
                                 </td>
-                                <td class="p-1.5 text-center">
-                                    <Switch v-model="combo.is_active" size="sm" />
+                                <td class="px-2 py-2.5 text-center">
+                                    <div class="inline-flex items-center justify-center">
+                                        <Switch v-model="combo.is_active" size="sm" />
+                                    </div>
                                 </td>
                             </tr>
                         </tbody>

@@ -69,10 +69,7 @@
                     >
                         {{ formatDateID(item.invoice.due_date) }}
                     </span>
-                    <span
-                        v-else-if="item.invoice?.payment_term === 'cash'"
-                        class="text-slate-500"
-                    >
+                    <span v-else-if="item.invoice?.payment_term === 'cash'" class="text-slate-500">
                         Tunai
                     </span>
                     <span v-else class="text-slate-400">-</span>
@@ -251,7 +248,7 @@ const openEditDraft = row => {
     popUpStore.open({
         title: 'Edit Draf Faktur Penjualan',
         component: InvoiceFormPopUp,
-        size: 'xl',
+        size: '2xl',
         props: {
             transactionId: row.id,
         },
@@ -273,7 +270,7 @@ const openCreate = () => {
     popUpStore.open({
         title: 'Faktur Penjualan Baru',
         component: InvoiceFormPopUp,
-        size: 'xl',
+        size: '2xl',
         props: {},
     })
 }

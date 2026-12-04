@@ -118,7 +118,7 @@ watch(
 const openModal = (modifier = null) => {
     popUpStore.open({
         title: modifier ? 'Edit Modifier' : 'Tambah Modifier',
-        size: 'lg',
+        size: 'xl',
         component: ModifierForm,
         props: { modifier },
     })

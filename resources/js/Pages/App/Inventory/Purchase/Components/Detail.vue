@@ -140,74 +140,102 @@
         </div>
 
         <!-- TAB 1: RINCIAN BARANG -->
-        <div
-            v-if="activeTab === 'items'"
-            class="border border-slate-200 rounded-lg overflow-hidden bg-white"
-        >
-            <div class="divide-y divide-slate-100 max-h-80 overflow-y-auto">
-                <div
-                    v-for="(item, index) in purchase.items"
-                    :key="item.id || index"
-                    class="p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50/50"
-                >
-                    <div class="min-w-0">
-                        <div
-                            class="font-bold text-xs text-slate-800 break-words whitespace-normal leading-snug"
+        <div v-if="activeTab === 'items'" class="space-y-2">
+            <div
+                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+            >
+                <table class="w-full text-xs text-left min-w-[780px] border-collapse">
+                    <thead
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                    >
+                        <tr>
+                            <th class="px-2.5 py-2 w-10 text-center">#</th>
+                            <th class="px-2.5 py-2 min-w-[210px]">Barang</th>
+                            <th class="px-2.5 py-2 min-w-[85px] text-center">Satuan</th>
+                            <th class="px-2.5 py-2 min-w-[80px] text-right">Pesan</th>
+                            <th class="px-2.5 py-2 min-w-[85px] text-right">Diterima</th>
+                            <th class="px-2.5 py-2 min-w-[75px] text-right">Sisa</th>
+                            <th class="px-2.5 py-2 min-w-[115px] text-right">Harga Satuan</th>
+                            <th class="px-2.5 py-2 min-w-[100px] text-right">Diskon</th>
+                            <th class="px-2.5 py-2 min-w-[100px] text-right">Pajak</th>
+                            <th class="px-2.5 py-2 min-w-[120px] text-right">Subtotal</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 bg-white">
+                        <tr
+                            v-for="(item, index) in purchase.items"
+                            :key="item.id || index"
+                            class="align-top whitespace-nowrap hover:bg-slate-50/60"
                         >
-                            {{ item.inventory_item?.name || '-' }}
-                        </div>
-                        <div class="text-[11px] text-slate-400">
-                            SKU: {{ item.inventory_item?.sku || '-' }} | Satuan:
-                            <span class="text-slate-600 font-medium">{{
-                                item.uom?.name || '-'
-                            }}</span>
-                        </div>
-                        <!-- Status Pemenuhan Fisik -->
-                        <div class="text-[11px] mt-0.5 flex flex-wrap gap-2">
-                            <span class="text-slate-600">
-                                Pesan: <strong>{{ formatQuantity(item.qty_ordered) }}</strong>
-                            </span>
-                            <span class="text-emerald-700">
-                                Diterima: <strong>{{ formatQuantity(item.qty_received) }}</strong>
-                            </span>
-                            <span
-                                v-if="Number(item.qty_ordered) > Number(item.qty_received)"
-                                class="text-amber-600"
-                            >
-                                Sisa:
-                                <strong>{{
-                                    formatQuantity(
-                                        Number(item.qty_ordered) - Number(item.qty_received)
-                                    )
-                                }}</strong>
-                            </span>
-                        </div>
-                    </div>
-
-                    <div class="text-right shrink-0 border-t sm:border-t-0 pt-1 sm:pt-0">
-                        <div class="text-[11px] text-slate-500">
-                            {{ formatQuantity(item.qty_ordered) }} ×
-                            {{ formatCurrency(item.purchase_price) }}
-                        </div>
-                        <div
-                            v-if="Number(item.discount_amount) > 0"
-                            class="text-[10px] text-emerald-600"
-                        >
-                            Diskon: -{{ formatCurrency(item.discount_amount) }}
-                        </div>
-                        <div v-if="Number(item.tax_amount) > 0" class="text-[10px] text-slate-500">
-                            Pajak: +{{ formatCurrency(item.tax_amount) }}
-                        </div>
-                        <div class="font-bold text-xs text-slate-800 mt-0.5">
-                            {{ formatCurrency(item.subtotal) }}
-                        </div>
-                    </div>
-                </div>
+                            <td class="px-2.5 py-2 text-center font-semibold text-slate-400">
+                                {{ index + 1 }}
+                            </td>
+                            <td class="px-2.5 py-2">
+                                <div
+                                    class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                    :title="item.inventory_item?.name || '-'"
+                                >
+                                    {{ item.inventory_item?.name || '-' }}
+                                </div>
+                                <div class="text-[11px] text-slate-400">
+                                    SKU: {{ item.inventory_item?.sku || '-' }}
+                                </div>
+                            </td>
+                            <td class="px-2.5 py-2 text-center text-slate-600">
+                                {{ item.uom?.name || '-' }}
+                            </td>
+                            <td class="px-2.5 py-2 text-right font-medium text-slate-700">
+                                {{ formatQuantity(item.qty_ordered) }}
+                            </td>
+                            <td class="px-2.5 py-2 text-right font-medium text-emerald-700">
+                                {{ formatQuantity(item.qty_received) }}
+                            </td>
+                            <td class="px-2.5 py-2 text-right font-medium">
+                                <span
+                                    :class="
+                                        Number(item.qty_ordered) > Number(item.qty_received)
+                                            ? 'text-amber-600 font-semibold'
+                                            : 'text-slate-400'
+                                    "
+                                >
+                                    {{
+                                        formatQuantity(
+                                            Math.max(
+                                                0,
+                                                Number(item.qty_ordered) - Number(item.qty_received)
+                                            )
+                                        )
+                                    }}
+                                </span>
+                            </td>
+                            <td class="px-2.5 py-2 text-right text-slate-700">
+                                {{ formatCurrency(item.purchase_price) }}
+                            </td>
+                            <td class="px-2.5 py-2 text-right text-emerald-600">
+                                {{
+                                    Number(item.discount_amount) > 0
+                                        ? '-' + formatCurrency(item.discount_amount)
+                                        : '-'
+                                }}
+                            </td>
+                            <td class="px-2.5 py-2 text-right text-slate-600">
+                                {{
+                                    Number(item.tax_amount) > 0
+                                        ? '+' + formatCurrency(item.tax_amount)
+                                        : '-'
+                                }}
+                            </td>
+                            <td class="px-2.5 py-2 text-right font-bold text-slate-800">
+                                {{ formatCurrency(item.subtotal) }}
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
 
-            <!-- Total Keseluruhan -->
+            <!-- Total Keseluruhan (di luar container table) -->
             <div
-                class="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between"
+                class="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between"
             >
                 <span class="font-bold text-xs text-slate-700">Total Pembelian</span>
                 <span class="font-bold text-sm text-main">
@@ -336,27 +364,52 @@
                     </div>
 
                     <!-- Rincian Item yang Diterima pada SJ ini -->
-                    <div class="border-t border-slate-100 pt-1.5 text-xs">
-                        <div
-                            v-for="rItem in receipt.items"
-                            :key="rItem.id"
-                            class="flex justify-between items-center py-1 text-[11px]"
-                        >
-                            <span class="text-slate-700 font-medium">
-                                {{ rItem.inventory_item?.name || 'Item' }}
-                            </span>
-                            <span class="font-semibold text-emerald-700">
-                                {{ formatQuantity(rItem.received_purchase_qty) }}
-                                {{ rItem.uom?.name || rItem.inventory_item?.uom?.name || '-' }}
-                                <span
-                                    v-if="Number(rItem.conversion_factor) !== 1"
-                                    class="text-slate-400 font-normal ml-1"
+                    <div class="border border-slate-200 rounded-lg overflow-x-auto floating-scroll">
+                        <table class="w-full text-xs text-left min-w-[520px] border-collapse">
+                            <thead
+                                class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                            >
+                                <tr>
+                                    <th class="px-2.5 py-1.5 min-w-[210px]">Barang</th>
+                                    <th class="px-2.5 py-1.5 min-w-[120px] text-right">
+                                        Qty Diterima
+                                    </th>
+                                    <th class="px-2.5 py-1.5 min-w-[140px] text-right">
+                                        Masuk Inventori
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 bg-white">
+                                <tr
+                                    v-for="rItem in receipt.items"
+                                    :key="rItem.id"
+                                    class="align-top whitespace-nowrap hover:bg-slate-50/60"
                                 >
-                                    (Masuk: {{ formatQuantity(rItem.received_inventory_qty) }}
-                                    {{ rItem.inventory_item?.uom?.name || '-' }})
-                                </span>
-                            </span>
-                        </div>
+                                    <td class="px-2.5 py-1.5">
+                                        <div
+                                            class="font-medium text-slate-800 max-w-[220px] truncate"
+                                            :title="rItem.inventory_item?.name || 'Item'"
+                                        >
+                                            {{ rItem.inventory_item?.name || 'Item' }}
+                                        </div>
+                                    </td>
+                                    <td
+                                        class="px-2.5 py-1.5 text-right font-semibold text-emerald-700"
+                                    >
+                                        {{ formatQuantity(rItem.received_purchase_qty) }}
+                                        {{
+                                            rItem.uom?.name ||
+                                            rItem.inventory_item?.uom?.name ||
+                                            '-'
+                                        }}
+                                    </td>
+                                    <td class="px-2.5 py-1.5 text-right text-slate-600">
+                                        {{ formatQuantity(rItem.received_inventory_qty) }}
+                                        {{ rItem.inventory_item?.uom?.name || '-' }}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             </div>
@@ -429,21 +482,51 @@
                     </div>
 
                     <!-- Item yang Diretur -->
-                    <div class="border-t border-slate-100 pt-1.5 text-xs">
-                        <div
-                            v-for="retItem in ret.items"
-                            :key="retItem.id"
-                            class="flex justify-between items-center py-0.5 text-[11px]"
-                        >
-                            <span class="text-slate-700 font-medium">{{
-                                retItem.inventory_item?.name || 'Item'
-                            }}</span>
-                            <span class="font-semibold text-danger">
-                                -{{ formatQuantity(retItem.return_purchase_qty) }}
-                                {{ retItem.uom?.name || retItem.inventory_item?.uom?.name || '-' }}
-                                ({{ formatCurrency(retItem.subtotal) }})
-                            </span>
-                        </div>
+                    <div class="border border-slate-200 rounded-lg overflow-x-auto floating-scroll">
+                        <table class="w-full text-xs text-left min-w-[520px] border-collapse">
+                            <thead
+                                class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                            >
+                                <tr>
+                                    <th class="px-2.5 py-1.5 min-w-[210px]">Barang</th>
+                                    <th class="px-2.5 py-1.5 min-w-[130px] text-right">
+                                        Qty Retur
+                                    </th>
+                                    <th class="px-2.5 py-1.5 min-w-[130px] text-right">
+                                        Subtotal Retur
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 bg-white">
+                                <tr
+                                    v-for="retItem in ret.items"
+                                    :key="retItem.id"
+                                    class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                                >
+                                    <td class="px-2.5 py-1.5">
+                                        <div
+                                            class="font-medium text-slate-800 max-w-[220px] truncate"
+                                            :title="retItem.inventory_item?.name || 'Item'"
+                                        >
+                                            {{ retItem.inventory_item?.name || 'Item' }}
+                                        </div>
+                                    </td>
+                                    <td class="px-2.5 py-1.5 text-right font-semibold text-danger">
+                                        -{{ formatQuantity(retItem.return_purchase_qty) }}
+                                        {{
+                                            retItem.uom?.name ||
+                                            retItem.inventory_item?.uom?.name ||
+                                            '-'
+                                        }}
+                                    </td>
+                                    <td
+                                        class="px-2.5 py-1.5 text-right font-semibold text-slate-800"
+                                    >
+                                        {{ formatCurrency(retItem.subtotal) }}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             </div>

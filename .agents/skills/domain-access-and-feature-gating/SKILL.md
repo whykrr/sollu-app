@@ -167,6 +167,10 @@ class StoreStockAdjustmentRequest extends FormRequest
 ```
 
 ### B. Frontend Vue Component
+
+> [!IMPORTANT]
+> Inertia membagikan status root langsung pada `page.props.auth.is_root_user` (**bukan** `auth.user.is_root_user`) dengan `page.props.auth.permissions = ['*']`. Selalu gunakan `useAuth().can($enums.PermissionEnum.NAME)`, `$can(...)`, atau `v-can` — dilarang membuat helper `can()` lokal di komponen.
+
 ```vue
 <template>
     <!-- 1. Feature Plan Gating: Masking atau Hide otomatis via v-feature -->

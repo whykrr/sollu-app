@@ -37,6 +37,7 @@ Saat membuat atau memodifikasi antarmuka di `resources/js`, Anda **WAJIB** memat
 - **Standar Single Action vs Multi Actions:**
     - **Single Action (Aksi Tunggal):** Jika tabel hanya memerlukan 1 aksi baris (membuka detail/edit), WAJIB gunakan event bawaan `@row-click="openDetail"` dan biarkan `:action="false"` (default). Dilarang mengaktifkan `:action="true"` untuk satu tombol saja.
     - **Multiple Actions (Banyak Aksi):** Gunakan `:action="true"` dengan `<template #actions="{ row }">` hanya jika terdapat lebih dari 1 aksi per baris.
+    - **Anti-Redundansi Tombol Cetak/Ekspor:** Jangan menduplikasi tombol `Cetak` / `Ekspor PDF` di `#actions` tabel dan di `DetailPopUp`; tampilkan di satu tempat saja (standar utama: di footer/header `DetailPopUp`).
 - **Sortable Header Standard:** Setiap kolom yang dapat disortir WAJIB didefinisikan dengan `sortable: true` pada array `headers` dan meneruskan props `:sort="params?.sort"` serta `:sort-direction="params?.direction"` ke `<Table>`. Komponen akan menangani interaksi klik sort dan URL sync Inertia secara otomatis.
 - **Empty State Terpusat:** Penanganan _empty state_ ("data tidak ditemukan") ditangani secara terpusat di level komponen `<Table>`. DILARANG membuat container `v-if="data.length === 0"` manual di masing-masing page.
 
@@ -58,7 +59,8 @@ Saat membuat atau memodifikasi antarmuka di `resources/js`, Anda **WAJIB** memat
 - **Kondisi Status & Tipe:** Gunakan `$enums.<EnumName>.<Case>` di template atau `useEnum()` di script setup.
 - **Opsi Dropdown:** Gunakan `:options="getOptions('EnumName')"` via `useEnum()`.
 - **Feature Plan Gating:** Gunakan directive `v-feature="$enums.FeatureEnum.NAME"` (atau modifier `v-feature.hide` khusus navigasi/sidebar untuk hide langsung, atau `v-feature.mask` untuk halaman settings). Tidak perlu komponen wrapper `<FeatureLock>`.
-- **RBAC Permission:** Gunakan `v-can="$enums.PermissionEnum.NAME"` atau `useAuth().can($enums.PermissionEnum.NAME)`.
+- **RBAC Permission:** Gunakan `v-can="$enums.PermissionEnum.NAME"` atau `useAuth().can($enums.PermissionEnum.NAME)`. Dilarang mendefinisikan helper `can()` lokal yang memeriksa `auth.user.is_root_user` atau mengecualikan wildcard `'*'`.
+- **Stepper Dokumen (`DocumentProgressStepper`):** Hanya tampilkan untuk dokumen yang melalui alur persetujuan (`requires_approval`) atau berstatus `Rejected`/`Voided` (untuk menampilkan alert banner pembatalan/penolakan).
 - **Programmatic Check di Script:** Gunakan `useAuth().hasFeature(featureName)` jika butuh sanitasi payload sebelum submit. Penampilan modal upsell ditangani otomatis di belakang layar oleh directive `v-feature` pada fase capture.
 
 ## 8. Standar Ukuran Tombol (`.btn-xs`, `.btn-sm`, `.btn`, `.btn-lg`)

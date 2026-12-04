@@ -139,88 +139,95 @@
                     </div>
                 </div>
 
-                <!-- Daftar Item Opname -->
-                <div v-else class="space-y-2 max-h-96 overflow-y-auto pr-1">
-                    <div
-                        v-for="(item, index) in form.items"
-                        :key="item.inventory_item_id || index"
-                        class="p-3 border border-slate-200 rounded-lg bg-white space-y-2"
-                    >
-                        <div class="flex items-center justify-between">
-                            <div class="flex items-center gap-2 min-w-0">
-                                <span class="text-xs font-bold text-slate-400 w-5 text-center">
-                                    {{ index + 1 }}.
-                                </span>
-                                <div class="min-w-0">
+                <!-- Daftar Item Opname (Tabel Single-Line Horizontal Scroll) -->
+                <div
+                    v-else
+                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+                >
+                    <table class="w-full text-xs text-left min-w-[780px] border-collapse">
+                        <thead
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        >
+                            <tr>
+                                <th class="px-2.5 py-2 w-10 text-center">#</th>
+                                <th class="px-2.5 py-2 min-w-[220px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[115px] text-right">Stok Sistem</th>
+                                <th class="px-2.5 py-2 min-w-[160px]">
+                                    Stok Fisik <span class="text-danger">*</span>
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[125px] text-right">Selisih Fisik</th>
+                                <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 bg-white">
+                            <tr
+                                v-for="(item, index) in form.items"
+                                :key="item.inventory_item_id || index"
+                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                            >
+                                <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
+                                    {{ index + 1 }}
+                                </td>
+
+                                <td class="px-2.5 py-2">
                                     <div
-                                        class="font-bold text-xs text-slate-800 break-words whitespace-normal leading-snug"
+                                        class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                        :title="item.name"
                                     >
                                         {{ item.name }}
                                     </div>
-                                    <div class="text-[11px] text-slate-400 truncate">
-                                        SKU: {{ item.sku || '-' }} | Satuan:
-                                        <span class="font-medium text-slate-600">{{
-                                            item.uom || '-'
-                                        }}</span>
+                                    <div class="text-[11px] text-slate-400">
+                                        SKU: {{ item.sku || '-' }} •
+                                        <span class="font-medium text-slate-600">
+                                            {{ item.uom || '-' }}
+                                        </span>
                                     </div>
-                                </div>
-                            </div>
+                                </td>
 
-                            <button
-                                type="button"
-                                class="btn btn-flat btn-sm text-danger h-7 w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
-                                title="Hapus item"
-                                @click="removeItem(index)"
-                            >
-                                <FontAwesomeIcon :icon="faTrash" />
-                            </button>
-                        </div>
+                                <td class="px-2.5 py-2.5 text-right font-semibold text-slate-700">
+                                    {{ item.system_qty }}
+                                    <span class="font-normal text-slate-400">
+                                        {{ item.uom || '' }}
+                                    </span>
+                                </td>
 
-                        <!-- Grid Perhitungan: Stok Sistem, Stok Fisik, Selisih -->
-                        <div
-                            class="grid grid-cols-12 gap-2 pt-1 border-t border-slate-100 items-center"
-                        >
-                            <div class="col-span-12 sm:col-span-4">
-                                <div class="text-[11px] text-slate-500 mb-1">Stok Sistem</div>
-                                <div
-                                    class="bg-slate-50 border border-slate-200 text-slate-700 font-semibold text-center py-1.5 rounded text-xs"
-                                >
-                                    {{ item.system_qty }} {{ item.uom || '' }}
-                                </div>
-                            </div>
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        :id="'actual_' + index"
+                                        v-model="item.actual_qty"
+                                        size="sm"
+                                        placeholder="0"
+                                        min="0"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.actual_qty`]"
+                                        required
+                                    />
+                                </td>
 
-                            <div class="col-span-12 sm:col-span-4">
-                                <NumberField
-                                    :id="'actual_' + index"
-                                    v-model="item.actual_qty"
-                                    type="number"
-                                    label="Stok Fisik"
-                                    placeholder="0"
-                                    min="0"
-                                    step="any"
-                                    class="sm"
-                                    :class="{
-                                        'is-invalid': form.errors[`items.${index}.actual_qty`],
-                                    }"
-                                    :error="form.errors[`items.${index}.actual_qty`]"
-                                    required
-                                />
-                            </div>
+                                <td class="px-2.5 py-2.5 text-right font-bold">
+                                    <span
+                                        :class="differenceColor(item.actual_qty, item.system_qty)"
+                                    >
+                                        {{ formatDifference(item.actual_qty, item.system_qty) }}
+                                        <span class="font-normal text-slate-400">
+                                            {{ item.uom || '' }}
+                                        </span>
+                                    </span>
+                                </td>
 
-                            <div class="col-span-12 sm:col-span-4">
-                                <div class="text-[11px] text-slate-500 mb-1 text-center">
-                                    Selisih Fisik
-                                </div>
-                                <div
-                                    class="font-bold text-sm text-center py-1 rounded bg-slate-50/50 border border-dashed border-slate-200"
-                                    :class="differenceColor(item.actual_qty, item.system_qty)"
-                                >
-                                    {{ formatDifference(item.actual_qty, item.system_qty) }}
-                                    {{ item.uom || '' }}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                                <td class="px-2 py-2 text-center">
+                                    <button
+                                        type="button"
+                                        class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
+                                        title="Hapus item"
+                                        @click="removeItem(index)"
+                                    >
+                                        <FontAwesomeIcon :icon="faTrash" />
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
 
                 <!-- Tombol Muat Lebih Banyak Jika Paginasi Masih Ada -->

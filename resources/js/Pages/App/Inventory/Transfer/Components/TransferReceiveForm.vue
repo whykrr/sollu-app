@@ -86,31 +86,39 @@
                 Tidak ada item transfer untuk diverifikasi.
             </div>
 
-            <div v-else class="border border-slate-200 rounded-lg overflow-x-auto -mx-1 sm:mx-0">
-                <table class="w-full text-xs text-left min-w-[640px]">
+            <div
+                v-else
+                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+            >
+                <table class="w-full text-xs text-left min-w-[900px] border-collapse">
                     <thead
-                        class="bg-slate-100 text-slate-600 font-medium border-b border-slate-200"
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
                     >
                         <tr>
-                            <th class="py-2 px-3 w-10 text-center">No</th>
-                            <th class="py-2 px-3">Item / Bahan</th>
-                            <th class="py-2 px-3 w-20 text-center">Satuan</th>
-                            <th class="py-2 px-3 w-24 text-right">Qty Dikirim</th>
-                            <th class="py-2 px-3 w-32 text-center">Qty Diterima Fisik</th>
-                            <th class="py-2 px-3 w-20 text-right">Selisih</th>
-                            <th class="py-2 px-3 w-44">Alasan Selisih</th>
+                            <th class="px-2.5 py-2 w-10 text-center">#</th>
+                            <th class="px-2.5 py-2 min-w-[220px]">Item / Bahan</th>
+                            <th class="px-2.5 py-2 min-w-[90px] text-center">Satuan</th>
+                            <th class="px-2.5 py-2 min-w-[110px] text-right">Qty Dikirim</th>
+                            <th class="px-2.5 py-2 min-w-[150px]">
+                                Qty Diterima Fisik <span class="text-danger">*</span>
+                            </th>
+                            <th class="px-2.5 py-2 min-w-[95px] text-right">Selisih</th>
+                            <th class="px-2.5 py-2 min-w-[210px]">Alasan Selisih</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100 bg-white">
                         <tr
                             v-for="(item, idx) in form.items"
                             :key="item.id"
-                            class="hover:bg-slate-50 transition-colors"
+                            class="align-top whitespace-nowrap hover:bg-slate-50/60"
                         >
-                            <td class="py-2 px-3 text-center text-slate-400">{{ idx + 1 }}</td>
-                            <td class="py-2 px-3">
+                            <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
+                                {{ idx + 1 }}
+                            </td>
+                            <td class="px-2.5 py-2">
                                 <div
-                                    class="font-semibold text-slate-800 break-words whitespace-normal leading-snug"
+                                    class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                    :title="item.name"
                                 >
                                     {{ item.name }}
                                 </div>
@@ -118,14 +126,15 @@
                                     SKU: {{ item.sku }}
                                 </div>
                             </td>
-                            <td class="py-2 px-3 text-center text-slate-600">
+                            <td class="px-2.5 py-2.5 text-center text-slate-600">
                                 {{ item.uom_name || '-' }}
                             </td>
-                            <td class="py-2 px-3 text-right font-medium text-slate-700">
+                            <td class="px-2.5 py-2.5 text-right font-medium text-slate-700">
                                 {{ item.qty_sent_formatted }}
                             </td>
-                            <td class="py-1.5 px-3">
+                            <td class="px-2 py-2">
                                 <NumberField
+                                    :id="'qty_received_' + idx"
                                     v-model="item.qty_received"
                                     :min="0"
                                     :max="item.qty_sent"
@@ -134,7 +143,7 @@
                                     :error="form.errors[`items.${idx}.qty_received`]"
                                 />
                             </td>
-                            <td class="py-2 px-3 text-right">
+                            <td class="px-2.5 py-2.5 text-right">
                                 <span
                                     class="font-semibold"
                                     :class="
@@ -146,15 +155,21 @@
                                     {{ formatNumber(item.qty_sent - item.qty_received) }}
                                 </span>
                             </td>
-                            <td class="py-1.5 px-3">
-                                <input
+                            <td class="px-2 py-2">
+                                <TextField
                                     v-if="item.qty_sent - item.qty_received > 0"
+                                    :id="'difference_reason_' + idx"
                                     v-model="item.difference_reason"
-                                    type="text"
-                                    class="w-full text-xs px-2 py-1 border border-slate-200 rounded focus:border-primary focus:ring-1 focus:ring-primary outline-none"
-                                    placeholder="Misal: Rusak di jalan, Pecah, Hilang"
+                                    size="sm"
+                                    placeholder="Misal: Rusak di jalan, Pecah"
+                                    :error="form.errors[`items.${idx}.difference_reason`]"
                                 />
-                                <span v-else class="text-[11px] text-slate-400 italic">-</span>
+                                <div
+                                    v-else
+                                    class="h-[30px] flex items-center text-[11px] text-slate-400 italic"
+                                >
+                                    -
+                                </div>
                             </td>
                         </tr>
                     </tbody>
@@ -190,6 +205,7 @@ import { useForm } from '@inertiajs/vue3'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 import { useModalStore } from '@/store/notification'
 import NumberField from '@/Components/Form/NumberField.vue'
+import TextField from '@/Components/Form/TextField.vue'
 
 const props = defineProps({
     transferData: Object,
@@ -221,6 +237,7 @@ onMounted(() => {
     } else {
         form.items = []
     }
+    form.defaults()
 })
 
 const totalQtySent = computed(() => {

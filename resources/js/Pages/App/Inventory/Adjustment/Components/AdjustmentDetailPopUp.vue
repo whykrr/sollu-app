@@ -86,21 +86,23 @@
 
             <div>
                 <h4 class="font-bold text-xs text-slate-700 mb-1.5">Daftar Barang Penyesuaian</h4>
-                <div class="border border-slate-200 rounded-lg overflow-x-auto -mx-1 sm:mx-0">
-                    <table class="w-full text-xs text-left min-w-[640px]">
+                <div
+                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+                >
+                    <table class="w-full text-xs text-left min-w-[640px] border-collapse">
                         <thead
-                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-medium"
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
                         >
                             <tr>
-                                <th class="p-2.5">Barang</th>
-                                <th class="p-2.5">Alasan</th>
-                                <th class="p-2.5 text-right">Perubahan Qty</th>
+                                <th class="px-2.5 py-2 min-w-[210px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[130px]">Alasan</th>
+                                <th class="px-2.5 py-2 min-w-[115px] text-right">Perubahan Qty</th>
                                 <th
                                     v-if="
                                         adjustment.status === $enums.AdjustmentStatus.Approved ||
                                         adjustment.status === $enums.AdjustmentStatus.Voided
                                     "
-                                    class="p-2.5 text-right"
+                                    class="px-2.5 py-2 min-w-[105px] text-right"
                                 >
                                     Stok Sebelum
                                 </th>
@@ -109,31 +111,38 @@
                                         adjustment.status === $enums.AdjustmentStatus.Approved ||
                                         adjustment.status === $enums.AdjustmentStatus.Voided
                                     "
-                                    class="p-2.5 text-right"
+                                    class="px-2.5 py-2 min-w-[105px] text-right"
                                 >
                                     Stok Sesudah
                                 </th>
-                                <th class="p-2.5">Catatan</th>
+                                <th class="px-2.5 py-2 min-w-[180px]">Catatan</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-100 bg-white">
-                            <tr v-for="item in adjustment.items" :key="item.id">
-                                <td class="p-2.5">
+                            <tr
+                                v-for="item in adjustment.items"
+                                :key="item.id"
+                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                            >
+                                <td class="px-2.5 py-2">
                                     <div
-                                        class="font-semibold text-slate-800 break-words whitespace-normal leading-snug"
+                                        class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                        :title="item.inventory_item?.name"
                                     >
                                         {{ item.inventory_item?.name }}
                                     </div>
-                                    <div class="text-[10px] text-slate-400">
-                                        SKU: {{ item.inventory_item?.sku || '-' }} | Satuan:
-                                        {{ item.inventory_item?.uom?.name || '-' }}
+                                    <div class="text-[11px] text-slate-400">
+                                        SKU: {{ item.inventory_item?.sku || '-' }} •
+                                        <span class="font-medium text-slate-600">
+                                            {{ item.inventory_item?.uom?.name || '-' }}
+                                        </span>
                                     </div>
                                 </td>
-                                <td class="p-2.5 text-slate-700 whitespace-nowrap">
+                                <td class="px-2.5 py-2 text-slate-700">
                                     {{ getLabel('AdjustmentReason', item.reason) || '-' }}
                                 </td>
                                 <td
-                                    class="p-2.5 text-right font-bold"
+                                    class="px-2.5 py-2 text-right font-bold"
                                     :class="
                                         item.qty_change > 0 ? 'text-emerald-600' : 'text-danger'
                                     "
@@ -146,7 +155,7 @@
                                         adjustment.status === $enums.AdjustmentStatus.Approved ||
                                         adjustment.status === $enums.AdjustmentStatus.Voided
                                     "
-                                    class="p-2.5 text-right text-slate-600"
+                                    class="px-2.5 py-2 text-right text-slate-600"
                                 >
                                     {{ item.stock_before_formatted }}
                                 </td>
@@ -155,11 +164,18 @@
                                         adjustment.status === $enums.AdjustmentStatus.Approved ||
                                         adjustment.status === $enums.AdjustmentStatus.Voided
                                     "
-                                    class="p-2.5 text-right font-semibold text-slate-800"
+                                    class="px-2.5 py-2 text-right font-semibold text-slate-800"
                                 >
                                     {{ item.stock_after_formatted }}
                                 </td>
-                                <td class="p-2.5 text-slate-600">{{ item.description || '-' }}</td>
+                                <td class="px-2.5 py-2 text-slate-600">
+                                    <div
+                                        class="max-w-[200px] truncate"
+                                        :title="item.description || '-'"
+                                    >
+                                        {{ item.description || '-' }}
+                                    </div>
+                                </td>
                             </tr>
                         </tbody>
                     </table>

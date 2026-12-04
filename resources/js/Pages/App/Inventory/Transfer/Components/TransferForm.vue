@@ -165,107 +165,105 @@
                     </button>
                 </div>
 
-                <!-- Daftar Item Mutasi -->
-                <div v-else class="space-y-2 max-h-96 overflow-y-auto pr-1">
-                    <div
-                        v-for="(item, index) in form.items"
-                        :key="item.inventory_item_id || index"
-                        class="p-3 border border-slate-200 rounded-lg bg-white space-y-2"
-                    >
-                        <div class="flex items-center justify-between">
-                            <div class="flex items-center gap-2 min-w-0">
-                                <span class="text-xs font-bold text-slate-400 w-5 text-center">
-                                    {{ index + 1 }}.
-                                </span>
-                                <div class="min-w-0">
+                <!-- Daftar Item Mutasi (Tabel Single-Line Horizontal Scroll) -->
+                <div
+                    v-else
+                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+                >
+                    <table class="w-full text-xs text-left min-w-[820px] border-collapse">
+                        <thead
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        >
+                            <tr>
+                                <th class="px-2.5 py-2 w-10 text-center">#</th>
+                                <th class="px-2.5 py-2 min-w-[220px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[120px] text-right">
+                                    Stok Saat Ini (Asal)
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[165px]">
+                                    Kuantitas Transfer <span class="text-danger">*</span>
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[125px] text-right">Sisa Stok Asal</th>
+                                <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 bg-white">
+                            <tr
+                                v-for="(item, index) in form.items"
+                                :key="item.inventory_item_id || index"
+                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                            >
+                                <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
+                                    {{ index + 1 }}
+                                </td>
+
+                                <td class="px-2.5 py-2">
                                     <div
-                                        class="font-bold text-xs text-slate-800 break-words whitespace-normal leading-snug"
+                                        class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                        :title="item.name"
                                     >
                                         {{ item.name }}
                                     </div>
-                                    <div class="text-[11px] text-slate-400 truncate">
-                                        SKU: {{ item.sku || '-' }} | Satuan:
-                                        <span class="font-medium text-slate-600">{{
-                                            item.uom || '-'
-                                        }}</span>
+                                    <div class="text-[11px] text-slate-400">
+                                        SKU: {{ item.sku || '-' }} •
+                                        <span class="font-medium text-slate-600">
+                                            {{ item.uom || '-' }}
+                                        </span>
                                     </div>
-                                </div>
-                            </div>
+                                </td>
 
-                            <button
-                                type="button"
-                                class="btn btn-flat btn-sm text-danger h-7 w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
-                                title="Hapus item"
-                                @click="removeItem(index)"
-                            >
-                                <FontAwesomeIcon :icon="faTrash" />
-                            </button>
-                        </div>
+                                <td class="px-2.5 py-2.5 text-right font-semibold text-slate-700">
+                                    {{ item.system_qty }}
+                                    <span class="font-normal text-slate-400">
+                                        {{ item.uom || '' }}
+                                    </span>
+                                </td>
 
-                        <!-- Baris Input Kuantitas Transfer -->
-                        <div
-                            class="grid grid-cols-12 gap-2 pt-1 border-t border-slate-100 items-start"
-                        >
-                            <div class="col-span-12 sm:col-span-6">
-                                <NumberField
-                                    :id="'qty_' + index"
-                                    v-model="item.qty"
-                                    label="Kuantitas Transfer"
-                                    placeholder="Misal: 10"
-                                    min="0.01"
-                                    step="any"
-                                    class="sm"
-                                    :class="{
-                                        'is-invalid': form.errors[`items.${index}.qty`],
-                                    }"
-                                    :error="form.errors[`items.${index}.qty`]"
-                                    required
-                                />
-                            </div>
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        :id="'qty_' + index"
+                                        v-model="item.qty"
+                                        size="sm"
+                                        placeholder="Misal: 10"
+                                        min="0.01"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.qty`]"
+                                        required
+                                    />
+                                </td>
 
-                            <div class="col-span-12 sm:col-span-6">
-                                <div class="text-xs font-semibold text-slate-700 mb-1">
-                                    Stok Saat Ini (Asal)
-                                </div>
-                                <div
-                                    class="h-[30px] flex items-center px-2.5 bg-slate-100 border border-slate-200 rounded text-xs font-semibold text-slate-700"
-                                >
-                                    {{ item.system_qty }} {{ item.uom }}
-                                </div>
-                            </div>
-                        </div>
+                                <td class="px-2.5 py-2.5 text-right font-bold">
+                                    <span
+                                        :class="
+                                            Number(item.system_qty || 0) - Number(item.qty || 0) < 0
+                                                ? 'text-danger'
+                                                : 'text-emerald-600'
+                                        "
+                                    >
+                                        {{
+                                            (Number(item.system_qty || 0) - Number(item.qty || 0))
+                                                .toFixed(2)
+                                                .replace(/\.00$/, '')
+                                        }}
+                                        <span class="font-normal text-slate-400">
+                                            {{ item.uom || '' }}
+                                        </span>
+                                    </span>
+                                </td>
 
-                        <!-- Real-time calculation bar -->
-                        <div
-                            class="flex items-center justify-between pt-1 border-t border-dashed border-slate-100 text-[11px] bg-slate-50/50 p-2 rounded"
-                        >
-                            <div class="text-slate-500">
-                                Stok Asal Sekarang:
-                                <span class="font-bold text-slate-700">
-                                    {{ item.system_qty }} {{ item.uom }}
-                                </span>
-                            </div>
-
-                            <div class="text-right">
-                                Sisa Stok Asal:
-                                <span
-                                    class="font-bold ml-1"
-                                    :class="
-                                        Number(item.system_qty || 0) - Number(item.qty || 0) < 0
-                                            ? 'text-danger'
-                                            : 'text-emerald-600'
-                                    "
-                                >
-                                    {{
-                                        (Number(item.system_qty || 0) - Number(item.qty || 0))
-                                            .toFixed(2)
-                                            .replace(/\.00$/, '')
-                                    }}
-                                    {{ item.uom }}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
+                                <td class="px-2 py-2 text-center">
+                                    <button
+                                        type="button"
+                                        class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
+                                        title="Hapus item"
+                                        @click="removeItem(index)"
+                                    >
+                                        <FontAwesomeIcon :icon="faTrash" />
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
 
                 <!-- Ringkasan Total Mutasi -->

@@ -42,7 +42,7 @@ Semua entitas inventori berada dalam namespace backend `App\Models\Inventory\` d
 | `InventoryItem` | `inventory_items` | `business_id` | SKU, Barcode, UOM/Satuan, Minimum Stock, Tipe (Bahan Baku / Produk Jadi). |
 | `InventoryBalance` | `inventory_balances` | `business_id`, `outlet_id` | `current_stock`, `average_cost`, `last_cost`, `total_value`. |
 | `InventoryMovement` | `inventory_movements` | `business_id`, `outlet_id` | Immutable Ledger ($timestamps = false): `movement_type`, `qty_change`, `stock_before`, `stock_after`, `unit_cost`, `total_cost`, `balance_value_after`. |
-| `StockAdjustment` | `stock_adjustments` | `business_id`, `outlet_id` | Status transition: `Draft` $\rightarrow$ `Approved` / `Rejected` / `Void`. |
+| `StockAdjustment` | `stock_adjustments` | `business_id`, `outlet_id` | Status transition: `Draft` (`Draf`) $\rightarrow$ `PendingApproval` (`Pengajuan`, `requires_approval = true`) $\rightarrow$ `Approved` (`Selesai`) / `Rejected` (`Ditolak`) / `Voided` (`Dibatalkan`). Mode fleksibel/bypass: langsung `Approved` (`Selesai`, `requires_approval = false`). |
 | `StockOpname` | `stock_opnames` | `business_id`, `outlet_id` | Status transition: `InProgress` $\rightarrow$ `PendingApproval` $\rightarrow$ `Approved` / `Rejected`. |
 | `StockTransfer` | `stock_transfers` | `business_id` (`from_outlet_id`, `to_outlet_id`) | Hybrid mode: `direct` (1-Step) vs `two_step` (2-Step). Status: `Pending` $\rightarrow$ `Approved` $\rightarrow$ `InTransit` $\rightarrow$ `Completed` / `Rejected` / `Void`. Audit fields: `shipped_at`, `shipped_by`, `received_at`, `voided_at`, `voided_by`, `void_reason`. |
 | `StockTransferItem`| `stock_transfer_items` | N/A (via transfer) | `qty`, `qty_received`, `unit_cost` (HPP pengiriman), `qty_difference` (selisih transit), `difference_reason`. |
@@ -63,7 +63,7 @@ DILARANG KERAS menggunakan string literal untuk memvalidasi tipe atau status inv
 | :--- | :--- | :--- |
 | `InventoryMovementType` | `PurchaseIn`, `AdjustmentIn`, `AdjustmentOut`, `OpnameSurplus`, `OpnameDeficit`, `TransferIn`, `TransferOut`, `SalesOut`, `Waste`, `ReturnIn`, `ReturnOut`, `InitialStock` | Jenis mutasi pada buku besar `InventoryMovement`. |
 | `AdjustmentReason` | `Damage`, `Lost`, `Expired`, `Correction`, `Waste`, `Other` | Alasan penyesuaian stok pada `StockAdjustment`. |
-| `AdjustmentStatus` | `Draft`, `Approved`, `Rejected`, `Void` | Status siklus hidup `StockAdjustment`. |
+| `AdjustmentStatus` | `Draft` (`Draf`), `PendingApproval` (`Pengajuan`), `Approved` (`Selesai`), `Rejected` (`Ditolak`), `Voided` (`Dibatalkan`) | Status siklus hidup `StockAdjustment`. |
 | `StockOpnameStatus` | `InProgress`, `PendingApproval`, `Approved`, `Rejected` | Status siklus hidup `StockOpname`. |
 | `StockTransferMode` | `DIRECT` (`direct`), `TWO_STEP` (`two_step`) | Mode mutasi antar-outlet: 1-Langkah instan vs 2-Langkah Kirim-Terima. |
 | `StockTransferStatus` | `Pending`, `Approved`, `InTransit`, `Completed`, `Rejected`, `Void` | Status siklus hidup `StockTransfer`. |
@@ -166,7 +166,9 @@ Dievaluasi terpusat via `App\Services\App\Inventory\InventorySodService`:
 1. **Thin Controller:** Controller di `app/Http/Controllers/App/Inventory/` hanya menangani HTTP request, otorisasi, memanggil Service, dan merender respons.
 2. **Database Transaction:** Setiap mutasi di Service Layer WAJIB dibungkus `DB::transaction(function () { ... })`.
 3. **Anti Over-Fetching:** `index()` HANYA paginasi ringkasan. Detail cost layer & riwayat pergerakan dimuat on-demand via `show()` / PopUp drawer.
-4. **Layout Halaman:** Menggunakan `<MainPage>`, `ActionBar` diekstrak ke `{Entity}Filter.vue`, single action row click `@row-click="openDetail"` dengan `:action="false"`.
+4. **Layout Halaman:** Menggunakan `<MainPage>`, `ActionBar` diekstrak ke `{Entity}Filter.vue`, single action row click `@row-click="openDetail"` dengan `:action="false"` (atau `:action="true"` hanya jika terdapat aksi status kontekstual seperti `Edit` / `Review`; hindari duplikasi tombol Cetak di tabel jika sudah tersedia di `DetailPopUp`).
+5. **Stepper Dokumen Kondisional:** Pada `AdjustmentDetailPopUp.vue`, render `<DocumentProgressStepper>` (`Draf` $\rightarrow$ `Pengajuan` $\rightarrow$ `Selesai`) hanya jika `requires_approval === true` atau berstatus `Rejected`/`Voided` (agar dokumen tanpa persetujuan yang di-Void tetap menampilkan Alert Banner Void).
+6. **Otorisasi & Permission Penyesuaian Stok (`FeatureEnum::STOCK_ADJUSTMENTS`):** `view` (`inventory.adjust.view` $\rightarrow$ lihat & cetak PDF), `create` (`inventory.adjust.create` $\rightarrow$ buat), `update` (`inventory.adjust.update` $\rightarrow$ edit & ajukan draf), `delete` (`inventory.adjust.delete` $\rightarrow$ hapus draf & void dokumen selesai), `validate` (`inventory.adjust.validate` $\rightarrow$ setujui/tolak pengajuan). Gunakan `useAuth().can` agar `is_root_user` (`['*']`) selalu terdukung.
 
 ---
 
@@ -176,7 +178,7 @@ Gunakan tabel ini sebagai panduan langsung untuk menghindari pencarian luas (*fu
 
 | Sub-Fitur | Route File & Prefix | Controller | Form Request | Service Layer Utama | PopUp / View Frontend |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Penyesuaian Stok** | `routes/app/inventories.php`<br>`/inventories/stock-adjustments` | `StockAdjustmentController` | `StoreStockAdjustmentRequest` | `StockAdjustmentService` | `Adjustment/Index.vue`<br>`Adjustment/Components/AdjustmentDetailPopUp.vue` |
+| **Penyesuaian Stok** | `routes/app/inventories.php`<br>`/inventories/adjustments` | `StockAdjustmentController` | `StoreStockAdjustmentRequest`<br>`UpdateStockAdjustmentRequest`<br>`RejectStockAdjustmentRequest` | `StockAdjustmentService` | `Adjustment/Index.vue`<br>`Adjustment/Components/AdjustmentDetailPopUp.vue` |
 | **Stock Opname** | `routes/app/inventories.php`<br>`/inventories/stock-opnames` | `StockOpnameController` | `StoreStockOpnameRequest`<br>`UpdateStockOpnameRequest` | `StockOpnameService` | `StockOpname/Index.vue`<br>`StockOpname/Components/OpnameDetailPopUp.vue` |
 | **Mutasi Stok (Transfer)** | `routes/app/inventories.php`<br>`/inventories/stock-transfers` | `StockTransferController` | `StoreStockTransferRequest`<br>`ProcessStockTransferRequest`<br>`VoidStockTransferRequest` | `StockTransferService` | `Transfer/Index.vue`<br>`Transfer/Components/TransferDetail.vue`<br>`Transfer/Components/TransferForm.vue`<br>`Transfer/Components/TransferReceiveForm.vue` |
 | **Pengadaan & GR** | `routes/app/inventories.php`<br>`/inventories/purchases` | `StockPurchasesController` | `StorePurchaseOrderRequest`<br>`StoreGoodsReceiptRequest` | `PurchaseOrderService`<br>`GoodsReceiptService`<br>`PurchaseReturnService` | `Purchase/Index.vue`<br>`Purchase/Components/Detail.vue` |
@@ -185,7 +187,7 @@ Gunakan tabel ini sebagai panduan langsung untuk menghindari pencarian luas (*fu
 | **Costing & Buku Besar** | Internal Service | N/A | N/A | `InventoryCostingService` | Relasi ke `InventoryMovement`, `InventoryBalance` |
 
 ### State Transitions Cepat:
-- **Adjustment:** Draf $\rightarrow$ `Approved` (mutasi terbit) $\rightarrow$ `Void` (reversal). Fleksibel: langsung simpan & terapkan.
+- **Adjustment:** `Draft` (bisa edit/hapus) $\rightarrow$ `PendingApproval` (`Pengajuan`, `requires_approval = true`) $\rightarrow$ `Approved` (`Selesai`, mutasi terbit) / `Rejected` $\rightarrow$ `Voided` (reversal). Fleksibel/bypass: langsung simpan & terapkan (`Approved` / `Selesai`, `requires_approval = false`, tanpa stepper).
 - **Opname:** `InProgress` $\rightarrow$ `PendingApproval` $\rightarrow$ `Approved` (rekonsiliasi varian terbit). Fleksibel: langsung selesaikan opname.
 - **Transfer 1-Step:** `Pending` $\rightarrow$ `Approved` $\rightarrow$ `Completed` (mutasi asal & tujuan tuntas). Fleksibel: langsung `Completed`.
 - **Transfer 2-Step:** `Pending` $\rightarrow$ `Approved` $\rightarrow$ `InTransit` (asal terpotong) $\rightarrow$ `Completed` (tujuan terima + selisih).

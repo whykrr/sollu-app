@@ -63,26 +63,29 @@
         <div class="flex flex-col gap-2 mt-1">
             <div class="font-bold text-gray-900 text-sm border-b pb-1">Rincian Item Tagihan</div>
 
-            <div class="border rounded-lg overflow-hidden">
-                <table class="w-full text-left text-xs text-gray-600">
-                    <thead class="bg-gray-50 border-b">
+            <div class="border border-slate-200 rounded-lg overflow-x-auto floating-scroll">
+                <table class="w-full text-left text-xs text-gray-600 min-w-[640px] border-collapse">
+                    <thead
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                    >
                         <tr>
-                            <th class="px-3 py-2 font-semibold text-gray-700">Deskripsi</th>
-                            <th class="px-3 py-2 font-semibold text-gray-700 text-center">
-                                Jumlah
-                            </th>
-                            <th class="px-3 py-2 font-semibold text-gray-700 text-right">
-                                Harga Satuan
-                            </th>
-                            <th class="px-3 py-2 font-semibold text-gray-700 text-right">
-                                Subtotal
-                            </th>
+                            <th class="px-3 py-2 min-w-[230px]">Deskripsi</th>
+                            <th class="px-3 py-2 min-w-[90px] text-center">Jumlah</th>
+                            <th class="px-3 py-2 min-w-[130px] text-right">Harga Satuan</th>
+                            <th class="px-3 py-2 min-w-[130px] text-right">Subtotal</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-gray-100">
-                        <tr v-for="(item, index) in invoice.items" :key="index">
+                    <tbody class="divide-y divide-slate-100 bg-white">
+                        <tr
+                            v-for="(item, index) in invoice.items"
+                            :key="index"
+                            class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                        >
                             <td class="px-3 py-2">
-                                <div class="font-medium text-gray-900">
+                                <div
+                                    class="font-medium text-gray-900 max-w-[220px] truncate"
+                                    :title="item.description"
+                                >
                                     {{ item.description }}
                                 </div>
                                 <div
@@ -107,17 +110,17 @@
                             </td>
                         </tr>
                     </tbody>
-                    <tfoot class="bg-gray-50/80 border-t">
-                        <tr>
-                            <td colspan="3" class="px-3 py-2 text-right font-bold text-gray-700">
-                                Total Pembayaran
-                            </td>
-                            <td class="px-3 py-2 text-right font-bold text-sm text-main">
-                                {{ formatIDR(invoice.total_amount) }}
-                            </td>
-                        </tr>
-                    </tfoot>
                 </table>
+            </div>
+
+            <!-- Total Pembayaran (di luar container table) -->
+            <div
+                class="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-lg"
+            >
+                <span class="text-xs font-bold text-gray-700">Total Pembayaran</span>
+                <span class="text-sm font-bold text-main">
+                    {{ formatIDR(invoice.total_amount) }}
+                </span>
             </div>
         </div>
 
