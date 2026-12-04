@@ -39,8 +39,16 @@ RUN --mount=type=cache,target=/root/.composer/cache \
 # Salin source code aplikasi
 COPY . .
 
+# Pastikan direktori cache & storage tersedia sebelum package:discover berjalan
+RUN mkdir -p bootstrap/cache \
+             storage/framework/cache \
+             storage/framework/sessions \
+             storage/framework/views \
+             storage/logs
+
 # Generate optimized classmap autoloading & package discovery
-RUN composer dump-autoload --no-dev --optimize --no-interaction
+RUN composer dump-autoload --no-dev --optimize --no-interaction --no-scripts \
+    && php artisan package:discover --ansi
 
 
 # ==========================================
