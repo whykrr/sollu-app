@@ -1,7 +1,29 @@
 # ==========================================
+# Base Stage: PHP 8.3 FPM + Extensions
+# ==========================================
+FROM php:8.3-fpm-alpine AS php-base
+
+# Patch OS level libraries (CVE/keamanan)
+RUN apk update && apk upgrade --no-cache
+
+# Install PHP extensions menggunakan extension-installer resmi
+COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
+
+RUN install-php-extensions \
+    pdo_mysql \
+    pdo_pgsql \
+    zip \
+    gd \
+    intl \
+    opcache \
+    bcmath \
+    pcntl \
+    exif
+
+# ==========================================
 # Stage 1: Build PHP Vendor Dependencies
 # ==========================================
-FROM php:8.3-fpm-alpine AS php-build
+FROM php-base AS php-build
 
 COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
 
@@ -57,30 +79,13 @@ RUN npm run build
 # ==========================================
 # Stage 3: Final Production Runtime Image
 # ==========================================
-FROM php:8.3-fpm-alpine
+FROM php-base
 
-# Patch OS level libraries (CVE/keamanan) dan install runtime server
-RUN apk update && apk upgrade --no-cache \
-    && apk add --no-cache \
+# Install runtime server (Nginx, Supervisor, Curl)
+RUN apk add --no-cache \
         nginx \
         supervisor \
         curl
-
-# Install PHP extensions menggunakan extension-installer resmi
-# Mengompilasi ekstensi, menginstal runtime libraries yang tepat,
-# dan otomatis menghapus dev-headers & compiler tools dalam satu layer
-COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
-
-RUN install-php-extensions \
-    pdo_mysql \
-    pdo_pgsql \
-    zip \
-    gd \
-    intl \
-    opcache \
-    bcmath \
-    pcntl \
-    exif
 
 WORKDIR /var/www/html
 

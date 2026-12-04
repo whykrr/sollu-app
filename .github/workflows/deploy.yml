@@ -86,6 +86,30 @@ jobs:
     if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/')
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            docker-compose.prod.yml
+
+      - name: Ensure deploy directory exists on server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USERNAME }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          script: |
+            mkdir -p ${{ secrets.SERVER_DEPLOY_PATH }}
+
+      - name: Sync docker-compose.prod.yml to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USERNAME }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          source: "docker-compose.prod.yml"
+          target: "${{ secrets.SERVER_DEPLOY_PATH }}"
+
       - name: Deploy to Server via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -95,6 +119,9 @@ jobs:
           script: |
             set -e
             cd ${{ secrets.SERVER_DEPLOY_PATH }}
+
+            # Pastikan external network sollu-network tersedia
+            docker network inspect sollu-network >/dev/null 2>&1 || docker network create sollu-network
 
             # Deteksi perintah Docker Compose yang tersedia di server
             if docker compose version > /dev/null 2>&1; then
