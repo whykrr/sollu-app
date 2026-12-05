@@ -12,7 +12,9 @@ use App\Models\Inventory\StockAdjustment;
 use App\Models\Outlet;
 use App\Models\User;
 use App\Services\App\Master\ActivityLogService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class StockAdjustmentService
 {
@@ -25,9 +27,13 @@ class StockAdjustmentService
     /**
      * Create a new draft, pending-approval, or auto-approved stock adjustment.
      */
-    public function create(array $data, User $user): StockAdjustment
-    {
-        return DB::transaction(function () use ($data, $user) {
+    public function create(
+        array $data,
+        User $user,
+        ?string $explicitId = null,
+        ?Carbon $occurredAt = null,
+    ): StockAdjustment {
+        return DB::transaction(function () use ($data, $user, $explicitId, $occurredAt) {
             $outlet = Outlet::where('business_id', $user->business_id)->findOrFail($data['outlet_id']);
 
             $saveAsDraft = (bool) ($data['is_draft'] ?? true);
@@ -41,7 +47,7 @@ class StockAdjustmentService
                 default => AdjustmentStatus::Approved,
             };
 
-            $adjustment = StockAdjustment::create([
+            $adjustment = new StockAdjustment([
                 'business_id' => $user->business_id,
                 'outlet_id' => $outlet->id,
                 'adjustment_number' => $this->generateAdjustmentNumber(),
@@ -50,8 +56,17 @@ class StockAdjustmentService
                 'notes' => $data['notes'] ?? null,
                 'created_by' => $user->id,
                 'approved_by' => $status === AdjustmentStatus::Approved ? $user->id : null,
-                'approved_at' => $status === AdjustmentStatus::Approved ? now() : null,
+                'approved_at' => $status === AdjustmentStatus::Approved ? ($occurredAt ?? now()) : null,
             ]);
+
+            if ($explicitId !== null && Str::isUuid($explicitId)) {
+                $adjustment->id = $explicitId;
+            }
+            if ($occurredAt !== null) {
+                $adjustment->created_at = $occurredAt;
+                $adjustment->updated_at = $occurredAt;
+            }
+            $adjustment->save();
 
             $this->syncItems($adjustment, $data['items']);
 

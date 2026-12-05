@@ -9,6 +9,7 @@ use App\Enums\AuditModuleEnum;
 use App\Enums\ShiftStatus;
 use App\Enums\TransactionStatus;
 use App\Models\Inventory\InventoryBalance;
+use App\Models\Inventory\StockAdjustment;
 use App\Models\OutletDevice;
 use App\Models\Pos\PosSyncIdempotencyKey;
 use App\Models\Pos\PosSyncLog;
@@ -28,6 +29,7 @@ class PosSyncPushService
     public function __construct(
         private readonly TransactionService $transactionService,
         private readonly ActivityLoggerInterface $auditLogger,
+        private readonly PosStockAdjustmentService $posStockAdjustmentService,
     ) {}
 
     /**
@@ -93,6 +95,9 @@ class PosSyncPushService
                         'shift.cash_log' => $this->applyShiftCashLog($device, $entityId, $occurredAt, $payload),
                         'transaction.create' => $this->applyTransactionCreate($device, $entityId, $occurredAt, $payload),
                         'transaction.void' => $this->applyTransactionVoid($device, $entityId, $occurredAt, $payload),
+                        'stock_adjustment.create' => $this->applyStockAdjustmentCreate($device, $entityId, $occurredAt, $payload),
+                        'stock_adjustment.update' => $this->applyStockAdjustmentUpdate($device, $entityId, $occurredAt, $payload),
+                        'stock_adjustment.delete' => $this->applyStockAdjustmentDelete($device, $entityId, $occurredAt, $payload),
                         default => throw new InvalidArgumentException("Unsupported sync operation type: {$type}"),
                     };
 
@@ -134,14 +139,16 @@ class PosSyncPushService
                     'entity_id' => $opOutcome['entity_id'],
                 ]));
 
-                $results[] = [
+                $results[] = array_filter([
                     'idempotency_key' => $idempotencyKey,
                     'type' => $type,
                     'entity_id' => $opOutcome['entity_id'],
                     'status' => $opOutcome['status'],
                     'error_code' => null,
                     'error_message' => null,
-                ];
+                    'adjustment_number' => $opOutcome['adjustment_number'] ?? null,
+                    'adjustment_status' => $opOutcome['adjustment_status'] ?? null,
+                ], static fn ($v, $k) => $v !== null || in_array($k, ['error_code', 'error_message'], true), ARRAY_FILTER_USE_BOTH);
             } catch (Throwable $e) {
                 $failedCount++;
                 $errorCode = $e instanceof InvalidArgumentException ? 'VALIDATION_ERROR' : 'PROCESSING_ERROR';
@@ -476,6 +483,126 @@ class PosSyncPushService
             'status' => 'applied',
             'entity_id' => $voided->id,
             'inventory_item_ids' => $inventoryItemIds,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>, adjustment_number?: string, adjustment_status?: string}
+     */
+    private function applyStockAdjustmentCreate(OutletDevice $device, string $entityId, Carbon $occurredAt, array $payload): array
+    {
+        $adjustmentId = ! empty($payload['id']) && Str::isUuid((string) $payload['id'])
+            ? (string) $payload['id']
+            : $entityId;
+
+        $existing = StockAdjustment::with('items')
+            ->where('outlet_id', $device->outlet_id)
+            ->where('id', $adjustmentId)
+            ->first();
+
+        if ($existing) {
+            return [
+                'status' => 'duplicate',
+                'entity_id' => $existing->id,
+                'adjustment_number' => $existing->adjustment_number,
+                'adjustment_status' => $existing->status instanceof \BackedEnum ? (string) $existing->status->value : (string) $existing->status,
+                'inventory_item_ids' => $existing->items->pluck('inventory_item_id')->filter()->unique()->values()->all(),
+            ];
+        }
+
+        $actorId = $this->resolveUserId($device, $payload['actor_id'] ?? $payload['user_id'] ?? null);
+
+        $res = $this->posStockAdjustmentService->createForDevice($device, [
+            'id' => $adjustmentId,
+            'actor_id' => $actorId,
+            'occurred_at' => $payload['occurred_at'] ?? $occurredAt->toIso8601String(),
+            'notes' => $payload['notes'] ?? null,
+            'is_draft' => (bool) ($payload['is_draft'] ?? false),
+            'items' => $payload['items'] ?? [],
+        ]);
+
+        $adj = $res['adjustment'];
+        $itemIds = collect($adj['items'] ?? [])
+            ->pluck('inventory_item_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        return [
+            'status' => 'applied',
+            'entity_id' => (string) $adj['id'],
+            'adjustment_number' => (string) $adj['adjustment_number'],
+            'adjustment_status' => (string) $adj['status'],
+            'inventory_item_ids' => $itemIds,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>, adjustment_number?: string, adjustment_status?: string}
+     */
+    private function applyStockAdjustmentUpdate(OutletDevice $device, string $entityId, Carbon $occurredAt, array $payload): array
+    {
+        $adjustmentId = ! empty($payload['id']) && Str::isUuid((string) $payload['id'])
+            ? (string) $payload['id']
+            : $entityId;
+        $actorId = $this->resolveUserId($device, $payload['actor_id'] ?? $payload['user_id'] ?? null);
+
+        $res = $this->posStockAdjustmentService->updateForDevice($device, $adjustmentId, [
+            'actor_id' => $actorId,
+            'notes' => $payload['notes'] ?? null,
+            'is_draft' => (bool) ($payload['is_draft'] ?? false),
+            'items' => $payload['items'] ?? [],
+        ]);
+
+        $adj = $res['adjustment'];
+        $itemIds = collect($adj['items'] ?? [])
+            ->pluck('inventory_item_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        return [
+            'status' => 'applied',
+            'entity_id' => (string) $adj['id'],
+            'adjustment_number' => (string) $adj['adjustment_number'],
+            'adjustment_status' => (string) $adj['status'],
+            'inventory_item_ids' => $itemIds,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>}
+     */
+    private function applyStockAdjustmentDelete(OutletDevice $device, string $entityId, Carbon $occurredAt, array $payload): array
+    {
+        $adjustmentId = ! empty($payload['id']) && Str::isUuid((string) $payload['id'])
+            ? (string) $payload['id']
+            : $entityId;
+
+        $exists = StockAdjustment::where('outlet_id', $device->outlet_id)
+            ->where('id', $adjustmentId)
+            ->exists();
+
+        if (! $exists) {
+            return [
+                'status' => 'duplicate',
+                'entity_id' => $adjustmentId,
+                'inventory_item_ids' => [],
+            ];
+        }
+
+        $actorId = $this->resolveUserId($device, $payload['actor_id'] ?? $payload['user_id'] ?? null);
+        $this->posStockAdjustmentService->deleteForDevice($device, $adjustmentId, $actorId);
+
+        return [
+            'status' => 'applied',
+            'entity_id' => $adjustmentId,
+            'inventory_item_ids' => [],
         ];
     }
 

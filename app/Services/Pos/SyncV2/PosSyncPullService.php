@@ -10,6 +10,7 @@ use App\Models\Master\PaymentMethod;
 use App\Models\Master\ProductCategory;
 use App\Models\OutletDevice;
 use App\Models\Promotion\Promotion;
+use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Transaction\DeltaSyncService;
 use App\Services\App\Transaction\MasterDataSyncService;
 use App\Services\Auth\UserPermissionCacheService;
@@ -185,10 +186,12 @@ class PosSyncPullService
     private function resolveUpdatedEmployees(OutletDevice $device, Carbon $since): array
     {
         $outlet = $device->outlet;
+        $business = $outlet->business;
         $businessId = $outlet->business_id;
         $permissionCache = app(UserPermissionCacheService::class);
+        $sodService = app(InventorySodService::class);
 
-        $users = $outlet->business->users()
+        $users = $business->users()
             ->with(['roles:id,name,label'])
             ->where(function ($q) use ($outlet) {
                 $q->where('is_root_user', true)
@@ -198,7 +201,7 @@ class PosSyncPullService
             ->select(['users.id', 'users.name', 'users.email', 'users.pin', 'users.photo', 'users.is_root_user', 'users.updated_at'])
             ->get();
 
-        return $users->map(function ($user) use ($businessId, $permissionCache) {
+        return $users->map(function ($user) use ($businessId, $business, $permissionCache, $sodService) {
             $role = $user->roles->first();
 
             return [
@@ -208,6 +211,7 @@ class PosSyncPullService
                 'pin' => $user->pin,
                 'photo' => $user->photo,
                 'is_root_user' => (bool) $user->is_root_user,
+                'is_owner' => $sodService->isOwnerCandidate($business, $user),
                 'role' => $user->is_root_user ? 'Akun Utama' : ($role?->label ?? 'Kasir'),
                 'permissions' => $permissionCache->getPermissions($user, $businessId),
             ];

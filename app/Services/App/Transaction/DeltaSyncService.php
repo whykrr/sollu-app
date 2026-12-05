@@ -12,6 +12,7 @@ use App\Models\Master\ProductItem;
 use App\Models\Master\ProductPrice;
 use App\Models\Master\VariantGroup;
 use App\Models\Master\VariantGroupOption;
+use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Models\OutletSetting;
 use App\Services\Pos\PosPriceResolver;
@@ -382,16 +383,18 @@ class DeltaSyncService
                 ->where('updated_at', '>', $since)
                 ->exists();
 
-            $hasMutatedOutlet = $outlet->updated_at !== null && $outlet->updated_at->isAfter($since);
+            $freshOutlet = Outlet::with('business')->find($outletId) ?? $outlet;
+            $hasMutatedOutlet = $freshOutlet->updated_at !== null && $freshOutlet->updated_at->isAfter($since);
+            $hasMutatedBusiness = $freshOutlet->business?->updated_at !== null && $freshOutlet->business->updated_at->isAfter($since);
 
-            if ($isExplicitSettingRequest || $hasMutatedSettings || $hasMutatedOutlet) {
+            if ($isExplicitSettingRequest || $hasMutatedSettings || $hasMutatedOutlet || $hasMutatedBusiness) {
                 $outletSettings = OutletSetting::where('outlet_id', $outletId)
                     ->get()
                     ->makeHidden('outlet_id');
 
-                $updatedSettings = $this->settingsPayloadBuilder->buildStructuredSettings($outlet, $outletSettings);
+                $updatedSettings = $this->settingsPayloadBuilder->buildStructuredSettings($freshOutlet, $outletSettings);
                 $updatedOutletSettings = $outletSettings;
-                $updatedOutlet = $this->settingsPayloadBuilder->buildOutletProfile($outlet);
+                $updatedOutlet = $this->settingsPayloadBuilder->buildOutletProfile($freshOutlet);
             }
         }
 

@@ -18,6 +18,7 @@ use App\Models\Master\VariantGroupOption;
 use App\Models\OutletDevice;
 use App\Models\OutletSetting;
 use App\Models\Promotion\Promotion;
+use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Outlet\OutletProvisioningService;
 use App\Services\Auth\UserPermissionCacheService;
 use App\Services\Pos\PosPriceResolver;
@@ -187,12 +188,14 @@ class MasterDataSyncService
         $employeeCacheKey = "pos:outlet:{$outletId}:employees";
         $employees = Cache::remember($employeeCacheKey, 3600, function () use ($outlet, $businessId) {
             $permissionCacheService = app(UserPermissionCacheService::class);
+            $sodService = app(InventorySodService::class);
+            $business = $outlet->business;
 
             return $outlet->users()
                 ->with(['roles:id,name,label'])
                 ->select('users.id', 'users.name', 'users.email', 'users.pin', 'users.photo', 'users.is_root_user')
                 ->get()
-                ->map(function ($user) use ($businessId, $permissionCacheService) {
+                ->map(function ($user) use ($businessId, $business, $permissionCacheService, $sodService) {
                     $role = $user->roles->first();
 
                     return [
@@ -203,6 +206,7 @@ class MasterDataSyncService
                         'photo' => $user->photo,
                         'role' => $user->is_root_user ? 'Akun Utama' : ($role?->label ?? 'Kasir'),
                         'is_root_user' => (bool) $user->is_root_user,
+                        'is_owner' => $sodService->isOwnerCandidate($business, $user),
                         'permissions' => $permissionCacheService->getPermissions($user, $businessId),
                     ];
                 })

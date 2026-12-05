@@ -488,6 +488,98 @@
                     "response": []
                 }
             ]
+        },
+        {
+            "name": "POS V2 - Stock Adjustments & Freeze",
+            "item": [
+                {
+                    "name": "List Stock Adjustments",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            { "key": "Accept", "value": "application/json" },
+                            { "key": "X-DEVICE-UUID", "value": "{{deviceUuid}}" },
+                            { "key": "X-HARDWARE-SIGNATURE", "value": "{{hardwareSignature}}" }
+                        ],
+                        "url": {
+                            "raw": "{{apiBaseUrl}}/v2/pos/stock-adjustments?page=1&per_page=20",
+                            "host": ["{{apiBaseUrl}}"],
+                            "path": ["v2", "pos", "stock-adjustments"],
+                            "query": [
+                                { "key": "page", "value": "1" },
+                                { "key": "per_page", "value": "20" }
+                            ]
+                        }
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Create Stock Adjustment",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            { "key": "Content-Type", "value": "application/json" },
+                            { "key": "Accept", "value": "application/json" },
+                            { "key": "X-DEVICE-UUID", "value": "{{deviceUuid}}" },
+                            { "key": "X-HARDWARE-SIGNATURE", "value": "{{hardwareSignature}}" }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"actor_id\": \"{{actorId}}\",\n    \"notes\": \"Penyesuaian stok harian\",\n    \"is_draft\": false,\n    \"items\": [\n        {\n            \"inventory_item_id\": \"{{inventoryItemId}}\",\n            \"reason\": \"waste\",\n            \"qty_change\": -2,\n            \"description\": \"Kemasan rusak\"\n        }\n    ]\n}"
+                        },
+                        "url": {
+                            "raw": "{{apiBaseUrl}}/v2/pos/stock-adjustments",
+                            "host": ["{{apiBaseUrl}}"],
+                            "path": ["v2", "pos", "stock-adjustments"]
+                        }
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Approve / Reject / Void Stock Adjustment",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            { "key": "Content-Type", "value": "application/json" },
+                            { "key": "Accept", "value": "application/json" },
+                            { "key": "X-DEVICE-UUID", "value": "{{deviceUuid}}" },
+                            { "key": "X-HARDWARE-SIGNATURE", "value": "{{hardwareSignature}}" }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"actor_id\": \"{{actorId}}\",\n    \"supervisor_id\": \"{{supervisorId}}\",\n    \"supervisor_pin\": \"123456\"\n}"
+                        },
+                        "url": {
+                            "raw": "{{apiBaseUrl}}/v2/pos/stock-adjustments/{{adjustmentId}}/approve",
+                            "host": ["{{apiBaseUrl}}"],
+                            "path": ["v2", "pos", "stock-adjustments", "{{adjustmentId}}", "approve"]
+                        }
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Freeze / Unfreeze Outlet Stock",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            { "key": "Content-Type", "value": "application/json" },
+                            { "key": "Accept", "value": "application/json" },
+                            { "key": "X-DEVICE-UUID", "value": "{{deviceUuid}}" },
+                            { "key": "X-HARDWARE-SIGNATURE", "value": "{{hardwareSignature}}" }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"actor_id\": \"{{actorId}}\"\n}"
+                        },
+                        "url": {
+                            "raw": "{{apiBaseUrl}}/v2/pos/stock/freeze",
+                            "host": ["{{apiBaseUrl}}"],
+                            "path": ["v2", "pos", "stock", "freeze"]
+                        }
+                    },
+                    "response": []
+                }
+            ]
         }
     ]
 }

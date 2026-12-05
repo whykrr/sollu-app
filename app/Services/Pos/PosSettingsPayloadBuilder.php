@@ -7,6 +7,7 @@ namespace App\Services\Pos;
 use App\Enums\FeatureEnum;
 use App\Enums\RetainedCashPolicyEnum;
 use App\Models\Outlet;
+use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Transaction\TransactionService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
@@ -15,6 +16,7 @@ class PosSettingsPayloadBuilder
 {
     public function __construct(
         private readonly TransactionService $transactionService,
+        private readonly InventorySodService $inventorySodService,
     ) {}
 
     public function resolveLogoUrl(Outlet $outlet): ?string
@@ -40,6 +42,7 @@ class PosSettingsPayloadBuilder
             'phone' => $outlet->phone,
             'email' => $outlet->email,
             'logo_url' => $this->resolveLogoUrl($outlet),
+            'is_stock_frozen' => (bool) $outlet->is_stock_frozen,
         ];
     }
 
@@ -116,9 +119,12 @@ class PosSettingsPayloadBuilder
             ))
             : [];
 
+        $inventorySod = $this->inventorySodService->getSettings($outlet->business);
+
         return [
             'active_features' => $activeFeatures,
             'enable_supervisor_pin' => $enableSupervisorPin,
+            'inventory_sod' => $inventorySod,
             'tax_percentage' => $financialTax,
             'service_charge_percentage' => $financialServiceFee,
             'tax_included_in_price' => $taxIncluded,

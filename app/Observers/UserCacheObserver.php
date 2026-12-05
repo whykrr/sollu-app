@@ -6,6 +6,7 @@ use App\Helpers\SummaryUser;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Feature;
+use App\Models\Outlet;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
@@ -14,6 +15,7 @@ use App\Services\Pos\PosNudgeQueueService;
 use App\Support\Enums\FrontendEnumProvider;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
+use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
 class UserCacheObserver
@@ -29,6 +31,15 @@ class UserCacheObserver
             // Only clear permission cache if auth-structural fields changed or record was deleted
             if ($isDelete || $model->wasChanged(['business_id', 'is_root_user', 'deleted_at'])) {
                 $permissionCacheService->clearUserPermissions($model->id, $model->business_id);
+            }
+
+            if ($isDelete || $model->wasChanged(['name', 'email', 'pin', 'photo', 'is_root_user', 'deleted_at'])) {
+                $outletIds = $model->business_id
+                    ? Outlet::where('business_id', $model->business_id)->pluck('id')->all()
+                    : [];
+                if (! empty($outletIds)) {
+                    app(PosNudgeQueueService::class)->queueSignalsForOutlets($outletIds, 'employee');
+                }
             }
 
             return;
@@ -47,6 +58,14 @@ class UserCacheObserver
                 foreach ($model->users as $user) {
                     SummaryUser::cacheDelete($user->id);
                     $permissionCacheService->clearUserPermissions($user->id, $user->business_id);
+                    $user->touchQuietly();
+                }
+            }
+
+            if ($model->business_id) {
+                $outletIds = Outlet::where('business_id', $model->business_id)->pluck('id')->all();
+                if (! empty($outletIds)) {
+                    app(PosNudgeQueueService::class)->queueSignalsForOutlets($outletIds, 'employee');
                 }
             }
 
@@ -83,6 +102,11 @@ class UserCacheObserver
                 foreach ($userIds as $userId) {
                     SummaryUser::cacheDelete($userId);
                 }
+
+                $outletIds = Outlet::where('business_id', $model->business_id)->pluck('id')->all();
+                if (! empty($outletIds)) {
+                    app(PosNudgeQueueService::class)->queueSignalsForOutlets($outletIds, 'setting');
+                }
             }
 
             return;
@@ -112,7 +136,7 @@ class UserCacheObserver
                 }
             }
 
-            if ($model->wasChanged(['name', 'address', 'phone', 'email', 'logo_url'])) {
+            if ($model->wasChanged(['name', 'address', 'phone', 'email', 'logo_url', 'is_stock_frozen'])) {
                 app(PosNudgeQueueService::class)->queueSignal($model->id, 'setting');
             }
 
@@ -128,6 +152,13 @@ class UserCacheObserver
             $userIds = User::where('business_id', $model->id)->pluck('id');
             foreach ($userIds as $userId) {
                 SummaryUser::cacheDelete($userId);
+            }
+
+            if ($model->wasChanged(['settings', 'logo', 'status'])) {
+                $outletIds = Outlet::where('business_id', $model->id)->pluck('id')->all();
+                if (! empty($outletIds)) {
+                    app(PosNudgeQueueService::class)->queueSignalsForOutlets($outletIds, 'setting');
+                }
             }
 
             return;

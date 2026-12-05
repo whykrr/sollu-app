@@ -145,6 +145,24 @@ class InventorySodService
     }
 
     /**
+     * Evaluasi apakah pengguna termasuk pemilik usaha (Owner) kandidat bypass SoD.
+     */
+    public function isOwnerCandidate(?Business $business, User $user): bool
+    {
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        return (bool) (
+            (method_exists($user, 'isOwner') && $user->isOwner())
+            || (method_exists($user, 'hasRole') && $user->hasRole('Owner'))
+            || $user->can('business.*')
+            || ($business && $business->email === $user->email)
+            || ($business && $business->owner_name === $user->name)
+        );
+    }
+
+    /**
      * Evaluasi apakah pengguna memiliki hak bypass pemilik.
      */
     public function canBypass(?Business $business, User $user): bool
@@ -157,13 +175,7 @@ class InventorySodService
             return false;
         }
 
-        return (bool) (
-            (method_exists($user, 'isOwner') && $user->isOwner())
-            || (method_exists($user, 'hasRole') && $user->hasRole('Owner'))
-            || $user->can('business.*')
-            || ($business && $business->email === $user->email)
-            || ($business && $business->owner_name === $user->name)
-        );
+        return $this->isOwnerCandidate($business, $user);
     }
 
     /**

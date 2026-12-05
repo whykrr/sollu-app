@@ -562,3 +562,163 @@ paths:
                     description: Signature key tidak valid (Kemungkinan percobaan spoofing)
                 '404':
                     description: Payment record (Order ID) tidak ditemukan di database
+
+    /v2/pos/stock-adjustments:
+        get:
+            summary: Daftar Penyesuaian Stok Outlet (Hybrid POS V2)
+            description: Mengambil daftar paginasi penyesuaian stok milik outlet perangkat POS beserta snapshot kebijakan verifikasi (`inventory_sod`, `enable_supervisor_pin`, `is_stock_frozen`).
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: query
+                  name: actor_id
+                  schema: { type: string, format: uuid }
+                - in: query
+                  name: search
+                  schema: { type: string }
+                - in: query
+                  name: status
+                  schema: { type: string, enum: [draft, pending_approval, approved, rejected, voided] }
+                - in: query
+                  name: date_from
+                  schema: { type: string, format: date }
+                - in: query
+                  name: date_to
+                  schema: { type: string, format: date }
+                - in: query
+                  name: page
+                  schema: { type: integer }
+                - in: query
+                  name: per_page
+                  schema: { type: integer }
+            responses:
+                '200':
+                    description: Daftar penyesuaian stok dan snapshot policy berhasil diambil
+                '403':
+                    description: Fitur stock_adjustments terkunci atau aktor tidak memiliki izin
+        post:
+            summary: Buat Penyesuaian Stok Baru (Draf / Pengajuan / Langsung Selesai)
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+            responses:
+                '201':
+                    description: Penyesuaian stok berhasil dibuat
+                '403':
+                    description: Outlet dibekukan (`is_stock_frozen`) atau tidak berwenang
+
+    /v2/pos/stock-adjustments/{id}:
+        get:
+            summary: Detail Penyesuaian Stok
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Detail penyesuaian stok berhasil diambil
+        put:
+            summary: Ubah atau Ajukan/Terapkan Draf Penyesuaian Stok
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Draf penyesuaian stok berhasil diperbarui
+        delete:
+            summary: Hapus Draf Penyesuaian Stok
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Draf penyesuaian stok berhasil dihapus
+
+    /v2/pos/stock-adjustments/{id}/approve:
+        post:
+            summary: Setujui Pengajuan Penyesuaian Stok (RBAC + SoD + Fallback PIN Supervisor)
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Penyesuaian stok disetujui dan saldo diperbarui
+                '422':
+                    description: Pelanggaran SoD (self-approval) atau stok tidak mencukupi
+
+    /v2/pos/stock-adjustments/{id}/reject:
+        post:
+            summary: Tolak Pengajuan Penyesuaian Stok
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Pengajuan penyesuaian stok ditolak
+
+    /v2/pos/stock-adjustments/{id}/void:
+        post:
+            summary: Batalkan (Void) Penyesuaian Stok Selesai (Reversal Simetris)
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Penyesuaian stok dibatalkan dan saldo dikembalikan
+
+    /v2/pos/stock/freeze:
+        post:
+            summary: Bekukan Stok Outlet Perangkat POS
+            security:
+                - SanctumAuth: []
+            responses:
+                '200':
+                    description: Stok outlet dibekukan
+
+    /v2/pos/stock/unfreeze:
+        post:
+            summary: Cairkan Stok Outlet Perangkat POS
+            security:
+                - SanctumAuth: []
+            responses:
+                '200':
+                    description: Stok outlet dicairkan
