@@ -24,7 +24,11 @@ class VerifyPosDevice
         $device = $request->user();
 
         if (! $device || get_class($device) !== OutletDevice::class) {
-            return response()->json(['message' => 'Unauthorized device token.'], 401);
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized device token.',
+                'error_code' => 'DEVICE_TOKEN_INVALID',
+            ], 401);
         }
 
         Pulse::rememberUser($device);
@@ -33,7 +37,11 @@ class VerifyPosDevice
         $hardwareFingerprint = $request->header('X-HARDWARE-SIGNATURE');
 
         if (! $clientUuid || ! $hardwareFingerprint) {
-            return response()->json(['message' => 'Missing device verification headers.'], 401);
+            return response()->json([
+                'success' => false,
+                'message' => 'Missing device verification headers.',
+                'error_code' => 'DEVICE_HEADERS_MISSING',
+            ], 401);
         }
 
         $cacheService = app(PosDeviceAuthCacheService::class);
@@ -55,7 +63,11 @@ class VerifyPosDevice
 
         if ($cachedDevice['client_device_uuid'] !== $clientUuid ||
             $cachedDevice['hardware_fingerprint'] !== $hardwareFingerprint) {
-            return response()->json(['message' => 'Device fingerprint mismatch.'], 401);
+            return response()->json([
+                'success' => false,
+                'message' => 'Device fingerprint mismatch.',
+                'error_code' => 'DEVICE_FINGERPRINT_MISMATCH',
+            ], 401);
         }
 
         // Validate that the business has active subscription/trial granting POS_CASHIER feature
