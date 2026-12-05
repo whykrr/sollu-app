@@ -28,7 +28,8 @@ class InventorySodService
                 'stock_opname' => true,
                 'stock_transfer_approval' => true,
                 'stock_transfer_receive' => true,
-                'purchase_order_receive' => false,
+                'purchase_order_approval' => true,
+                'purchase_order_receive' => true,
                 'direct_purchase_allowed' => true,
             ],
         ];
@@ -103,15 +104,11 @@ class InventorySodService
      */
     public function isRuleEnabled(?Business $business, string $ruleKey): bool
     {
-        if (! $business || ! $business->hasFeature(FeatureEnum::DOUBLE_AUTHORIZATION)) {
+        if (! $this->isSupervisionEnabled($business)) {
             return false;
         }
 
         $settings = $this->getSettings($business);
-
-        if (! $settings['enabled']) {
-            return false;
-        }
 
         return (bool) ($settings['rules'][$ruleKey] ?? false);
     }
@@ -125,7 +122,8 @@ class InventorySodService
             'adjustment', 'stock_adjustment' => 'stock_adjustment',
             'opname', 'stock_opname' => 'stock_opname',
             'transfer', 'stock_transfer' => 'stock_transfer_approval',
-            'po', 'purchase_order' => 'purchase_order_receive',
+            'po', 'purchase_order', 'purchase_order_approval' => 'purchase_order_approval',
+            'purchase_order_receive' => 'purchase_order_receive',
             default => $module,
         };
 
@@ -257,11 +255,11 @@ class InventorySodService
     }
 
     /**
-     * Validasi apakah pengguna diizinkan memproses Purchase Order dari Draft menjadi Ordered.
+     * Validasi apakah pengguna diizinkan menyetujui/menolak Purchase Order.
      *
      * @throws \Exception
      */
-    public function assertCanOrderPurchaseOrder(PurchaseOrder $po, User $user): void
+    public function assertCanApprovePurchaseOrder(PurchaseOrder $po, User $user): void
     {
         $business = $po->business ?? $po->outlet?->business ?? $user->business;
 
@@ -274,8 +272,18 @@ class InventorySodService
         }
 
         if ($po->created_by === $user->id) {
-            throw new \Exception('Pemisahan tugas aktif: Kamu tidak dapat memvalidasi Purchase Order yang kamu buat sendiri.');
+            throw new \Exception('Pemisahan tugas aktif: Kamu tidak dapat menyetujui atau menolak Purchase Order yang kamu buat sendiri. Silakan minta supervisor atau rekan kerja berwenang lainnya.');
         }
+    }
+
+    /**
+     * Alias backward-compatible untuk validasi pemrosesan Purchase Order.
+     *
+     * @throws \Exception
+     */
+    public function assertCanOrderPurchaseOrder(PurchaseOrder $po, User $user): void
+    {
+        $this->assertCanApprovePurchaseOrder($po, $user);
     }
 
     /**

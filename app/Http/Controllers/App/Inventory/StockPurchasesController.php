@@ -13,6 +13,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\Purchase\DirectPurchaseRequest;
 use App\Http\Requests\App\Inventory\Purchase\GetPurchaseOrderRequest;
 use App\Http\Requests\App\Inventory\Purchase\ReceivePurchaseOrderRequest;
+use App\Http\Requests\App\Inventory\Purchase\RejectPurchaseOrderRequest;
 use App\Http\Requests\App\Inventory\Purchase\StorePurchaseOrderRequest;
 use App\Http\Requests\App\Inventory\Purchase\StorePurchaseReturnRequest;
 use App\Http\Requests\App\Inventory\Purchase\UpdatePurchaseOrderRequest;
@@ -37,7 +38,7 @@ class StockPurchasesController extends Controller
     /**
      * Display a listing of the purchase orders.
      */
-    public function index(GetPurchaseOrderRequest $request)
+    public function index(GetPurchaseOrderRequest $request, InventorySodService $sodService)
     {
         $filters = $request->validated();
         $filters['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId($request->user(), $request->validated('outlet_id') ?: $request->validated('outlet'));
@@ -61,6 +62,7 @@ class StockPurchasesController extends Controller
         $suppliers = Supplier::currentBusiness()->active()->select('id', 'name')->get();
         $outlets = Outlet::currentBusiness()->where('is_active', true)->select('id', 'name')->get();
         $uoms = Uom::select('id', 'name', 'code')->orderBy('name')->get();
+        $business = $request->user()?->business;
 
         return inertia('Inventory/Purchase/Index', [
             'purchases' => $purchases,
@@ -68,6 +70,8 @@ class StockPurchasesController extends Controller
             'outlets' => $outlets,
             'uoms' => $uoms,
             'params' => $filters,
+            'supervisionEnabled' => $sodService->isRuleEnabled($business, 'purchase_order_approval'),
+            'receiveSodEnabled' => $sodService->isRuleEnabled($business, 'purchase_order_receive'),
         ]);
     }
 
@@ -84,6 +88,7 @@ class StockPurchasesController extends Controller
                 'outlet',
                 'creator:id,name',
                 'approver:id,name',
+                'rejectedBy:id,name',
                 'voidedBy:id,name',
                 'items.inventoryItem:id,product_item_id,name,uom_id',
                 'items.inventoryItem.productItem:id,sku,barcode',
@@ -150,15 +155,23 @@ class StockPurchasesController extends Controller
     }
 
     /**
-     * Store a newly created purchase order (Draft).
+     * Store a newly created purchase order (Draft, Pending Approval, or Ordered).
      */
     public function store(StorePurchaseOrderRequest $request, PurchaseOrderService $service)
     {
-        $service->createPO($request->validated(), Auth::user());
+        $validated = $request->validated();
+        $submitAction = $validated['submit_action'] ?? 'draft';
+        $po = $service->createPO($validated, Auth::user(), $submitAction);
+
+        $message = match ($po->status) {
+            PurchaseOrderStatus::PendingApproval => 'Purchase Order berhasil diajukan dan menunggu persetujuan supervisor.',
+            PurchaseOrderStatus::Ordered => 'Purchase Order berhasil dibuat dan diproses menjadi pesanan aktif.',
+            default => ResourceMessage::CREATE_SUCCESS,
+        };
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,
-            ResourceMessage::CREATE_SUCCESS
+            $message
         );
     }
 
@@ -176,17 +189,90 @@ class StockPurchasesController extends Controller
     }
 
     /**
-     * Update the specified purchase order (Draft).
+     * Update the specified purchase order (Draft or Rejected revision).
      */
     public function update(UpdatePurchaseOrderRequest $request, string $id, PurchaseOrderService $service)
     {
         $po = PurchaseOrder::currentBusiness()->findOrFail($id);
-        $service->updatePO($po, $request->validated(), Auth::user());
+        $validated = $request->validated();
+        $submitAction = $validated['submit_action'] ?? null;
+        $updated = $service->updatePO($po, $validated, Auth::user(), $submitAction);
+
+        $message = match ($updated->status) {
+            PurchaseOrderStatus::PendingApproval => 'Perubahan Purchase Order berhasil diajukan untuk persetujuan supervisor.',
+            PurchaseOrderStatus::Ordered => 'Perubahan Purchase Order berhasil disimpan dan diproses menjadi pesanan aktif.',
+            default => ResourceMessage::UPDATE_SUCCESS,
+        };
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,
-            ResourceMessage::UPDATE_SUCCESS
+            $message
         );
+    }
+
+    /**
+     * Submit a draft or rejected purchase order for approval (or directly order in flexible mode).
+     */
+    public function submit(string $id, PurchaseOrderService $service)
+    {
+        $user = Auth::user();
+        abort_if(
+            ! ($user?->can(PermissionEnum::PURCHASE_UPDATE->value) || $user?->can(PermissionEnum::PURCHASE_CREATE->value)),
+            403,
+            AuthorizationMessage::CANT_ACCESS_PAGE
+        );
+
+        $po = PurchaseOrder::currentBusiness()->findOrFail($id);
+        $updated = $service->submitForApproval($po, $user);
+
+        $message = $updated->status === PurchaseOrderStatus::PendingApproval
+            ? 'Purchase Order berhasil diajukan untuk persetujuan supervisor.'
+            : 'Purchase Order berhasil diproses menjadi pesanan aktif.';
+
+        return redirect()->back()->with(
+            FlashDataVariable::SUCCESS->value,
+            $message
+        );
+    }
+
+    /**
+     * Approve a pending purchase order (2-Step Verification & SoD).
+     */
+    public function approve(string $id, PurchaseOrderService $service)
+    {
+        abort_if(! Auth::user()?->can(PermissionEnum::PURCHASE_VALIDATE->value), 403, 'Kamu tidak memiliki wewenang supervisi untuk menyetujui Purchase Order ini.');
+
+        $po = PurchaseOrder::currentBusiness()->findOrFail($id);
+
+        try {
+            $service->approve($po, Auth::user());
+
+            return redirect()->back()->with(
+                FlashDataVariable::SUCCESS->value,
+                'Purchase Order berhasil disetujui dan berstatus Dipesan.'
+            );
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
+    }
+
+    /**
+     * Reject a pending purchase order with a reason (2-Step Verification & SoD).
+     */
+    public function reject(RejectPurchaseOrderRequest $request, string $id, PurchaseOrderService $service)
+    {
+        $po = PurchaseOrder::currentBusiness()->findOrFail($id);
+
+        try {
+            $service->reject($po, Auth::user(), $request->validated('reason'));
+
+            return redirect()->back()->with(
+                FlashDataVariable::SUCCESS->value,
+                'Pengajuan Purchase Order telah ditolak.'
+            );
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
     }
 
     /**
@@ -203,16 +289,21 @@ class StockPurchasesController extends Controller
         }
 
         $po = PurchaseOrder::currentBusiness()->findOrFail($id);
-        $service->markAsOrdered($po, Auth::user());
 
-        return redirect()->back()->with(
-            FlashDataVariable::SUCCESS->value,
-            'Purchase Order berhasil diproses menjadi pesanan.'
-        );
+        try {
+            $service->markAsOrdered($po, Auth::user());
+
+            return redirect()->back()->with(
+                FlashDataVariable::SUCCESS->value,
+                'Purchase Order berhasil diproses menjadi pesanan.'
+            );
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
     }
 
     /**
-     * Cancel an ordered purchase order.
+     * Cancel an ordered or pending purchase order.
      */
     public function cancel(string $id, PurchaseOrderService $service)
     {
@@ -228,7 +319,7 @@ class StockPurchasesController extends Controller
     }
 
     /**
-     * Remove the specified draft purchase order.
+     * Remove the specified draft or rejected purchase order.
      */
     public function destroy(string $id)
     {
@@ -236,10 +327,10 @@ class StockPurchasesController extends Controller
 
         $po = PurchaseOrder::currentBusiness()->findOrFail($id);
 
-        if ($po->status !== PurchaseOrderStatus::Draft) {
+        if (! in_array($po->status, [PurchaseOrderStatus::Draft, PurchaseOrderStatus::Rejected], true)) {
             return redirect()->back()->with(
                 FlashDataVariable::FAILED->value,
-                'Hanya pesanan berstatus draf yang dapat dihapus.'
+                'Hanya pesanan berstatus draf atau ditolak yang dapat dihapus.'
             );
         }
 
@@ -257,12 +348,17 @@ class StockPurchasesController extends Controller
     public function receive(ReceivePurchaseOrderRequest $request, string $id, GoodsReceiptService $service)
     {
         $po = PurchaseOrder::currentBusiness()->findOrFail($id);
-        $service->createReceipt($po, $request->validated(), Auth::user());
 
-        return redirect()->back()->with(
-            FlashDataVariable::SUCCESS->value,
-            'Penerimaan barang berhasil dicatat.'
-        );
+        try {
+            $service->createReceipt($po, $request->validated(), Auth::user());
+
+            return redirect()->back()->with(
+                FlashDataVariable::SUCCESS->value,
+                'Penerimaan barang berhasil dicatat.'
+            );
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
     }
 
     /**

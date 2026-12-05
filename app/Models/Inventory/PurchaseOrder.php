@@ -40,6 +40,8 @@ class PurchaseOrder extends Model
         'supplier_id',
         'po_number',
         'status',
+        'requires_approval',
+        'is_direct_purchase',
         'order_date',
         'expected_date',
         'reference_number',
@@ -47,6 +49,10 @@ class PurchaseOrder extends Model
         'total_amount',
         'created_by',
         'approved_by',
+        'approved_at',
+        'rejected_by',
+        'rejected_at',
+        'rejection_reason',
         'voided_at',
         'voided_by',
         'void_reason',
@@ -66,9 +72,13 @@ class PurchaseOrder extends Model
     {
         return [
             'status' => PurchaseOrderStatus::class,
+            'requires_approval' => 'boolean',
+            'is_direct_purchase' => 'boolean',
             'order_date' => 'date',
             'expected_date' => 'date',
             'total_amount' => 'float',
+            'approved_at' => 'datetime',
+            'rejected_at' => 'datetime',
             'voided_at' => 'datetime',
         ];
     }
@@ -113,6 +123,11 @@ class PurchaseOrder extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function rejectedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'rejected_by');
     }
 
     public function voidedBy(): BelongsTo

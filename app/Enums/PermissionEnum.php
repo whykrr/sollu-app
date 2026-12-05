@@ -134,12 +134,10 @@ enum PermissionEnum: string
 
     case PURCHASE_VIEW = 'purchase.view';
     case PURCHASE_CREATE = 'purchase.create';
+    case PURCHASE_CREATE_DIRECT = 'purchase.create.direct';
     case PURCHASE_UPDATE = 'purchase.update';
     case PURCHASE_VALIDATE = 'purchase.validate';
     case PURCHASE_DELETE = 'purchase.delete';
-    case PURCHASE_RECEIVE = 'purchase.receive';
-    case PURCHASE_RETURN = 'purchase.return';
-    case PURCHASE_RETURN_VALIDATE = 'purchase.return.validate';
 
     /*
     |--------------------------------------------------------------------------
@@ -297,13 +295,11 @@ enum PermissionEnum: string
 
             // Purchase Order
             self::PURCHASE_VIEW => 'Akses Melihat Pembelian',
-            self::PURCHASE_CREATE => 'Akses Membuat Pembelian',
-            self::PURCHASE_UPDATE => 'Akses Memperbarui Pembelian',
-            self::PURCHASE_VALIDATE => 'Akses Validasi Pembelian',
+            self::PURCHASE_CREATE => 'Akses Membuat Pembelian (PO)',
+            self::PURCHASE_CREATE_DIRECT => 'Akses Membuat Pembelian Langsung',
+            self::PURCHASE_UPDATE => 'Akses Memperbarui, Terima Barang & Retur Pembelian',
+            self::PURCHASE_VALIDATE => 'Akses Validasi & Persetujuan Pembelian',
             self::PURCHASE_DELETE => 'Akses Menghapus/Membatalkan Pembelian',
-            self::PURCHASE_RECEIVE => 'Akses Penerimaan Pembelian',
-            self::PURCHASE_RETURN => 'Akses Retur Pembelian',
-            self::PURCHASE_RETURN_VALIDATE => 'Akses Validasi Retur Pembelian',
 
             // Promo
             self::PROMO_VIEW => 'Akses Melihat Promo',
@@ -400,12 +396,10 @@ enum PermissionEnum: string
             self::PURCHASE_SUPPLIER_DELETE,
             self::PURCHASE_VIEW,
             self::PURCHASE_CREATE,
+            self::PURCHASE_CREATE_DIRECT,
             self::PURCHASE_UPDATE,
             self::PURCHASE_VALIDATE,
-            self::PURCHASE_DELETE,
-            self::PURCHASE_RECEIVE,
-            self::PURCHASE_RETURN,
-            self::PURCHASE_RETURN_VALIDATE => 'inventory_and_supply',
+            self::PURCHASE_DELETE => 'inventory_and_supply',
 
             self::PROMO_VIEW,
             self::PROMO_CREATE,

@@ -10,7 +10,7 @@ class ReceivePurchaseOrderRequest extends BaseInertiaFormRequest
 {
     public function authorize(): bool
     {
-        return Auth::user()?->can(PermissionEnum::PURCHASE_RECEIVE->value);
+        return Auth::user()?->can(PermissionEnum::PURCHASE_UPDATE->value) ?? false;
     }
 
     public function rules(): array

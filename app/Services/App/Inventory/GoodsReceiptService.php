@@ -155,7 +155,9 @@ class GoodsReceiptService
             });
 
             $po->status = $allCompleted ? PurchaseOrderStatus::Received : PurchaseOrderStatus::PartialReceived;
-            $po->approved_by = $receiver->id;
+            if (! $po->approved_by) {
+                $po->approved_by = $receiver->id;
+            }
             $po->save();
 
             // 6. Audit Logging

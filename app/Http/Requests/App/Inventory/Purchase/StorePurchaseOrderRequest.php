@@ -10,7 +10,7 @@ class StorePurchaseOrderRequest extends BaseInertiaFormRequest
 {
     public function authorize(): bool
     {
-        return Auth::user()?->can(PermissionEnum::PURCHASE_CREATE->value);
+        return Auth::user()?->can(PermissionEnum::PURCHASE_CREATE->value) ?? false;
     }
 
     public function rules(): array
@@ -22,6 +22,7 @@ class StorePurchaseOrderRequest extends BaseInertiaFormRequest
             'order_date' => ['required', 'date'],
             'expected_date' => ['nullable', 'date', 'after_or_equal:order_date'],
             'notes' => ['nullable', 'string'],
+            'submit_action' => ['nullable', 'string', 'in:draft,submit'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.inventory_item_id' => ['required', 'uuid', 'exists:inventory_items,id'],
             'items.*.uom_id' => ['required', 'uuid', 'exists:uoms,id'],

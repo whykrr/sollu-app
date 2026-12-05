@@ -4,7 +4,9 @@ namespace App\Services\App\Inventory;
 
 use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryMovementType;
+use App\Enums\PermissionEnum;
 use App\Enums\PurchaseOrderStatus;
+use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\User;
 use App\Services\App\Master\ActivityLogService;
@@ -12,17 +14,22 @@ use Illuminate\Support\Facades\DB;
 
 class PurchaseOrderService
 {
+    protected InventorySodService $sodService;
+
     public function __construct(
         protected ActivityLogService $activityLogService,
-        protected InventoryCostingService $costingService
-    ) {}
+        protected InventoryCostingService $costingService,
+        ?InventorySodService $sodService = null
+    ) {
+        $this->sodService = $sodService ?? app(InventorySodService::class);
+    }
 
     /**
-     * Buat Purchase Order baru (Draf atau Dipesan).
+     * Buat Purchase Order baru (Draf, Menunggu Persetujuan, atau Dipesan).
      */
-    public function createPO(array $data, User $creator): PurchaseOrder
+    public function createPO(array $data, User $creator, string $submitAction = 'draft'): PurchaseOrder
     {
-        return DB::transaction(function () use ($data, $creator) {
+        return DB::transaction(function () use ($data, $creator, $submitAction) {
             $data['business_id'] = $creator->business_id;
             $data['created_by'] = $creator->id;
 
@@ -39,7 +46,29 @@ class PurchaseOrderService
             } while (PurchaseOrder::query()->where('business_id', $creator->business_id)->where('po_number', $poNumber)->exists());
 
             $data['po_number'] = $poNumber;
-            $data['status'] = $data['status'] ?? PurchaseOrderStatus::Draft;
+
+            $isSupervision = $this->sodService->isRuleEnabled($creator->business, 'purchase_order_approval');
+            $action = $data['submit_action'] ?? $submitAction;
+            unset($data['submit_action']);
+
+            if (! isset($data['status'])) {
+                if ($action === 'submit') {
+                    if ($isSupervision) {
+                        $data['status'] = PurchaseOrderStatus::PendingApproval;
+                        $data['requires_approval'] = true;
+                    } else {
+                        $data['status'] = PurchaseOrderStatus::Ordered;
+                        $data['requires_approval'] = false;
+                        $data['approved_by'] = $creator->id;
+                        $data['approved_at'] = now();
+                    }
+                } else {
+                    $data['status'] = PurchaseOrderStatus::Draft;
+                    $data['requires_approval'] = $isSupervision;
+                }
+            }
+
+            $data['is_direct_purchase'] = (bool) ($data['is_direct_purchase'] ?? false);
 
             $totalAmount = 0;
             $items = $data['items'] ?? [];
@@ -75,13 +104,41 @@ class PurchaseOrderService
     }
 
     /**
-     * Update Purchase Order (hanya jika berstatus Draft).
+     * Update Purchase Order (hanya jika berstatus Draft atau Rejected untuk revisi).
      */
-    public function updatePO(PurchaseOrder $po, array $data, User $updater): PurchaseOrder
+    public function updatePO(PurchaseOrder $po, array $data, User $updater, ?string $submitAction = null): PurchaseOrder
     {
-        return DB::transaction(function () use ($po, $data, $updater) {
-            if ($po->status !== PurchaseOrderStatus::Draft) {
-                abort(403, 'Hanya PO berstatus Draft yang dapat diubah.');
+        return DB::transaction(function () use ($po, $data, $updater, $submitAction) {
+            if (! in_array($po->status, [PurchaseOrderStatus::Draft, PurchaseOrderStatus::Rejected], true)) {
+                abort(403, 'Hanya PO berstatus Draf atau Ditolak yang dapat diubah.');
+            }
+
+            $action = $data['submit_action'] ?? $submitAction;
+            unset($data['submit_action']);
+
+            $business = $po->business ?? $po->outlet?->business ?? $updater->business;
+            $isSupervision = $this->sodService->isRuleEnabled($business, 'purchase_order_approval');
+
+            if ($po->status === PurchaseOrderStatus::Rejected) {
+                $data['rejected_by'] = null;
+                $data['rejected_at'] = null;
+                $data['rejection_reason'] = null;
+                $data['status'] = PurchaseOrderStatus::Draft;
+            }
+
+            if ($action === 'submit') {
+                if ($isSupervision) {
+                    $data['status'] = PurchaseOrderStatus::PendingApproval;
+                    $data['requires_approval'] = true;
+                } else {
+                    $data['status'] = PurchaseOrderStatus::Ordered;
+                    $data['requires_approval'] = false;
+                    $data['approved_by'] = $updater->id;
+                    $data['approved_at'] = now();
+                }
+            } elseif ($action === 'draft') {
+                $data['status'] = PurchaseOrderStatus::Draft;
+                $data['requires_approval'] = $isSupervision;
             }
 
             $po->update($data);
@@ -120,18 +177,113 @@ class PurchaseOrderService
     }
 
     /**
+     * Ajukan draf atau revisi PO untuk persetujuan supervisor (atau langsung Dipesan pada mode fleksibel).
+     */
+    public function submitForApproval(PurchaseOrder $po, User $user): PurchaseOrder
+    {
+        return DB::transaction(function () use ($po, $user) {
+            if (! in_array($po->status, [PurchaseOrderStatus::Draft, PurchaseOrderStatus::Rejected], true)) {
+                abort(403, 'Hanya PO berstatus Draf atau Ditolak yang dapat diajukan.');
+            }
+
+            $business = $po->business ?? $po->outlet?->business ?? $user->business;
+            $isSupervision = $this->sodService->isRuleEnabled($business, 'purchase_order_approval');
+
+            $po->rejected_by = null;
+            $po->rejected_at = null;
+            $po->rejection_reason = null;
+
+            if ($isSupervision) {
+                $po->status = PurchaseOrderStatus::PendingApproval;
+                $po->requires_approval = true;
+                $po->save();
+
+                $this->activityLogService->log($po, 'submitted', $user);
+            } else {
+                $po->status = PurchaseOrderStatus::Ordered;
+                $po->requires_approval = false;
+                $po->approved_by = $user->id;
+                $po->approved_at = now();
+                $po->save();
+
+                $this->activityLogService->log($po, 'ordered', $user);
+            }
+
+            return $po;
+        });
+    }
+
+    /**
+     * Setujui pengajuan PO (Verifikasi 2 Langkah & SoD) menjadi Dipesan (Ordered).
+     */
+    public function approve(PurchaseOrder $po, User $approver): PurchaseOrder
+    {
+        return DB::transaction(function () use ($po, $approver) {
+            if ($po->status !== PurchaseOrderStatus::PendingApproval) {
+                abort(403, 'Hanya PO berstatus Menunggu Persetujuan yang dapat disetujui.');
+            }
+
+            $this->sodService->assertUserHasValidationPermission($approver, PermissionEnum::PURCHASE_VALIDATE);
+            $this->sodService->assertCanApprovePurchaseOrder($po, $approver);
+
+            $po->status = PurchaseOrderStatus::Ordered;
+            $po->approved_by = $approver->id;
+            $po->approved_at = now();
+            $po->rejected_by = null;
+            $po->rejected_at = null;
+            $po->rejection_reason = null;
+            $po->save();
+
+            $this->activityLogService->log($po, 'approved', $approver);
+
+            return $po;
+        });
+    }
+
+    /**
+     * Tolak pengajuan PO disertai alasan penolakan (dapat direvisi kembali oleh pembuat).
+     */
+    public function reject(PurchaseOrder $po, User $rejector, string $reason): PurchaseOrder
+    {
+        return DB::transaction(function () use ($po, $rejector, $reason) {
+            if ($po->status !== PurchaseOrderStatus::PendingApproval) {
+                abort(403, 'Hanya PO berstatus Menunggu Persetujuan yang dapat ditolak.');
+            }
+
+            $this->sodService->assertUserHasValidationPermission($rejector, PermissionEnum::PURCHASE_VALIDATE);
+            $this->sodService->assertCanApprovePurchaseOrder($po, $rejector);
+
+            $po->status = PurchaseOrderStatus::Rejected;
+            $po->rejected_by = $rejector->id;
+            $po->rejected_at = now();
+            $po->rejection_reason = $reason;
+            $po->save();
+
+            $this->activityLogService->log($po, 'rejected', $rejector);
+
+            return $po;
+        });
+    }
+
+    /**
      * Kunci draf PO menjadi pesanan resmi (Ordered).
      */
     public function markAsOrdered(PurchaseOrder $po, User $user): PurchaseOrder
     {
         return DB::transaction(function () use ($po, $user) {
-            if ($po->status !== PurchaseOrderStatus::Draft) {
-                abort(403, 'Hanya PO berstatus Draft yang dapat diproses menjadi Ordered.');
+            if ($po->status === PurchaseOrderStatus::PendingApproval) {
+                return $this->approve($po, $user);
             }
 
-            app(InventorySodService::class)->assertCanOrderPurchaseOrder($po, $user);
+            if ($po->status !== PurchaseOrderStatus::Draft) {
+                abort(403, 'Hanya PO berstatus Draf yang dapat diproses menjadi Dipesan.');
+            }
+
+            $this->sodService->assertCanApprovePurchaseOrder($po, $user);
 
             $po->status = PurchaseOrderStatus::Ordered;
+            $po->approved_by = $user->id;
+            $po->approved_at = now();
             $po->save();
 
             $this->activityLogService->log($po, 'ordered', $user);
@@ -141,13 +293,13 @@ class PurchaseOrderService
     }
 
     /**
-     * Batalkan pesanan PO yang belum diterima.
+     * Batalkan pesanan PO yang belum diterima (Menunggu Persetujuan atau Dipesan).
      */
     public function cancel(PurchaseOrder $po, User $user): PurchaseOrder
     {
         return DB::transaction(function () use ($po, $user) {
-            if ($po->status !== PurchaseOrderStatus::Ordered) {
-                abort(403, 'Hanya PO berstatus Ordered yang dapat dibatalkan.');
+            if (! in_array($po->status, [PurchaseOrderStatus::PendingApproval, PurchaseOrderStatus::Ordered], true)) {
+                abort(403, 'Hanya PO berstatus Menunggu Persetujuan atau Dipesan yang dapat dibatalkan.');
             }
 
             $po->status = PurchaseOrderStatus::Cancelled;
@@ -160,13 +312,17 @@ class PurchaseOrderService
     }
 
     /**
-     * Alur Pembelian Langsung (Direct / Quick Purchase) satu langkah instan.
+     * Alur Pembelian Langsung (Direct / Quick Purchase) satu langkah instan tanpa validasi.
      */
     public function directPurchase(array $data, User $user): PurchaseOrder
     {
         return DB::transaction(function () use ($data, $user) {
-            // 1. Buat PO dengan status Ordered
+            // 1. Buat PO dengan status Ordered (flag direct purchase)
             $data['status'] = PurchaseOrderStatus::Ordered;
+            $data['is_direct_purchase'] = true;
+            $data['requires_approval'] = false;
+            $data['approved_by'] = $user->id;
+            $data['approved_at'] = now();
             $po = $this->createPO($data, $user);
 
             // 2. Siapkan item untuk penerimaan fisik barang

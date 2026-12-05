@@ -31,6 +31,7 @@ class UpdateInventorySodSettingRequest extends BaseInertiaFormRequest
             'rules.stock_opname' => ['nullable', 'boolean'],
             'rules.stock_transfer_approval' => ['nullable', 'boolean'],
             'rules.stock_transfer_receive' => ['nullable', 'boolean'],
+            'rules.purchase_order_approval' => ['nullable', 'boolean'],
             'rules.purchase_order_receive' => ['nullable', 'boolean'],
             'rules.direct_purchase_allowed' => ['nullable', 'boolean'],
         ];
