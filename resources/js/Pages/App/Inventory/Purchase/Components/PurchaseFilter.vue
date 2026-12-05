@@ -55,9 +55,9 @@
         </template>
 
         <template #create>
-            <!-- Jika memiliki fitur PO: gunakan dropdown action (+ Pembelian) -->
+            <!-- Jika memiliki lebih dari 1 opsi aksi: gunakan dropdown action (+ Pembelian Baru) -->
             <ActionsDropdown
-                v-if="$hasFeature($enums.FeatureEnum?.PURCHASE_ORDER)"
+                v-if="createActionItems.length > 1"
                 label="Pembelian Baru"
                 :icon="faPlus"
                 :items="createActionItems"
@@ -65,15 +65,16 @@
                 :menu-width="260"
             />
 
-            <!-- Jika TIDAK memiliki fitur PO: tombol Beli Langsung biasa (tanpa dropdown) -->
+            <!-- Jika hanya terdapat 1 jenis aksi: tampilkan tombol langsung tanpa dropdown -->
             <button
-                v-else
+                v-else-if="createActionItems.length === 1"
                 type="button"
                 class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                @click="$emit('create-direct')"
+                :title="createActionItems[0].description"
+                @click="createActionItems[0].action()"
             >
                 <FontAwesomeIcon :icon="faPlus" />
-                <span>Pembelian Baru</span>
+                <span>{{ createActionItems[0].buttonLabel }}</span>
             </button>
         </template>
     </ActionBar>
@@ -122,7 +123,7 @@ const props = defineProps({
     },
 })
 
-const { outlets: userOutlets, selectedOutlet } = useAuth()
+const { outlets: userOutlets, selectedOutlet, can, hasFeature } = useAuth()
 const { enums } = useEnum()
 
 const outletOptions = computed(() => {
@@ -142,12 +143,17 @@ const supplierOptions = computed(() => {
 
 const statusOptions = computed(() => [
     { value: enums.PurchaseOrderStatus?.Draft || 'draft', label: 'Draf' },
+    {
+        value: enums.PurchaseOrderStatus?.PendingApproval || 'pending_approval',
+        label: 'Menunggu Persetujuan',
+    },
     { value: enums.PurchaseOrderStatus?.Ordered || 'ordered', label: 'Dipesan' },
     {
         value: enums.PurchaseOrderStatus?.PartialReceived || 'partial_received',
         label: 'Diterima Sebagian',
     },
     { value: enums.PurchaseOrderStatus?.Received || 'received', label: 'Selesai' },
+    { value: enums.PurchaseOrderStatus?.Rejected || 'rejected', label: 'Ditolak' },
     { value: enums.PurchaseOrderStatus?.Cancelled || 'cancelled', label: 'Dibatalkan' },
 ])
 
@@ -201,20 +207,34 @@ const exportCsv = () => {
     })
 }
 
-const createActionItems = computed(() => [
-    {
-        label: 'Pesanan Pembelian (PO Draf)',
-        description: 'Buat draf pemesanan barang ke pemasok',
-        icon: faFileInvoice,
-        action: () => emit('create'),
-    },
-    {
-        label: 'Beli Langsung (Direct Purchase)',
-        description: 'Catat pembelian dan langsung terima stok fisik',
-        icon: faBolt,
-        action: () => emit('create-direct'),
-    },
-])
+const createActionItems = computed(() => {
+    const items = []
+
+    if (
+        hasFeature(enums.FeatureEnum?.PURCHASE_ORDER) &&
+        can(enums.PermissionEnum?.PURCHASE_CREATE)
+    ) {
+        items.push({
+            label: 'Pesanan Pembelian (PO)',
+            buttonLabel: 'Buat PO',
+            description: 'Buat pesanan pembelian barang ke pemasok',
+            icon: faFileInvoice,
+            action: () => emit('create'),
+        })
+    }
+
+    if (can(enums.PermissionEnum?.PURCHASE_CREATE_DIRECT)) {
+        items.push({
+            label: 'Beli Langsung (Direct Purchase)',
+            buttonLabel: 'Beli Langsung',
+            description: 'Catat pembelian dan langsung terima stok fisik tanpa validasi',
+            icon: faBolt,
+            action: () => emit('create-direct'),
+        })
+    }
+
+    return items
+})
 
 const toolItems = computed(() => [
     {

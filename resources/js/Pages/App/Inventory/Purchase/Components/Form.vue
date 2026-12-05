@@ -1,5 +1,21 @@
 <template>
-    <form class="space-y-3" @submit.prevent="submit">
+    <form class="space-y-3" @submit.prevent="submit(purchaseMode === 'direct' ? 'direct' : 'submit')">
+        <!-- Banner Alasan Penolakan (Jika Revisi PO Ditolak) -->
+        <div
+            v-if="purchase?.status === $enums.PurchaseOrderStatus?.Rejected"
+            class="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 space-y-1"
+        >
+            <div class="font-bold text-red-900">
+                Pengajuan PO sebelumnya ditolak oleh {{ purchase.rejected_by?.name || 'Supervisor' }}
+            </div>
+            <div v-if="purchase.rejection_reason">
+                Alasan: <span class="font-medium">{{ purchase.rejection_reason }}</span>
+            </div>
+            <div class="text-[11px] text-red-700">
+                Silakan perbaiki rincian pesanan lalu simpan sebagai draf atau ajukan ulang.
+            </div>
+        </div>
+
         <!-- Informasi Utama Pembelian -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
             <SearchableDropdownField
@@ -380,13 +396,13 @@
 
     <Teleport v-if="isMounted" to="#popUpFooter">
         <button
-            v-if="!purchase?.id && purchaseMode === 'po'"
+            v-if="purchaseMode === 'po'"
             type="button"
             class="btn btn-outline-secondary mr-auto cursor-pointer"
             title="Simpan purchase order sebagai draf"
             aria-label="Simpan Draf"
             :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
-            @click="submit"
+            @click="submit('draft')"
         >
             Simpan Draf
         </button>
@@ -403,30 +419,12 @@
         <button
             type="button"
             class="btn btn-main cursor-pointer"
-            :title="
-                purchase?.id
-                    ? 'Simpan perubahan purchase order'
-                    : purchaseMode === 'direct'
-                      ? 'Catat pembelian dan terima barang langsung'
-                      : 'Kirim purchase order resmi ke pemasok'
-            "
-            :aria-label="
-                purchase?.id
-                    ? 'Simpan Perubahan'
-                    : purchaseMode === 'direct'
-                      ? 'Beli Langsung'
-                      : 'Pesan'
-            "
+            :title="primarySubmitTitle"
+            :aria-label="primarySubmitLabel"
             :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
-            @click="submit"
+            @click="submit(purchaseMode === 'direct' ? 'direct' : 'submit')"
         >
-            {{
-                purchase?.id
-                    ? 'Simpan Perubahan'
-                    : purchaseMode === 'direct'
-                      ? 'Beli Langsung'
-                      : 'Pesan'
-            }}
+            {{ primarySubmitLabel }}
         </button>
     </Teleport>
 </template>
@@ -470,11 +468,38 @@ const props = defineProps({
         type: String,
         default: 'po',
     },
+    supervisionEnabled: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 const isMounted = ref(false)
 const showItemPicker = ref(false)
 const purchaseMode = ref(!hasPOFeature.value ? 'direct' : props.initialMode || 'po')
+
+const primarySubmitLabel = computed(() => {
+    if (purchaseMode.value === 'direct') {
+        return 'Beli Langsung'
+    }
+    if (props.purchase?.status === enums.PurchaseOrderStatus?.Rejected) {
+        return props.supervisionEnabled ? 'Ajukan Ulang' : 'Pesan Sekarang'
+    }
+    if (props.supervisionEnabled) {
+        return 'Ajukan Persetujuan'
+    }
+    return 'Pesan Sekarang'
+})
+
+const primarySubmitTitle = computed(() => {
+    if (purchaseMode.value === 'direct') {
+        return 'Catat pembelian dan terima barang langsung tanpa validasi'
+    }
+    if (props.supervisionEnabled) {
+        return 'Ajukan purchase order untuk diperiksa dan disetujui supervisor'
+    }
+    return 'Proses purchase order menjadi pesanan resmi ke pemasok'
+})
 
 onMounted(() => {
     isMounted.value = true
@@ -509,6 +534,7 @@ const form = useForm({
     order_date: new Date().toISOString().split('T')[0],
     expected_date: '',
     notes: '',
+    submit_action: 'draft',
     items: [],
 })
 
@@ -627,15 +653,20 @@ watch(
     { immediate: true }
 )
 
-const submit = () => {
-    if (props.purchase?.id) {
-        form.put(route('inventory.purchases.update', props.purchase.id), {
+const submit = (action = 'draft') => {
+    if (purchaseMode.value === 'direct' || action === 'direct') {
+        form.post(route('inventory.purchases.direct'), {
             preserveScroll: true,
             preserveState: true,
             onSuccess: () => forceClose(),
         })
-    } else if (purchaseMode.value === 'direct') {
-        form.post(route('inventory.purchases.direct'), {
+        return
+    }
+
+    form.submit_action = action
+
+    if (props.purchase?.id) {
+        form.put(route('inventory.purchases.update', props.purchase.id), {
             preserveScroll: true,
             preserveState: true,
             onSuccess: () => forceClose(),

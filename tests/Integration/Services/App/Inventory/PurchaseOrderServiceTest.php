@@ -142,7 +142,7 @@ class PurchaseOrderServiceTest extends TestCase
     public function test_it_cannot_update_non_draft_po()
     {
         $this->expectException(HttpException::class);
-        $this->expectExceptionMessage('Hanya PO berstatus Draft yang dapat diubah.');
+        $this->expectExceptionMessage('Hanya PO berstatus Draf atau Ditolak yang dapat diubah.');
 
         [$user, $business, $outlet, $inventoryItem] = $this->setupBaseData();
         $po = $this->service->createPO(['outlet_id' => $outlet->id, 'order_date' => now()->format('Y-m-d'), 'items' => []], $user);

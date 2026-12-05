@@ -64,21 +64,28 @@ Route::prefix('inventories')->group(function () {
                 Route::get('purchases/export-csv', [StockPurchasesController::class, 'exportCsv'])->name('purchases.export-csv');
                 Route::get('purchases', [StockPurchasesController::class, 'index'])->name('purchases.index');
                 Route::post('purchases', [StockPurchasesController::class, 'store'])->name('purchases.store');
-                Route::post('purchases/direct', [StockPurchasesController::class, 'directStore'])->name('purchases.direct');
                 Route::get('purchases/{id}', [StockPurchasesController::class, 'show'])->name('purchases.show');
                 Route::put('purchases/{id}', [StockPurchasesController::class, 'update'])->name('purchases.update');
                 Route::delete('purchases/{id}', [StockPurchasesController::class, 'destroy'])->name('purchases.destroy');
+                Route::post('purchases/{id}/submit', [StockPurchasesController::class, 'submit'])->name('purchases.submit');
+                Route::post('purchases/{id}/approve', [StockPurchasesController::class, 'approve'])->name('purchases.approve');
+                Route::post('purchases/{id}/reject', [StockPurchasesController::class, 'reject'])->name('purchases.reject');
                 Route::post('purchases/{id}/order', [StockPurchasesController::class, 'order'])->name('purchases.order');
-                Route::post('purchases/{id}/receive', [StockPurchasesController::class, 'receive'])->name('purchases.receive');
                 Route::post('purchases/{id}/cancel', [StockPurchasesController::class, 'cancel'])->name('purchases.cancel');
-                Route::post('purchases/{id}/void', [StockPurchasesController::class, 'void'])->name('purchases.void');
                 Route::get('purchases/{id}/pdf', [StockPurchasesController::class, 'pdf'])->name('purchases.pdf');
 
-                // Goods Receipts & Returns
-                Route::post('purchases/receipts/{id}/void', [StockPurchasesController::class, 'voidReceipt'])->name('purchases.receipts.void');
+                // Stock-mutating Purchase endpoints (Stock Freeze Guard)
+                Route::middleware(['stock.not.frozen'])->group(function () {
+                    Route::post('purchases/direct', [StockPurchasesController::class, 'directStore'])->name('purchases.direct');
+                    Route::post('purchases/{id}/receive', [StockPurchasesController::class, 'receive'])->name('purchases.receive');
+                    Route::post('purchases/{id}/void', [StockPurchasesController::class, 'void'])->name('purchases.void');
+                    Route::post('purchases/receipts/{id}/void', [StockPurchasesController::class, 'voidReceipt'])->name('purchases.receipts.void');
+                    Route::post('purchases/returns', [StockPurchasesController::class, 'returnStore'])->name('purchases.returns.store');
+                    Route::post('purchases/returns/{id}/void', [StockPurchasesController::class, 'voidReturn'])->name('purchases.returns.void');
+                });
+
+                // Goods Receipts & Returns PDF
                 Route::get('purchases/receipts/{id}/pdf', [StockPurchasesController::class, 'receiptPdf'])->name('purchases.receipts.pdf');
-                Route::post('purchases/returns', [StockPurchasesController::class, 'returnStore'])->name('purchases.returns.store');
-                Route::post('purchases/returns/{id}/void', [StockPurchasesController::class, 'voidReturn'])->name('purchases.returns.void');
                 Route::get('purchases/returns/{id}/pdf', [StockPurchasesController::class, 'returnPdf'])->name('purchases.returns.pdf');
             });
 

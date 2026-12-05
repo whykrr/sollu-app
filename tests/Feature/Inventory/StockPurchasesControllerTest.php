@@ -130,10 +130,9 @@ class StockPurchasesControllerTest extends TestCase
         $permissions = [
             PermissionEnum::PURCHASE_VIEW->value,
             PermissionEnum::PURCHASE_CREATE->value,
+            PermissionEnum::PURCHASE_CREATE_DIRECT->value,
             PermissionEnum::PURCHASE_UPDATE->value,
             PermissionEnum::PURCHASE_DELETE->value,
-            PermissionEnum::PURCHASE_RECEIVE->value,
-            PermissionEnum::PURCHASE_RETURN->value,
         ];
 
         foreach ($permissions as $perm) {
@@ -739,5 +738,176 @@ class StockPurchasesControllerTest extends TestCase
 
         $response->assertForbidden();
         $this->assertEquals(PurchaseOrderStatus::Draft, $po->fresh()->status);
+    }
+
+    public function test_user_without_purchase_create_direct_cannot_create_direct_purchase(): void
+    {
+        $staff = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Staff PO Only',
+            'email' => 'staff_po_only_'.uniqid().'@test.com',
+            'password' => bcrypt('password'),
+            'email_verified_at' => now(),
+        ]);
+        $staff->outlets()->attach($this->outlet->id);
+        setPermissionsTeamId($this->business->id);
+        $staff->givePermissionTo([
+            PermissionEnum::PURCHASE_VIEW->value,
+            PermissionEnum::PURCHASE_CREATE->value,
+        ]);
+
+        $payload = [
+            'outlet_id' => $this->outlet->id,
+            'supplier_id' => $this->supplier->id,
+            'order_date' => now()->format('Y-m-d'),
+            'items' => [
+                [
+                    'inventory_item_id' => $this->item->id,
+                    'uom_id' => $this->uomPcs->id,
+                    'qty_ordered' => 2,
+                    'purchase_price' => 10000,
+                ],
+            ],
+        ];
+
+        $response = $this->actingAs($staff, 'business')
+            ->postJson("http://{$this->appDomain}/inventories/purchases/direct", $payload);
+
+        $response->assertForbidden();
+        $this->assertDatabaseCount('purchase_orders', 0);
+    }
+
+    public function test_two_step_approval_workflow_with_sod_and_rejected_revision(): void
+    {
+        $this->business->settings = [
+            'inventory_sod' => [
+                'enabled' => true,
+                'allow_owner_bypass' => false,
+                'rules' => [
+                    'purchase_order_approval' => true,
+                    'purchase_order_receive' => true,
+                ],
+            ],
+        ];
+        $this->business->save();
+
+        // Give creator validate permission too so we verify SoD blocks self-approval
+        Permission::firstOrCreate(['name' => PermissionEnum::PURCHASE_VALIDATE->value, 'guard_name' => 'business']);
+        $this->user->givePermissionTo(PermissionEnum::PURCHASE_VALIDATE->value);
+
+        $supervisor = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Purchasing Supervisor',
+            'email' => 'purchasing_sup_'.uniqid().'@test.com',
+            'password' => bcrypt('password'),
+            'email_verified_at' => now(),
+        ]);
+        $supervisor->outlets()->attach($this->outlet->id);
+        setPermissionsTeamId($this->business->id);
+        $supervisor->givePermissionTo([
+            PermissionEnum::PURCHASE_VIEW->value,
+            PermissionEnum::PURCHASE_UPDATE->value,
+            PermissionEnum::PURCHASE_VALIDATE->value,
+        ]);
+
+        // 1. Create & submit PO under supervision -> PendingApproval
+        $payload = [
+            'outlet_id' => $this->outlet->id,
+            'supplier_id' => $this->supplier->id,
+            'reference_number' => 'SOD-PO-01',
+            'order_date' => now()->format('Y-m-d'),
+            'submit_action' => 'submit',
+            'items' => [
+                [
+                    'inventory_item_id' => $this->item->id,
+                    'uom_id' => $this->uomPcs->id,
+                    'qty_ordered' => 5,
+                    'purchase_price' => 20000,
+                ],
+            ],
+        ];
+
+        $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/inventories/purchases", $payload)
+            ->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value);
+
+        $po = PurchaseOrder::where('business_id', $this->business->id)
+            ->where('reference_number', 'SOD-PO-01')
+            ->firstOrFail();
+
+        $this->assertEquals(PurchaseOrderStatus::PendingApproval, $po->status);
+        $this->assertTrue($po->requires_approval);
+
+        // 2. Creator cannot self-approve (SoD Point 1)
+        $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/inventories/purchases/{$po->id}/approve")
+            ->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::FAILED->value);
+        $this->assertEquals(PurchaseOrderStatus::PendingApproval, $po->fresh()->status);
+
+        // 3. Supervisor rejects with reason -> Rejected
+        $this->actingAs($supervisor, 'business')
+            ->post("http://{$this->appDomain}/inventories/purchases/{$po->id}/reject", [
+                'reason' => 'Harga perlu dikonfirmasi ulang',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value);
+
+        $po->refresh();
+        $this->assertEquals(PurchaseOrderStatus::Rejected, $po->status);
+        $this->assertEquals($supervisor->id, $po->rejected_by);
+        $this->assertEquals('Harga perlu dikonfirmasi ulang', $po->rejection_reason);
+
+        // 4. Creator revises rejected PO & resubmits -> PendingApproval (rejection metadata cleared)
+        $payload['items'][0]['purchase_price'] = 18000;
+        $this->actingAs($this->user, 'business')
+            ->put("http://{$this->appDomain}/inventories/purchases/{$po->id}", $payload)
+            ->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value);
+
+        $po->refresh();
+        $this->assertEquals(PurchaseOrderStatus::PendingApproval, $po->status);
+        $this->assertNull($po->rejected_by);
+        $this->assertNull($po->rejection_reason);
+
+        // 5. Supervisor approves -> Ordered
+        $this->actingAs($supervisor, 'business')
+            ->post("http://{$this->appDomain}/inventories/purchases/{$po->id}/approve")
+            ->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value);
+
+        $po->refresh();
+        $this->assertEquals(PurchaseOrderStatus::Ordered, $po->status);
+        $this->assertEquals($supervisor->id, $po->approved_by);
+        $this->assertNotNull($po->approved_at);
+
+        // 6. Creator cannot receive goods on own PO (SoD Point 2)
+        $poItem = $po->items()->firstOrFail();
+        $receivePayload = [
+            'delivery_order_number' => 'SJ-SOD-01',
+            'received_at' => now()->format('Y-m-d'),
+            'items' => [
+                [
+                    'purchase_order_item_id' => $poItem->id,
+                    'qty_received' => 5,
+                    'conversion_factor' => 1.0,
+                ],
+            ],
+        ];
+
+        $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/inventories/purchases/{$po->id}/receive", $receivePayload)
+            ->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::FAILED->value);
+        $this->assertEquals(PurchaseOrderStatus::Ordered, $po->fresh()->status);
+
+        // 7. Different staff receives goods -> Received (Selesai)
+        $this->actingAs($supervisor, 'business')
+            ->post("http://{$this->appDomain}/inventories/purchases/{$po->id}/receive", $receivePayload)
+            ->assertRedirect()
+            ->assertSessionHas(FlashDataVariable::SUCCESS->value);
+
+        $this->assertEquals(PurchaseOrderStatus::Received, $po->fresh()->status);
     }
 }

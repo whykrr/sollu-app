@@ -56,16 +56,47 @@
             </template>
             <template #actions="{ row }">
                 <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
-                    <!-- Order PO (Draf -> Ordered) -->
+                    <!-- Ajukan / Pesan PO (Draft -> PendingApproval / Ordered) -->
                     <button
                         v-if="row.status === $enums.PurchaseOrderStatus.Draft"
+                        v-can="$enums.PermissionEnum.PURCHASE_UPDATE"
                         type="button"
                         class="btn btn-highlight-success btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
-                        title="Tandai sebagai Dipesan"
-                        @click="confirmOrder(row)"
+                        :title="
+                            supervisionEnabled
+                                ? 'Ajukan PO untuk persetujuan supervisor'
+                                : 'Tandai sebagai Dipesan'
+                        "
+                        @click="confirmSubmit(row)"
                     >
                         <FontAwesomeIcon :icon="faCheck" />
-                        <span>Pesan</span>
+                        <span>{{ supervisionEnabled ? 'Ajukan' : 'Pesan' }}</span>
+                    </button>
+
+                    <!-- Tinjau Pengajuan PO (PendingApproval -> Approve / Reject di Detail) -->
+                    <button
+                        v-if="row.status === $enums.PurchaseOrderStatus.PendingApproval"
+                        v-can="$enums.PermissionEnum.PURCHASE_VALIDATE"
+                        type="button"
+                        class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Tinjau & validasi pengajuan PO"
+                        @click="openDetail(row)"
+                    >
+                        <FontAwesomeIcon :icon="faClipboardCheck" />
+                        <span>Tinjau</span>
+                    </button>
+
+                    <!-- Revisi PO Ditolak -->
+                    <button
+                        v-if="row.status === $enums.PurchaseOrderStatus.Rejected"
+                        v-can="$enums.PermissionEnum.PURCHASE_UPDATE"
+                        type="button"
+                        class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Revisi PO yang ditolak"
+                        @click="openForm('po', row)"
+                    >
+                        <FontAwesomeIcon :icon="faPencil" />
+                        <span>Revisi</span>
                     </button>
 
                     <!-- Terima Barang (Ordered / PartialReceived) -->
@@ -74,6 +105,7 @@
                             row.status === $enums.PurchaseOrderStatus.Ordered ||
                             row.status === $enums.PurchaseOrderStatus.PartialReceived
                         "
+                        v-can="$enums.PermissionEnum.PURCHASE_UPDATE"
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
                         title="Terima Barang Masuk"
@@ -83,21 +115,10 @@
                         <span>Terima</span>
                     </button>
 
-                    <!-- Cetak PDF PO (Setelah Dipesan) -->
-                    <a
-                        v-if="row.status !== $enums.PurchaseOrderStatus.Draft"
-                        :href="route('inventory.purchases.pdf', row.id)"
-                        target="_blank"
-                        class="btn btn-flat btn-sm text-slate-600 hover:text-red-600 h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
-                        title="Unduh Berkas PDF PO"
-                    >
-                        <FontAwesomeIcon :icon="faFilePdf" />
-                        <span>Cetak</span>
-                    </a>
-
                     <!-- Edit Draf PO -->
                     <button
                         v-if="row.status === $enums.PurchaseOrderStatus.Draft"
+                        v-can="$enums.PermissionEnum.PURCHASE_UPDATE"
                         type="button"
                         class="btn btn-flat btn-sm text-slate-600 hover:text-slate-800 h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
                         title="Edit Draf"
@@ -107,12 +128,16 @@
                         <span>Edit</span>
                     </button>
 
-                    <!-- Hapus Draf PO -->
+                    <!-- Hapus Draf / Ditolak PO -->
                     <button
-                        v-if="row.status === $enums.PurchaseOrderStatus.Draft"
+                        v-if="
+                            row.status === $enums.PurchaseOrderStatus.Draft ||
+                            row.status === $enums.PurchaseOrderStatus.Rejected
+                        "
+                        v-can="$enums.PermissionEnum.PURCHASE_DELETE"
                         type="button"
                         class="btn btn-flat btn-sm text-danger h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
-                        title="Hapus Draf"
+                        title="Hapus Dokumen"
                         @click="confirmDelete(row)"
                     >
                         <FontAwesomeIcon :icon="faTrash" />
@@ -132,7 +157,13 @@
 import { ref } from 'vue'
 import { router } from '@inertiajs/vue3'
 import axios from 'axios'
-import { faPencil, faTrash, faBoxOpen, faCheck, faFilePdf } from '@fortawesome/free-solid-svg-icons'
+import {
+    faPencil,
+    faTrash,
+    faBoxOpen,
+    faCheck,
+    faClipboardCheck,
+} from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { useModalStore } from '@/store/notification'
 import { useToastStore } from '@/store/toast'
@@ -176,6 +207,14 @@ const props = defineProps({
     filters: {
         type: Object,
         default: () => ({}),
+    },
+    supervisionEnabled: {
+        type: Boolean,
+        default: false,
+    },
+    receiveSodEnabled: {
+        type: Boolean,
+        default: false,
     },
 })
 
@@ -246,6 +285,7 @@ const openForm = async (mode = 'po', item = null) => {
             suppliers: props.suppliers,
             uoms: props.uoms,
             initialMode: mode,
+            supervisionEnabled: props.supervisionEnabled,
         },
     })
 }
@@ -289,6 +329,8 @@ const openDetail = async item => {
         component: Detail,
         props: {
             purchase: data,
+            supervisionEnabled: props.supervisionEnabled,
+            receiveSodEnabled: props.receiveSodEnabled,
         },
         events: {
             'open-receive': po => openReceive(po),
@@ -298,15 +340,17 @@ const openDetail = async item => {
     })
 }
 
-const confirmOrder = item => {
+const confirmSubmit = item => {
     modalStore.confirm({
-        title: 'Proses Pesanan',
-        message: `Yakin ingin memproses PO ${item.po_number} menjadi pesanan aktif?`,
+        title: props.supervisionEnabled ? 'Ajukan Persetujuan PO' : 'Proses Pesanan',
+        message: props.supervisionEnabled
+            ? `Yakin ingin mengajukan PO ${item.po_number} untuk diperiksa dan disetujui supervisor?`
+            : `Yakin ingin memproses PO ${item.po_number} menjadi pesanan aktif?`,
         type: 'info',
-        confirmText: 'Ya, Proses Pesanan',
+        confirmText: props.supervisionEnabled ? 'Ya, Ajukan' : 'Ya, Proses Pesanan',
         onConfirm: () => {
             router.post(
-                route('inventory.purchases.order', item.id),
+                route('inventory.purchases.submit', item.id),
                 {},
                 { preserveScroll: true, preserveState: true }
             )

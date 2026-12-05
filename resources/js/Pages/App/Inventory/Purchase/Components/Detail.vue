@@ -2,19 +2,19 @@
     <div v-if="purchase" class="space-y-3">
         <!-- Stepper Progress & Alert Banner -->
         <DocumentProgressStepper
-            :steps="[
-                { key: 'draft', label: 'Draf' },
-                { key: 'ordered', label: 'Dipesan' },
-                { key: 'received', label: 'Diterima' },
-            ]"
-            :current-step="
-                purchase.status === 'received' || purchase.status === 'partial_received'
-                    ? 'received'
-                    : purchase.status === 'ordered'
-                      ? 'ordered'
-                      : 'draft'
+            v-if="showProgressStepper"
+            :steps="stepperSteps"
+            :current-step="currentStepperStep"
+            :is-rejected="purchase.status === $enums.PurchaseOrderStatus?.Rejected"
+            :reject-info="{
+                rejected_at: purchase.rejected_at,
+                rejected_by: purchase.rejected_by,
+                notes: purchase.rejection_reason,
+            }"
+            :is-voided="
+                purchase.status === $enums.PurchaseOrderStatus?.Cancelled ||
+                Boolean(purchase.voided_at)
             "
-            :is-voided="purchase.status === 'cancelled' || Boolean(purchase.voided_at)"
             :void-info="{
                 voided_at: purchase.voided_at,
                 voided_by: purchase.voidedBy || purchase.voided_by,
@@ -37,7 +37,7 @@
                 </div>
                 <div>
                     <div class="text-[11px] font-medium text-slate-400">Status Pembelian</div>
-                    <div class="mt-0.5">
+                    <div class="mt-0.5 flex flex-wrap items-center gap-1.5">
                         <span
                             class="badge"
                             :class="
@@ -49,6 +49,9 @@
                                 $enums.PurchaseOrderStatus._meta[purchase.status]?.label ||
                                 purchase.status
                             }}
+                        </span>
+                        <span v-if="purchase.is_direct_purchase" class="badge badge-gray">
+                            Beli Langsung
                         </span>
                     </div>
                 </div>
@@ -63,6 +66,12 @@
                         <div class="text-[11px] font-medium text-slate-400">Dibuat Oleh</div>
                         <div class="font-medium text-slate-700">
                             {{ purchase.creator?.name || '-' }}
+                        </div>
+                    </div>
+                    <div v-if="purchase.approver && !purchase.is_direct_purchase">
+                        <div class="text-[11px] font-medium text-slate-400">Disetujui Oleh</div>
+                        <div class="font-medium text-slate-700">
+                            {{ purchase.approver.name }}
                         </div>
                     </div>
                 </div>
@@ -337,7 +346,7 @@
                                     receipt.is_returnable &&
                                     purchase.status !== $enums.PurchaseOrderStatus.Cancelled
                                 "
-                                v-can="$enums.PermissionEnum?.PURCHASE_RETURN"
+                                v-can="$enums.PermissionEnum?.PURCHASE_UPDATE"
                                 type="button"
                                 class="btn btn-flat btn-sm text-danger hover:text-red-700 h-7 w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
                                 title="Retur barang dari surat jalan ini ke pemasok"
@@ -536,17 +545,30 @@
     <Teleport v-if="isMounted" to="#popUpFooter">
         <!-- Left: Destructive actions with mr-auto -->
         <button
-            v-if="purchase && purchase.status === 'draft'"
+            v-if="
+                purchase &&
+                (purchase.status === $enums.PurchaseOrderStatus?.Draft ||
+                    purchase.status === $enums.PurchaseOrderStatus?.Rejected)
+            "
+            v-can="$enums.PermissionEnum?.PURCHASE_DELETE"
             type="button"
             class="btn btn-flat text-danger mr-auto cursor-pointer"
-            title="Hapus draf pesanan pembelian ini"
-            aria-label="Hapus Draf"
+            title="Hapus dokumen pesanan pembelian ini"
+            aria-label="Hapus Dokumen"
             @click="confirmDeletePurchase"
         >
-            <FontAwesomeIcon :icon="faTrashCan" /> Hapus Draf
+            <FontAwesomeIcon :icon="faTrashCan" />
+            <span>{{
+                purchase.status === $enums.PurchaseOrderStatus?.Rejected ? 'Hapus PO' : 'Hapus Draf'
+            }}</span>
         </button>
         <button
-            v-else-if="purchase && purchase.status === 'ordered'"
+            v-else-if="
+                purchase &&
+                (purchase.status === $enums.PurchaseOrderStatus?.PendingApproval ||
+                    purchase.status === $enums.PurchaseOrderStatus?.Ordered)
+            "
+            v-can="$enums.PermissionEnum?.PURCHASE_DELETE"
             type="button"
             class="btn btn-flat text-danger mr-auto cursor-pointer"
             title="Batalkan pesanan pembelian ini"
@@ -581,6 +603,7 @@
 
         <a
             v-if="purchase"
+            v-can="$enums.PermissionEnum?.PURCHASE_VIEW"
             :href="route('inventory.purchases.pdf', purchase.id)"
             target="_blank"
             class="btn btn-outline-secondary inline-flex items-center gap-1 cursor-pointer"
@@ -591,33 +614,92 @@
             <span>Cetak PO</span>
         </a>
 
-        <!-- Draft actions -->
-        <template v-if="purchase && purchase.status === 'draft'">
+        <!-- Draft / Rejected actions -->
+        <template
+            v-if="
+                purchase &&
+                (purchase.status === $enums.PurchaseOrderStatus?.Draft ||
+                    purchase.status === $enums.PurchaseOrderStatus?.Rejected)
+            "
+        >
             <button
+                v-can="$enums.PermissionEnum?.PURCHASE_UPDATE"
                 type="button"
                 class="btn btn-outline-secondary cursor-pointer inline-flex items-center gap-1"
-                title="Edit draf pesanan pembelian ini"
-                aria-label="Edit Draf"
+                :title="
+                    purchase.status === $enums.PurchaseOrderStatus?.Rejected
+                        ? 'Revisi pesanan pembelian yang ditolak'
+                        : 'Edit draf pesanan pembelian ini'
+                "
+                :aria-label="
+                    purchase.status === $enums.PurchaseOrderStatus?.Rejected
+                        ? 'Revisi PO'
+                        : 'Edit Draf'
+                "
                 @click="$emit('edit-purchase', purchase)"
             >
                 <FontAwesomeIcon :icon="faPencil" />
-                <span>Edit Draf</span>
+                <span>{{
+                    purchase.status === $enums.PurchaseOrderStatus?.Rejected
+                        ? 'Revisi PO'
+                        : 'Edit Draf'
+                }}</span>
             </button>
             <button
+                v-can="$enums.PermissionEnum?.PURCHASE_UPDATE"
                 type="button"
                 class="btn btn-main cursor-pointer inline-flex items-center gap-1"
-                title="Proses draf menjadi pesanan aktif"
-                aria-label="Proses Pesanan"
-                @click="confirmOrderPurchase"
+                :title="
+                    supervisionEnabled
+                        ? 'Ajukan PO untuk persetujuan supervisor'
+                        : 'Proses draf menjadi pesanan aktif'
+                "
+                :aria-label="supervisionEnabled ? 'Ajukan Persetujuan' : 'Proses Pesanan'"
+                @click="confirmSubmitPurchase"
             >
                 <FontAwesomeIcon :icon="faCheck" />
-                <span>Proses Pesanan</span>
+                <span>{{
+                    supervisionEnabled
+                        ? purchase.status === $enums.PurchaseOrderStatus?.Rejected
+                            ? 'Ajukan Ulang'
+                            : 'Ajukan Persetujuan'
+                        : 'Proses Pesanan'
+                }}</span>
+            </button>
+        </template>
+
+        <!-- Pending Approval actions (Verifikasi 2 Langkah & SoD) -->
+        <template
+            v-else-if="purchase && purchase.status === $enums.PurchaseOrderStatus?.PendingApproval"
+        >
+            <button
+                v-can="$enums.PermissionEnum?.PURCHASE_VALIDATE"
+                type="button"
+                class="btn btn-outline-danger cursor-pointer inline-flex items-center gap-1"
+                title="Tolak pengajuan PO disertai alasan"
+                aria-label="Tolak PO"
+                @click="confirmRejectPurchase"
+            >
+                <FontAwesomeIcon :icon="faXmark" />
+                <span>Tolak</span>
+            </button>
+            <button
+                v-can="$enums.PermissionEnum?.PURCHASE_VALIDATE"
+                type="button"
+                class="btn btn-main cursor-pointer inline-flex items-center gap-1"
+                title="Setujui pengajuan PO dan ubah status menjadi Dipesan"
+                aria-label="Setujui PO"
+                @click="confirmApprovePurchase"
+            >
+                <FontAwesomeIcon :icon="faCheck" />
+                <span>Setujui PO</span>
             </button>
         </template>
 
         <!-- Ordered or Partial actions -->
         <button
             v-if="canReceive"
+            v-can="$enums.PermissionEnum?.PURCHASE_UPDATE"
             type="button"
             class="btn btn-main inline-flex items-center gap-1 cursor-pointer"
             title="Terima barang masuk dari pemasok"
@@ -642,6 +724,7 @@ import {
     faBan,
     faPencil,
     faCheck,
+    faXmark,
 } from '@fortawesome/free-solid-svg-icons'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import ReasonPromptModal from '@/Components/Modals/ReasonPromptModal.vue'
@@ -661,6 +744,14 @@ const props = defineProps({
         type: Object,
         default: null,
     },
+    supervisionEnabled: {
+        type: Boolean,
+        default: false,
+    },
+    receiveSodEnabled: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 const isMounted = ref(false)
@@ -668,6 +759,63 @@ const activeTab = ref('items')
 
 onMounted(() => {
     isMounted.value = true
+})
+
+const usesApprovalFlow = computed(() => {
+    if (!props.purchase) return false
+    return (
+        Boolean(props.purchase.requires_approval) ||
+        props.purchase.status === enums.PurchaseOrderStatus?.PendingApproval ||
+        props.purchase.status === enums.PurchaseOrderStatus?.Rejected
+    )
+})
+
+const showProgressStepper = computed(() => {
+    if (!props.purchase) return false
+    if (
+        props.purchase.is_direct_purchase &&
+        props.purchase.status !== enums.PurchaseOrderStatus?.Cancelled &&
+        !props.purchase.voided_at
+    ) {
+        return false
+    }
+    return true
+})
+
+const stepperSteps = computed(() => {
+    if (usesApprovalFlow.value) {
+        return [
+            { key: 'draft', label: 'Draf' },
+            { key: 'pending_approval', label: 'Menunggu Persetujuan' },
+            { key: 'ordered', label: 'Dipesan' },
+            { key: 'received', label: 'Selesai' },
+        ]
+    }
+    return [
+        { key: 'draft', label: 'Draf' },
+        { key: 'ordered', label: 'Dipesan' },
+        { key: 'received', label: 'Selesai' },
+    ]
+})
+
+const currentStepperStep = computed(() => {
+    const status = props.purchase?.status
+    if (
+        status === enums.PurchaseOrderStatus?.Received ||
+        status === enums.PurchaseOrderStatus?.PartialReceived
+    ) {
+        return 'received'
+    }
+    if (status === enums.PurchaseOrderStatus?.Ordered) {
+        return 'ordered'
+    }
+    if (
+        status === enums.PurchaseOrderStatus?.PendingApproval ||
+        status === enums.PurchaseOrderStatus?.Rejected
+    ) {
+        return 'pending_approval'
+    }
+    return 'draft'
 })
 
 const canReceive = computed(() => {
@@ -813,16 +961,18 @@ const confirmCancelPurchase = () => {
     })
 }
 
-const confirmOrderPurchase = () => {
+const confirmSubmitPurchase = () => {
     if (!props.purchase?.id) return
     modalStore.confirm({
-        title: 'Proses Pesanan',
-        message: `Yakin ingin memproses PO ${props.purchase.po_number} menjadi pesanan aktif?`,
+        title: props.supervisionEnabled ? 'Ajukan Persetujuan PO' : 'Proses Pesanan',
+        message: props.supervisionEnabled
+            ? `Yakin ingin mengajukan PO ${props.purchase.po_number} untuk diperiksa dan disetujui supervisor?`
+            : `Yakin ingin memproses PO ${props.purchase.po_number} menjadi pesanan aktif?`,
         type: 'info',
-        confirmText: 'Ya, Proses Pesanan',
+        confirmText: props.supervisionEnabled ? 'Ya, Ajukan' : 'Ya, Proses Pesanan',
         onConfirm: () => {
             router.post(
-                route('inventory.purchases.order', props.purchase.id),
+                route('inventory.purchases.submit', props.purchase.id),
                 {},
                 {
                     preserveScroll: true,
@@ -832,6 +982,58 @@ const confirmOrderPurchase = () => {
                     },
                 }
             )
+        },
+    })
+}
+
+const confirmApprovePurchase = () => {
+    if (!props.purchase?.id) return
+    modalStore.confirm({
+        title: 'Setujui Purchase Order',
+        message: `Yakin ingin menyetujui PO ${props.purchase.po_number}? Status PO akan berubah menjadi Dipesan dan siap untuk penerimaan barang.`,
+        type: 'info',
+        confirmText: 'Ya, Setujui PO',
+        onConfirm: () => {
+            router.post(
+                route('inventory.purchases.approve', props.purchase.id),
+                {},
+                {
+                    preserveScroll: true,
+                    preserveState: true,
+                    onSuccess: () => {
+                        popUpStore.close()
+                    },
+                }
+            )
+        },
+    })
+}
+
+const confirmRejectPurchase = () => {
+    if (!props.purchase?.id) return
+    modalStore.open({
+        title: 'Tolak Pengajuan Purchase Order',
+        component: ReasonPromptModal,
+        showFooter: false,
+        props: {
+            description: `Berikan alasan penolakan untuk PO ${props.purchase.po_number}. Pembuat PO dapat merevisi dan mengajukan ulang setelah ditolak.`,
+            label: 'Alasan Penolakan',
+            placeholder: 'Tuliskan alasan penolakan (misal: harga perlu konfirmasi ulang)...',
+            confirmText: 'Tolak PO',
+            confirmButtonClass: 'btn-danger',
+            onConfirm: async reason => {
+                router.post(
+                    route('inventory.purchases.reject', props.purchase.id),
+                    { reason },
+                    {
+                        preserveScroll: true,
+                        preserveState: true,
+                        onSuccess: () => {
+                            popUpStore.close()
+                        },
+                    }
+                )
+            },
         },
     })
 }
