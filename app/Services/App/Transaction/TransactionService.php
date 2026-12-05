@@ -80,6 +80,10 @@ class TransactionService
                 ->first();
 
             if ($existing) {
+                if ($device && $existing->outlet_device_id === null) {
+                    $existing->update(['outlet_device_id' => $device->id]);
+                }
+
                 return $existing;
             }
         }
@@ -789,6 +793,10 @@ class TransactionService
                 ->first();
 
             if ($existing) {
+                if ($device && $existing->outlet_device_id === null) {
+                    $existing->update(['outlet_device_id' => $device->id]);
+                }
+
                 return $existing;
             }
 
@@ -848,6 +856,7 @@ class TransactionService
                 'business_id' => $outlet->business_id,
                 'outlet_id' => $outlet->id,
                 'shift_id' => $shiftId,
+                'outlet_device_id' => $device?->id,
                 'customer_id' => $customerId,
                 'channel' => SalesChannelEnum::POS,
                 'type' => $resolvedType,

@@ -165,7 +165,9 @@ class Product extends Model
     public function outlets(): BelongsToMany
     {
         return $this->belongsToMany(Outlet::class, 'outlet_product')
-            ->withPivot('is_enabled', 'is_available');
+            ->using(OutletProduct::class)
+            ->withPivot('is_enabled', 'is_available')
+            ->withTimestamps();
     }
 
     public function productItems(): HasMany

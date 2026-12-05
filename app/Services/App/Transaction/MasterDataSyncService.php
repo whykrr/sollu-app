@@ -62,9 +62,11 @@ class MasterDataSyncService
 
         $products = ! empty($productIds)
             ? Product::with([
-                'productItems:id,product_id,uom_id',
+                'productItems' => fn ($q) => $q->where('item_type', 'variant_sku')
+                    ->where('is_active', true)
+                    ->select(['id', 'product_id', 'uom_id', 'track_inventory', 'item_type', 'is_active']),
                 'productItems.uom:id,name,code',
-                'productItems.inventoryItem:id,product_item_id',
+                'productItems.inventoryItem:id,product_item_id,is_active',
             ])
                 ->where('business_id', $businessId)
                 ->whereIn('id', $productIds)
@@ -248,12 +250,18 @@ class MasterDataSyncService
                 : collect();
 
             $inventoryItems = ! empty($productItemIds)
-                ? InventoryItem::with(['uom:id,name,code', 'productItem.uom:id,name,code'])
+                ? InventoryItem::with([
+                    'uom:id,name,code',
+                    'productItem:id,product_id,sku,barcode,track_inventory,item_type,uom_id',
+                    'productItem.uom:id,name,code',
+                ])
                     ->whereIn('product_item_id', $productItemIds)
+                    ->where('is_active', true)
                     ->select([
                         'id',
                         'business_id',
                         'product_item_id',
+                        'uom_id',
                         'name',
                         'minimum_stock',
                         'is_active',
@@ -274,10 +282,11 @@ class MasterDataSyncService
                 : collect();
 
             // Backward compatibility for legacy POS clients expecting inventory_item_variant_group_options
-            $inventoryItemVariantGroupOptions = ! empty($productItemIds)
+            $inventoryItemVariantGroupOptions = ! empty($inventoryItemIds)
                 ? DB::table('product_item_variant_group_options as piv')
                     ->join('inventory_items as ii', 'ii.product_item_id', '=', 'piv.product_item_id')
-                    ->whereIn('piv.product_item_id', $productItemIds)
+                    ->whereIn('ii.id', $inventoryItemIds)
+                    ->where('ii.is_active', true)
                     ->select([
                         'ii.id as inventory_item_id',
                         'piv.variant_group_option_id',

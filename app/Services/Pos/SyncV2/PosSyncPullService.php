@@ -129,25 +129,44 @@ class PosSyncPullService
             ? $this->shiftRecoveryService->resolveLastClosedShiftPayload($device)
             : null;
 
+        $variantsIncluded = $wants('product', 'product_item', 'variant', 'variants', 'variant_group', 'variant_groups');
+        $modifiersIncluded = $wants('product', 'modifier', 'modifiers', 'modifier_group', 'modifier_groups');
+
+        $changes = [
+            'device' => $devicePayload,
+            'products' => $coreDelta['updated_products'] ?? [],
+            'product_items' => $coreDelta['updated_product_items'] ?? [],
+            'prices' => $coreDelta['updated_prices'] ?? [],
+            'inventory_balances' => $coreDelta['updated_inventory_balances'] ?? [],
+            'categories' => $updatedCategories,
+            'payment_methods' => $updatedPaymentMethods,
+            'promos' => $updatedPromos,
+            'customers' => $updatedCustomers,
+            'employees' => $updatedEmployees,
+            'shifts' => $updatedShifts,
+            'active_shift' => $activeShift,
+            'last_closed_shift' => $lastClosedShift,
+        ];
+
+        // Only emit variant/modifier delta keys when actually queried so partial pulls (e.g. entities=product_price)
+        // never instruct SyncPullExecutor to wipe existing local variant/modifier graphs.
+        if ($variantsIncluded) {
+            $changes['variant_groups'] = $coreDelta['variant_groups'] ?? [];
+            $changes['variant_group_options'] = $coreDelta['variant_group_options'] ?? [];
+            $changes['product_item_variant_group_options'] = $coreDelta['product_item_variant_group_options'] ?? [];
+        }
+
+        if ($modifiersIncluded) {
+            $changes['product_modifier_groups'] = $coreDelta['product_modifier_groups'] ?? [];
+            $changes['modifier_groups'] = $coreDelta['modifier_groups'] ?? [];
+            $changes['modifier_options'] = $coreDelta['modifier_options'] ?? [];
+        }
+
         return [
             'mode' => 'delta',
             'server_cursor' => (string) ($coreDelta['synced_at'] ?? now()->toIso8601String()),
             'snapshot' => null,
-            'changes' => [
-                'device' => $devicePayload,
-                'products' => $coreDelta['updated_products'] ?? [],
-                'product_items' => $coreDelta['updated_product_items'] ?? [],
-                'prices' => $coreDelta['updated_prices'] ?? [],
-                'inventory_balances' => $coreDelta['updated_inventory_balances'] ?? [],
-                'categories' => $updatedCategories,
-                'payment_methods' => $updatedPaymentMethods,
-                'promos' => $updatedPromos,
-                'customers' => $updatedCustomers,
-                'employees' => $updatedEmployees,
-                'shifts' => $updatedShifts,
-                'active_shift' => $activeShift,
-                'last_closed_shift' => $lastClosedShift,
-            ],
+            'changes' => $changes,
             'deletions' => [
                 'product_ids' => $coreDelta['deleted_product_ids'] ?? [],
                 'product_item_ids' => $coreDelta['deleted_product_item_ids'] ?? [],

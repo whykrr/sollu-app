@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\API\V2\POS\SyncController;
+use App\Http\Controllers\API\V2\POS\TransactionHistoryController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -19,4 +20,6 @@ Route::prefix('pos')->name('pos.')->middleware(['auth:sanctum', 'pos.device'])->
         Route::post('/push', [SyncController::class, 'push'])->name('push');
         Route::get('/pull', [SyncController::class, 'pull'])->name('pull');
     });
+
+    Route::get('/transactions', [TransactionHistoryController::class, 'index'])->name('transactions.index');
 });

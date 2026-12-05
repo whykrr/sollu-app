@@ -16,9 +16,15 @@ use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Master\Customer;
+use App\Models\Master\ModifierGroup;
+use App\Models\Master\ModifierOption;
 use App\Models\Master\PaymentMethod;
 use App\Models\Master\Product;
 use App\Models\Master\ProductCategory;
+use App\Models\Master\ProductItem;
+use App\Models\Master\ProductPrice;
+use App\Models\Master\VariantGroup;
+use App\Models\Master\VariantGroupOption;
 use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Models\Pos\PosSyncIdempotencyKey;
@@ -29,6 +35,7 @@ use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\Uom;
 use App\Models\User;
+use App\Services\App\Master\ProductService;
 use App\Services\App\Sales\ForceCloseShiftService;
 use App\Services\Pos\PosDeviceAuthCacheService;
 use Database\Seeders\DatabaseSeeder;
@@ -698,5 +705,305 @@ class PosSyncV2Test extends TestCase
             ->assertJsonPath('data.changes.shifts.0.id', $shift->id)
             ->assertJsonPath('data.changes.shifts.0.status', 'closed')
             ->assertJsonPath('data.changes.shifts.0.closed_by', $this->supervisor->id);
+    }
+
+    public function test_product_update_uses_deterministic_price_ids_and_excludes_inactive_inventory_items(): void
+    {
+        Sanctum::actingAs($this->device);
+
+        $productService = app(ProductService::class);
+        $product = $productService->createProduct([
+            'business_id' => $this->business->id,
+            'name' => 'Milk Tea',
+            'code' => 'PRD001',
+            'barcode' => '899123456001',
+            'product_type' => 'basic',
+            'base_price' => 25000,
+            'track_inventory' => true,
+            'is_show' => true,
+            'sellable' => true,
+            'outlets' => [
+                ['outlet_id' => $this->outlet->id, 'is_enabled' => true, 'is_available' => true],
+            ],
+        ]);
+
+        // Add non-variant_sku (raw_material) item on an enabled product that must NEVER be pulled into POS product_items
+        $rawProduct = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Bahan Baku Teh',
+            'code' => 'RM-BASE-01',
+            'product_type' => ProductTypeEnum::BASIC->value,
+            'is_show' => false,
+            'sellable' => false,
+        ]);
+        $rawProduct->outlets()->attach($this->outlet->id, ['is_enabled' => true, 'is_available' => true]);
+        ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $rawProduct->id,
+            'item_type' => 'raw_material',
+            'name' => 'Bubuk Teh Mentah',
+            'sku' => 'RM-TEH-01',
+            'track_inventory' => true,
+            'is_active' => true,
+        ]);
+
+        // Initial full pull
+        $fullResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?full=1');
+
+        $fullResp->assertOk();
+        $fullPrices = collect($fullResp->json('data.snapshot.product_prices'))
+            ->where('product_id', $product->id)
+            ->values();
+        $this->assertTrue($fullPrices->contains('id', 'price-base-'.$product->id));
+        $cursor = (string) $fullResp->json('data.server_cursor');
+
+        $this->travel(2)->seconds();
+
+        // Update product: change price & turn OFF track_inventory (so inventory_item.is_active becomes false)
+        $productService->updateProduct($product->fresh(), [
+            'name' => 'Milk Tea',
+            'code' => 'PRD001',
+            'barcode' => '899123456001',
+            'base_price' => 27000,
+            'track_inventory' => false,
+            'is_show' => true,
+            'sellable' => true,
+            'outlets' => [
+                ['outlet_id' => $this->outlet->id, 'is_enabled' => true, 'is_available' => true],
+            ],
+        ]);
+
+        $deltaResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?cursor='.urlencode($cursor));
+
+        $deltaResp->assertOk()->assertJsonPath('data.mode', 'delta');
+
+        // 1. Deterministic price ID + no price-item-... for inactive inventory_item
+        $deltaPrices = collect($deltaResp->json('data.changes.prices'))
+            ->where('product_id', $product->id)
+            ->values();
+        $this->assertCount(1, $deltaPrices);
+        $this->assertSame('price-base-'.$product->id, $deltaPrices[0]['id']);
+        $this->assertEquals(27000.0, (float) $deltaPrices[0]['amount']);
+
+        // 2. Delta product_items only includes variant_sku and carries full inventory_item attributes
+        $deltaItems = collect($deltaResp->json('data.changes.product_items'))
+            ->where('product_id', $product->id)
+            ->values();
+        $this->assertCount(1, $deltaItems);
+        $this->assertSame('variant_sku', $deltaItems[0]['item_type']);
+        $this->assertFalse((bool) $deltaItems[0]['track_inventory']);
+        $this->assertSame('Milk Tea', $deltaItems[0]['inventory_item']['name']);
+        $this->assertFalse((bool) $deltaItems[0]['inventory_item']['is_active']);
+        $this->assertFalse(
+            collect($deltaResp->json('data.changes.product_items'))->contains('sku', 'RM-TEH-01'),
+            'Non-variant_sku items must be excluded from POS delta sync'
+        );
+
+        // 3. Subsequent full pull excludes inactive inventory_items (Option A)
+        $fullAfterResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?full=1');
+
+        $fullAfterResp->assertOk();
+        $fullInvIds = collect($fullAfterResp->json('data.snapshot.inventory_items'))
+            ->where('product_id', $product->id)
+            ->all();
+        $this->assertEmpty($fullInvIds);
+    }
+
+    public function test_delta_pull_detects_outlet_product_disable_reenable_and_variant_modifier_updates(): void
+    {
+        Sanctum::actingAs($this->device);
+
+        $product = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Boba Series',
+            'code' => 'BOBA-01',
+            'product_type' => ProductTypeEnum::BASIC->value,
+            'has_variant' => true,
+            'has_modifier' => true,
+            'is_show' => true,
+            'sellable' => true,
+        ]);
+        $product->outlets()->attach($this->outlet->id, ['is_enabled' => true, 'is_available' => true]);
+
+        $vg = VariantGroup::create(['product_id' => $product->id, 'name' => 'Ukuran', 'sort_order' => 0]);
+        $optReg = VariantGroupOption::create(['variant_group_id' => $vg->id, 'name' => 'Regular', 'sort_order' => 0]);
+        $itemReg = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $product->id,
+            'item_type' => 'variant_sku',
+            'name' => 'Boba Series - Regular',
+            'variant_combination' => 'Regular',
+            'sku' => 'BOBA-REG',
+            'is_active' => true,
+            'is_show' => true,
+            'sellable' => true,
+        ]);
+        $itemReg->variantGroupOptions()->sync([$optReg->id]);
+
+        $mg = ModifierGroup::create([
+            'business_id' => $this->business->id,
+            'name' => 'Topping',
+            'selection_type' => 'multi',
+            'max_select' => 2,
+            'is_required' => false,
+        ]);
+        $mo = ModifierOption::create([
+            'modifier_group_id' => $mg->id,
+            'name' => 'Cheese Foam',
+            'additional_price' => 5000,
+        ]);
+        $product->modifierGroups()->sync([$mg->id]);
+        ProductPrice::create([
+            'product_id' => $product->id,
+            'product_item_id' => $itemReg->id,
+            'amount' => 22000,
+        ]);
+
+        // Initial pull
+        $initialResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?full=1');
+        $initialResp->assertOk();
+        $cursor1 = (string) $initialResp->json('data.server_cursor');
+
+        // 1. Disable product on this outlet via pivot sync (without changing products.updated_at)
+        $this->travel(2)->seconds();
+        $product->outlets()->sync([$this->outlet->id => ['is_enabled' => false, 'is_available' => false]]);
+
+        $disableDelta = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?cursor='.urlencode($cursor1));
+        $disableDelta->assertOk()
+            ->assertJsonPath('data.mode', 'delta');
+        $this->assertContains($product->id, $disableDelta->json('data.deletions.product_ids'));
+        $cursor2 = (string) $disableDelta->json('data.server_cursor');
+
+        // 2. Re-enable product on outlet & add new variant option + modifier price update
+        $this->travel(2)->seconds();
+        $product->outlets()->sync([$this->outlet->id => ['is_enabled' => true, 'is_available' => true]]);
+        $optLarge = VariantGroupOption::create(['variant_group_id' => $vg->id, 'name' => 'Large', 'sort_order' => 1]);
+        $mo->update(['additional_price' => 6000]);
+
+        $reenableDelta = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?cursor='.urlencode($cursor2));
+
+        $reenableDelta->assertOk()->assertJsonPath('data.mode', 'delta');
+        $changes = $reenableDelta->json('data.changes');
+        $this->assertTrue(collect($changes['products'])->contains('id', $product->id));
+        $this->assertTrue(collect($changes['product_items'])->contains('id', $itemReg->id));
+        $this->assertTrue(collect($changes['variant_groups'])->contains('id', $vg->id));
+        $this->assertTrue(collect($changes['variant_group_options'])->contains('id', $optLarge->id));
+        $this->assertTrue(collect($changes['product_item_variant_group_options'])->contains('variant_group_option_id', $optReg->id));
+        $this->assertTrue(collect($changes['product_modifier_groups'])->contains('modifier_group_id', $mg->id));
+        $this->assertTrue(collect($changes['modifier_groups'])->contains('id', $mg->id));
+        $this->assertEquals(6000.0, (float) collect($changes['modifier_options'])->firstWhere('id', $mo->id)['additional_price']);
+    }
+
+    public function test_delta_pull_with_product_price_entity_omits_variant_and_modifier_keys(): void
+    {
+        Sanctum::actingAs($this->device);
+
+        $fullResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?full=1');
+        $fullResp->assertOk();
+        $cursor = (string) $fullResp->json('data.server_cursor');
+
+        $this->travel(2)->seconds();
+        ProductPrice::where('product_id', $this->product->id)->update(['amount' => 29000]);
+
+        $priceDelta = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?cursor='.urlencode($cursor).'&entities=product_price');
+
+        $priceDelta->assertOk()
+            ->assertJsonPath('data.mode', 'delta');
+        $changes = $priceDelta->json('data.changes');
+        $this->assertArrayHasKey('prices', $changes);
+        $this->assertArrayNotHasKey('variant_groups', $changes);
+        $this->assertArrayNotHasKey('variant_group_options', $changes);
+        $this->assertArrayNotHasKey('product_item_variant_group_options', $changes);
+        $this->assertArrayNotHasKey('product_modifier_groups', $changes);
+        $this->assertArrayNotHasKey('modifier_groups', $changes);
+        $this->assertArrayNotHasKey('modifier_options', $changes);
+    }
+
+    public function test_reenabled_product_delta_via_product_entity_includes_items_prices_and_stock_balance(): void
+    {
+        Sanctum::actingAs($this->device);
+
+        $productService = app(ProductService::class);
+        $trackedProduct = $productService->createProduct([
+            'business_id' => $this->business->id,
+            'user' => $this->supervisor,
+            'name' => 'Matcha Latte',
+            'code' => 'MTC-01',
+            'product_type' => 'basic',
+            'base_price' => 28000,
+            'track_inventory' => true,
+            'initial_stock' => 15,
+            'is_show' => true,
+            'sellable' => true,
+            'outlets' => [
+                ['outlet_id' => $this->outlet->id, 'is_enabled' => true, 'is_available' => true],
+            ],
+        ]);
+        $trackedItem = $trackedProduct->productItems()->firstOrFail();
+        $trackedInv = $trackedItem->inventoryItem()->firstOrFail();
+
+        $fullResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?full=1');
+        $fullResp->assertOk();
+        $cursor1 = (string) $fullResp->json('data.server_cursor');
+
+        // Disable outlet via partial outlets payload (must set is_enabled=false, not hard-detach)
+        $this->travel(2)->seconds();
+        $otherOutlet = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Outlet Kedua',
+            'address' => 'Jl. Cabang 2',
+            'phone' => '0812999888',
+            'is_active' => true,
+        ]);
+        $productService->updateProduct($trackedProduct->fresh(), [
+            'name' => 'Matcha Latte',
+            'code' => 'MTC-01',
+            'base_price' => 28000,
+            'track_inventory' => true,
+            'is_show' => true,
+            'sellable' => true,
+            'outlets' => [
+                ['outlet_id' => $otherOutlet->id, 'is_enabled' => true, 'is_available' => true],
+            ],
+        ]);
+
+        $this->assertDatabaseHas('outlet_product', [
+            'outlet_id' => $this->outlet->id,
+            'product_id' => $trackedProduct->id,
+            'is_enabled' => false,
+        ]);
+
+        $disableResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?cursor='.urlencode($cursor1).'&entities=product');
+        $disableResp->assertOk();
+        $this->assertContains($trackedProduct->id, $disableResp->json('data.deletions.product_ids'));
+        $cursor2 = (string) $disableResp->json('data.server_cursor');
+
+        // Re-enable without mutating inventory_balances.updated_at, then pull with entities=product
+        $this->travel(2)->seconds();
+        $trackedProduct->outlets()->syncWithoutDetaching([
+            $this->outlet->id => ['is_enabled' => true, 'is_available' => true],
+        ]);
+
+        $reenableResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?cursor='.urlencode($cursor2).'&entities=product');
+        $reenableResp->assertOk();
+
+        $changes = $reenableResp->json('data.changes');
+        $this->assertTrue(collect($changes['products'])->contains('id', $trackedProduct->id));
+        $this->assertTrue(collect($changes['product_items'])->contains('id', $trackedItem->id));
+        $this->assertTrue(collect($changes['prices'])->contains('product_id', $trackedProduct->id));
+        $balanceRow = collect($changes['inventory_balances'])->firstWhere('inventory_item_id', $trackedInv->id);
+        $this->assertNotNull($balanceRow);
+        $this->assertEquals(15.0, (float) $balanceRow['current_stock']);
     }
 }

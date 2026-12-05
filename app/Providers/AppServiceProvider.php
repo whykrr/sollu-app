@@ -10,6 +10,8 @@ use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Feature;
 use App\Models\Inventory\InventoryBalance;
+use App\Models\Master\ModifierGroup;
+use App\Models\Master\ModifierOption;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Master\ProductPrice;
@@ -19,6 +21,8 @@ use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
 use App\Observers\POS\InventoryBalanceObserver;
+use App\Observers\POS\ModifierGroupObserver;
+use App\Observers\POS\ModifierOptionObserver;
 use App\Observers\POS\OutletSettingObserver;
 use App\Observers\POS\ProductItemObserver;
 use App\Observers\POS\ProductObserver;
@@ -151,6 +155,8 @@ class AppServiceProvider extends ServiceProvider
         Product::observe(ProductObserver::class);
         ProductItem::observe(ProductItemObserver::class);
         ProductPrice::observe(ProductPriceObserver::class);
+        ModifierGroup::observe(ModifierGroupObserver::class);
+        ModifierOption::observe(ModifierOptionObserver::class);
         InventoryBalance::observe(InventoryBalanceObserver::class);
         OutletSetting::observe(OutletSettingObserver::class);
 

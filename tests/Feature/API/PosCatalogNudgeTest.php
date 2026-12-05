@@ -10,11 +10,15 @@ use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
+use App\Models\Master\ModifierGroup;
+use App\Models\Master\ModifierOption;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Master\ProductPrice;
 use App\Models\Outlet;
 use App\Models\Uom;
+use App\Services\App\Master\ModifierService;
+use App\Services\App\Master\ProductService;
 use App\Services\Pos\PosNudgeQueueService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Broadcasting\BroadcastException;
@@ -322,5 +326,89 @@ class PosCatalogNudgeTest extends TestCase
         } finally {
             PosNudgeQueueService::$deferInTests = false;
         }
+    }
+
+    public function test_outlet_product_toggle_and_modifier_group_update_dispatch_nudge_events(): void
+    {
+        Event::fake([PosCatalogNudgeEvent::class]);
+
+        $productService = app(ProductService::class);
+        $modifierService = app(ModifierService::class);
+
+        $product = $productService->createProduct([
+            'business_id' => $this->business->id,
+            'name' => 'Thai Tea',
+            'code' => 'THAI-01',
+            'product_type' => 'basic',
+            'base_price' => 20000,
+            'has_modifier' => true,
+            'is_show' => true,
+            'sellable' => true,
+            'outlets' => [
+                ['outlet_id' => $this->outlet->id, 'is_enabled' => true, 'is_available' => true],
+            ],
+        ]);
+
+        $group = ModifierGroup::create([
+            'business_id' => $this->business->id,
+            'name' => 'Level Es',
+            'selection_type' => 'single',
+            'max_select' => 1,
+            'is_required' => false,
+        ]);
+        ModifierOption::create([
+            'modifier_group_id' => $group->id,
+            'name' => 'Normal Ice',
+            'additional_price' => 0,
+        ]);
+        $product->modifierGroups()->sync([$group->id]);
+
+        // Clear prior creation events by checking fresh updates after travel
+        $this->travel(2)->seconds();
+        $oldUpdatedAt = $group->fresh()->updated_at;
+
+        // 1. Toggle outlet_product only (without modifying product columns)
+        $productService->updateProduct($product->fresh(), [
+            'name' => 'Thai Tea',
+            'code' => 'THAI-01',
+            'base_price' => 20000,
+            'has_modifier' => true,
+            'is_show' => true,
+            'sellable' => true,
+            'outlets' => [
+                ['outlet_id' => $this->outlet->id, 'is_enabled' => false, 'is_available' => false],
+            ],
+        ]);
+
+        Event::assertDispatched(PosCatalogNudgeEvent::class, function (PosCatalogNudgeEvent $event) {
+            $entities = (array) $event->entityType;
+
+            return (string) $event->outletId === (string) $this->outlet->id
+                && in_array('product', $entities, true);
+        });
+
+        // Re-enable outlet so ModifierGroupObserver resolves this outlet
+        $product->outlets()->syncWithoutDetaching([
+            $this->outlet->id => ['is_enabled' => true, 'is_available' => true],
+        ]);
+
+        // 2. Update ModifierGroup options only -> touches group updated_at and dispatches 'modifier' nudge
+        $modifierService->updateGroup($group->fresh(), [
+            'name' => 'Level Es',
+            'selection_type' => 'single',
+            'max_select' => 1,
+            'is_required' => false,
+            'options' => [
+                ['name' => 'Less Ice', 'additional_price' => 0, 'is_default' => true],
+            ],
+        ]);
+
+        $this->assertTrue($group->fresh()->updated_at->isAfter($oldUpdatedAt));
+        Event::assertDispatched(PosCatalogNudgeEvent::class, function (PosCatalogNudgeEvent $event) {
+            $entities = (array) $event->entityType;
+
+            return (string) $event->outletId === (string) $this->outlet->id
+                && in_array('modifier', $entities, true);
+        });
     }
 }

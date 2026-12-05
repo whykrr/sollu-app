@@ -37,6 +37,12 @@ class PosPriceResolver
 
         foreach ($products as $product) {
             $productPrices = $pricesByProduct->get($product->id, collect());
+            $activeVariantItems = $product->productItems->filter(function ($item) {
+                $typeOk = ! isset($item->item_type) || $item->item_type === 'variant_sku';
+                $activeOk = ! isset($item->is_active) || (bool) $item->is_active;
+
+                return $typeOk && $activeOk;
+            });
 
             // 1. Resolve Base Product Price
             $basePrices = $productPrices->whereNull('product_item_id');
@@ -44,8 +50,8 @@ class PosPriceResolver
                 ?? $basePrices->firstWhere('outlet_id', null);
 
             // Fallback for single item product where price might be linked to the single item
-            if (! $winningBasePrice && $product->productItems->isNotEmpty()) {
-                $firstItem = $product->productItems->first();
+            if (! $winningBasePrice && $activeVariantItems->isNotEmpty()) {
+                $firstItem = $activeVariantItems->first();
                 $itemPrices = $productPrices->where('product_item_id', $firstItem->id);
                 $winningBasePrice = $itemPrices->firstWhere('outlet_id', $outletId)
                     ?? $itemPrices->firstWhere('outlet_id', null);
@@ -56,9 +62,9 @@ class PosPriceResolver
             // Set resolved base price directly on product model attribute
             $product->setAttribute('price', $winningBaseAmount);
 
-            // Add resolved base price to list
+            // Add resolved base price with deterministic ID to prevent orphaned rows on price updates
             $resolvedPrices[] = [
-                'id' => $winningBasePrice?->id ?? ('price-base-'.$product->id),
+                'id' => 'price-base-'.$product->id,
                 'product_id' => $product->id,
                 'product_item_id' => null,
                 'inventory_item_id' => null,
@@ -66,8 +72,8 @@ class PosPriceResolver
             ];
 
             // 2. Resolve Variant Prices (if product has variants)
-            if ($product->productItems->isNotEmpty() && $product->has_variant) {
-                foreach ($product->productItems as $item) {
+            if ($activeVariantItems->isNotEmpty() && $product->has_variant) {
+                foreach ($activeVariantItems as $item) {
                     $itemPrices = $productPrices->where('product_item_id', $item->id);
                     $winningVariantPrice = $itemPrices->firstWhere('outlet_id', $outletId)
                         ?? $itemPrices->firstWhere('outlet_id', null);
@@ -76,17 +82,21 @@ class PosPriceResolver
                         ? (float) $winningVariantPrice->amount
                         : $winningBaseAmount;
 
+                    $activeInventoryItemId = ((bool) $item->track_inventory && (bool) $item->inventoryItem?->is_active)
+                        ? $item->inventoryItem->id
+                        : null;
+
                     $resolvedPrices[] = [
-                        'id' => $winningVariantPrice?->id ?? ('price-variant-'.$item->id),
+                        'id' => 'price-variant-'.$item->id,
                         'product_id' => $product->id,
                         'product_item_id' => $item->id,
-                        'inventory_item_id' => $item->inventoryItem?->id,
+                        'inventory_item_id' => $activeInventoryItemId,
                         'amount' => $winningVariantAmount,
                     ];
                 }
-            } elseif ($product->productItems->isNotEmpty() && ! $product->has_variant) {
-                $firstItem = $product->productItems->first();
-                if ($firstItem->inventoryItem?->id) {
+            } elseif ($activeVariantItems->isNotEmpty() && ! $product->has_variant) {
+                $firstItem = $activeVariantItems->first();
+                if ((bool) $product->track_inventory && (bool) $firstItem->inventoryItem?->is_active) {
                     $resolvedPrices[] = [
                         'id' => 'price-item-'.$firstItem->id,
                         'product_id' => $product->id,

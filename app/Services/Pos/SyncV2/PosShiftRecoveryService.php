@@ -190,93 +190,103 @@ class PosShiftRecoveryService
         }
 
         if ($transactions !== null) {
-            $payload['transactions'] = $transactions->map(static function (Transaction $tx): array {
-                $channelVal = $tx->channel instanceof \BackedEnum ? (string) $tx->channel->value : (string) $tx->channel;
-                $typeVal = $tx->type instanceof \BackedEnum ? (string) $tx->type->value : (string) $tx->type;
-                $payStatusVal = $tx->payment_status instanceof \BackedEnum ? (string) $tx->payment_status->value : (string) $tx->payment_status;
-                $statusVal = $tx->status instanceof \BackedEnum ? (string) $tx->status->value : (string) $tx->status;
-
-                return [
-                    'id' => $tx->id,
-                    'outlet_id' => $tx->outlet_id,
-                    'shift_id' => $tx->shift_id,
-                    'customer_id' => $tx->customer_id,
-                    'cashier_id' => $tx->cashier_id ?? $tx->created_by,
-                    'channel' => $channelVal,
-                    'type' => $typeVal,
-                    'transaction_number' => $tx->transaction_number,
-                    'subtotal' => (float) ($tx->subtotal ?? 0),
-                    'discount_amount' => (float) ($tx->discount_amount ?? 0),
-                    'discount_type' => $tx->discount_type,
-                    'discount_value' => $tx->discount_value !== null ? (float) $tx->discount_value : null,
-                    'promo_name' => $tx->promo_name,
-                    'tax_amount' => (float) ($tx->tax_amount ?? 0),
-                    'service_charge_amount' => (float) ($tx->service_charge_amount ?? 0),
-                    'shipping_fee' => (float) ($tx->shipping_fee ?? 0),
-                    'total' => (float) ($tx->total ?? 0),
-                    'payment_status' => $payStatusVal,
-                    'status' => $statusVal,
-                    'notes' => $tx->notes,
-                    'offline_id' => $tx->offline_id ?? $tx->id,
-                    'created_at' => ($tx->transaction_date ?? $tx->created_at)?->toIso8601String(),
-                    'updated_at' => $tx->updated_at?->toIso8601String(),
-                    'items' => $tx->items->map(static function (TransactionItem $item): array {
-                        $modifiers = is_array($item->modifiers) ? $item->modifiers : [];
-
-                        return [
-                            'id' => $item->id,
-                            'transaction_id' => $item->transaction_id,
-                            'product_id' => $item->product_id,
-                            'product_item_id' => $item->product_item_id,
-                            'inventory_item_id' => $item->inventory_item_id,
-                            'product_name' => $item->product_name,
-                            'price' => (float) ($item->price ?? 0),
-                            'qty' => (float) ($item->qty ?? 1),
-                            'discount_amount' => (float) ($item->discount_amount ?? 0),
-                            'subtotal' => (float) ($item->subtotal ?? 0),
-                            'promo_name' => $item->promo_name,
-                            'notes' => $item->notes,
-                            'metadata' => $item->metadata,
-                            'created_at' => $item->created_at?->toIso8601String(),
-                            'modifiers' => array_values(array_map(static function (mixed $mod): array {
-                                $modArr = is_array($mod) ? $mod : [];
-
-                                return [
-                                    'modifier_option_id' => $modArr['modifier_option_id'] ?? null,
-                                    'modifier_name' => (string) ($modArr['modifier_name'] ?? 'Modifier'),
-                                    'price' => (float) ($modArr['price'] ?? 0),
-                                    'qty' => (float) ($modArr['qty'] ?? 1),
-                                ];
-                            }, $modifiers)),
-                        ];
-                    })->values()->all(),
-                    'payments' => $tx->payments->map(static function (TransactionPayment $payment): array {
-                        return [
-                            'id' => $payment->id,
-                            'transaction_id' => $payment->transaction_id,
-                            'payment_method_id' => $payment->payment_method_id,
-                            'amount' => (float) ($payment->amount ?? 0),
-                            'change_amount' => (float) ($payment->change_amount ?? 0),
-                            'payment_reference' => $payment->payment_reference,
-                            'paid_at' => ($payment->payment_date ?? $payment->created_at)?->toIso8601String(),
-                        ];
-                    })->values()->all(),
-                    'promos' => $tx->promos->map(static function (TransactionPromo $promo): array {
-                        return [
-                            'id' => $promo->id,
-                            'transaction_id' => $promo->transaction_id,
-                            'promo_id' => $promo->promo_id,
-                            'promo_name' => $promo->promo_name,
-                            'discount_type' => $promo->discount_type ?? 'fixed',
-                            'discount_value' => (float) ($promo->discount_value ?? 0),
-                            'discount_amount' => (float) ($promo->discount_amount ?? 0),
-                            'created_at' => $promo->created_at?->toIso8601String(),
-                        ];
-                    })->values()->all(),
-                ];
-            })->values()->all();
+            $payload['transactions'] = $transactions
+                ->map(fn (Transaction $tx): array => $this->serializeTransaction($tx))
+                ->values()
+                ->all();
         }
 
         return $payload;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function serializeTransaction(Transaction $tx): array
+    {
+        $channelVal = $tx->channel instanceof \BackedEnum ? (string) $tx->channel->value : (string) $tx->channel;
+        $typeVal = $tx->type instanceof \BackedEnum ? (string) $tx->type->value : (string) $tx->type;
+        $payStatusVal = $tx->payment_status instanceof \BackedEnum ? (string) $tx->payment_status->value : (string) $tx->payment_status;
+        $statusVal = $tx->status instanceof \BackedEnum ? (string) $tx->status->value : (string) $tx->status;
+
+        return [
+            'id' => $tx->id,
+            'outlet_id' => $tx->outlet_id,
+            'shift_id' => $tx->shift_id,
+            'outlet_device_id' => $tx->outlet_device_id,
+            'customer_id' => $tx->customer_id,
+            'cashier_id' => $tx->cashier_id ?? $tx->created_by,
+            'channel' => $channelVal,
+            'type' => $typeVal,
+            'transaction_number' => $tx->transaction_number,
+            'subtotal' => (float) ($tx->subtotal ?? 0),
+            'discount_amount' => (float) ($tx->discount_amount ?? 0),
+            'discount_type' => $tx->discount_type,
+            'discount_value' => $tx->discount_value !== null ? (float) $tx->discount_value : null,
+            'promo_name' => $tx->promo_name,
+            'tax_amount' => (float) ($tx->tax_amount ?? 0),
+            'service_charge_amount' => (float) ($tx->service_charge_amount ?? 0),
+            'shipping_fee' => (float) ($tx->shipping_fee ?? 0),
+            'total' => (float) ($tx->total ?? 0),
+            'payment_status' => $payStatusVal,
+            'status' => $statusVal,
+            'notes' => $tx->notes,
+            'offline_id' => $tx->offline_id ?? $tx->id,
+            'created_at' => ($tx->transaction_date ?? $tx->created_at)?->toIso8601String(),
+            'updated_at' => $tx->updated_at?->toIso8601String(),
+            'items' => $tx->items->map(static function (TransactionItem $item): array {
+                $modifiers = is_array($item->modifiers) ? $item->modifiers : [];
+
+                return [
+                    'id' => $item->id,
+                    'transaction_id' => $item->transaction_id,
+                    'product_id' => $item->product_id,
+                    'product_item_id' => $item->product_item_id,
+                    'inventory_item_id' => $item->inventory_item_id,
+                    'product_name' => $item->product_name,
+                    'price' => (float) ($item->price ?? 0),
+                    'qty' => (float) ($item->qty ?? 1),
+                    'discount_amount' => (float) ($item->discount_amount ?? 0),
+                    'subtotal' => (float) ($item->subtotal ?? 0),
+                    'promo_name' => $item->promo_name,
+                    'notes' => $item->notes,
+                    'metadata' => $item->metadata,
+                    'created_at' => $item->created_at?->toIso8601String(),
+                    'modifiers' => array_values(array_map(static function (mixed $mod): array {
+                        $modArr = is_array($mod) ? $mod : [];
+
+                        return [
+                            'modifier_option_id' => $modArr['modifier_option_id'] ?? null,
+                            'modifier_name' => (string) ($modArr['modifier_name'] ?? 'Modifier'),
+                            'price' => (float) ($modArr['price'] ?? 0),
+                            'qty' => (float) ($modArr['qty'] ?? 1),
+                        ];
+                    }, $modifiers)),
+                ];
+            })->values()->all(),
+            'payments' => $tx->payments->map(static function (TransactionPayment $payment): array {
+                return [
+                    'id' => $payment->id,
+                    'transaction_id' => $payment->transaction_id,
+                    'payment_method_id' => $payment->payment_method_id,
+                    'amount' => (float) ($payment->amount ?? 0),
+                    'change_amount' => (float) ($payment->change_amount ?? 0),
+                    'payment_reference' => $payment->payment_reference,
+                    'paid_at' => ($payment->payment_date ?? $payment->created_at)?->toIso8601String(),
+                ];
+            })->values()->all(),
+            'promos' => $tx->promos->map(static function (TransactionPromo $promo): array {
+                return [
+                    'id' => $promo->id,
+                    'transaction_id' => $promo->transaction_id,
+                    'promo_id' => $promo->promo_id,
+                    'promo_name' => $promo->promo_name,
+                    'discount_type' => $promo->discount_type ?? 'fixed',
+                    'discount_value' => (float) ($promo->discount_value ?? 0),
+                    'discount_amount' => (float) ($promo->discount_amount ?? 0),
+                    'created_at' => $promo->created_at?->toIso8601String(),
+                ];
+            })->values()->all(),
+        ];
     }
 }

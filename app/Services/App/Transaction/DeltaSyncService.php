@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace App\Services\App\Transaction;
 
 use App\Models\Inventory\InventoryBalance;
+use App\Models\Master\ModifierGroup;
+use App\Models\Master\ModifierOption;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Master\ProductPrice;
+use App\Models\Master\VariantGroup;
+use App\Models\Master\VariantGroupOption;
 use App\Models\OutletDevice;
 use App\Models\OutletSetting;
 use App\Services\Pos\PosPriceResolver;
@@ -35,21 +39,35 @@ class DeltaSyncService
         $outletId = $outlet->id;
         $businessId = $outlet->business_id;
 
-        $shouldFetchBalances = empty($entities) || in_array('inventory_balance', $entities, true);
-        $shouldFetchProducts = empty($entities) || in_array('product', $entities, true);
-        $shouldFetchProductItems = empty($entities) || in_array('product_item', $entities, true);
-        $shouldFetchPrices = empty($entities) || in_array('product_price', $entities, true) || in_array('price', $entities, true);
-        $shouldFetchDeletes = empty($entities) || in_array('product', $entities, true) || in_array('product_item', $entities, true);
-        $shouldFetchSettings = empty($entities) || in_array('setting', $entities, true) || in_array('outlet_setting', $entities, true) || in_array('settings', $entities, true);
+        $includeAll = empty($entities);
+        $wants = static fn (string ...$keys): bool => $includeAll || ! empty(array_intersect($keys, $entities ?? []));
 
-        $needsProductData = $shouldFetchProducts || $shouldFetchPrices || $shouldFetchProductItems || $shouldFetchBalances || $shouldFetchDeletes;
+        $shouldFetchBalances = $wants('inventory_balance');
+        $shouldFetchProducts = $wants('product');
+        $shouldFetchProductItems = $wants('product_item');
+        $shouldFetchPrices = $wants('product_price', 'price');
+        $shouldFetchDeletes = $wants('product', 'product_item');
+        $shouldFetchVariants = $wants('product', 'product_item', 'variant', 'variants', 'variant_group', 'variant_groups');
+        $shouldFetchModifiers = $wants('product', 'modifier', 'modifiers', 'modifier_group', 'modifier_groups');
+        $shouldFetchSettings = $wants('setting', 'outlet_setting', 'settings');
 
-        // 1. Ambil ID produk yang aktif di outlet ini (fast compound index pluck hanya jika dibutuhkan)
+        $needsProductData = $shouldFetchProducts || $shouldFetchPrices || $shouldFetchProductItems || $shouldFetchBalances || $shouldFetchDeletes || $shouldFetchVariants || $shouldFetchModifiers;
+
+        // 1. Ambil ID produk yang aktif di outlet ini (beserta updated_at pivot untuk mendeteksi re-enable)
         $productIds = [];
+        $reEnabledProductIds = [];
+        $outletProductMap = collect();
         if ($needsProductData) {
-            $productIds = DB::table('outlet_product')
+            $outletProductRows = DB::table('outlet_product')
                 ->where('outlet_id', $outletId)
                 ->where('is_enabled', true)
+                ->select(['product_id', 'is_available', 'updated_at'])
+                ->get();
+
+            $outletProductMap = $outletProductRows->keyBy('product_id');
+            $productIds = $outletProductRows->pluck('product_id')->all();
+            $reEnabledProductIds = $outletProductRows
+                ->filter(fn ($row) => $row->updated_at !== null && Carbon::parse($row->updated_at)->isAfter($since))
                 ->pluck('product_id')
                 ->all();
         }
@@ -58,7 +76,7 @@ class DeltaSyncService
         $updatedProducts = collect();
         $updatedPrices = [];
 
-        if (! empty($productIds) && ($shouldFetchProducts || $shouldFetchPrices)) {
+        if (! empty($productIds) && ($shouldFetchProducts || $shouldFetchPrices || $shouldFetchVariants || $shouldFetchModifiers)) {
             $targetProductIds = [];
 
             if ($shouldFetchProducts) {
@@ -67,6 +85,10 @@ class DeltaSyncService
                     ->where('updated_at', '>', $since)
                     ->pluck('id')
                     ->all();
+
+                if (! empty($reEnabledProductIds)) {
+                    $targetProductIds = array_values(array_unique(array_merge($targetProductIds, $reEnabledProductIds)));
+                }
             }
 
             if ($shouldFetchPrices) {
@@ -82,11 +104,29 @@ class DeltaSyncService
                 $targetProductIds = array_values(array_unique(array_merge($targetProductIds, $priceProductIds)));
             }
 
+            if ($shouldFetchVariants) {
+                $variantProductIds = VariantGroup::whereIn('product_id', $productIds)
+                    ->where('updated_at', '>', $since)
+                    ->pluck('product_id')
+                    ->all();
+
+                $optionProductIds = DB::table('variant_group_options as vgo')
+                    ->join('variant_groups as vg', 'vg.id', '=', 'vgo.variant_group_id')
+                    ->whereIn('vg.product_id', $productIds)
+                    ->where('vgo.updated_at', '>', $since)
+                    ->pluck('vg.product_id')
+                    ->all();
+
+                $targetProductIds = array_values(array_unique(array_merge($targetProductIds, $variantProductIds, $optionProductIds)));
+            }
+
             if (! empty($targetProductIds)) {
                 $loadedProducts = Product::with([
-                    'productItems:id,product_id,uom_id',
+                    'productItems' => fn ($q) => $q->where('item_type', 'variant_sku')
+                        ->where('is_active', true)
+                        ->select(['id', 'product_id', 'uom_id', 'track_inventory', 'item_type', 'is_active']),
                     'productItems.uom:id,name,code',
-                    'productItems.inventoryItem:id,product_item_id',
+                    'productItems.inventoryItem:id,product_item_id,is_active',
                 ])
                     ->where('business_id', $businessId)
                     ->whereIn('id', $targetProductIds)
@@ -109,9 +149,14 @@ class DeltaSyncService
                         'updated_at',
                     ])
                     ->get()
-                    ->map(function ($product) {
+                    ->map(function ($product) use ($outletProductMap) {
                         $firstItem = $product->productItems->first();
                         $product->setAttribute('unit', $firstItem?->uom?->name ?? ($firstItem?->uom?->code ?? 'Pcs'));
+                        $outletPivot = $outletProductMap->get($product->id);
+                        $product->setAttribute(
+                            'is_available',
+                            (bool) $product->is_show && (bool) ($outletPivot->is_available ?? true)
+                        );
 
                         return $product;
                     });
@@ -119,21 +164,42 @@ class DeltaSyncService
                 $resolvedPrices = $this->priceResolver->resolveForOutlet($loadedProducts, $targetProductIds, $outletId);
 
                 $updatedProducts = $loadedProducts->makeHidden('business_id');
-                if ($shouldFetchPrices) {
+                if ($shouldFetchPrices || ($shouldFetchProducts && ! empty($targetProductIds))) {
                     $updatedPrices = $resolvedPrices;
                 }
             }
         }
 
         // 3. Product items (varian, SKU, barcode) yang dibuat atau diperbarui sejak updated_since
-        $updatedProductItems = (! empty($productIds) && $shouldFetchProductItems)
+        $targetItemProductIds = $shouldFetchProducts ? $updatedProducts->pluck('id')->all() : [];
+        $updatedProductItems = (! empty($productIds) && ($shouldFetchProductItems || ! empty($targetItemProductIds)))
             ? ProductItem::with([
-                'uom:id,name',
-                'inventoryItem:id,product_item_id',
+                'uom:id,name,code',
+                'inventoryItem:id,product_item_id,uom_id,name,minimum_stock,is_active',
+                'inventoryItem.uom:id,name,code',
+                'inventoryItem.productItem:id,product_id,sku,barcode,track_inventory,item_type,uom_id',
+                'inventoryItem.productItem.uom:id,name,code',
             ])
                 ->where('business_id', $businessId)
                 ->whereIn('product_id', $productIds)
-                ->where('updated_at', '>', $since)
+                ->where('item_type', 'variant_sku')
+                ->where(function ($q) use ($since, $reEnabledProductIds, $shouldFetchProductItems, $targetItemProductIds) {
+                    if ($shouldFetchProductItems) {
+                        $q->where('updated_at', '>', $since);
+                        if (! empty($reEnabledProductIds)) {
+                            $q->orWhereIn('product_id', $reEnabledProductIds);
+                        }
+                    } else {
+                        // entities=product (e.g. Reverb nudge): pull items for newly re-enabled or updated products
+                        $q->where(function ($sub) use ($since, $targetItemProductIds) {
+                            $sub->whereIn('product_id', $targetItemProductIds)
+                                ->where('updated_at', '>', $since);
+                        });
+                        if (! empty($reEnabledProductIds)) {
+                            $q->orWhereIn('product_id', $reEnabledProductIds);
+                        }
+                    }
+                })
                 ->select([
                     'id',
                     'product_id',
@@ -152,13 +218,119 @@ class DeltaSyncService
                     'updated_at',
                 ])
                 ->get()
-                ->makeHidden('business_id')
+                ->map(function ($item) {
+                    $arr = $item->makeHidden('business_id')->toArray();
+                    $arr['unit'] = $item->uom?->name ?? 'Pcs';
+
+                    return $arr;
+                })
             : collect();
 
-        // 5. Saldo stok inventori yang bermutasi sejak updated_since pada outlet ini
-        $updatedInventoryBalances = $shouldFetchBalances
-            ? InventoryBalance::where('outlet_id', $outletId)
+        $affectedProductIds = array_values(array_unique(array_merge(
+            $updatedProducts->pluck('id')->all(),
+            $updatedProductItems->pluck('product_id')->filter()->all(),
+        )));
+
+        // 3b. Variant groups, options, dan modifier links untuk produk yang terdampak
+        $updatedVariantGroups = collect();
+        $updatedVariantGroupOptions = collect();
+        $updatedProductItemVariantGroupOptions = collect();
+
+        if ($shouldFetchVariants && ! empty($affectedProductIds)) {
+            $updatedVariantGroups = VariantGroup::whereIn('product_id', $affectedProductIds)
+                ->select(['id', 'product_id', 'name', 'sort_order', 'created_at', 'updated_at'])
+                ->get();
+
+            $variantGroupIds = $updatedVariantGroups->pluck('id')->all();
+            if (! empty($variantGroupIds)) {
+                $updatedVariantGroupOptions = VariantGroupOption::whereIn('variant_group_id', $variantGroupIds)
+                    ->select(['id', 'variant_group_id', 'name', 'sort_order', 'created_at', 'updated_at'])
+                    ->get();
+            }
+
+            $affectedProductItemIds = ProductItem::whereIn('product_id', $affectedProductIds)
+                ->where('item_type', 'variant_sku')
+                ->pluck('id')
+                ->all();
+
+            if (! empty($affectedProductItemIds)) {
+                $updatedProductItemVariantGroupOptions = DB::table('product_item_variant_group_options')
+                    ->whereIn('product_item_id', $affectedProductItemIds)
+                    ->select(['product_item_id', 'variant_group_option_id'])
+                    ->get();
+            }
+        }
+
+        $updatedProductModifierGroups = collect();
+        $updatedModifierGroups = collect();
+        $updatedModifierOptions = collect();
+
+        if ($shouldFetchModifiers) {
+            if (! empty($affectedProductIds)) {
+                $updatedProductModifierGroups = DB::table('product_modifier_groups')
+                    ->whereIn('product_id', $affectedProductIds)
+                    ->get();
+            }
+
+            $linkedModifierGroupIds = $updatedProductModifierGroups
+                ->pluck('modifier_group_id')
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            $updatedModifierGroupIdsByOption = ModifierOption::whereHas('modifierGroup', fn ($q) => $q->where('business_id', $businessId))
                 ->where('updated_at', '>', $since)
+                ->pluck('modifier_group_id')
+                ->unique()
+                ->values()
+                ->all();
+
+            $updatedModifierGroups = ModifierGroup::where('business_id', $businessId)
+                ->where(function ($q) use ($since, $linkedModifierGroupIds, $updatedModifierGroupIdsByOption) {
+                    $q->where('updated_at', '>', $since);
+                    $extraIds = array_values(array_unique(array_merge($linkedModifierGroupIds, $updatedModifierGroupIdsByOption)));
+                    if (! empty($extraIds)) {
+                        $q->orWhereIn('id', $extraIds);
+                    }
+                })
+                ->select(['id', 'business_id', 'name', 'selection_type', 'max_select', 'is_required', 'created_at', 'updated_at'])
+                ->get()
+                ->makeHidden('business_id');
+
+            $modifierGroupPks = $updatedModifierGroups->pluck('id')->all();
+            if (! empty($modifierGroupPks)) {
+                $updatedModifierOptions = ModifierOption::whereIn('modifier_group_id', $modifierGroupPks)
+                    ->select(['id', 'modifier_group_id', 'name', 'additional_price', 'is_default', 'sort_order', 'created_at', 'updated_at'])
+                    ->get();
+            }
+        }
+
+        // 5. Saldo stok inventori yang bermutasi sejak updated_since pada outlet ini (+ produk yang baru di-re-enable)
+        $reEnabledInventoryItemIds = (! empty($reEnabledProductIds) && ($shouldFetchBalances || $shouldFetchProducts || $shouldFetchProductItems))
+            ? DB::table('inventory_items as ii')
+                ->join('product_items as pi', 'pi.id', '=', 'ii.product_item_id')
+                ->whereIn('pi.product_id', $reEnabledProductIds)
+                ->where('pi.item_type', 'variant_sku')
+                ->where('pi.is_active', true)
+                ->where('ii.is_active', true)
+                ->whereNull('pi.deleted_at')
+                ->pluck('ii.id')
+                ->all()
+            : [];
+
+        $updatedInventoryBalances = ($shouldFetchBalances || ! empty($reEnabledInventoryItemIds))
+            ? InventoryBalance::where('outlet_id', $outletId)
+                ->where(function ($q) use ($since, $shouldFetchBalances, $reEnabledInventoryItemIds) {
+                    if ($shouldFetchBalances && ! empty($reEnabledInventoryItemIds)) {
+                        $q->where('updated_at', '>', $since)
+                            ->orWhereIn('inventory_item_id', $reEnabledInventoryItemIds);
+                    } elseif ($shouldFetchBalances) {
+                        $q->where('updated_at', '>', $since);
+                    } else {
+                        $q->whereIn('inventory_item_id', $reEnabledInventoryItemIds);
+                    }
+                })
                 ->get()
                 ->makeHidden(['business_id', 'outlet_id'])
             : collect();
@@ -178,6 +350,7 @@ class DeltaSyncService
             $disabledOutletProductIds = DB::table('outlet_product')
                 ->where('outlet_id', $outletId)
                 ->where('is_enabled', false)
+                ->whereNotNull('updated_at')
                 ->where('updated_at', '>', $since)
                 ->pluck('product_id')
                 ->all();
@@ -228,6 +401,12 @@ class DeltaSyncService
             'updated_product_items' => $updatedProductItems,
             'updated_prices' => $updatedPrices,
             'updated_inventory_balances' => $updatedInventoryBalances,
+            'variant_groups' => $updatedVariantGroups,
+            'variant_group_options' => $updatedVariantGroupOptions,
+            'product_item_variant_group_options' => $updatedProductItemVariantGroupOptions,
+            'product_modifier_groups' => $updatedProductModifierGroups,
+            'modifier_groups' => $updatedModifierGroups,
+            'modifier_options' => $updatedModifierOptions,
             'deleted_product_ids' => $deletedProductIds,
             'deleted_product_item_ids' => $deletedProductItemIds,
             'settings' => $updatedSettings,

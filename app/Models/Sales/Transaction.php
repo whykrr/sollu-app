@@ -11,6 +11,7 @@ use App\Enums\TransactionTypeEnum;
 use App\Models\Business;
 use App\Models\Master\Customer;
 use App\Models\Outlet;
+use App\Models\OutletDevice;
 use App\Models\User;
 use App\Trait\SortableModel;
 use Illuminate\Database\Eloquent\Builder;
@@ -33,6 +34,7 @@ class Transaction extends Model
         'outlet_id',
         'customer_id',
         'shift_id',
+        'outlet_device_id',
         'channel',
         'sales_channel',
         'type',
@@ -147,6 +149,14 @@ class Transaction extends Model
     public function shift(): BelongsTo
     {
         return $this->belongsTo(Shift::class);
+    }
+
+    /**
+     * @return BelongsTo<OutletDevice, $this>
+     */
+    public function outletDevice(): BelongsTo
+    {
+        return $this->belongsTo(OutletDevice::class);
     }
 
     /**

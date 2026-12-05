@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Services\App\Inventory\InventoryCostingService;
 use App\Services\App\Inventory\StockAdjustmentService;
 use App\Services\Core\ImageOptimizerService;
+use App\Services\Pos\PosNudgeQueueService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -465,11 +466,16 @@ class ProductService
             }
 
             // Modifier Sync
+            $modSyncChanges = ['attached' => [], 'detached' => [], 'updated' => []];
             if ($product->has_modifier && isset($data['modifier_groups'])) {
                 $modIds = array_column($data['modifier_groups'], 'modifier_group_id');
-                $product->modifierGroups()->sync($modIds);
+                $modSyncChanges = $product->modifierGroups()->sync($modIds);
             } elseif (! $product->has_modifier) {
-                $product->modifierGroups()->sync([]);
+                $modSyncChanges = $product->modifierGroups()->sync([]);
+            }
+
+            if ((! empty($modSyncChanges['attached']) || ! empty($modSyncChanges['detached']) || ! empty($modSyncChanges['updated'])) && ! $product->wasChanged()) {
+                $product->touch();
             }
 
             // Recipe Sync
@@ -512,6 +518,7 @@ class ProductService
     {
         $optionMap = [];
         $currentGroupIds = [];
+        $deletedOptionsCount = 0;
         foreach ($data['variants'] as $idx => $vData) {
             $vg = $product->variantGroups()->firstOrCreate(
                 ['name' => $vData['name']],
@@ -530,9 +537,13 @@ class ProductService
                 $currentOptionIds[] = $opt->id;
                 $optionMap[$vData['name'].':'.$oData['name']] = $opt->id;
             }
-            $vg->options()->whereNotIn('id', $currentOptionIds)->delete();
+            $deletedOptionsCount += $vg->options()->whereNotIn('id', $currentOptionIds)->delete();
         }
-        $product->variantGroups()->whereNotIn('id', $currentGroupIds)->delete();
+        $deletedGroupsCount = $product->variantGroups()->whereNotIn('id', $currentGroupIds)->delete();
+
+        if (($deletedOptionsCount > 0 || $deletedGroupsCount > 0) && ! $product->wasChanged()) {
+            $product->touch();
+        }
 
         $processedItemIds = [];
         if (isset($data['variant_combinations'])) {
@@ -672,6 +683,13 @@ class ProductService
         if (! empty($toDeactivate)) {
             ProductItem::whereIn('id', $toDeactivate)->update(['is_active' => false]);
             InventoryItem::whereIn('product_item_id', $toDeactivate)->update(['is_active' => false]);
+
+            $nudgeOutletIds = ! empty($activeOutletIds)
+                ? $activeOutletIds
+                : Outlet::where('business_id', $product->business_id)->where('is_active', true)->pluck('id')->all();
+            if (! empty($nudgeOutletIds)) {
+                app(PosNudgeQueueService::class)->queueSignalsForOutlets($nudgeOutletIds, 'product_item');
+            }
         }
     }
 
@@ -898,16 +916,36 @@ class ProductService
         if (! empty($outletsData)) {
             $syncData = [];
             foreach ($outletsData as $out) {
-                $isEnabled = $out['is_enabled'] ?? true;
+                $isEnabled = (bool) ($out['is_enabled'] ?? true);
                 $syncData[$out['outlet_id']] = [
                     'is_enabled' => $isEnabled,
-                    'is_available' => $out['is_available'] ?? true,
+                    'is_available' => (bool) ($out['is_available'] ?? true),
                 ];
                 if ($isEnabled) {
                     $activeOutletIds[] = $out['outlet_id'];
                 }
             }
-            $product->outlets()->sync($syncData);
+
+            // Preserve existing pivot rows & active business outlets as is_enabled=false instead of hard-detaching
+            // so outlet_product.updated_at stays intact for POS delta sync disable detection.
+            $knownOutletIds = array_values(array_unique(array_merge(
+                Outlet::where('business_id', $product->business_id)->where('is_active', true)->pluck('id')->all(),
+                DB::table('outlet_product')->where('product_id', $product->id)->pluck('outlet_id')->all(),
+            )));
+            foreach ($knownOutletIds as $knownOutletId) {
+                if (! array_key_exists($knownOutletId, $syncData)) {
+                    $syncData[$knownOutletId] = [
+                        'is_enabled' => false,
+                        'is_available' => false,
+                    ];
+                }
+            }
+
+            $changes = $product->outlets()->sync($syncData);
+            $mutatedOutletIds = array_values(array_unique(array_merge($changes['attached'], $changes['updated'])));
+            if (! empty($mutatedOutletIds)) {
+                app(PosNudgeQueueService::class)->queueSignalsForOutlets($mutatedOutletIds, 'product');
+            }
         } else {
             $businessOutlets = Outlet::where('business_id', $product->business_id)
                 ->where('is_active', true)
@@ -922,7 +960,11 @@ class ProductService
                     ];
                     $activeOutletIds[] = $outletId;
                 }
-                $product->outlets()->sync($syncData);
+                $changes = $product->outlets()->syncWithoutDetaching($syncData);
+                $mutatedOutletIds = array_values(array_unique(array_merge($changes['attached'], $changes['updated'])));
+                if (! empty($mutatedOutletIds)) {
+                    app(PosNudgeQueueService::class)->queueSignalsForOutlets($mutatedOutletIds, 'product');
+                }
             }
         }
 

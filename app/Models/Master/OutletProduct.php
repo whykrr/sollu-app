@@ -13,7 +13,7 @@ class OutletProduct extends Pivot
 
     public $incrementing = false;
 
-    public $timestamps = false;
+    public $timestamps = true;
 
     protected $casts = [
         'is_enabled' => 'boolean',

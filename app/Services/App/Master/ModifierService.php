@@ -62,6 +62,9 @@ class ModifierService
                 }
             }
 
+            // Ensure modifier_groups.updated_at always advances even when only options changed/deleted.
+            $group->touch();
+
             $this->auditLogService->log($group->business_id, 'modifier_group', $group->id, 'updated', null, $group->load('options')->toArray());
 
             return $group;
