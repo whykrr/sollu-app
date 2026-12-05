@@ -54,7 +54,9 @@ class ServerResourceMonitorService
         }
 
         $cooldownSeconds = max(1, (int) config('monitoring.cooldown_minutes', 15)) * 60;
+        $sustainedSeconds = max(0, (int) config('monitoring.sustained_minutes', 5)) * 60;
         $channel = (string) config('monitoring.discord_channel', 'server_alerts');
+        $now = now()->timestamp;
 
         foreach ($metrics as $metric => $data) {
             $percent = (float) ($data['percent'] ?? 0.0);
@@ -65,36 +67,109 @@ class ServerResourceMonitorService
 
             if ($level === 'normal') {
                 if (is_array($previousState)) {
-                    $sent = $dryRun ? false : $this->sendAlert($channel, $metric, 'recovered', $percent, $detail, (string) ($previousState['level'] ?? 'warning'));
+                    $wasNotified = ($previousState['notified_at'] ?? null) !== null;
+                    if ($wasNotified) {
+                        $sent = $dryRun ? false : $this->sendAlert($channel, $metric, 'recovered', $percent, $detail, (string) ($previousState['notified_level'] ?? $previousState['level'] ?? 'warning'));
+                        $notifications[] = [
+                            'metric' => $metric,
+                            'event' => 'recovered',
+                            'level' => 'normal',
+                            'sent' => $sent,
+                        ];
+                    }
+
                     if (! $dryRun) {
                         Cache::forget($cacheKey);
                     }
-                    $notifications[] = [
-                        'metric' => $metric,
-                        'event' => 'recovered',
-                        'level' => 'normal',
-                        'sent' => $sent,
-                    ];
                 }
 
                 continue;
             }
 
-            $shouldNotify = $this->shouldNotify($previousState, $level, $cooldownSeconds);
-            if (! $shouldNotify) {
+            if (! is_array($previousState)) {
+                if ($sustainedSeconds === 0) {
+                    $sent = $dryRun ? false : $this->sendAlert($channel, $metric, 'alert', $percent, $detail, $level);
+                    if (! $dryRun) {
+                        Cache::put($cacheKey, [
+                            'level' => $level,
+                            'started_at' => $now,
+                            'notified_at' => $now,
+                            'notified_level' => $level,
+                        ], now()->addDays(7));
+                    }
+                    $notifications[] = [
+                        'metric' => $metric,
+                        'event' => 'alert',
+                        'level' => $level,
+                        'sent' => $sent,
+                    ];
+                } elseif (! $dryRun) {
+                    Cache::put($cacheKey, [
+                        'level' => $level,
+                        'started_at' => $now,
+                        'notified_at' => null,
+                        'notified_level' => null,
+                    ], now()->addDays(7));
+                }
+
                 continue;
             }
 
-            $event = is_array($previousState) && ($previousState['level'] ?? null) === 'warning' && $level === 'critical'
-                ? 'escalated'
-                : 'alert';
+            $startedAt = (int) ($previousState['started_at'] ?? $now);
+            $notifiedAt = $previousState['notified_at'] ?? null;
+            $notifiedLevel = $previousState['notified_level'] ?? null;
 
+            if ($notifiedAt === null) {
+                if (($now - $startedAt) < $sustainedSeconds) {
+                    if (! $dryRun) {
+                        Cache::put($cacheKey, [
+                            'level' => $level,
+                            'started_at' => $startedAt,
+                            'notified_at' => null,
+                            'notified_level' => null,
+                        ], now()->addDays(7));
+                    }
+
+                    continue;
+                }
+
+                $sent = $dryRun ? false : $this->sendAlert($channel, $metric, 'alert', $percent, $detail, $level);
+
+                if (! $dryRun) {
+                    Cache::put($cacheKey, [
+                        'level' => $level,
+                        'started_at' => $startedAt,
+                        'notified_at' => $now,
+                        'notified_level' => $level,
+                    ], now()->addDays(7));
+                }
+
+                $notifications[] = [
+                    'metric' => $metric,
+                    'event' => 'alert',
+                    'level' => $level,
+                    'sent' => $sent,
+                ];
+
+                continue;
+            }
+
+            $isEscalated = $notifiedLevel === 'warning' && $level === 'critical';
+            $isCooldownElapsed = ($now - (int) $notifiedAt) >= $cooldownSeconds;
+
+            if (! $isEscalated && ! $isCooldownElapsed) {
+                continue;
+            }
+
+            $event = $isEscalated ? 'escalated' : 'alert';
             $sent = $dryRun ? false : $this->sendAlert($channel, $metric, $event, $percent, $detail, $level);
 
             if (! $dryRun) {
                 Cache::put($cacheKey, [
                     'level' => $level,
-                    'notified_at' => now()->timestamp,
+                    'started_at' => $startedAt,
+                    'notified_at' => $now,
+                    'notified_level' => $level,
                 ], now()->addDays(7));
             }
 
@@ -126,21 +201,6 @@ class ServerResourceMonitorService
         }
 
         return 'normal';
-    }
-
-    private function shouldNotify(mixed $previousState, string $currentLevel, int $cooldownSeconds): bool
-    {
-        if (! is_array($previousState)) {
-            return true;
-        }
-
-        if (($previousState['level'] ?? null) === 'warning' && $currentLevel === 'critical') {
-            return true;
-        }
-
-        $lastNotifiedAt = (int) ($previousState['notified_at'] ?? 0);
-
-        return (now()->timestamp - $lastNotifiedAt) >= $cooldownSeconds;
     }
 
     private function sendAlert(

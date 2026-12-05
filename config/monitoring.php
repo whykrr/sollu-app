@@ -21,6 +21,8 @@ return [
 
     'cooldown_minutes' => (int) env('SERVER_MONITOR_COOLDOWN_MINUTES', 15),
 
+    'sustained_minutes' => (int) env('SERVER_MONITOR_SUSTAINED_MINUTES', 5),
+
     'discord_channel' => env('SERVER_MONITOR_DISCORD_CHANNEL', 'server_alerts'),
 
     'thresholds' => [
