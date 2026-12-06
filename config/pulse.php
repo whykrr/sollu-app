@@ -246,4 +246,28 @@ return [
             'sample_rate' => env('PULSE_REVERB_MESSAGES_SAMPLE_RATE', 1),
         ],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Pulse Dashboard Cards
+    |--------------------------------------------------------------------------
+    |
+    | Control visibility of each Livewire card on the Pulse dashboard via
+    | environment variables without modifying Blade templates.
+    |
+    */
+
+    'cards' => [
+        'servers' => filter_var(env('PULSE_CARD_SERVERS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'usage' => filter_var(env('PULSE_CARD_USAGE_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'queues' => filter_var(env('PULSE_CARD_QUEUES_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'cache' => filter_var(env('PULSE_CARD_CACHE_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'slow_queries' => filter_var(env('PULSE_CARD_SLOW_QUERIES_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'reverb_connections' => filter_var(env('PULSE_CARD_REVERB_CONNECTIONS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'reverb_messages' => filter_var(env('PULSE_CARD_REVERB_MESSAGES_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'exceptions' => filter_var(env('PULSE_CARD_EXCEPTIONS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'slow_requests' => filter_var(env('PULSE_CARD_SLOW_REQUESTS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'slow_jobs' => filter_var(env('PULSE_CARD_SLOW_JOBS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'slow_outgoing_requests' => filter_var(env('PULSE_CARD_SLOW_OUTGOING_REQUESTS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+    ],
 ];

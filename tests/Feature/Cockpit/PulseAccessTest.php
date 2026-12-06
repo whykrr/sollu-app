@@ -171,4 +171,23 @@ class PulseAccessTest extends TestCase
 
         $this->assertSame('ID: non-existent-uuid', $resolvedMissing->name);
     }
+
+    public function test_pulse_dashboard_hides_disabled_cards_via_config(): void
+    {
+        config([
+            'pulse.cards.servers' => false,
+            'pulse.cards.reverb_connections' => false,
+            'pulse.cards.exceptions' => true,
+            'pulse.cards.slow_queries' => true,
+        ]);
+
+        $response = $this->actingAs($this->activeAdmin, 'cockpit')
+            ->get("http://{$this->cockpitHost}/pulse");
+
+        $response->assertStatus(200);
+        $response->assertDontSee('pulse.servers');
+        $response->assertDontSee('reverb.connections');
+        $response->assertSee('pulse.exceptions');
+        $response->assertSee('pulse.slow-queries');
+    }
 }

@@ -101,10 +101,11 @@ WORKDIR /var/www/html
 COPY --from=php-build --chown=www-data:www-data /var/www/html /var/www/html
 COPY --from=node-build --chown=www-data:www-data /app/public/build /var/www/html/public/build
 
-# Copy custom config (Nginx, Supervisor, PHP)
+# Copy custom config (Nginx, Supervisor, PHP, PHP-FPM Pool)
 COPY ./docker/nginx.conf /etc/nginx/http.d/default.conf
 COPY ./docker/supervisord.conf /etc/supervisord.conf
 COPY ./docker/php-production.ini /usr/local/etc/php/conf.d/app.ini
+COPY ./docker/php-fpm-www.conf /usr/local/etc/php-fpm.d/zz-sollu-www.conf
 
 # Pastikan direktori storage & bootstrap cache ada dan permission sesuai
 RUN mkdir -p /var/www/html/storage/framework/cache \

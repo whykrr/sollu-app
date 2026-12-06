@@ -12,7 +12,15 @@ Artisan::command('inspire', function () {
 // Horizon snapshot every 5 minutes for Redis queue metrics
 Schedule::command('horizon:snapshot')->everyFiveMinutes();
 
-// Pulse metrics retention (14 days auto-pruning)
+// Pulse metrics ingest & retention (flush Redis stream per minute without resident daemon, 14 days auto-pruning)
+if (config('pulse.enabled') && config('pulse.ingest.driver') === 'redis') {
+    Schedule::command('pulse:work --stop-when-empty')
+        ->everyMinute()
+        ->withoutOverlapping()
+        ->onOneServer()
+        ->runInBackground();
+}
+
 Schedule::command('pulse:clear --days='.(int) env('PULSE_PRUNE_DAYS', 14))->daily();
 
 // Telescope pruning (strictly non-production / development)
@@ -32,4 +40,6 @@ Schedule::command('audit:manage-partitions --prune-days=365')->dailyAt('02:00');
 Schedule::command('notifications:prune --days=365')->dailyAt('02:30');
 Schedule::command('promotions:expire')->dailyAt('00:05')->withoutOverlapping()->onOneServer()->runInBackground();
 Schedule::command('pos:prune-sync-logs --days=30 --idempotency-days=90')->dailyAt('03:15')->withoutOverlapping()->onOneServer()->runInBackground();
-Schedule::command('server:monitor-resources')->everyMinute()->withoutOverlapping()->runInBackground();
+if (config('monitoring.enabled')) {
+    Schedule::command('server:monitor-resources')->everyMinute()->withoutOverlapping()->runInBackground();
+}

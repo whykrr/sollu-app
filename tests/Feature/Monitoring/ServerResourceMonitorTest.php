@@ -168,4 +168,20 @@ class ServerResourceMonitorTest extends TestCase
 
         Http::assertNothingSent();
     }
+
+    public function test_skips_notifications_when_monitoring_is_disabled(): void
+    {
+        Http::fake();
+        Config::set('monitoring.enabled', false);
+
+        $service = app(ServerResourceMonitorService::class);
+        $result = $service->checkAndNotify([
+            'cpu' => ['percent' => 95.0, 'detail' => '1.90 / 2 cores'],
+            'memory' => ['percent' => 92.0, 'detail' => '1.84 GB / 2.00 GB'],
+            'disk' => ['percent' => 85.0, 'detail' => '17 GB / 20 GB (/)'],
+        ]);
+
+        $this->assertEmpty($result['notifications']);
+        Http::assertNothingSent();
+    }
 }

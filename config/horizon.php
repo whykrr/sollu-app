@@ -220,8 +220,9 @@ return [
     'environments' => [
         'production' => [
             'supervisor-1' => [
+                'balance' => false, // Single prioritized pool: 1 worker saat idle, scale hingga maxProcesses saat antre
                 'minProcesses' => 1,
-                'maxProcesses' => 3, // Jangan lebih dari 3 pada RAM 1GB
+                'maxProcesses' => 3, // Jangan lebih dari 3 pada RAM 1GB-2GB
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
                 'memory' => 64, // Restart worker jika memori > 64MB
