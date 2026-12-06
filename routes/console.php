@@ -40,6 +40,3 @@ Schedule::command('audit:manage-partitions --prune-days=365')->dailyAt('02:00');
 Schedule::command('notifications:prune --days=365')->dailyAt('02:30');
 Schedule::command('promotions:expire')->dailyAt('00:05')->withoutOverlapping()->onOneServer()->runInBackground();
 Schedule::command('pos:prune-sync-logs --days=30 --idempotency-days=90')->dailyAt('03:15')->withoutOverlapping()->onOneServer()->runInBackground();
-if (config('monitoring.enabled')) {
-    Schedule::command('server:monitor-resources')->everyMinute()->withoutOverlapping()->runInBackground();
-}

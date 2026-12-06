@@ -42,7 +42,6 @@ return [
             'default' => env('DISCORD_NOTIFICATION_WEBHOOK_URL'),
             'merchant_registration' => env('DISCORD_MERCHANT_REGISTRATION_WEBHOOK_URL', env('DISCORD_NOTIFICATION_WEBHOOK_URL')),
             'payment_validation' => env('DISCORD_PAYMENT_VALIDATION_WEBHOOK_URL', env('DISCORD_NOTIFICATION_WEBHOOK_URL')),
-            'server_alerts' => env('DISCORD_SERVER_ALERTS_WEBHOOK_URL', env('DISCORD_NOTIFICATION_WEBHOOK_URL')),
         ],
     ],
 

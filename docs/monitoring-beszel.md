@@ -52,5 +52,5 @@ Beszel menggunakan format **Shoutrrr** untuk mengirim notifikasi webhook:
 
 ## 4. Catatan Keamanan Redis & Pulse
 
-- `SERVER_MONITOR_ENABLED=false` di `.env.prod` menonaktifkan scheduler `server:monitor-resources` di Laravel agar tidak terjadi alert Discord ganda.
+- Monitoring resource server dan alert Discord sepenuhnya dijalankan oleh Beszel di luar container Laravel (`server:monitor-resources` sudah dihapus dari Laravel agar tidak ada beban cron ataupun duplikasi alert).
 - `pulse:check` dan daemon `pulse:work` dihapus dari `supervisord.conf`; sebagai gantinya `pulse:work --stop-when-empty` dijalankan per menit via Laravel Scheduler dengan batas retensi ingest `PULSE_INGEST_KEEP="1 hour"` agar stream Redis Pulse tidak pernah membebani kuota `128mb` (`noeviction`) milik `sollu-redis` untuk session login dan cache aplikasi.

@@ -31,3 +31,4 @@ _ide_helper_models.php
 .env.prod
 .env.monitoring
 coverage-report/*
+.env.monitoring.prod
