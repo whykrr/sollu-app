@@ -2,6 +2,7 @@
 
 namespace App\Services\App\Outlet;
 
+use App\Enums\ReceiptLogoSourceEnum;
 use App\Models\Master\OutletPaymentMethod;
 use App\Models\Master\PaymentMethod;
 use App\Models\Outlet;
@@ -93,6 +94,7 @@ class OutletProvisioningService
             'print_kitchen_copy' => false,
             'print_checker_copy' => false,
             'show_logo' => true,
+            'logo_source' => ReceiptLogoSourceEnum::Outlet->value,
             'custom_header_title' => null,
             'header_notes' => 'Terima kasih atas kunjungan Anda!',
             'show_address' => true,

@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Enums\BusinessStatus;
 use App\Enums\FeatureEnum;
+use App\Enums\PermissionEnum;
+use App\Enums\StockConversionMode;
 use App\Models\Master\Product;
 use App\Services\App\Inventory\InventorySodService;
 use Carbon\Carbon;
@@ -483,6 +485,66 @@ class Business extends Model
     public function allowsOwnerSodBypass(): bool
     {
         return app(InventorySodService::class)->allowsOwnerBypass($this);
+    }
+
+    /**
+     * Get the inventory stock conversion configuration.
+     *
+     * @return array{workflow_mode: string, allow_cross_outlet: bool, show_hpp: bool}
+     */
+    public function getInventoryConversionSettings(): array
+    {
+        $raw = $this->settings['inventory_conversion'] ?? [];
+        $mode = StockConversionMode::tryFrom((string) ($raw['workflow_mode'] ?? '')) ?? StockConversionMode::DIRECT;
+        $hasTransferFeature = $this->hasFeature(FeatureEnum::STOCK_TRANSFERS)
+            || in_array(FeatureEnum::STOCK_TRANSFERS, $this->getAvailablePlanFeatures(), true);
+
+        return [
+            'workflow_mode' => $mode->value,
+            'allow_cross_outlet' => $hasTransferFeature && (bool) ($raw['allow_cross_outlet'] ?? false),
+            'show_hpp' => array_key_exists('show_hpp', $raw) ? (bool) $raw['show_hpp'] : true,
+        ];
+    }
+
+    /**
+     * Get the active stock conversion workflow mode for this business.
+     */
+    public function getStockConversionMode(): StockConversionMode
+    {
+        return StockConversionMode::from($this->getInventoryConversionSettings()['workflow_mode']);
+    }
+
+    /**
+     * Check if cross-outlet stock conversion is enabled for this business.
+     */
+    public function isCrossOutletConversionEnabled(): bool
+    {
+        return $this->getInventoryConversionSettings()['allow_cross_outlet'];
+    }
+
+    /**
+     * Check if HPP / cost visibility is globally enabled in Stock Conversion settings.
+     */
+    public function isConversionHppVisible(): bool
+    {
+        return $this->getInventoryConversionSettings()['show_hpp'];
+    }
+
+    /**
+     * Dual-gate (AND) check: HPP is visible only if global conversion setting is enabled
+     * AND the user is an Owner or holds the inventory.view_cost permission.
+     */
+    public function canUserViewConversionHpp(?User $user): bool
+    {
+        if (! $user || ! $this->isConversionHppVisible()) {
+            return false;
+        }
+
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        return $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
     }
 
     /**

@@ -1,0 +1,157 @@
+<?php
+
+namespace App\Models\Inventory;
+
+use App\Enums\StockConversionMode;
+use App\Enums\StockConversionStatus;
+use App\Models\Business;
+use App\Models\Outlet;
+use App\Models\User;
+use App\Trait\HasBusiness;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class StockConversion extends Model
+{
+    use HasBusiness;
+    use HasUuids;
+
+    protected $fillable = [
+        'business_id',
+        'from_outlet_id',
+        'to_outlet_id',
+        'conversion_number',
+        'conversion_mode',
+        'status',
+        'requires_approval',
+        'notes',
+        'created_by',
+        'approved_by',
+        'approved_at',
+        'received_by',
+        'received_at',
+        'voided_by',
+        'voided_at',
+        'void_reason',
+    ];
+
+    protected $appends = [
+        'is_cross_outlet',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'conversion_mode' => StockConversionMode::class,
+            'status' => StockConversionStatus::class,
+            'requires_approval' => 'boolean',
+            'approved_at' => 'datetime',
+            'received_at' => 'datetime',
+            'voided_at' => 'datetime',
+        ];
+    }
+
+    protected function isCrossOutlet(): Attribute
+    {
+        return Attribute::make(
+            get: fn (): bool => $this->from_outlet_id !== $this->to_outlet_id,
+        );
+    }
+
+    public function isCrossOutletConversion(): bool
+    {
+        return $this->from_outlet_id !== $this->to_outlet_id;
+    }
+
+    public function business(): BelongsTo
+    {
+        return $this->belongsTo(Business::class);
+    }
+
+    public function fromOutlet(): BelongsTo
+    {
+        return $this->belongsTo(Outlet::class, 'from_outlet_id');
+    }
+
+    public function toOutlet(): BelongsTo
+    {
+        return $this->belongsTo(Outlet::class, 'to_outlet_id');
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(StockConversionItem::class);
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function receiver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'received_by');
+    }
+
+    public function voidedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'voided_by');
+    }
+
+    public function scopeFilters(Builder $query, array $filters): Builder
+    {
+        $outletId = $filters['outlet_id'] ?? null;
+
+        return $query
+            ->when($filters['search'] ?? null, function (Builder $q, string $search) {
+                $q->where(function (Builder $sub) use ($search) {
+                    $sub->whereLike('conversion_number', "%{$search}%")
+                        ->orWhereLike('notes', "%{$search}%");
+                });
+            })
+            ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('status', $status))
+            ->when($filters['conversion_mode'] ?? null, fn (Builder $q, string $mode) => $q->where('conversion_mode', $mode))
+            ->when($filters['scope'] ?? null, function (Builder $q, string $scope) {
+                if ($scope === 'intra') {
+                    $q->whereColumn('from_outlet_id', 'to_outlet_id');
+                } elseif ($scope === 'cross_outlet') {
+                    $q->whereColumn('from_outlet_id', '!=', 'to_outlet_id');
+                }
+            })
+            ->when($outletId, function (Builder $q) use ($outletId, $filters) {
+                $tab = $filters['conversion_type'] ?? 'all';
+                if ($tab === 'intra') {
+                    $q->where('from_outlet_id', $outletId)->where('to_outlet_id', $outletId);
+                } elseif ($tab === 'incoming') {
+                    $q->where('to_outlet_id', $outletId)->where('from_outlet_id', '!=', $outletId);
+                } elseif ($tab === 'outgoing') {
+                    $q->where('from_outlet_id', $outletId)->where('to_outlet_id', '!=', $outletId);
+                } else {
+                    $q->where(function (Builder $sub) use ($outletId) {
+                        $sub->where('from_outlet_id', $outletId)
+                            ->orWhere('to_outlet_id', $outletId);
+                    });
+                }
+            })
+            ->when($filters['date_from'] ?? null, fn (Builder $q, string $from) => $q->whereDate('created_at', '>=', $from))
+            ->when($filters['date_to'] ?? null, fn (Builder $q, string $to) => $q->whereDate('created_at', '<=', $to));
+    }
+
+    public function scopeSortable(Builder $query, string $sort = 'created_at', string $direction = 'desc'): Builder
+    {
+        $allowed = ['conversion_number', 'status', 'conversion_mode', 'created_at'];
+        $column = in_array($sort, $allowed, true) ? $sort : 'created_at';
+        $dir = strtolower($direction) === 'asc' ? 'asc' : 'desc';
+
+        return $query->orderBy($column, $dir);
+    }
+}

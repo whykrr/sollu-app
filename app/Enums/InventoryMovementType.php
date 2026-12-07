@@ -17,6 +17,8 @@ enum InventoryMovementType: string
     case BundleDeduction = 'bundle_deduction';
     case TransferIn = 'transfer_in';
     case TransferOut = 'transfer_out';
+    case ConversionIn = 'conversion_in';
+    case ConversionOut = 'conversion_out';
     case Waste = 'waste';
     case Opname = 'opname';
     case OpnameSurplus = 'opname_surplus';
@@ -41,6 +43,8 @@ enum InventoryMovementType: string
             self::BundleDeduction => 'Deduksi Bundle',
             self::TransferIn => 'Transfer Masuk',
             self::TransferOut => 'Transfer Keluar',
+            self::ConversionIn => 'Konversi Masuk',
+            self::ConversionOut => 'Konversi Keluar',
             self::Waste => 'Kerusakan / Waste',
             self::Opname => 'Penyesuaian Opname',
             self::OpnameSurplus => 'Selisih Lebih Opname',
@@ -54,9 +58,9 @@ enum InventoryMovementType: string
     public function color(): string
     {
         return match ($this) {
-            self::Purchase, self::TransferIn, self::AdjustmentIn, self::OpnameSurplus, self::RecipeReturn, self::SaleReturn => 'badge-success',
+            self::Purchase, self::TransferIn, self::ConversionIn, self::AdjustmentIn, self::OpnameSurplus, self::RecipeReturn, self::SaleReturn => 'badge-success',
             self::Sale, self::RecipeDeduction, self::BundleDeduction => 'badge-info',
-            self::TransferOut, self::PurchaseReturn => 'badge-warning',
+            self::TransferOut, self::ConversionOut, self::PurchaseReturn => 'badge-warning',
             self::Waste, self::OpnameDeficit, self::PurchaseVoid, self::AdjustmentOut => 'badge-danger',
             self::Adjustment, self::Opname => 'badge-gray',
         };
@@ -72,6 +76,7 @@ enum InventoryMovementType: string
             self::Sale, self::SaleReturn, self::RecipeDeduction, self::RecipeReturn, self::BundleDeduction => 'sales',
             self::Adjustment, self::AdjustmentIn, self::AdjustmentOut, self::Opname, self::OpnameSurplus, self::OpnameDeficit, self::Waste => 'adjustment',
             self::TransferIn, self::TransferOut => 'transfer',
+            self::ConversionIn, self::ConversionOut => 'conversion',
         };
     }
 
@@ -85,6 +90,7 @@ enum InventoryMovementType: string
             'sales' => 'Penjualan & Resep',
             'adjustment' => 'Penyesuaian & Opname',
             'transfer' => 'Transfer Stok',
+            'conversion' => 'Konversi Stok',
             default => 'Lainnya',
         };
     }
@@ -97,6 +103,7 @@ enum InventoryMovementType: string
         return match ($this) {
             self::Purchase,
             self::TransferIn,
+            self::ConversionIn,
             self::AdjustmentIn,
             self::OpnameSurplus,
             self::RecipeReturn,
@@ -115,6 +122,7 @@ enum InventoryMovementType: string
             self::RecipeDeduction,
             self::BundleDeduction,
             self::TransferOut,
+            self::ConversionOut,
             self::Waste,
             self::OpnameDeficit,
             self::PurchaseVoid,

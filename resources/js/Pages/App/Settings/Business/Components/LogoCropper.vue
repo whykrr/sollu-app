@@ -5,7 +5,8 @@
             <div class="relative">
                 <img
                     :src="preview"
-                    class="size-48 rounded-2xl object-contain p-2 border-2 border-slate-200 bg-slate-50"
+                    class="rounded-2xl object-contain p-2 border-2 border-slate-200 bg-slate-50"
+                    :class="previewSizeClass"
                 />
             </div>
 
@@ -62,7 +63,7 @@
                         </div>
 
                         <div class="space-y-1">
-                            <h4 class="text-sm font-semibold text-slate-800">Unggah Logo Usaha</h4>
+                            <h4 class="text-sm font-semibold text-slate-800">{{ emptyTitle }}</h4>
                             <p class="text-xs text-slate-500">
                                 Drag & drop logo atau klik untuk memilih file
                             </p>
@@ -85,10 +86,8 @@
                         ref="cropper"
                         :src="image"
                         :auto-zoom="true"
-                        :stencil-component="CircleStencil"
-                        :stencil-props="{
-                            aspectRatio: 1,
-                        }"
+                        :stencil-component="stencilComponent"
+                        :stencil-props="stencilProps"
                         class="h-full w-full"
                         :canvas="{
                             maxWidth: 300,
@@ -132,13 +131,25 @@
 import { computed, ref, watch } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faCamera, faCloudArrowUp, faPen, faTrash } from '@fortawesome/free-solid-svg-icons'
-import { CircleStencil, Cropper } from 'vue-advanced-cropper'
+import { CircleStencil, Cropper, RectangleStencil } from 'vue-advanced-cropper'
 import 'vue-advanced-cropper/dist/style.css'
 
 const props = defineProps({
     url: {
         type: String,
         default: null,
+    },
+    stencil: {
+        type: String,
+        default: 'circle',
+    },
+    emptyTitle: {
+        type: String,
+        default: 'Unggah Logo Usaha',
+    },
+    previewSizeClass: {
+        type: String,
+        default: 'size-48',
     },
 })
 
@@ -150,13 +161,18 @@ const preview = ref(null)
 const dragging = ref(false)
 
 const hasLogo = computed(() => !!preview.value)
+const stencilComponent = computed(() =>
+    props.stencil === 'rectangle' ? RectangleStencil : CircleStencil
+)
+const stencilProps = computed(() =>
+    props.stencil === 'rectangle' ? {} : { aspectRatio: 1 }
+)
 
 watch(
     () => props.url,
     value => {
-        if (value) {
-            preview.value = value
-        }
+        preview.value = value || null
+        image.value = null
     },
     {
         immediate: true,

@@ -1,0 +1,507 @@
+<template>
+    <div>
+        <div v-if="isLoading" class="space-y-2 animate-pulse">
+            <div class="grid grid-cols-2 gap-2">
+                <div class="h-12 bg-slate-200 rounded"></div>
+                <div class="h-12 bg-slate-200 rounded"></div>
+                <div class="h-12 bg-slate-200 rounded"></div>
+                <div class="h-12 bg-slate-200 rounded"></div>
+            </div>
+            <div class="h-36 bg-slate-200 rounded"></div>
+        </div>
+
+        <div v-else-if="conversion" class="space-y-3">
+            <!-- Conditional DocumentProgressStepper (Rule 04) -->
+            <DocumentProgressStepper
+                v-if="showProgressStepper"
+                :steps="stepperSteps"
+                :current-step="currentStepperStep"
+                :is-voided="conversion.status === $enums.StockConversionStatus.Voided"
+                :void-info="{
+                    voided_at: conversion.voided_at,
+                    voided_by: conversion.voided_by,
+                    void_reason: conversion.void_reason,
+                }"
+                :is-rejected="conversion.status === $enums.StockConversionStatus.Rejected"
+                :reject-info="{
+                    rejected_at: conversion.approved_at,
+                    rejected_by: conversion.approver,
+                    notes: conversion.notes,
+                }"
+            />
+
+            <!-- Header Info Card -->
+            <div
+                class="grid grid-cols-2 gap-2 text-sm bg-slate-50/50 p-3 rounded-lg border border-slate-200"
+            >
+                <div>
+                    <p class="text-xs text-slate-500">Nomor Dokumen</p>
+                    <p class="font-bold text-slate-800">{{ conversion.conversion_number }}</p>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500">Status</p>
+                    <span
+                        class="badge"
+                        :class="
+                            getColor('StockConversionStatus', conversion.status) || 'badge-gray'
+                        "
+                    >
+                        {{ getLabel('StockConversionStatus', conversion.status) }}
+                    </span>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500">Outlet Asal</p>
+                    <p class="text-slate-700 font-medium">
+                        {{ conversion.from_outlet?.name || '-' }}
+                    </p>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500">Outlet Tujuan</p>
+                    <p class="text-slate-700 font-medium">
+                        {{ conversion.to_outlet?.name || '-' }}
+                    </p>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500">Alur Dokumen</p>
+                    <span
+                        class="badge text-[11px]"
+                        :class="getColor('StockConversionMode', conversion.conversion_mode)"
+                    >
+                        {{ getLabel('StockConversionMode', conversion.conversion_mode) }}
+                    </span>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500">Tanggal Dibuat</p>
+                    <p class="text-slate-700">{{ formatDateTimeSimple(conversion.created_at) }}</p>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500">Dibuat Oleh</p>
+                    <p class="text-slate-700">{{ conversion.creator?.name || '-' }}</p>
+                </div>
+                <div v-if="conversion.approver">
+                    <p class="text-xs text-slate-500">Disetujui / Diterapkan Oleh</p>
+                    <p class="text-slate-700">
+                        {{ conversion.approver.name }}
+                        <span v-if="conversion.approved_at" class="text-xs text-slate-400">
+                            ({{ formatDateTimeSimple(conversion.approved_at) }})
+                        </span>
+                    </p>
+                </div>
+                <div v-if="conversion.receiver" class="col-span-2">
+                    <p class="text-xs text-slate-500">Diterima Oleh</p>
+                    <p class="text-slate-700">
+                        {{ conversion.receiver.name }}
+                        <span v-if="conversion.received_at" class="text-xs text-slate-400">
+                            ({{ formatDateTimeSimple(conversion.received_at) }})
+                        </span>
+                    </p>
+                </div>
+                <div v-if="conversion.notes" class="col-span-2 border-t border-slate-200 pt-2 mt-1">
+                    <p class="text-xs text-slate-500">Catatan</p>
+                    <p class="whitespace-pre-line text-slate-700 text-xs">{{ conversion.notes }}</p>
+                </div>
+            </div>
+
+            <!-- Tabel Detail Read-Only (Single-Line Horizontally-Scrollable Table) -->
+            <div>
+                <h4 class="font-bold text-xs text-slate-700 mb-1.5">Daftar Barang Konversi</h4>
+                <div
+                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
+                >
+                    <table
+                        class="w-full text-xs text-left border-collapse"
+                        :class="showHppColumns ? 'min-w-[820px]' : 'min-w-[620px]'"
+                    >
+                        <thead
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        >
+                            <tr>
+                                <th class="px-2.5 py-2 min-w-[200px]">Barang Sumber</th>
+                                <th class="px-2.5 py-2 min-w-[100px] text-right">Qty Keluar</th>
+                                <th
+                                    v-if="showHppColumns"
+                                    class="px-2.5 py-2 min-w-[125px] text-right"
+                                >
+                                    Total HPP
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[200px]">Barang Tujuan</th>
+                                <th class="px-2.5 py-2 min-w-[115px] text-right">Qty Target</th>
+                                <th class="px-2.5 py-2 min-w-[115px] text-right">Qty Diterima</th>
+                                <th
+                                    v-if="showHppColumns"
+                                    class="px-2.5 py-2 min-w-[125px] text-right"
+                                >
+                                    HPP / Unit
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 bg-white">
+                            <tr
+                                v-for="item in conversion.items"
+                                :key="item.id"
+                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                            >
+                                <td class="px-2.5 py-2">
+                                    <div
+                                        class="font-semibold text-slate-800 max-w-[200px] truncate"
+                                        :title="item.source_inventory_item?.name"
+                                    >
+                                        {{ item.source_inventory_item?.name || '-' }}
+                                    </div>
+                                    <div class="text-[11px] text-slate-400">
+                                        Kode:
+                                        {{
+                                            item.source_inventory_item?.sku ||
+                                            item.source_inventory_item?.product_item?.product?.code ||
+                                            '-'
+                                        }}
+                                        •
+                                        {{ item.source_inventory_item?.uom?.code || 'Pcs' }}
+                                    </div>
+                                </td>
+                                <td class="px-2.5 py-2 text-right font-semibold text-danger">
+                                    -{{ item.source_qty_formatted }}
+                                </td>
+                                <td
+                                    v-if="showHppColumns"
+                                    class="px-2.5 py-2 text-right text-slate-700"
+                                >
+                                    {{ formatCurrency(item.total_source_cost) }}
+                                </td>
+                                <td class="px-2.5 py-2">
+                                    <div
+                                        class="font-semibold text-slate-800 max-w-[200px] truncate"
+                                        :title="item.target_inventory_item?.name"
+                                    >
+                                        {{ item.target_inventory_item?.name || '-' }}
+                                    </div>
+                                    <div class="text-[11px] text-slate-400">
+                                        Kode:
+                                        {{
+                                            item.target_inventory_item?.sku ||
+                                            item.target_inventory_item?.product_item?.product?.code ||
+                                            '-'
+                                        }}
+                                        •
+                                        {{ item.target_inventory_item?.uom?.code || 'Pcs' }}
+                                    </div>
+                                </td>
+                                <td class="px-2.5 py-2 text-right text-slate-700">
+                                    {{ item.target_qty_formatted }}
+                                </td>
+                                <td class="px-2.5 py-2 text-right">
+                                    <span class="font-semibold text-emerald-600">
+                                        +{{ item.qty_received_formatted }}
+                                    </span>
+                                    <div
+                                        v-if="item.qty_difference > 0"
+                                        class="text-[11px] text-danger"
+                                        :title="item.difference_reason || ''"
+                                    >
+                                        Selisih: -{{ item.qty_difference_formatted }}
+                                    </div>
+                                </td>
+                                <td
+                                    v-if="showHppColumns"
+                                    class="px-2.5 py-2 text-right text-slate-700"
+                                >
+                                    {{ formatCurrency(item.target_unit_cost) }}
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer Aksi Kontekstual + Satu-Satunya Tombol Unduh PDF -->
+        <Teleport v-if="conversion" to="#popUpFooter">
+            <div class="flex flex-wrap items-center justify-between w-full gap-2">
+                <div class="flex items-center gap-2">
+                    <button
+                        v-if="canDownloadPdf"
+                        type="button"
+                        class="btn btn-outline-secondary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                        @click="exportPdf"
+                    >
+                        <FontAwesomeIcon :icon="faFilePdf" />
+                        <span>Unduh PDF</span>
+                    </button>
+
+                    <button
+                        v-if="canVoid"
+                        type="button"
+                        class="btn btn-outline-danger btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                        @click="confirmVoid"
+                    >
+                        <FontAwesomeIcon :icon="faBan" />
+                        <span>Batalkan (Void)</span>
+                    </button>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <template v-if="conversion.status === $enums.StockConversionStatus.Draft">
+                        <button
+                            v-if="can($enums.PermissionEnum.INVENTORY_CONVERSION_DELETE)"
+                            type="button"
+                            class="btn btn-outline-danger btn-sm h-[30px] cursor-pointer"
+                            @click="confirmDelete"
+                        >
+                            Hapus Draf
+                        </button>
+                        <button
+                            v-if="can($enums.PermissionEnum.INVENTORY_CONVERSION_UPDATE)"
+                            type="button"
+                            class="btn btn-main btn-sm h-[30px] cursor-pointer"
+                            @click="emit('openEdit', conversion)"
+                        >
+                            Edit Draf
+                        </button>
+                    </template>
+
+                    <template
+                        v-if="
+                            conversion.status === $enums.StockConversionStatus.PendingApproval &&
+                            can($enums.PermissionEnum.INVENTORY_CONVERSION_VALIDATE)
+                        "
+                    >
+                        <button
+                            type="button"
+                            class="btn btn-outline-danger btn-sm h-[30px] cursor-pointer"
+                            @click="confirmReject"
+                        >
+                            Tolak
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-main btn-sm h-[30px] cursor-pointer"
+                            @click="confirmApprove"
+                        >
+                            Setujui
+                        </button>
+                    </template>
+
+                    <button
+                        v-if="
+                            conversion.status === $enums.StockConversionStatus.WaitingReceipt &&
+                            can($enums.PermissionEnum.INVENTORY_CONVERSION_RECEIVE)
+                        "
+                        type="button"
+                        class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                        @click="emit('openReceive', conversion)"
+                    >
+                        <FontAwesomeIcon :icon="faBoxOpen" />
+                        <span>Terima Barang</span>
+                    </button>
+                </div>
+            </div>
+        </Teleport>
+    </div>
+</template>
+
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import { router } from '@inertiajs/vue3'
+import axios from 'axios'
+import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import { faBan, faBoxOpen, faFilePdf } from '@fortawesome/free-solid-svg-icons'
+import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
+import { formatDateTimeSimple } from '@/Composable/date.js'
+import { useAuth } from '@/Composable/useAuth'
+import { useEnum } from '@/Composable/useEnum'
+import { useModalStore } from '@/store/notification'
+import { usePopUpStore } from '@/store/popup'
+
+const props = defineProps({
+    conversionId: {
+        type: String,
+        required: true,
+    },
+    canViewHpp: {
+        type: Boolean,
+        default: false,
+    },
+})
+
+const emit = defineEmits(['refresh', 'openEdit', 'openReceive'])
+
+const { can } = useAuth()
+const { getLabel, getColor, enums } = useEnum()
+const modalStore = useModalStore()
+const popUpStore = usePopUpStore()
+
+const isLoading = ref(true)
+const conversion = ref(null)
+const serverCanViewHpp = ref(null)
+
+const showHppColumns = computed(() =>
+    serverCanViewHpp.value !== null ? serverCanViewHpp.value : props.canViewHpp
+)
+
+const showProgressStepper = computed(() => {
+    if (!conversion.value) return false
+    const status = conversion.value.status
+    return (
+        conversion.value.requires_approval ||
+        conversion.value.conversion_mode === 'with_receipt' ||
+        status === enums.value?.StockConversionStatus?.Rejected ||
+        status === enums.value?.StockConversionStatus?.Voided
+    )
+})
+
+const stepperSteps = computed(() => {
+    if (!conversion.value) return []
+    const steps = [{ key: 'draft', label: 'Draf' }]
+    if (conversion.value.requires_approval) {
+        steps.push({ key: 'pending_approval', label: 'Pengajuan' })
+    }
+    if (conversion.value.conversion_mode === 'with_receipt') {
+        steps.push({ key: 'waiting_receipt', label: 'Menunggu Penerimaan' })
+    }
+    steps.push({ key: 'completed', label: 'Selesai' })
+    return steps
+})
+
+const currentStepperStep = computed(() => {
+    const status = conversion.value?.status
+    if (!status) return 'draft'
+    if (status === 'rejected' || status === 'voided') return 'completed'
+    return status
+})
+
+const canDownloadPdf = computed(() => {
+    if (!conversion.value) return false
+    return !['draft', 'rejected', 'voided'].includes(conversion.value.status)
+})
+
+const canVoid = computed(() => {
+    if (!conversion.value) return false
+    const allowedStatus = ['pending_approval', 'waiting_receipt', 'completed'].includes(
+        conversion.value.status
+    )
+    return (
+        allowedStatus &&
+        (can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_DELETE) ||
+            can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_VALIDATE))
+    )
+})
+
+const formatCurrency = val =>
+    new Intl.NumberFormat('id-ID', {
+        style: 'currency',
+        currency: 'IDR',
+        maximumFractionDigits: 0,
+    }).format(Number(val || 0))
+
+const exportPdf = () => {
+    window.open(route('inventory.conversions.export.pdf', conversion.value.id), '_blank')
+}
+
+const confirmApprove = () => {
+    modalStore.confirm({
+        title: 'Setujui Konversi Stok?',
+        message:
+            conversion.value.conversion_mode === 'with_receipt'
+                ? 'Stok barang sumber akan langsung dipotong dan dokumen masuk tahap Menunggu Penerimaan.'
+                : 'Stok barang sumber akan dipotong dan stok barang tujuan langsung bertambah seketika.',
+        type: 'confirm',
+        confirmText: 'Ya, Setujui',
+        cancelText: 'Batal',
+        onConfirm: () => {
+            router.post(
+                route('inventory.conversions.approve', conversion.value.id),
+                {},
+                {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        popUpStore.close()
+                        emit('refresh')
+                    },
+                }
+            )
+        },
+    })
+}
+
+const confirmReject = () => {
+    modalStore.prompt({
+        title: 'Tolak Pengajuan Konversi?',
+        message: 'Tuliskan alasan penolakan agar pembuat draf tahu apa yang perlu diperbaiki.',
+        type: 'danger',
+        confirmText: 'Tolak Pengajuan',
+        cancelText: 'Batal',
+        inputPlaceholder: 'Alasan penolakan...',
+        required: true,
+        onConfirm: notes => {
+            router.post(
+                route('inventory.conversions.reject', conversion.value.id),
+                { notes },
+                {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        popUpStore.close()
+                        emit('refresh')
+                    },
+                }
+            )
+        },
+    })
+}
+
+const confirmVoid = () => {
+    modalStore.prompt({
+        title: 'Batalkan (Void) Konversi Stok?',
+        message:
+            'Seluruh mutasi stok dari dokumen ini akan dibalikkan secara simetris. Tuliskan alasan pembatalan.',
+        type: 'warning',
+        confirmText: 'Ya, Batalkan',
+        cancelText: 'Tutup',
+        inputPlaceholder: 'Alasan pembatalan (opsional)...',
+        onConfirm: voidReason => {
+            router.post(
+                route('inventory.conversions.void', conversion.value.id),
+                { void_reason: voidReason || '' },
+                {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        popUpStore.close()
+                        emit('refresh')
+                    },
+                }
+            )
+        },
+    })
+}
+
+const confirmDelete = () => {
+    modalStore.confirm({
+        title: 'Hapus Draf Konversi Ini?',
+        message: 'Draf yang dihapus tidak dapat dikembalikan lagi.',
+        type: 'danger',
+        confirmText: 'Hapus Draf',
+        cancelText: 'Batal',
+        onConfirm: () => {
+            router.delete(route('inventory.conversions.destroy', conversion.value.id), {
+                preserveScroll: true,
+                onSuccess: () => {
+                    popUpStore.close()
+                    emit('refresh')
+                },
+            })
+        },
+    })
+}
+
+onMounted(async () => {
+    isLoading.value = true
+    try {
+        const res = await axios.get(route('inventory.conversions.show', props.conversionId))
+        conversion.value = res.data?.data || null
+        if (typeof res.data?.can_view_hpp === 'boolean') {
+            serverCanViewHpp.value = res.data.can_view_hpp
+        }
+    } finally {
+        isLoading.value = false
+    }
+})
+</script>

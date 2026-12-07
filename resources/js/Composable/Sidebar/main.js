@@ -226,6 +226,14 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
                 activeRoute: 'inventory.transfers.',
                 requiresMultiOutlet: true,
             },
+            {
+                type: 'item',
+                url: route('inventory.conversions.index'),
+                label: 'Konversi Stok',
+                feature: enums.FeatureEnum.STOCK_CONVERSIONS,
+                permissions: ['inventory.conversion.view'],
+                activeRoute: 'inventory.conversions.',
+            },
         ],
     },
     {

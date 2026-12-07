@@ -7,6 +7,8 @@ use App\Http\Controllers\App\Inventory\OutletFreezeController;
 use App\Http\Controllers\App\Inventory\RawMaterialController;
 use App\Http\Controllers\App\Inventory\StockAdjustmentController;
 use App\Http\Controllers\App\Inventory\StockController;
+use App\Http\Controllers\App\Inventory\StockConversionController;
+use App\Http\Controllers\App\Inventory\StockConversionTemplateController;
 use App\Http\Controllers\App\Inventory\StockOpnameController;
 use App\Http\Controllers\App\Inventory\StockPurchasesController;
 use App\Http\Controllers\App\Inventory\StockTransferController;
@@ -135,6 +137,27 @@ Route::prefix('inventories')->group(function () {
                 Route::post('transfers/{transfer}/ship', [StockTransferController::class, 'ship'])->name('transfers.ship');
                 Route::post('transfers/{transfer}/receive', [StockTransferController::class, 'receive'])->name('transfers.receive');
                 Route::post('transfers/{transfer}/void', [StockTransferController::class, 'void'])->name('transfers.void');
+            });
+
+            // Stock Conversions
+            Route::middleware('plan.feature:'.FeatureEnum::STOCK_CONVERSIONS->value)->group(function () {
+                Route::get('conversions', [StockConversionController::class, 'index'])->name('conversions.index');
+                Route::get('conversions/search-items', [StockConversionController::class, 'searchItems'])->name('conversions.search-items');
+
+                Route::get('conversions/templates', [StockConversionTemplateController::class, 'index'])->name('conversions.templates.index');
+                Route::post('conversions/templates', [StockConversionTemplateController::class, 'store'])->name('conversions.templates.store');
+                Route::put('conversions/templates/{template}', [StockConversionTemplateController::class, 'update'])->name('conversions.templates.update');
+                Route::delete('conversions/templates/{template}', [StockConversionTemplateController::class, 'destroy'])->name('conversions.templates.destroy');
+
+                Route::post('conversions', [StockConversionController::class, 'store'])->name('conversions.store');
+                Route::get('conversions/{conversion}', [StockConversionController::class, 'show'])->name('conversions.show');
+                Route::get('conversions/{conversion}/pdf', [StockConversionController::class, 'exportPdf'])->name('conversions.export.pdf');
+                Route::put('conversions/{conversion}', [StockConversionController::class, 'update'])->name('conversions.update');
+                Route::delete('conversions/{conversion}', [StockConversionController::class, 'destroy'])->name('conversions.destroy');
+                Route::post('conversions/{conversion}/approve', [StockConversionController::class, 'approve'])->name('conversions.approve');
+                Route::post('conversions/{conversion}/reject', [StockConversionController::class, 'reject'])->name('conversions.reject');
+                Route::post('conversions/{conversion}/receive', [StockConversionController::class, 'receive'])->name('conversions.receive');
+                Route::post('conversions/{conversion}/void', [StockConversionController::class, 'void'])->name('conversions.void');
             });
         });
 });

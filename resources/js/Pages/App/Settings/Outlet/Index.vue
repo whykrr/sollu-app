@@ -110,14 +110,22 @@
                 <template #name="{ row }">
                     <div class="flex items-center gap-2 min-w-0">
                         <div
-                            class="size-7 rounded-md flex items-center justify-center shrink-0 text-xs"
+                            class="size-7 rounded-md flex items-center justify-center shrink-0 text-xs overflow-hidden"
                             :class="
-                                row.is_main_outlet
-                                    ? 'bg-amber-100 text-amber-600'
-                                    : 'bg-main/10 text-main'
+                                row.logo_url
+                                    ? 'bg-slate-50 border border-slate-200'
+                                    : row.is_main_outlet
+                                      ? 'bg-amber-100 text-amber-600'
+                                      : 'bg-main/10 text-main'
                             "
                         >
-                            <FontAwesomeIcon :icon="faStore" />
+                            <img
+                                v-if="row.logo_url"
+                                :src="row.logo_url"
+                                :alt="row.name"
+                                class="size-full object-contain p-0.5"
+                            />
+                            <FontAwesomeIcon v-else :icon="faStore" />
                         </div>
                         <div class="flex flex-col min-w-0">
                             <span

@@ -299,6 +299,10 @@ const props = defineProps({
         type: String,
         default: '',
     },
+    minDropdownWidth: {
+        type: Number,
+        default: 240,
+    },
     size: {
         type: String,
         default: 'base',
@@ -582,7 +586,7 @@ const updatePosition = () => {
     const viewportWidth = window.innerWidth
     const viewportHeight = window.innerHeight
 
-    const width = Math.max(rect.width, 240)
+    const width = Math.max(rect.width, props.minDropdownWidth)
     const estimatedHeight = 280
 
     let top = rect.bottom + 4
@@ -716,6 +720,24 @@ const clearSelection = () => {
     }
     emit('clear')
 }
+
+// Reset cache when apiParams change (e.g., outlet_id or exclude_id changes)
+watch(
+    () => JSON.stringify(props.apiParams),
+    () => {
+        isInitialLoaded.value = false
+        initialResults.value = []
+        results.value = []
+        if (isOpen.value) {
+            const query = searchQuery.value.trim()
+            if (query) {
+                fetchSearch(query)
+            } else {
+                fetchInitial()
+            }
+        }
+    }
+)
 
 // Synchronize external selectedLabel updates
 watch(

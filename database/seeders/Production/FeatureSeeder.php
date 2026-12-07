@@ -181,6 +181,15 @@ class FeatureSeeder extends Seeder
                 'sort_order' => 160,
             ],
             [
+                'code' => 'stock_conversions',
+                'name' => 'Konversi Stok (Pecah / Gabung Barang)',
+                'description' => 'Konversi dan pemecahan stok antar barang kemasan berbeda (dalam outlet maupun lintas outlet) dengan konservasi HPP otomatis.',
+                'module' => 'inventory',
+                'group' => 'inventory_and_supply_chain',
+                'group_label' => 'Inventori & Rantai Pasok',
+                'sort_order' => 165,
+            ],
+            [
                 'code' => 'purchase_supplier',
                 'name' => 'Manajemen Pemasok (Supplier)',
                 'description' => 'Pencatatan kontak database vendor/supplier, katalog item supply, dan riwayat pesanan.',

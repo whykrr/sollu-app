@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Pos;
 
 use App\Enums\FeatureEnum;
+use App\Enums\ReceiptLogoSourceEnum;
 use App\Enums\RetainedCashPolicyEnum;
 use App\Models\Outlet;
 use App\Services\App\Inventory\InventorySodService;
@@ -19,17 +20,50 @@ class PosSettingsPayloadBuilder
         private readonly InventorySodService $inventorySodService,
     ) {}
 
-    public function resolveLogoUrl(Outlet $outlet): ?string
+    /**
+     * @return array{logo_url: ?string, resolved_logo_source: ?string}
+     */
+    public function resolveLogoDetails(Outlet $outlet, ?string $logoSource = null): array
     {
+        $source = in_array($logoSource, ReceiptLogoSourceEnum::values(), true)
+            ? $logoSource
+            : ReceiptLogoSourceEnum::Outlet->value;
+
         $business = $outlet->business;
-        $logoUrl = null;
-        if ($outlet->logo_url) {
-            $logoUrl = str_starts_with($outlet->logo_url, 'http') ? $outlet->logo_url : url($outlet->logo_url);
-        } elseif ($business?->logo) {
-            $logoUrl = url(Storage::url($business->logo));
+        $outletLogoUrl = $outlet->logo_url
+            ? (str_starts_with($outlet->logo_url, 'http') ? $outlet->logo_url : url($outlet->logo_url))
+            : null;
+        $businessLogoUrl = $business?->logo
+            ? url(Storage::url($business->logo))
+            : null;
+
+        if ($source === ReceiptLogoSourceEnum::Business->value) {
+            return [
+                'logo_url' => $businessLogoUrl,
+                'resolved_logo_source' => $businessLogoUrl !== null
+                    ? ReceiptLogoSourceEnum::Business->value
+                    : null,
+            ];
         }
 
-        return $logoUrl;
+        if ($outletLogoUrl !== null) {
+            return [
+                'logo_url' => $outletLogoUrl,
+                'resolved_logo_source' => ReceiptLogoSourceEnum::Outlet->value,
+            ];
+        }
+
+        return [
+            'logo_url' => $businessLogoUrl,
+            'resolved_logo_source' => $businessLogoUrl !== null
+                ? ReceiptLogoSourceEnum::Business->value
+                : null,
+        ];
+    }
+
+    public function resolveLogoUrl(Outlet $outlet, ?string $logoSource = null): ?string
+    {
+        return $this->resolveLogoDetails($outlet, $logoSource)['logo_url'];
     }
 
     public function buildOutletProfile(Outlet $outlet): array
@@ -64,6 +98,7 @@ class PosSettingsPayloadBuilder
             'print_kitchen_copy' => false,
             'print_checker_copy' => false,
             'show_logo' => true,
+            'logo_source' => ReceiptLogoSourceEnum::Outlet->value,
             'custom_header_title' => null,
             'header_notes' => 'Terima kasih atas kunjungan Anda!',
             'show_address' => true,
@@ -83,7 +118,15 @@ class PosSettingsPayloadBuilder
             'qr_type' => 'invoice',
         ];
 
-        $receiptSetting['logo_url'] = $this->resolveLogoUrl($outlet);
+        $rawLogoSource = $receiptSetting['logo_source'] ?? ReceiptLogoSourceEnum::Outlet->value;
+        $logoSource = in_array($rawLogoSource, ReceiptLogoSourceEnum::values(), true)
+            ? $rawLogoSource
+            : ReceiptLogoSourceEnum::Outlet->value;
+
+        $logoDetails = $this->resolveLogoDetails($outlet, $logoSource);
+        $receiptSetting['logo_source'] = $logoSource;
+        $receiptSetting['resolved_logo_source'] = $logoDetails['resolved_logo_source'];
+        $receiptSetting['logo_url'] = $logoDetails['logo_url'];
 
         $posOrderTypes = $outletSettings->where('category', 'pos')->firstWhere('key', 'pos_order_types')?->value ?? ['walk_in', 'dine_in', 'take_away'];
         if (! is_array($posOrderTypes) || empty($posOrderTypes)) {

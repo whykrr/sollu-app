@@ -42,6 +42,7 @@ enum FeatureEnum: string
     case STOCK_ADJUSTMENTS = 'stock_adjustments';
     case STOCK_OPNAME = 'stock_opname';
     case STOCK_TRANSFERS = 'stock_transfers';
+    case STOCK_CONVERSIONS = 'stock_conversions';
     case PURCHASE_SUPPLIER = 'purchase_supplier';
     case PURCHASE_ORDER = 'purchase_order';
 

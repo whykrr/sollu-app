@@ -225,7 +225,17 @@ class OutletController extends Controller
      */
     public function update(UpdateOutletRequest $request, Outlet $outlet): RedirectResponse
     {
-        $this->updateOutletService->execute($outlet, $request->validated(), $request->user());
+        abort_if($outlet->business_id !== $request->user()->business_id, 403);
+
+        $data = $request->safe()->except(['logo', 'remove_logo']);
+
+        $this->updateOutletService->execute(
+            $outlet,
+            $data,
+            $request->user(),
+            $request->file('logo'),
+            $request->boolean('remove_logo'),
+        );
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,

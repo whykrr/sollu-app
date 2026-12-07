@@ -35,6 +35,25 @@
             :feedback="form.errors.address"
         />
 
+        <div class="pt-2 space-y-2">
+            <div>
+                <label class="label">Logo Outlet (Opsional)</label>
+                <p class="text-[11px] text-slate-500">
+                    Jika diunggah, logo ini akan menimpa Logo Usaha pada struk kasir outlet ini.
+                </p>
+            </div>
+            <LogoCropper
+                :url="logoPreviewUrl"
+                stencil="rectangle"
+                empty-title="Unggah Logo Outlet"
+                preview-size-class="size-28"
+                @action="handleLogoAction"
+            />
+            <div v-if="form.errors.logo" class="text-danger text-xs">
+                {{ form.errors.logo }}
+            </div>
+        </div>
+
         <Teleport v-if="isMounted" to="#popUpFooter">
             <div class="flex justify-end gap-2 w-full">
                 <button
@@ -58,12 +77,13 @@
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 import TextField from '@/Components/Form/TextField.vue'
 import EmailField from '@/Components/Form/EmailField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
+import LogoCropper from '@/Pages/App/Settings/Business/Components/LogoCropper.vue'
 
 const props = defineProps({
     outlet: {
@@ -79,6 +99,13 @@ const form = useForm({
     phone: '',
     email: '',
     address: '',
+    logo: null,
+    remove_logo: false,
+})
+
+const logoPreviewUrl = computed(() => {
+    if (form.remove_logo) return null
+    return props.outlet?.logo_url || null
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
@@ -91,16 +118,32 @@ watch(
             form.phone = outlet.phone || ''
             form.email = outlet.email || ''
             form.address = outlet.address || ''
+            form.logo = null
+            form.remove_logo = false
         }
         form.defaults()
     },
     { immediate: true }
 )
 
+const handleLogoAction = file => {
+    if (file) {
+        form.logo = file
+        form.remove_logo = false
+    } else {
+        form.logo = null
+        form.remove_logo = Boolean(props.outlet?.logo_url)
+    }
+}
+
 const submitForm = () => {
     if (!props.outlet) return
 
-    form.put(route('settings.outlets.update', { outlet: props.outlet.id }), {
+    form.transform(data => ({
+        ...data,
+        _method: 'put',
+    })).post(route('settings.outlets.update', { outlet: props.outlet.id }), {
+        forceFormData: true,
         preserveScroll: true,
         onSuccess: () => {
             forceClose()

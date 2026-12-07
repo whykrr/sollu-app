@@ -26,6 +26,65 @@
                         <Switch id="show_logo" v-model="form.show_logo" size="md" />
                     </label>
 
+                    <div
+                        v-if="form.show_logo"
+                        class="p-3.5 border border-slate-200 rounded-lg bg-slate-50/50 space-y-2.5"
+                    >
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <div class="font-medium text-xs text-slate-700">
+                                    Level Sumber Logo Struk
+                                </div>
+                                <div class="text-[11px] text-slate-500">
+                                    Tentukan prioritas logo yang dicetak di kasir untuk outlet ini.
+                                </div>
+                            </div>
+                            <span
+                                class="badge text-[11px] font-semibold"
+                                :class="
+                                    effectiveLogoBadge.type === 'outlet'
+                                        ? 'badge-success'
+                                        : effectiveLogoBadge.type === 'business'
+                                          ? 'badge-main'
+                                          : 'badge-warning'
+                                "
+                            >
+                                {{ effectiveLogoBadge.label }}
+                            </span>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div
+                                v-for="opt in logoSourceOptions"
+                                :key="opt.value"
+                                class="flex items-start justify-between gap-2 p-2.5 border rounded-lg cursor-pointer transition-colors"
+                                :class="
+                                    form.logo_source === opt.value
+                                        ? 'border-main bg-main/5'
+                                        : 'border-slate-200 bg-white hover:bg-slate-50/80'
+                                "
+                                @click="form.logo_source = opt.value"
+                            >
+                                <div>
+                                    <div class="font-semibold text-xs text-slate-800">
+                                        {{ opt.label }}
+                                    </div>
+                                    <div class="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                                        {{ opt.description }}
+                                    </div>
+                                </div>
+                                <input
+                                    type="radio"
+                                    name="logo_source"
+                                    :value="opt.value"
+                                    :checked="form.logo_source === opt.value"
+                                    class="radio radio-sm radio-primary mt-0.5 shrink-0"
+                                    @click.stop="form.logo_source = opt.value"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
                     <TextField
                         id="custom_header_title"
                         v-model="form.custom_header_title"
@@ -262,10 +321,10 @@
                         <!-- Logo -->
                         <div v-if="form.show_logo" class="flex justify-center mb-2">
                             <img
-                                v-if="business?.logo_url || selectedOutlet?.logo_url"
-                                :src="business?.logo_url || selectedOutlet?.logo_url"
+                                v-if="effectivePreviewLogoUrl"
+                                :src="effectivePreviewLogoUrl"
                                 class="h-16 object-contain"
-                                alt="Logo Usaha"
+                                alt="Logo Struk"
                             />
                             <div
                                 v-else
@@ -435,8 +494,8 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
-import { useForm } from '@inertiajs/vue3'
+import { computed, ref, watch } from 'vue'
+import { useForm, usePage } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faEye, faHeading, faList, faParagraph, faSave } from '@fortawesome/free-solid-svg-icons'
 import TextField from '@/Components/Form/TextField.vue'
@@ -458,11 +517,35 @@ const props = defineProps({
     },
 })
 
+const page = usePage()
 const displayPaperSize = ref('58mm')
+
+const logoSourceOptions = computed(() => {
+    const enumOptions = page.props.$enums?.ReceiptLogoSourceEnum?.options
+    if (Array.isArray(enumOptions) && enumOptions.length > 0) {
+        return enumOptions
+    }
+    return [
+        {
+            value: 'outlet',
+            label: 'Logo Outlet (Menimpa Logo Usaha)',
+            description:
+                'Gunakan logo outlet jika sudah diatur; otomatis memakai logo usaha jika logo outlet belum diunggah.',
+        },
+        {
+            value: 'business',
+            label: 'Logo Usaha',
+            description:
+                'Selalu gunakan logo usaha pada struk kasir meskipun outlet ini memiliki logo sendiri.',
+        },
+    ]
+})
 
 const defaultSettings = {
     outlet_id: props.selectedOutlet?.id ?? '',
+    paper_size: '58mm',
     show_logo: true,
+    logo_source: 'outlet',
     custom_header_title: '',
     header_notes: 'Terima kasih atas kunjungan Anda!',
     show_address: true,
@@ -486,6 +569,28 @@ const form = useForm({
     ...defaultSettings,
     ...(props.receiptSetting || {}),
     outlet_id: props.selectedOutlet?.id ?? '',
+})
+
+const effectivePreviewLogoUrl = computed(() => {
+    if (form.logo_source === 'business') {
+        return props.business?.logo_url || null
+    }
+    return props.selectedOutlet?.logo_url || props.business?.logo_url || null
+})
+
+const effectiveLogoBadge = computed(() => {
+    if (form.logo_source === 'business') {
+        return props.business?.logo_url
+            ? { type: 'business', label: 'Aktif: Logo Usaha' }
+            : { type: 'empty', label: 'Logo Usaha belum diatur' }
+    }
+    if (props.selectedOutlet?.logo_url) {
+        return { type: 'outlet', label: 'Aktif: Logo Outlet' }
+    }
+    if (props.business?.logo_url) {
+        return { type: 'business', label: 'Aktif: Logo Usaha (Fallback)' }
+    }
+    return { type: 'empty', label: 'Logo Outlet & Usaha belum diatur' }
 })
 
 watch(

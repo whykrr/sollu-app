@@ -1,0 +1,338 @@
+<template>
+    <MainPage v-feature="$enums.FeatureEnum.STOCK_CONVERSIONS">
+        <template #header>
+            <MainPageHeader
+                title="Konversi Stok"
+                description="Pecah atau gabung stok antar kemasan dan barang dengan perhitungan HPP otomatis di tokomu"
+            />
+        </template>
+
+        <template #filter>
+            <Filter
+                :filters="filters"
+                :allow-cross-outlet="allowCrossOutletConversion"
+                @create="openForm()"
+                @templates="openTemplates()"
+                @freeze="openFreezeModal()"
+            />
+        </template>
+
+        <!-- Quick Filter Tabs Kondisional (khusus saat lintas outlet aktif & outlet terpilih) -->
+        <div
+            v-if="allowCrossOutletConversion && currentOutletId"
+            class="flex items-center gap-1 border-b border-slate-200 mb-2 px-1 text-xs"
+        >
+            <button
+                type="button"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px cursor-pointer"
+                :class="
+                    !filters?.conversion_type || filters.conversion_type === 'all'
+                        ? 'border-main text-main font-semibold'
+                        : 'border-transparent text-slate-500 hover:text-slate-700'
+                "
+                @click="setTab('all')"
+            >
+                Semua
+            </button>
+            <button
+                type="button"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px cursor-pointer"
+                :class="
+                    filters?.conversion_type === 'intra'
+                        ? 'border-sky-600 text-sky-700 font-semibold'
+                        : 'border-transparent text-slate-500 hover:text-slate-700'
+                "
+                @click="setTab('intra')"
+            >
+                Dalam Outlet
+            </button>
+            <button
+                type="button"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer"
+                :class="
+                    filters?.conversion_type === 'incoming'
+                        ? 'border-emerald-600 text-emerald-700 font-semibold'
+                        : 'border-transparent text-slate-500 hover:text-slate-700'
+                "
+                @click="setTab('incoming')"
+            >
+                <span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
+                Konversi Masuk
+            </button>
+            <button
+                type="button"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer"
+                :class="
+                    filters?.conversion_type === 'outgoing'
+                        ? 'border-amber-600 text-amber-700 font-semibold'
+                        : 'border-transparent text-slate-500 hover:text-slate-700'
+                "
+                @click="setTab('outgoing')"
+            >
+                <span class="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>
+                Konversi Keluar
+            </button>
+        </div>
+
+        <Table
+            :headers="headers"
+            :data="conversions.data"
+            :action="true"
+            :sort="filters?.sort || 'created_at'"
+            :sort-direction="filters?.direction || 'desc'"
+            @row-click="openDetail"
+        >
+            <template #created_at="{ row }">
+                <span>{{ formatDateTimeSimple(row.created_at) }}</span>
+            </template>
+            <template #route="{ row }">
+                <div
+                    v-if="row.is_cross_outlet"
+                    class="text-xs text-slate-700 font-medium flex items-center gap-1.5"
+                >
+                    <span>{{ row.from_outlet?.name || '-' }}</span>
+                    <FontAwesomeIcon :icon="faArrowRight" class="text-[10px] text-slate-400" />
+                    <span>{{ row.to_outlet?.name || '-' }}</span>
+                </div>
+                <span v-else class="text-xs text-slate-700">
+                    {{ row.from_outlet?.name || '-' }}
+                </span>
+            </template>
+            <template #scope="{ row }">
+                <span
+                    class="badge text-[11px]"
+                    :class="row.is_cross_outlet ? 'badge-purple' : 'badge-gray'"
+                >
+                    {{ row.is_cross_outlet ? 'Lintas Outlet' : 'Dalam Outlet' }}
+                </span>
+            </template>
+            <template #items_count="{ row }">
+                <span>{{ row.items_count ?? 0 }} Item</span>
+            </template>
+            <template #status="{ row }">
+                <span
+                    class="badge"
+                    :class="getColor('StockConversionStatus', row.status) || 'badge-gray'"
+                >
+                    {{ getLabel('StockConversionStatus', row.status) }}
+                </span>
+            </template>
+            <template #creator="{ row }">
+                {{ row.creator?.name || '-' }}
+            </template>
+            <template #actions="{ row }">
+                <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
+                    <button
+                        v-if="
+                            row.status === $enums.StockConversionStatus.Draft &&
+                            can($enums.PermissionEnum.INVENTORY_CONVERSION_UPDATE)
+                        "
+                        type="button"
+                        class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Edit atau Terapkan Draf Konversi"
+                        @click="openForm(row)"
+                    >
+                        <FontAwesomeIcon :icon="faPencil" />
+                        <span>Edit</span>
+                    </button>
+
+                    <button
+                        v-if="
+                            row.status === $enums.StockConversionStatus.PendingApproval &&
+                            can($enums.PermissionEnum.INVENTORY_CONVERSION_VALIDATE)
+                        "
+                        type="button"
+                        class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Review & Otorisasi Konversi"
+                        @click="openDetail(row)"
+                    >
+                        <FontAwesomeIcon :icon="faCheck" />
+                        <span>Review</span>
+                    </button>
+
+                    <button
+                        v-if="
+                            row.status === $enums.StockConversionStatus.WaitingReceipt &&
+                            can($enums.PermissionEnum.INVENTORY_CONVERSION_RECEIVE) &&
+                            (!currentOutletId || row.to_outlet_id === currentOutletId)
+                        "
+                        type="button"
+                        class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Konfirmasi Penerimaan Barang"
+                        @click="openReceive(row)"
+                    >
+                        <FontAwesomeIcon :icon="faBoxOpen" />
+                        <span>Terima</span>
+                    </button>
+                </div>
+            </template>
+        </Table>
+
+        <template #footer>
+            <Pagination
+                :links="conversions.links"
+                :from="conversions.from"
+                :to="conversions.to"
+                :total="conversions.total"
+            />
+        </template>
+    </MainPage>
+</template>
+
+<script setup>
+import { computed, markRaw } from 'vue'
+import { router, usePage } from '@inertiajs/vue3'
+import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import { faArrowRight, faBoxOpen, faCheck, faPencil } from '@fortawesome/free-solid-svg-icons'
+import MainPage from '@/Components/UI/MainPage.vue'
+import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
+import Table from '@/Components/Tables/Table.vue'
+import Pagination from '@/Components/Tables/Pagination.vue'
+import Filter from './Components/Filter.vue'
+import ConversionFormPopUp from './Components/ConversionFormPopUp.vue'
+import ConversionDetailPopUp from './Components/ConversionDetailPopUp.vue'
+import ConversionReceivePopUp from './Components/ConversionReceivePopUp.vue'
+import ConversionTemplateManagerPopUp from './Components/ConversionTemplateManagerPopUp.vue'
+import FreezeStockPopUp from '@/Components/Inventory/FreezeStockPopUp.vue'
+import { formatDateTimeSimple } from '@/Composable/date.js'
+import { useAuth } from '@/Composable/useAuth'
+import { useEnum } from '@/Composable/useEnum'
+import { usePopUpStore } from '@/store/popup'
+
+const page = usePage()
+const popUpStore = usePopUpStore()
+const { can } = useAuth()
+const { getLabel, getColor } = useEnum()
+
+const props = defineProps({
+    conversions: {
+        type: Object,
+        default: () => ({ data: [], links: [] }),
+    },
+    filters: {
+        type: Object,
+        default: () => ({}),
+    },
+    requiresSupervision: {
+        type: Boolean,
+        default: false,
+    },
+    conversionSettings: {
+        type: Object,
+        default: () => ({
+            workflow_mode: 'direct',
+            allow_cross_outlet: false,
+            show_hpp: true,
+        }),
+    },
+    allowCrossOutletConversion: {
+        type: Boolean,
+        default: false,
+    },
+    canViewHpp: {
+        type: Boolean,
+        default: false,
+    },
+})
+
+const currentOutletId = computed(() => {
+    return (
+        props.filters?.outlet_id ||
+        page.props.selectedOutlet?.id ||
+        page.props.auth?.selected_outlet?.id ||
+        null
+    )
+})
+
+const headers = computed(() => [
+    { label: 'No. Konversi', field: 'conversion_number', sortable: true },
+    { label: 'Tanggal', field: 'created_at', slot: 'created_at', sortable: true },
+    { label: 'Outlet / Rute', field: 'route', slot: 'route', sortable: false },
+    { label: 'Tipe', field: 'scope', slot: 'scope', sortable: false, show: 'md' },
+    { label: 'Jumlah Baris', field: 'items_count', slot: 'items_count', sortable: false },
+    { label: 'Status', field: 'status', slot: 'status', sortable: true },
+    { label: 'Pembuat', field: 'creator', slot: 'creator', sortable: false, show: 'lg' },
+])
+
+const setTab = type => {
+    router.get(
+        route('inventory.conversions.index'),
+        {
+            ...props.filters,
+            conversion_type: type === 'all' ? null : type,
+            page: 1,
+        },
+        { preserveState: true, preserveScroll: true }
+    )
+}
+
+const openForm = (row = null) => {
+    popUpStore.open({
+        title: row ? `Edit Draf ${row.conversion_number}` : 'Buat Konversi Stok',
+        size: '2xl',
+        component: markRaw(ConversionFormPopUp),
+        props: {
+            conversionId: row?.id || null,
+            requiresSupervision: props.requiresSupervision,
+            conversionSettings: props.conversionSettings,
+            allowCrossOutletConversion: props.allowCrossOutletConversion,
+            canViewHpp: props.canViewHpp,
+        },
+        events: {
+            refresh: refreshData,
+        },
+    })
+}
+
+const openDetail = row => {
+    popUpStore.open({
+        title: 'Detail Konversi Stok',
+        size: 'xl',
+        component: markRaw(ConversionDetailPopUp),
+        props: {
+            conversionId: row.id,
+            canViewHpp: props.canViewHpp,
+        },
+        events: {
+            refresh: refreshData,
+            openEdit: data => openForm(data),
+            openReceive: data => openReceive(data),
+        },
+    })
+}
+
+const openReceive = row => {
+    popUpStore.open({
+        title: 'Konfirmasi Penerimaan Konversi',
+        size: 'xl',
+        component: markRaw(ConversionReceivePopUp),
+        props: {
+            conversionId: row.id,
+            canViewHpp: props.canViewHpp,
+        },
+        events: {
+            refresh: refreshData,
+        },
+    })
+}
+
+const openTemplates = () => {
+    popUpStore.open({
+        title: 'Template Rasio Konversi',
+        size: 'xl',
+        component: markRaw(ConversionTemplateManagerPopUp),
+    })
+}
+
+const openFreezeModal = () => {
+    popUpStore.open({
+        title: 'Kelola Pembekuan Stok',
+        size: 'md',
+        component: markRaw(FreezeStockPopUp),
+    })
+}
+
+const refreshData = () => {
+    router.reload({ only: ['conversions'] })
+}
+</script>

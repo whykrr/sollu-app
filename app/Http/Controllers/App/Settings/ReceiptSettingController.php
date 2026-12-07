@@ -5,6 +5,7 @@ namespace App\Http\Controllers\App\Settings;
 use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\PermissionEnum;
+use App\Enums\ReceiptLogoSourceEnum;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Settings\UpdateReceiptSettingRequest;
@@ -64,11 +65,22 @@ class ReceiptSettingController extends Controller
         $outlet = Outlet::where('business_id', $request->user()->business_id)
             ->findOrFail($outletId);
 
+        $existingRow = $outlet->settings()
+            ->where('category', 'receipt')
+            ->where('key', 'layout_config')
+            ->first();
+        $existingConfig = is_array($existingRow?->value) ? $existingRow->value : [];
+
+        $mergedConfig = array_merge($existingConfig, $validated, [
+            'logo_source' => $validated['logo_source']
+                ?? ($existingConfig['logo_source'] ?? ReceiptLogoSourceEnum::Outlet->value),
+        ]);
+
         $this->settingService->upsertSettings($outlet, [
             [
                 'category' => 'receipt',
                 'key' => 'layout_config',
-                'value' => $validated,
+                'value' => $mergedConfig,
             ],
         ], $request->user());
 

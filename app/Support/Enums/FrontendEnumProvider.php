@@ -29,12 +29,15 @@ use App\Enums\PromotionStatus;
 use App\Enums\PromotionTargetScope;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\PurchaseReturnStatus;
+use App\Enums\ReceiptLogoSourceEnum;
 use App\Enums\RetainedCashPolicyEnum;
 use App\Enums\RoleEnum;
 use App\Enums\RoleTemplateEnum;
 use App\Enums\SalesChannelEnum;
 use App\Enums\ShiftCashLogType;
 use App\Enums\ShiftStatus;
+use App\Enums\StockConversionMode;
+use App\Enums\StockConversionStatus;
 use App\Enums\StockOpnameStatus;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
@@ -85,12 +88,15 @@ class FrontendEnumProvider
         PromotionTargetScope::class,
         PurchaseOrderStatus::class,
         PurchaseReturnStatus::class,
+        ReceiptLogoSourceEnum::class,
         RetainedCashPolicyEnum::class,
         RoleEnum::class,
         RoleTemplateEnum::class,
         SalesChannelEnum::class,
         ShiftStatus::class,
         ShiftCashLogType::class,
+        StockConversionMode::class,
+        StockConversionStatus::class,
         StockOpnameStatus::class,
         StockTransferMode::class,
         StockTransferStatus::class,

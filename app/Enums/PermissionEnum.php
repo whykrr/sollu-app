@@ -95,6 +95,7 @@ enum PermissionEnum: string
     */
 
     case INVENTORY_VIEW = 'inventory.view';
+    case INVENTORY_VIEW_COST = 'inventory.view_cost';
     case INVENTORY_UPDATE = 'inventory.update';
 
     case MATERIAL_VIEW = 'material.view';
@@ -120,6 +121,13 @@ enum PermissionEnum: string
     case INVENTORY_TRANSFER_VALIDATE = 'inventory.transfer.validate';
     case INVENTORY_TRANSFER_DELETE = 'inventory.transfer.delete';
     case INVENTORY_TRANSFER_RECEIVE = 'inventory.transfer.receive';
+
+    case INVENTORY_CONVERSION_VIEW = 'inventory.conversion.view';
+    case INVENTORY_CONVERSION_CREATE = 'inventory.conversion.create';
+    case INVENTORY_CONVERSION_UPDATE = 'inventory.conversion.update';
+    case INVENTORY_CONVERSION_DELETE = 'inventory.conversion.delete';
+    case INVENTORY_CONVERSION_VALIDATE = 'inventory.conversion.validate';
+    case INVENTORY_CONVERSION_RECEIVE = 'inventory.conversion.receive';
 
     /*
     |--------------------------------------------------------------------------
@@ -257,6 +265,7 @@ enum PermissionEnum: string
 
             // Inventory
             self::INVENTORY_VIEW => 'Akses Melihat Inventori',
+            self::INVENTORY_VIEW_COST => 'Akses Melihat HPP & Nilai Stok',
             self::INVENTORY_UPDATE => 'Akses Memperbarui Inventori',
 
             // Material
@@ -286,6 +295,14 @@ enum PermissionEnum: string
             self::INVENTORY_TRANSFER_VALIDATE => 'Akses Validasi Transfer Inventori',
             self::INVENTORY_TRANSFER_DELETE => 'Akses Menghapus Transfer Inventori',
             self::INVENTORY_TRANSFER_RECEIVE => 'Akses Terima Transfer Inventori',
+
+            // Inventory Conversion
+            self::INVENTORY_CONVERSION_VIEW => 'Akses Melihat Konversi Stok',
+            self::INVENTORY_CONVERSION_CREATE => 'Akses Membuat Konversi Stok',
+            self::INVENTORY_CONVERSION_UPDATE => 'Akses Memperbarui Konversi Stok',
+            self::INVENTORY_CONVERSION_DELETE => 'Akses Menghapus Konversi Stok',
+            self::INVENTORY_CONVERSION_VALIDATE => 'Akses Validasi Konversi Stok',
+            self::INVENTORY_CONVERSION_RECEIVE => 'Akses Terima Konversi Stok',
 
             // Supplier
             self::PURCHASE_SUPPLIER_VIEW => 'Akses Melihat Supplier',
@@ -369,6 +386,7 @@ enum PermissionEnum: string
             self::PRODUCT_BOM_DELETE => 'products_and_menu',
 
             self::INVENTORY_VIEW,
+            self::INVENTORY_VIEW_COST,
             self::INVENTORY_UPDATE,
             self::MATERIAL_VIEW,
             self::MATERIAL_CREATE,
@@ -390,6 +408,12 @@ enum PermissionEnum: string
             self::INVENTORY_TRANSFER_VALIDATE,
             self::INVENTORY_TRANSFER_DELETE,
             self::INVENTORY_TRANSFER_RECEIVE,
+            self::INVENTORY_CONVERSION_VIEW,
+            self::INVENTORY_CONVERSION_CREATE,
+            self::INVENTORY_CONVERSION_UPDATE,
+            self::INVENTORY_CONVERSION_DELETE,
+            self::INVENTORY_CONVERSION_VALIDATE,
+            self::INVENTORY_CONVERSION_RECEIVE,
             self::PURCHASE_SUPPLIER_VIEW,
             self::PURCHASE_SUPPLIER_CREATE,
             self::PURCHASE_SUPPLIER_UPDATE,

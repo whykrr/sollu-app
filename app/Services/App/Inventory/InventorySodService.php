@@ -7,6 +7,7 @@ use App\Enums\PermissionEnum;
 use App\Models\Business;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\Inventory\StockAdjustment;
+use App\Models\Inventory\StockConversion;
 use App\Models\Inventory\StockOpname;
 use App\Models\Inventory\StockTransfer;
 use App\Models\User;
@@ -28,6 +29,8 @@ class InventorySodService
                 'stock_opname' => true,
                 'stock_transfer_approval' => true,
                 'stock_transfer_receive' => true,
+                'stock_conversion_approval' => true,
+                'stock_conversion_receive' => true,
                 'purchase_order_approval' => true,
                 'purchase_order_receive' => true,
                 'direct_purchase_allowed' => true,
@@ -122,6 +125,8 @@ class InventorySodService
             'adjustment', 'stock_adjustment' => 'stock_adjustment',
             'opname', 'stock_opname' => 'stock_opname',
             'transfer', 'stock_transfer' => 'stock_transfer_approval',
+            'conversion', 'stock_conversion', 'stock_conversion_approval' => 'stock_conversion_approval',
+            'stock_conversion_receive' => 'stock_conversion_receive',
             'po', 'purchase_order', 'purchase_order_approval' => 'purchase_order_approval',
             'purchase_order_receive' => 'purchase_order_receive',
             default => $module,
@@ -321,6 +326,50 @@ class InventorySodService
 
         if ($po->created_by === $user->id) {
             throw new \Exception('Pemisahan tugas aktif: Pembuat pesanan pembelian (PO) tidak dapat mencatat penerimaan fisik surat jalan untuk pesanan ini.');
+        }
+    }
+
+    /**
+     * Validasi apakah pengguna diizinkan menyetujui konversi stok.
+     *
+     * @throws \Exception
+     */
+    public function assertCanApproveConversion(StockConversion $conversion, User $user): void
+    {
+        $business = $conversion->business ?? $conversion->fromOutlet?->business ?? $user->business;
+
+        if (! $this->isRuleEnabled($business, 'stock_conversion_approval')) {
+            return;
+        }
+
+        if ($this->canBypass($business, $user)) {
+            return;
+        }
+
+        if ($conversion->created_by === $user->id) {
+            throw new \Exception('Pemisahan tugas aktif: Kamu tidak dapat menyetujui pengajuan konversi stok yang kamu buat sendiri. Silakan minta rekan kerja atau supervisormu untuk memeriksa dan menyetujuinya.');
+        }
+    }
+
+    /**
+     * Validasi apakah pengguna diizinkan mengonfirmasi penerimaan barang konversi stok (Opsi 2).
+     *
+     * @throws \Exception
+     */
+    public function assertCanReceiveConversion(StockConversion $conversion, User $user): void
+    {
+        $business = $conversion->business ?? $conversion->toOutlet?->business ?? $user->business;
+
+        if (! $this->isRuleEnabled($business, 'stock_conversion_receive')) {
+            return;
+        }
+
+        if ($this->canBypass($business, $user)) {
+            return;
+        }
+
+        if ($conversion->created_by === $user->id) {
+            throw new \Exception('Pemisahan tugas aktif: Pembuat dokumen konversi stok dilarang merangkap sebagai penerima barang.');
         }
     }
 }

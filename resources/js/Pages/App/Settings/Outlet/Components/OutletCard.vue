@@ -8,14 +8,22 @@
             <div class="flex items-start justify-between gap-2 mb-3">
                 <div class="flex items-center gap-2.5 min-w-0">
                     <div
-                        class="size-9 rounded-lg flex items-center justify-center shrink-0"
+                        class="size-9 rounded-lg flex items-center justify-center shrink-0 overflow-hidden"
                         :class="
-                            outlet.is_main_outlet
-                                ? 'bg-amber-100 text-amber-600'
-                                : 'bg-main/10 text-main'
+                            outlet.logo_url
+                                ? 'bg-slate-50 border border-slate-200'
+                                : outlet.is_main_outlet
+                                  ? 'bg-amber-100 text-amber-600'
+                                  : 'bg-main/10 text-main'
                         "
                     >
-                        <FontAwesomeIcon :icon="faStore" />
+                        <img
+                            v-if="outlet.logo_url"
+                            :src="outlet.logo_url"
+                            :alt="outlet.name"
+                            class="size-full object-contain p-0.5"
+                        />
+                        <FontAwesomeIcon v-else :icon="faStore" />
                     </div>
                     <div class="min-w-0">
                         <h4

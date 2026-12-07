@@ -10,6 +10,7 @@ use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Helpers\SummaryUser;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\App\Settings\UpdateInventoryConversionSettingRequest;
 use App\Http\Requests\App\Settings\UpdateInventorySodSettingRequest;
 use App\Models\Business;
 use App\Services\App\Inventory\InventorySodService;
@@ -33,8 +34,12 @@ class InventorySettingController extends Controller
         /** @var Business */
         $business = Auth::user()->business;
 
+        $activeOutletsCount = $business->outlets()->where('is_active', true)->count();
+
         return Inertia::render('Settings/Inventory/Index', [
             'sodSettings' => $business->getInventorySodSettings(),
+            'conversionSettings' => $business->getInventoryConversionSettings(),
+            'activeOutletsCount' => $activeOutletsCount,
         ]);
     }
 
@@ -74,6 +79,55 @@ class InventorySettingController extends Controller
             properties: [
                 'old' => $oldSod,
                 'new' => $settings['inventory_sod'],
+            ]
+        );
+
+        SummaryUser::cacheDelete($request->user()->id);
+
+        return redirect()->back()->with(
+            FlashDataVariable::SUCCESS->value,
+            ResourceMessage::UPDATE_SUCCESS
+        );
+    }
+
+    public function updateConversion(UpdateInventoryConversionSettingRequest $request): RedirectResponse
+    {
+        $validated = $request->validated();
+
+        /** @var Business */
+        $business = Auth::user()->business;
+
+        $hasTransferFeature = $business->hasFeature(FeatureEnum::STOCK_TRANSFERS)
+            || in_array(FeatureEnum::STOCK_TRANSFERS, $business->getAvailablePlanFeatures(), true);
+
+        if (! empty($validated['allow_cross_outlet']) && ! $hasTransferFeature) {
+            abort(403, 'Konversi stok lintas outlet memerlukan paket langganan yang mendukung Transfer Stok Antar Outlet.');
+        }
+
+        $settings = $business->settings ?? [];
+        $oldConversion = $settings['inventory_conversion'] ?? [];
+
+        $settings['inventory_conversion'] = [
+            'workflow_mode' => $validated['workflow_mode'],
+            'allow_cross_outlet' => $hasTransferFeature && (bool) ($validated['allow_cross_outlet'] ?? false),
+            'show_hpp' => array_key_exists('show_hpp', $validated)
+                ? (bool) $validated['show_hpp']
+                : ($oldConversion['show_hpp'] ?? true),
+        ];
+
+        $business->settings = $settings;
+        $business->save();
+
+        $this->auditLogger->log(
+            module: AuditModuleEnum::SETTINGS->value,
+            action: 'inventory_settings.conversion_updated',
+            description: 'Memperbarui konfigurasi alur konversi stok',
+            subject: $business,
+            causer: $request->user(),
+            businessId: $business->id,
+            properties: [
+                'old' => $oldConversion,
+                'new' => $settings['inventory_conversion'],
             ]
         );
 

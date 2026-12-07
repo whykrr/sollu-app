@@ -3,6 +3,7 @@
 namespace App\Http\Requests\App\Settings;
 
 use App\Enums\PermissionEnum;
+use App\Enums\ReceiptLogoSourceEnum;
 use App\Http\Requests\BaseInertiaFormRequest;
 use Illuminate\Validation\Rule;
 
@@ -26,6 +27,7 @@ class UpdateReceiptSettingRequest extends BaseInertiaFormRequest
             ],
             'paper_size' => ['required', 'string', 'in:58mm,80mm'],
             'show_logo' => ['required', 'boolean'],
+            'logo_source' => ['nullable', 'string', Rule::in(ReceiptLogoSourceEnum::values())],
             'custom_header_title' => ['nullable', 'string', 'max:100'],
             'header_notes' => ['nullable', 'string', 'max:255'],
             'show_address' => ['required', 'boolean'],

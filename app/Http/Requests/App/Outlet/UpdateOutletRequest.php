@@ -31,6 +31,8 @@ class UpdateOutletRequest extends FormRequest
             'email' => ['nullable', 'email', 'max:255'],
             'timezone' => ['nullable', 'string', 'max:50'],
             'currency_code' => ['nullable', 'string', 'max:3'],
+            'logo' => ['nullable', 'image', 'max:2048'],
+            'remove_logo' => ['nullable', 'boolean'],
         ];
     }
 }

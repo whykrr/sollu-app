@@ -412,7 +412,7 @@ paths:
     /sync/master:
         get:
             summary: Pull Master Data
-            description: Menarik seluruh master data toko (Produk, Kategori, Metode Pembayaran, Setting Outlet) untuk disimpan ke SQLite POS.
+            description: Menarik seluruh master data toko (Produk, Kategori, Metode Pembayaran, Setting Outlet) untuk disimpan ke SQLite POS. Payload `settings.receipt` menyertakan `show_logo`, `logo_source` (`outlet` | `business`), `resolved_logo_source` (`outlet` | `business` | `null`), dan `logo_url`.
             security:
                 - SanctumAuth: []
             parameters:
