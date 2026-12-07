@@ -34,7 +34,8 @@
                         Calon outlet
                         <strong>{{ outletAdditionEligibility.pending_invoice.outlet_name }}</strong>
                         (Invoice
-                        <strong>#{{ outletAdditionEligibility.pending_invoice.invoice_number }}</strong
+                        <strong
+                            >#{{ outletAdditionEligibility.pending_invoice.invoice_number }}</strong
                         >, sebesar
                         <strong>{{
                             formatIDR(outletAdditionEligibility.pending_invoice.total_amount)
@@ -48,9 +49,7 @@
                         >
                             sedang dalam antrean verifikasi bukti transfer.
                         </span>
-                        <span v-else>
-                            belum dibuat hingga pembayaran selesai diverifikasi.
-                        </span>
+                        <span v-else> belum dibuat hingga pembayaran selesai diverifikasi. </span>
                     </p>
                 </div>
             </div>
@@ -433,9 +432,13 @@ const handleAddOutlet = () => {
 
 onMounted(() => {
     const urlParams = new URLSearchParams(window.location.search)
-    if (urlParams.get('open_create') === '1' && props.outletAdditionEligibility?.can_add !== false) {
+    if (
+        urlParams.get('open_create') === '1' &&
+        props.outletAdditionEligibility?.can_add !== false
+    ) {
         handleAddOutlet()
-        const cleanUrl = window.location.protocol + '//' + window.location.host + window.location.pathname
+        const cleanUrl =
+            window.location.protocol + '//' + window.location.host + window.location.pathname
         window.history.replaceState({ path: cleanUrl }, '', cleanUrl)
     }
 })

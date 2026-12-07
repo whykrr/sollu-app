@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\Master;
 
+use App\Constants\FlashDataVariable;
 use App\Enums\FeatureEnum;
 use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
+use App\Exports\Master\AutoSizedArraySheet;
 use App\Jobs\Master\ExportProductJob;
 use App\Jobs\Master\ImportProductJob;
 use App\Models\Business;
@@ -20,10 +22,16 @@ use App\Models\SubscriptionPlan;
 use App\Models\Uom;
 use App\Models\User;
 use App\Services\App\Inventory\InventoryCostingService;
+use App\Services\App\Master\ProductTransferLockService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Maatwebsite\Excel\Concerns\ShouldAutoSize;
+use Maatwebsite\Excel\Concerns\WithStyles;
 use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -129,7 +137,8 @@ class ProductImportExportTest extends TestCase
             ->get("http://{$this->appDomain}/master/products/import-template");
 
         $templateResponse->assertStatus(200);
-        $templateSheets = Excel::toArray(new class {}, $templateResponse->getFile()->getPathname());
+        $templatePath = $templateResponse->getFile()->getPathname();
+        $templateSheets = Excel::toArray(new class {}, $templatePath);
         $templateHeaders = $templateSheets[0][0] ?? [];
 
         $exportJob = new ExportProductJob($this->user, $this->business->id, ['product_type' => 'basic']);
@@ -139,8 +148,29 @@ class ProductImportExportTest extends TestCase
         $this->assertNotContains('Tipe Produk', $templateHeaders);
         $this->assertNotContains('Harga Dasar', $templateHeaders);
         $this->assertContains('Harga Jual', $templateHeaders);
-        $this->assertContains('Stok Awal', $templateHeaders);
+        $this->assertNotContains('Stok Awal', $templateHeaders);
+        $this->assertContains('Stok Awal: Cabang Alpha', $templateHeaders);
+        $this->assertContains('Stok Awal: Cabang Beta', $templateHeaders);
         $this->assertContains('Harga Beli', $templateHeaders);
+        $this->assertContains('Outlet: Cabang Alpha', $templateHeaders);
+        $this->assertContains('Outlet: Cabang Beta', $templateHeaders);
+
+        // Verify template workbook uses auto-fit column widths and bold headers
+        $spreadsheet = IOFactory::load($templatePath);
+        foreach ($spreadsheet->getAllSheets() as $worksheet) {
+            $this->assertTrue($worksheet->getStyle('A1')->getFont()->getBold());
+            $this->assertTrue($worksheet->getColumnDimension('A')->getWidth() > 0);
+        }
+
+        // Single-outlet business still uses single 'Stok Awal' column
+        $this->outletB->update(['is_active' => false]);
+        $singleTemplateResponse = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/master/products/import-template");
+        $singleTemplateResponse->assertStatus(200);
+        $singleSheets = Excel::toArray(new class {}, $singleTemplateResponse->getFile()->getPathname());
+        $singleHeaders = $singleSheets[0][0] ?? [];
+        $this->assertContains('Stok Awal', $singleHeaders);
+        $this->assertNotContains('Stok Awal: Cabang Alpha', $singleHeaders);
     }
 
     public function test_import_supports_uom_by_name_and_symbol_case_insensitively(): void
@@ -324,10 +354,162 @@ class ProductImportExportTest extends TestCase
         $this->assertEquals(18000, (float) $mapped['Harga Jual']);
         $this->assertEquals('Pieces', $mapped['Satuan']);
         $this->assertEquals(6, (float) $mapped['Minimum Stok']);
-        $this->assertSame('', (string) ($mapped['Stok Awal'] ?? ''));
+        $this->assertSame('', (string) ($mapped['Stok Awal: Cabang Alpha'] ?? ''));
+        $this->assertSame('', (string) ($mapped['Stok Awal: Cabang Beta'] ?? ''));
         $this->assertSame('', (string) ($mapped['Harga Beli'] ?? ''));
         $this->assertEquals('Ya', $mapped['Outlet: Cabang Alpha']);
         $this->assertEquals('Tidak', $mapped['Outlet: Cabang Beta']);
+    }
+
+    public function test_import_per_outlet_initial_stock_records_distinct_stocks_for_single_and_variant_products(): void
+    {
+        Storage::fake('local');
+
+        $csvContent = implode("\n", [
+            'SKU,Barcode,Nama Produk,Kategori,Deskripsi,Nama Varian 1,Opsi Varian 1,Nama Varian 2,Opsi Varian 2,Harga Jual,Satuan,Lacak Stok,Minimum Stok,Stok Awal: Cabang Alpha,Stok Awal: Cabang Beta,Harga Beli,Status Tampil,Outlet: Cabang Alpha,Outlet: Cabang Beta',
+            'MO-SINGLE-1,8990006001,Kopi Arabika,Minuman,Single multi outlet,,,,,30000,Pcs,Ya,5,50,12,15000,Ya,Ya,Ya',
+            'MO-SINGLE-2,8990006002,Kopi Robusta,Minuman,Beta disabled,,,,,25000,Pcs,Ya,3,40,99,12000,Ya,Ya,Tidak',
+            'MO-VAR-01,,Jaket Hoodie,Pakaian,Hoodie,,,,,120000,Pcs,Ya,,,,,Ya,Ya,Ya',
+            'MO-VAR-01-M,8990006003,,,,Ukuran,M,,,120000,,,4,25,8,70000,,,',
+            'MO-VAR-01-L,8990006004,,,,Ukuran,L,,,130000,,,4,10,30,75000,,,',
+        ]);
+
+        Storage::disk('local')->put('imports/multi_outlet_stock.csv', $csvContent);
+        (new ImportProductJob($this->user, 'imports/multi_outlet_stock.csv', $this->business->id))->handle();
+
+        // Single product enabled at both outlets gets different stocks per outlet
+        $single1 = ProductItem::where('business_id', $this->business->id)->where('sku', 'MO-SINGLE-1')->firstOrFail();
+        $inv1 = InventoryItem::where('product_item_id', $single1->id)->firstOrFail();
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $inv1->id,
+            'outlet_id' => $this->outletA->id,
+            'current_stock' => 50,
+            'average_cost' => 15000,
+        ]);
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $inv1->id,
+            'outlet_id' => $this->outletB->id,
+            'current_stock' => 12,
+            'average_cost' => 15000,
+        ]);
+
+        // Disabled outlet ignores Stok Awal: Cabang Beta
+        $single2 = ProductItem::where('business_id', $this->business->id)->where('sku', 'MO-SINGLE-2')->firstOrFail();
+        $inv2 = InventoryItem::where('product_item_id', $single2->id)->firstOrFail();
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $inv2->id,
+            'outlet_id' => $this->outletA->id,
+            'current_stock' => 40,
+        ]);
+        $this->assertDatabaseMissing('inventory_balances', [
+            'inventory_item_id' => $inv2->id,
+            'outlet_id' => $this->outletB->id,
+        ]);
+
+        // Variant items each get distinct stocks per outlet
+        $varM = ProductItem::where('business_id', $this->business->id)->where('sku', 'MO-VAR-01-M')->firstOrFail();
+        $invM = InventoryItem::where('product_item_id', $varM->id)->firstOrFail();
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $invM->id,
+            'outlet_id' => $this->outletA->id,
+            'current_stock' => 25,
+            'average_cost' => 70000,
+        ]);
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $invM->id,
+            'outlet_id' => $this->outletB->id,
+            'current_stock' => 8,
+            'average_cost' => 70000,
+        ]);
+
+        $varL = ProductItem::where('business_id', $this->business->id)->where('sku', 'MO-VAR-01-L')->firstOrFail();
+        $invL = InventoryItem::where('product_item_id', $varL->id)->firstOrFail();
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $invL->id,
+            'outlet_id' => $this->outletA->id,
+            'current_stock' => 10,
+            'average_cost' => 75000,
+        ]);
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $invL->id,
+            'outlet_id' => $this->outletB->id,
+            'current_stock' => 30,
+            'average_cost' => 75000,
+        ]);
+    }
+
+    public function test_import_and_export_are_locked_while_transfer_job_is_running_and_unlock_on_completion(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+
+        $lockService = app(ProductTransferLockService::class);
+        $this->assertNull($lockService->getActiveJob($this->business->id));
+
+        // 1. Acquire lock via import endpoint
+        $file = UploadedFile::fake()->create('products.csv', 10, 'text/csv');
+        $importResponse = $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/master/products/import", [
+                'file' => $file,
+            ]);
+
+        $importResponse->assertSessionHas(FlashDataVariable::SUCCESS->value);
+        Queue::assertPushed(ImportProductJob::class);
+        $this->assertNotNull($lockService->getActiveJob($this->business->id));
+
+        // 2. Index page passes activeTransferJob prop
+        $indexResponse = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/master/products");
+        $indexResponse->assertStatus(200);
+        $indexResponse->assertInertia(fn ($page) => $page
+            ->where('activeTransferJob.type', 'import')
+            ->where('activeTransferJob.module', 'Produk')
+        );
+
+        // 3. Subsequent export & import requests on BOTH products and services are rejected while locked
+        $blockedExport = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/master/products/export");
+        $blockedExport->assertSessionHas(FlashDataVariable::FAILED->value);
+
+        $blockedImport = $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/master/products/import", [
+                'file' => UploadedFile::fake()->create('products2.csv', 10, 'text/csv'),
+            ]);
+        $blockedImport->assertSessionHas(FlashDataVariable::FAILED->value);
+
+        $blockedServiceExport = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/master/services/export");
+        $blockedServiceExport->assertSessionHas(FlashDataVariable::FAILED->value);
+
+        Queue::assertNotPushed(ExportProductJob::class);
+        Queue::assertPushed(ImportProductJob::class, 1);
+
+        // 4. Failed or completed job releases lock
+        $job = new ImportProductJob($this->user, 'imports/missing.csv', $this->business->id);
+        $job->handle();
+        $this->assertNull($lockService->getActiveJob($this->business->id));
+
+        // 5. Export can now be dispatched
+        $exportResponse = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/master/products/export");
+        $exportResponse->assertSessionHas(FlashDataVariable::SUCCESS->value);
+        Queue::assertPushed(ExportProductJob::class, 1);
+
+        // Failed callback also releases lock
+        (new ExportProductJob($this->user, $this->business->id))->failed(new \RuntimeException('Worker timeout'));
+        $this->assertNull($lockService->getActiveJob($this->business->id));
+    }
+
+    public function test_auto_sized_array_sheet_implements_auto_size_and_styles(): void
+    {
+        $sheet = new AutoSizedArraySheet(
+            rows: [['SKU-1', 'Produk A']],
+            sheetTitle: 'Test Sheet',
+            headings: ['SKU', 'Nama Produk']
+        );
+
+        $this->assertInstanceOf(ShouldAutoSize::class, $sheet);
+        $this->assertInstanceOf(WithStyles::class, $sheet);
     }
 
     public function test_import_rejects_negative_initial_stock_or_purchase_price(): void

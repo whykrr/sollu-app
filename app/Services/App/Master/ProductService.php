@@ -20,6 +20,7 @@ use App\Services\App\Inventory\StockAdjustmentService;
 use App\Services\Core\ImageOptimizerService;
 use App\Services\Pos\PosNudgeQueueService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -61,7 +62,8 @@ class ProductService
             $isShow = (bool) ($data['is_show'] ?? true);
 
             // 2. Feature Gating Resolution
-            $business = Business::findCached($data['business_id']) ?? Business::find($data['business_id']);
+            $business = $data['_preloaded_business'] ?? Business::findCached($data['business_id']) ?? Business::find($data['business_id']);
+            $data['_preloaded_business'] = $business;
             $hasActiveSub = $business && $business->getActiveSubscriptionWithPlan();
 
             $canUseVariant = ! $hasActiveSub || $business->hasFeature(FeatureEnum::PRODUCT_VARIANT);
@@ -94,7 +96,12 @@ class ProductService
             ]);
 
             // 3. Outlets Sync & Resolution
-            $activeOutletIds = $this->syncProductOutlets($product, $data['outlets'] ?? null);
+            $activeOutletIds = $this->syncProductOutlets(
+                $product,
+                $data['outlets'] ?? null,
+                true,
+                $data['_preloaded_active_outlet_ids'] ?? null
+            );
 
             // 4. Unified Item Pattern
             if (! $product->has_variant) {
@@ -122,6 +129,7 @@ class ProductService
                         'min_stock' => $data['minimum_stock'] ?? ($data['min_stock'] ?? 0),
                     ], $activeOutletIds);
 
+                    $data['_is_new_inventory_item'] = $invItem->wasRecentlyCreated;
                     $this->recordInitialStocksForProductItem($product, $invItem, $data, $activeOutletIds);
                 }
 
@@ -324,7 +332,8 @@ class ProductService
                 : (bool) $product->is_show;
 
             // Feature Gating Evaluation
-            $business = Business::findCached($product->business_id) ?? Business::find($product->business_id);
+            $business = $data['_preloaded_business'] ?? Business::findCached($product->business_id) ?? Business::find($product->business_id);
+            $data['_preloaded_business'] = $business;
             $hasActiveSub = $business && $business->getActiveSubscriptionWithPlan();
 
             $canUseVariant = ! $hasActiveSub || $business->hasFeature(FeatureEnum::PRODUCT_VARIANT);
@@ -355,11 +364,16 @@ class ProductService
                 'purchasable' => array_key_exists('purchasable', $data) ? (bool) $data['purchasable'] : (bool) $product->purchasable,
             ]);
 
-            $activeOutletIds = $this->syncProductOutlets($product, $data['outlets'] ?? null);
+            $activeOutletIds = $this->syncProductOutlets(
+                $product,
+                $data['outlets'] ?? null,
+                false,
+                $data['_preloaded_active_outlet_ids'] ?? null
+            );
 
             // Single Product Unified Item Handling
             if ($product->isBasic() && ! $product->has_variant) {
-                $existingItems = ProductItem::where('product_id', $product->id)->get();
+                $existingItems = ProductItem::where('product_id', $product->id)->with('inventoryItem')->get();
                 $defaultItem = $existingItems->firstWhere('variant_combination', null) ?? $existingItems->first();
 
                 $sku = array_key_exists('code', $data) ? $data['code'] : ($defaultItem?->sku ?: $product->code);
@@ -422,6 +436,7 @@ class ProductService
 
                     $invItem = $this->inventoryService->linkInventoryItem($defaultItem, $invItemData, $activeOutletIds);
 
+                    $data['_is_new_inventory_item'] = $invItem->wasRecentlyCreated;
                     $this->recordInitialStocksForProductItem($product, $invItem, $data, $activeOutletIds);
                 } elseif ($defaultItem->inventoryItem) {
                     $defaultItem->inventoryItem->update(['is_active' => false]);
@@ -505,7 +520,7 @@ class ProductService
                 $this->processProductImages($product, $data['images']);
             }
 
-            $this->auditLogService->log($product->business_id, 'product', $product->id, 'updated', $before, $product->fresh()->toArray());
+            $this->auditLogService->log($product->business_id, 'product', $product->id, 'updated', $before, $product->toArray());
 
             return $product;
         });
@@ -519,27 +534,49 @@ class ProductService
         $optionMap = [];
         $currentGroupIds = [];
         $deletedOptionsCount = 0;
+
+        $existingGroups = $product->variantGroups()->with('options')->get()->keyBy('name');
+
         foreach ($data['variants'] as $idx => $vData) {
-            $vg = $product->variantGroups()->firstOrCreate(
-                ['name' => $vData['name']],
-                ['sort_order' => $idx]
-            );
-            $vg->update(['sort_order' => $idx]);
+            $vg = $existingGroups->get($vData['name']);
+            if (! $vg) {
+                $vg = $product->variantGroups()->create([
+                    'name' => $vData['name'],
+                    'sort_order' => $idx,
+                ]);
+                $existingOpts = collect();
+            } else {
+                if ((int) $vg->sort_order !== (int) $idx) {
+                    $vg->update(['sort_order' => $idx]);
+                }
+                $existingOpts = $vg->relationLoaded('options') ? $vg->options->keyBy('name') : collect();
+            }
             $currentGroupIds[] = $vg->id;
 
             $currentOptionIds = [];
             foreach ($vData['options'] as $oIdx => $oData) {
-                $opt = $vg->options()->firstOrCreate(
-                    ['name' => $oData['name']],
-                    ['sort_order' => $oIdx]
-                );
-                $opt->update(['sort_order' => $oIdx]);
+                $opt = $existingOpts->get($oData['name']);
+                if (! $opt) {
+                    $opt = $vg->options()->create([
+                        'name' => $oData['name'],
+                        'sort_order' => $oIdx,
+                    ]);
+                } elseif ((int) $opt->sort_order !== (int) $oIdx) {
+                    $opt->update(['sort_order' => $oIdx]);
+                }
                 $currentOptionIds[] = $opt->id;
                 $optionMap[$vData['name'].':'.$oData['name']] = $opt->id;
             }
-            $deletedOptionsCount += $vg->options()->whereNotIn('id', $currentOptionIds)->delete();
+
+            if ($existingOpts->pluck('id')->diff($currentOptionIds)->isNotEmpty()) {
+                $deletedOptionsCount += $vg->options()->whereNotIn('id', $currentOptionIds)->delete();
+            }
         }
-        $deletedGroupsCount = $product->variantGroups()->whereNotIn('id', $currentGroupIds)->delete();
+
+        $deletedGroupsCount = 0;
+        if ($existingGroups->pluck('id')->diff($currentGroupIds)->isNotEmpty()) {
+            $deletedGroupsCount = $product->variantGroups()->whereNotIn('id', $currentGroupIds)->delete();
+        }
 
         if (($deletedOptionsCount > 0 || $deletedGroupsCount > 0) && ! $product->wasChanged()) {
             $product->touch();
@@ -547,9 +584,12 @@ class ProductService
 
         $processedItemIds = [];
         if (isset($data['variant_combinations'])) {
-            $existingItems = ProductItem::where('product_id', $product->id)->get();
+            $existingItems = ProductItem::where('product_id', $product->id)
+                ->with(['inventoryItem', 'variantGroupOptions:id'])
+                ->get();
             $existingBySku = $existingItems->whereNotNull('sku')->keyBy('sku');
             $existingByCombo = $existingItems->whereNotNull('variant_combination')->keyBy('variant_combination');
+            $existingPrices = $product->prices()->get();
 
             foreach ($data['variant_combinations'] as $combo) {
                 $optIds = [];
@@ -633,9 +673,19 @@ class ProductService
 
                 $processedItemIds[] = $invItem->id;
 
-                // Sync pivot table product_item_variant_group_options
+                // Sync pivot table product_item_variant_group_options only when changed
                 if (! empty($optIds)) {
-                    $invItem->variantGroupOptions()->sync($optIds);
+                    $currentOptIds = $invItem->relationLoaded('variantGroupOptions')
+                        ? $invItem->variantGroupOptions->pluck('id')->all()
+                        : [];
+                    $sortedTarget = $optIds;
+                    $sortedCurrent = $currentOptIds;
+                    sort($sortedTarget);
+                    sort($sortedCurrent);
+
+                    if ($sortedTarget !== $sortedCurrent) {
+                        $invItem->variantGroupOptions()->sync($optIds);
+                    }
                 }
 
                 if ($isTrackInventory && $isActive) {
@@ -648,19 +698,27 @@ class ProductService
                     ]);
                 }
 
+                $itemPrices = $existingPrices->where('product_item_id', $invItem->id);
+
                 if (isset($combo['price'])) {
-                    $product->prices()->updateOrCreate(
-                        [
+                    $basePriceRow = $itemPrices->firstWhere('outlet_id', null);
+                    if ($basePriceRow) {
+                        if ((float) $basePriceRow->amount !== (float) $combo['price']) {
+                            $basePriceRow->update(['amount' => $combo['price']]);
+                        }
+                    } else {
+                        $product->prices()->create([
                             'outlet_id' => null,
                             'product_item_id' => $invItem->id,
-                        ],
-                        [
                             'amount' => $combo['price'],
-                        ]
-                    );
+                        ]);
+                    }
                 }
 
-                $product->prices()->where('product_item_id', $invItem->id)->whereNotNull('outlet_id')->delete();
+                $hasExistingOutletPrices = $itemPrices->whereNotNull('outlet_id')->isNotEmpty();
+                if ($hasExistingOutletPrices) {
+                    $product->prices()->where('product_item_id', $invItem->id)->whereNotNull('outlet_id')->delete();
+                }
                 if (! empty($combo['outlet_prices'])) {
                     foreach ($combo['outlet_prices'] as $op) {
                         $product->prices()->create([
@@ -793,7 +851,7 @@ class ProductService
                 'purchasable' => false,
             ]);
 
-            $this->syncProductOutlets($service, $data['outlets'] ?? null);
+            $this->syncProductOutlets($service, $data['outlets'] ?? null, true, $data['_preloaded_active_outlet_ids'] ?? null);
 
             // Single default item
             $defaultItem = ProductItem::where('product_id', $service->id)->first();
@@ -865,7 +923,7 @@ class ProductService
                 $this->processProductImages($service, $data['images']);
             }
 
-            $this->auditLogService->log($service->business_id, 'product', $service->id, 'updated', $before, $service->fresh()->toArray());
+            $this->auditLogService->log($service->business_id, 'product', $service->id, 'updated', $before, $service->toArray());
 
             return $service;
         });
@@ -908,10 +966,20 @@ class ProductService
 
     /**
      * Helper to sync product outlets and return active outlet IDs.
+     *
+     * @param  array<int, string>|null  $preloadedActiveOutletIds
      */
-    protected function syncProductOutlets(Product $product, ?array $outletsData): array
-    {
+    protected function syncProductOutlets(
+        Product $product,
+        ?array $outletsData,
+        bool $isNewProduct = false,
+        ?array $preloadedActiveOutletIds = null
+    ): array {
         $activeOutletIds = [];
+        $businessActiveOutletIds = $preloadedActiveOutletIds ?? Outlet::where('business_id', $product->business_id)
+            ->where('is_active', true)
+            ->pluck('id')
+            ->all();
 
         if (! empty($outletsData)) {
             $syncData = [];
@@ -928,9 +996,13 @@ class ProductService
 
             // Preserve existing pivot rows & active business outlets as is_enabled=false instead of hard-detaching
             // so outlet_product.updated_at stays intact for POS delta sync disable detection.
+            $existingPivotOutletIds = $isNewProduct
+                ? []
+                : DB::table('outlet_product')->where('product_id', $product->id)->pluck('outlet_id')->all();
+
             $knownOutletIds = array_values(array_unique(array_merge(
-                Outlet::where('business_id', $product->business_id)->where('is_active', true)->pluck('id')->all(),
-                DB::table('outlet_product')->where('product_id', $product->id)->pluck('outlet_id')->all(),
+                $businessActiveOutletIds,
+                $existingPivotOutletIds,
             )));
             foreach ($knownOutletIds as $knownOutletId) {
                 if (! array_key_exists($knownOutletId, $syncData)) {
@@ -947,13 +1019,9 @@ class ProductService
                 app(PosNudgeQueueService::class)->queueSignalsForOutlets($mutatedOutletIds, 'product');
             }
         } else {
-            $businessOutlets = Outlet::where('business_id', $product->business_id)
-                ->where('is_active', true)
-                ->pluck('id');
-
-            if ($businessOutlets->isNotEmpty()) {
+            if (! empty($businessActiveOutletIds)) {
                 $syncData = [];
-                foreach ($businessOutlets as $outletId) {
+                foreach ($businessActiveOutletIds as $outletId) {
                     $syncData[$outletId] = [
                         'is_enabled' => true,
                         'is_available' => true,
@@ -1051,6 +1119,9 @@ class ProductService
         $stockPayload = array_merge($combo, [
             'user' => $data['user'] ?? null,
             'skip_initial_stock_if_has_stock' => $data['skip_initial_stock_if_has_stock'] ?? false,
+            '_is_new_inventory_item' => $invItem->wasRecentlyCreated,
+            '_preloaded_business' => $data['_preloaded_business'] ?? null,
+            '_preloaded_outlets_by_id' => $data['_preloaded_outlets_by_id'] ?? null,
         ]);
 
         $this->recordInitialStocksForProductItem($product, $invItem, $stockPayload, $activeOutletIds);
@@ -1065,17 +1136,21 @@ class ProductService
         array $data,
         ?array $activeOutletIds = null
     ): void {
-        $business = $product->business ?? Business::find($product->business_id);
+        $business = $data['_preloaded_business'] ?? $product->business ?? Business::findCached($product->business_id) ?? Business::find($product->business_id);
         if (! $business) {
             return;
         }
 
         $actor = $data['user'] ?? auth()->user();
         $skipIfHasStock = (bool) ($data['skip_initial_stock_if_has_stock'] ?? false);
+        $isNewInventoryItem = (bool) ($data['_is_new_inventory_item'] ?? false);
+        $preloadedOutletsById = $data['_preloaded_outlets_by_id'] ?? [];
 
         // 1. Jika ada alokasi per-outlet khusus (misal array initial_stocks)
         if (! empty($data['initial_stocks']) && is_array($data['initial_stocks'])) {
-            $outletCache = [];
+            $pendingEntries = [];
+            $neededOutletIds = [];
+
             foreach ($data['initial_stocks'] as $stockEntry) {
                 $outletId = $stockEntry['outlet_id'] ?? null;
                 $qty = isset($stockEntry['qty'])
@@ -1086,10 +1161,60 @@ class ProductService
                     : (isset($stockEntry['unit_cost']) ? (float) $stockEntry['unit_cost'] : 0.0);
 
                 if ($outletId && $qty > 0) {
-                    $outlet = $outletCache[$outletId] ??= Outlet::find($outletId);
-                    if ($outlet && $outlet->business_id === $product->business_id) {
-                        $this->applyInitialStockForOutlet($business, $outlet, $invItem, $product, $qty, $cost, $actor, $skipIfHasStock);
-                    }
+                    $pendingEntries[] = [
+                        'outlet_id' => $outletId,
+                        'qty' => $qty,
+                        'cost' => $cost,
+                    ];
+                    $neededOutletIds[] = $outletId;
+                }
+            }
+
+            if (empty($pendingEntries)) {
+                return;
+            }
+
+            $neededOutletIds = array_values(array_unique($neededOutletIds));
+            $missingOutletIds = array_values(array_diff($neededOutletIds, array_keys($preloadedOutletsById)));
+            if (! empty($missingOutletIds)) {
+                $fetched = Outlet::where('business_id', $product->business_id)
+                    ->whereIn('id', $missingOutletIds)
+                    ->get()
+                    ->keyBy('id')
+                    ->all();
+                $preloadedOutletsById = $preloadedOutletsById + $fetched;
+            }
+
+            $validOutletIds = [];
+            foreach ($neededOutletIds as $oid) {
+                if (isset($preloadedOutletsById[$oid]) && $preloadedOutletsById[$oid]->business_id === $product->business_id) {
+                    $validOutletIds[] = $oid;
+                }
+            }
+
+            [$existingStockOutletSet, $movementsByOutlet] = $this->preloadInitialStockState(
+                $invItem,
+                $validOutletIds,
+                $skipIfHasStock,
+                $isNewInventoryItem
+            );
+
+            foreach ($pendingEntries as $entry) {
+                $outlet = $preloadedOutletsById[$entry['outlet_id']] ?? null;
+                if ($outlet && $outlet->business_id === $product->business_id) {
+                    $this->applyInitialStockForOutlet(
+                        $business,
+                        $outlet,
+                        $invItem,
+                        $product,
+                        $entry['qty'],
+                        $entry['cost'],
+                        $actor,
+                        $skipIfHasStock,
+                        $isNewInventoryItem,
+                        $existingStockOutletSet,
+                        $movementsByOutlet->get($outlet->id)
+                    );
                 }
             }
 
@@ -1109,16 +1234,72 @@ class ProductService
             }
 
             if ($targetOutletId) {
-                $outlet = Outlet::find($targetOutletId);
+                $outlet = $preloadedOutletsById[$targetOutletId] ?? Outlet::find($targetOutletId);
                 if ($outlet) {
-                    $this->applyInitialStockForOutlet($business, $outlet, $invItem, $product, $qty, $cost, $actor, $skipIfHasStock);
+                    [$existingStockOutletSet, $movementsByOutlet] = $this->preloadInitialStockState(
+                        $invItem,
+                        [$outlet->id],
+                        $skipIfHasStock,
+                        $isNewInventoryItem
+                    );
+
+                    $this->applyInitialStockForOutlet(
+                        $business,
+                        $outlet,
+                        $invItem,
+                        $product,
+                        $qty,
+                        $cost,
+                        $actor,
+                        $skipIfHasStock,
+                        $isNewInventoryItem,
+                        $existingStockOutletSet,
+                        $movementsByOutlet->get($outlet->id)
+                    );
                 }
             }
         }
     }
 
     /**
+     * Preload balances with positive stock and inventory movements across target outlets in at most 2 batch queries.
+     *
+     * @param  array<int, string>  $outletIds
+     * @return array{0: array<string, int>, 1: Collection}
+     */
+    protected function preloadInitialStockState(
+        InventoryItem $invItem,
+        array $outletIds,
+        bool $skipIfHasStock,
+        bool $isNewInventoryItem
+    ): array {
+        if ($isNewInventoryItem || empty($outletIds)) {
+            return [[], collect()];
+        }
+
+        $existingStockOutletSet = $skipIfHasStock
+            ? array_flip(
+                InventoryBalance::where('inventory_item_id', $invItem->id)
+                    ->whereIn('outlet_id', $outletIds)
+                    ->where('current_stock', '>', 0)
+                    ->pluck('outlet_id')
+                    ->all()
+            )
+            : [];
+
+        $movementsByOutlet = InventoryMovement::where('inventory_item_id', $invItem->id)
+            ->whereIn('outlet_id', $outletIds)
+            ->select(['id', 'outlet_id', 'movement_type', 'reference_type', 'reference_id'])
+            ->get()
+            ->groupBy('outlet_id');
+
+        return [$existingStockOutletSet, $movementsByOutlet];
+    }
+
+    /**
      * Terapkan stok awal pada outlet tertentu (baik create baru maupun update jika masih eligible).
+     *
+     * @param  array<string, int>  $existingStockOutletSet
      */
     protected function applyInitialStockForOutlet(
         Business $business,
@@ -1128,32 +1309,40 @@ class ProductService
         float $qty,
         float $cost,
         ?User $actor = null,
-        bool $skipIfHasStock = false
+        bool $skipIfHasStock = false,
+        bool $isNewInventoryItem = false,
+        array $existingStockOutletSet = [],
+        ?Collection $outletMovements = null
     ): void {
-        if ($skipIfHasStock) {
-            $hasExistingBalance = InventoryBalance::where('inventory_item_id', $invItem->id)
-                ->where('outlet_id', $outlet->id)
-                ->where('current_stock', '>', 0)
-                ->exists();
+        if ($isNewInventoryItem) {
+            $this->stockAdjustmentService->recordSystemInitialStockAdjustment(
+                business: $business,
+                outlet: $outlet,
+                item: $invItem,
+                qty: $qty,
+                unitCost: $cost,
+                user: $actor,
+                notes: 'Stok awal produk'
+            );
 
-            $hasAnyMovement = InventoryMovement::where('inventory_item_id', $invItem->id)
-                ->where('outlet_id', $outlet->id)
-                ->exists();
+            return;
+        }
+
+        $outletMovements ??= collect();
+
+        if ($skipIfHasStock) {
+            $hasExistingBalance = isset($existingStockOutletSet[$outlet->id]);
+            $hasAnyMovement = $outletMovements->isNotEmpty();
 
             if ($hasExistingBalance || $hasAnyMovement) {
                 return;
             }
         }
 
-        $initialMovement = InventoryMovement::where('inventory_item_id', $invItem->id)
-            ->where('outlet_id', $outlet->id)
-            ->where('movement_type', InventoryMovementType::Adjustment)
-            ->first();
-
-        $hasOtherMovements = InventoryMovement::where('inventory_item_id', $invItem->id)
-            ->where('outlet_id', $outlet->id)
-            ->where('movement_type', '!=', InventoryMovementType::Adjustment)
-            ->exists();
+        $initialMovement = $outletMovements->firstWhere('movement_type', InventoryMovementType::Adjustment);
+        $hasOtherMovements = $outletMovements->contains(
+            fn ($m) => $m->movement_type !== InventoryMovementType::Adjustment
+        );
 
         if ($initialMovement) {
             if (! $hasOtherMovements) {

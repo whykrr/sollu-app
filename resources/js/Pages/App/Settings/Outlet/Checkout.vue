@@ -96,19 +96,24 @@
 
                     <!-- 2. Rincian Prorate Langganan -->
                     <div class="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-                        <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                        <div
+                            class="flex items-center justify-between border-b border-slate-100 pb-2.5"
+                        >
                             <div>
                                 <h3 class="text-sm font-bold text-slate-900">
                                     Perhitungan Prorate Langganan
                                 </h3>
                                 <p class="text-[11px] text-slate-500">
-                                    Menyesuaikan sisa masa aktif paket {{ plan?.name }} Anda saat ini
+                                    Menyesuaikan sisa masa aktif paket {{ plan?.name }} Anda saat
+                                    ini
                                 </p>
                             </div>
                             <span
                                 class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100 text-[11px] font-semibold"
                             >
-                                {{ subscription?.billing_cycle === 'yearly' ? 'Tahunan' : 'Bulanan' }}
+                                {{
+                                    subscription?.billing_cycle === 'yearly' ? 'Tahunan' : 'Bulanan'
+                                }}
                             </span>
                         </div>
 
@@ -146,7 +151,9 @@
                         >
                             <FontAwesomeIcon :icon="faInfoCircle" class="mt-0.5 shrink-0" />
                             <p class="leading-relaxed">
-                                Biaya prorate dihitung proporsional ({{ proration.remaining_days }}
+                                Biaya prorate dihitung proporsional ({{
+                                    proration.remaining_days
+                                }}
                                 / {{ proration.total_cycle_days }} &times;
                                 {{ formatIDR(proration.unit_price) }}). Pada periode perpanjangan
                                 berikutnya, tagihan akan mencakup {{ activeOutletsCount + 1 }}
@@ -175,7 +182,9 @@
                                 "
                                 @click="form.payment_method = 'midtrans'"
                             >
-                                <div class="p-2 bg-blue-50 text-blue-600 rounded-lg shrink-0 mt-0.5">
+                                <div
+                                    class="p-2 bg-blue-50 text-blue-600 rounded-lg shrink-0 mt-0.5"
+                                >
                                     <FontAwesomeIcon :icon="faCreditCard" class="w-4 h-4" />
                                 </div>
                                 <div class="flex-1 pr-5">

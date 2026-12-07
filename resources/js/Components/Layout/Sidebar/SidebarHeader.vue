@@ -1,5 +1,5 @@
 <template>
-    <div>
+    <div class="pt-[env(safe-area-inset-top,0px)]">
         <div class="flex justify-between items-center px-3 min-h-14 relative">
             <Link :href="route('overview')" class="flex items-center">
                 <img src="img/logo-colored.png" class="h-8 w-auto" alt="Sollu" />

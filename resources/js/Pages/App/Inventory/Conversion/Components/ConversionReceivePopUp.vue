@@ -112,7 +112,11 @@
                     :disabled="form.processing"
                     @click="submit"
                 >
-                    <FontAwesomeIcon v-if="form.processing" :icon="faSpinner" class="animate-spin" />
+                    <FontAwesomeIcon
+                        v-if="form.processing"
+                        :icon="faSpinner"
+                        class="animate-spin"
+                    />
                     <span>Konfirmasi Penerimaan</span>
                 </button>
             </div>

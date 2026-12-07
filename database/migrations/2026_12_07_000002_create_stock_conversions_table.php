@@ -29,6 +29,7 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique(['business_id', 'conversion_number'], 'sc_biz_number_unique');
+            $table->index(['business_id', 'created_at'], 'sc_biz_created_idx');
             $table->index(['business_id', 'status'], 'sc_biz_status_idx');
             $table->index(['business_id', 'from_outlet_id'], 'sc_biz_from_outlet_idx');
             $table->index(['business_id', 'to_outlet_id'], 'sc_biz_to_outlet_idx');

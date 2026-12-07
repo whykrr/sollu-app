@@ -20,22 +20,22 @@ class ProductResource extends JsonResource
         $inventoryItems = $productItems->pluck('inventoryItem')->filter();
         $inventoryItemIds = $inventoryItems->pluck('id')->all();
 
-        $lockedPairs = ! empty($inventoryItemIds)
-            ? InventoryMovement::whereIn('inventory_item_id', $inventoryItemIds)
-                ->where('movement_type', '!=', InventoryMovementType::Adjustment)
-                ->select('inventory_item_id', 'outlet_id')
-                ->distinct()
-                ->get()
-                ->groupBy('inventory_item_id')
-            : collect();
+        $lockedPairs = collect();
+        $initialMovements = collect();
 
-        $initialMovements = ! empty($inventoryItemIds)
-            ? InventoryMovement::whereIn('inventory_item_id', $inventoryItemIds)
-                ->where('movement_type', InventoryMovementType::Adjustment)
-                ->select('inventory_item_id', 'outlet_id', 'qty_change', 'unit_cost')
-                ->get()
-                ->groupBy('inventory_item_id')
-            : collect();
+        if (! empty($inventoryItemIds)) {
+            $movements = InventoryMovement::whereIn('inventory_item_id', $inventoryItemIds)
+                ->select('inventory_item_id', 'outlet_id', 'movement_type', 'qty_change', 'unit_cost')
+                ->get();
+
+            $lockedPairs = $movements
+                ->filter(fn ($m) => $m->movement_type !== InventoryMovementType::Adjustment)
+                ->groupBy('inventory_item_id');
+
+            $initialMovements = $movements
+                ->filter(fn ($m) => $m->movement_type === InventoryMovementType::Adjustment)
+                ->groupBy('inventory_item_id');
+        }
 
         $firstInvItem = $inventoryItems->first();
         $minimumStock = $firstInvItem ? (float) ($firstInvItem->minimum_stock ?? 0) : 0.0;

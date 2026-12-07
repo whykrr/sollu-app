@@ -6,6 +6,8 @@ use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Master\ProductItem;
 use App\Models\Outlet;
+use App\Services\Pos\PosNudgeQueueService;
+use Illuminate\Support\Str;
 
 class InventoryService
 {
@@ -25,18 +27,29 @@ class InventoryService
             ? $data['minimum_stock']
             : (array_key_exists('min_stock', $data) ? $data['min_stock'] : ($existing?->minimum_stock ?? 0));
 
-        $item = InventoryItem::updateOrCreate([
-            'business_id' => $productItem->business_id,
-            'product_item_id' => $productItem->id,
-        ], [
+        $attributes = [
             'name' => $productItem->name,
             'uom_id' => $productItem->uom_id ?? ($data['uom_id'] ?? null),
             'minimum_stock' => $minStock !== null ? (float) $minStock : 0,
             'is_active' => $productItem->is_active ?? true,
-        ]);
+        ];
+
+        $isNewInventoryItem = $existing === null;
+
+        if ($existing) {
+            $existing->update($attributes);
+            $item = $existing;
+        } else {
+            $item = InventoryItem::create(array_merge([
+                'business_id' => $productItem->business_id,
+                'product_item_id' => $productItem->id,
+            ], $attributes));
+        }
+
+        $item->setRelation('productItem', $productItem);
 
         if ($productItem->track_inventory) {
-            $this->syncInventoryBalances($item, $activeOutletIds);
+            $this->syncInventoryBalances($item, $activeOutletIds, $isNewInventoryItem);
         }
 
         return $item;
@@ -48,14 +61,14 @@ class InventoryService
      *
      * @param  array<string>|null  $targetOutletIds
      */
-    public function syncInventoryBalances(InventoryItem $item, ?array $targetOutletIds = null): void
+    public function syncInventoryBalances(InventoryItem $item, ?array $targetOutletIds = null, bool $isNewInventoryItem = false): void
     {
         if (! $item->track_inventory) {
             return;
         }
 
         if ($targetOutletIds !== null) {
-            $outletIds = array_values(array_filter($targetOutletIds));
+            $outletIds = array_values(array_unique(array_filter($targetOutletIds)));
         } elseif ($item->product_id) {
             // Load outlets enabled for this product
             $outletIds = $item->productItem?->product()
@@ -73,19 +86,61 @@ class InventoryService
                 ->all();
         }
 
-        foreach ($outletIds as $outletId) {
-            $balance = InventoryBalance::firstOrCreate([
-                'business_id' => $item->business_id,
-                'outlet_id' => $outletId,
-                'inventory_item_id' => $item->id,
-            ], [
-                'current_stock' => 0,
-                'minimum_stock' => $item->minimum_stock ?? 0,
-            ]);
+        if (empty($outletIds)) {
+            return;
+        }
 
-            if ($item->minimum_stock !== null && (float) $balance->minimum_stock !== (float) $item->minimum_stock) {
-                $balance->update(['minimum_stock' => (float) $item->minimum_stock]);
+        $existingByOutlet = $isNewInventoryItem
+            ? collect()
+            : InventoryBalance::where('inventory_item_id', $item->id)
+                ->whereIn('outlet_id', $outletIds)
+                ->get(['id', 'outlet_id', 'minimum_stock'])
+                ->keyBy('outlet_id');
+
+        $minStock = $item->minimum_stock !== null ? (float) $item->minimum_stock : 0.0;
+        $now = now();
+        $toInsert = [];
+        $insertedOutletIds = [];
+        $toUpdateIds = [];
+        $updatedOutletIds = [];
+
+        foreach ($outletIds as $outletId) {
+            $existing = $existingByOutlet->get($outletId);
+            if (! $existing) {
+                $toInsert[] = [
+                    'id' => (string) Str::uuid(),
+                    'business_id' => $item->business_id,
+                    'outlet_id' => $outletId,
+                    'inventory_item_id' => $item->id,
+                    'current_stock' => 0,
+                    'minimum_stock' => $minStock,
+                    'average_cost' => 0,
+                    'last_cost' => 0,
+                    'total_value' => 0,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+                $insertedOutletIds[] = $outletId;
+            } elseif ($item->minimum_stock !== null && (float) $existing->minimum_stock !== $minStock) {
+                $toUpdateIds[] = $existing->id;
+                $updatedOutletIds[] = $outletId;
             }
+        }
+
+        if (! empty($toInsert)) {
+            InventoryBalance::insert($toInsert);
+        }
+
+        if (! empty($toUpdateIds)) {
+            InventoryBalance::whereIn('id', $toUpdateIds)->update([
+                'minimum_stock' => $minStock,
+                'updated_at' => $now,
+            ]);
+        }
+
+        $mutatedOutletIds = array_values(array_unique(array_merge($insertedOutletIds, $updatedOutletIds)));
+        if (! empty($mutatedOutletIds)) {
+            app(PosNudgeQueueService::class)->queueSignalsForOutlets($mutatedOutletIds, 'inventory_balance');
         }
     }
 }

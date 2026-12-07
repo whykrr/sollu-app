@@ -7,6 +7,7 @@ use App\Enums\DatePresetEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\StockConversionStatus;
 use App\Helpers\SelectedOutlet;
+use App\Helpers\SummaryUser;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\Conversion\IndexStockConversionRequest;
 use App\Http\Requests\App\Inventory\Conversion\ReceiveStockConversionRequest;
@@ -14,9 +15,12 @@ use App\Http\Requests\App\Inventory\Conversion\RejectStockConversionRequest;
 use App\Http\Requests\App\Inventory\Conversion\StoreStockConversionRequest;
 use App\Http\Requests\App\Inventory\Conversion\UpdateStockConversionRequest;
 use App\Http\Requests\App\Inventory\Conversion\VoidStockConversionRequest;
+use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\StockConversion;
+use App\Models\Outlet;
+use App\Models\User;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockConversionService;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -37,7 +41,7 @@ class StockConversionController extends Controller
     public function index(IndexStockConversionRequest $request, InventorySodService $sodService)
     {
         $user = Auth::user();
-        $business = $user->business;
+        $business = $this->resolveBusiness($user);
         $businessId = $user->business_id;
 
         $sort = $request->input('sort', 'created_at');
@@ -60,13 +64,46 @@ class StockConversionController extends Controller
         $filterData['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId($user, $filterData['outlet_id'] ?? null);
 
         $conversions = StockConversion::query()
-            ->where('business_id', $businessId)
-            ->with(['fromOutlet:id,name', 'toOutlet:id,name', 'creator:id,name', 'approver:id,name', 'receiver:id,name'])
+            ->where('stock_conversions.business_id', $businessId)
+            ->leftJoin('outlets as from_outlets', 'stock_conversions.from_outlet_id', '=', 'from_outlets.id')
+            ->leftJoin('outlets as to_outlets', 'stock_conversions.to_outlet_id', '=', 'to_outlets.id')
+            ->leftJoin('users as creators', 'stock_conversions.created_by', '=', 'creators.id')
+            ->select([
+                'stock_conversions.id',
+                'stock_conversions.business_id',
+                'stock_conversions.from_outlet_id',
+                'stock_conversions.to_outlet_id',
+                'stock_conversions.conversion_number',
+                'stock_conversions.conversion_mode',
+                'stock_conversions.status',
+                'stock_conversions.requires_approval',
+                'stock_conversions.created_by',
+                'stock_conversions.created_at',
+                'from_outlets.name as _from_outlet_name',
+                'to_outlets.name as _to_outlet_name',
+                'creators.name as _creator_name',
+            ])
             ->withCount('items')
             ->filters($filterData)
             ->sortable($sort, $direction)
             ->paginate($request->input('per_page', 20))
             ->withQueryString();
+
+        $conversions->getCollection()->each(function (StockConversion $row) {
+            $row->setRelation(
+                'fromOutlet',
+                $row->from_outlet_id ? (new Outlet)->forceFill(['id' => $row->from_outlet_id, 'name' => $row->_from_outlet_name]) : null
+            );
+            $row->setRelation(
+                'toOutlet',
+                $row->to_outlet_id ? (new Outlet)->forceFill(['id' => $row->to_outlet_id, 'name' => $row->_to_outlet_name]) : null
+            );
+            $row->setRelation(
+                'creator',
+                $row->created_by ? (new User)->forceFill(['id' => $row->created_by, 'name' => $row->_creator_name])->makeHidden(['has_pin', 'has_web_access', 'photo_url']) : null
+            );
+            $row->makeHidden(['_from_outlet_name', '_to_outlet_name', '_creator_name']);
+        });
 
         $params = array_merge($filterData, [
             'sort' => $sort,
@@ -76,12 +113,18 @@ class StockConversionController extends Controller
         $requiresSupervision = ! $sodService->canBypass($business, $user)
             && $sodService->isSupervisionEnabledFor($business, 'stock_conversion');
 
-        $activeOutletsCount = $business?->outlets()->where('is_active', true)->count() ?? 0;
         $conversionSettings = $business?->getInventoryConversionSettings() ?? [
             'workflow_mode' => 'direct',
             'allow_cross_outlet' => false,
             'show_hpp' => true,
         ];
+
+        $allowCrossOutletConversion = false;
+        if (! empty($conversionSettings['allow_cross_outlet'])) {
+            $summary = SummaryUser::make($user)->cached();
+            $activeOutletsCount = (int) ($summary['business']['active_outlets_count'] ?? ($business?->activeOutletsCount() ?? 0));
+            $allowCrossOutletConversion = $activeOutletsCount > 1;
+        }
 
         return inertia('Inventory/Conversion/Index', [
             'conversions' => $conversions,
@@ -89,7 +132,7 @@ class StockConversionController extends Controller
             'params' => $params,
             'requiresSupervision' => $requiresSupervision,
             'conversionSettings' => $conversionSettings,
-            'allowCrossOutletConversion' => (bool) ($conversionSettings['allow_cross_outlet'] ?? false) && $activeOutletsCount > 1,
+            'allowCrossOutletConversion' => $allowCrossOutletConversion,
             'canViewHpp' => $business ? $business->canUserViewConversionHpp($user) : false,
         ]);
     }
@@ -103,21 +146,31 @@ class StockConversionController extends Controller
 
         $user = Auth::user();
         $businessId = $user->business_id;
-        $canViewHpp = $user->business?->canUserViewConversionHpp($user) ?? false;
-        $outletId = (string) $request->input('outlet_id', '');
+        $business = $this->resolveBusiness($user);
+        $canViewHpp = $business?->canUserViewConversionHpp($user) ?? false;
+        $outletId = trim((string) $request->input('outlet_id', ''));
         $role = (string) $request->input('role', 'source'); // source | target | all
         $search = trim((string) ($request->input('query') ?? $request->input('search', '')));
         $limit = max(1, min(50, (int) $request->input('limit', 15)));
         $excludeId = $request->input('exclude_id');
 
-        $query = InventoryItem::query()
+        $query = DB::table('inventory_items')
             ->where('inventory_items.business_id', $businessId)
             ->where('inventory_items.is_active', true)
             ->join('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
             ->leftJoin('products', 'product_items.product_id', '=', 'products.id')
-            ->leftJoin('uoms', 'inventory_items.uom_id', '=', 'uoms.id')
+            ->leftJoin('uoms as ii_uoms', 'inventory_items.uom_id', '=', 'ii_uoms.id')
+            ->leftJoin('uoms as pi_uoms', 'product_items.uom_id', '=', 'pi_uoms.id')
             ->where('product_items.track_inventory', true)
             ->whereNull('product_items.deleted_at');
+
+        if ($outletId !== '') {
+            $query->leftJoin('inventory_balances', function ($join) use ($businessId, $outletId) {
+                $join->on('inventory_balances.inventory_item_id', '=', 'inventory_items.id')
+                    ->where('inventory_balances.business_id', '=', $businessId)
+                    ->where('inventory_balances.outlet_id', '=', $outletId);
+            });
+        }
 
         if ($excludeId) {
             $query->where('inventory_items.id', '!=', $excludeId);
@@ -144,13 +197,7 @@ class StockConversionController extends Controller
                             ->where('outlet_product.outlet_id', $outletId)
                             ->where('outlet_product.is_enabled', true);
                     })
-                    ->orWhereExists(function ($sub) use ($outletId) {
-                        $sub->select(DB::raw(1))
-                            ->from('inventory_balances')
-                            ->whereColumn('inventory_balances.inventory_item_id', 'inventory_items.id')
-                            ->where('inventory_balances.outlet_id', $outletId)
-                            ->where('inventory_balances.current_stock', '>', 0);
-                    });
+                    ->orWhere('inventory_balances.current_stock', '>', 0);
             });
         }
 
@@ -165,42 +212,44 @@ class StockConversionController extends Controller
             });
         }
 
+        $selectColumns = [
+            'inventory_items.id',
+            DB::raw('COALESCE(inventory_items.name, product_items.name) as name'),
+            'product_items.sku',
+            'products.code as product_code',
+            'product_items.barcode',
+            'product_items.item_type',
+            DB::raw("COALESCE(ii_uoms.code, pi_uoms.code, 'Pcs') as uom"),
+        ];
+
+        if ($outletId !== '') {
+            $selectColumns[] = DB::raw('COALESCE(inventory_balances.current_stock, 0) as current_stock');
+            if ($canViewHpp) {
+                $selectColumns[] = 'inventory_balances.average_cost';
+                $selectColumns[] = 'inventory_balances.last_cost';
+            }
+        }
+
         $items = $query
-            ->select([
-                'inventory_items.id',
-                DB::raw('COALESCE(inventory_items.name, product_items.name) as name'),
-                'product_items.sku',
-                'products.code as product_code',
-                'product_items.barcode',
-                'product_items.item_type',
-                DB::raw("COALESCE(uoms.code, 'Pcs') as uom"),
-            ])
+            ->select($selectColumns)
             ->orderBy('name')
             ->limit($limit)
             ->get();
 
-        $balances = collect();
-        if ($outletId !== '' && $items->isNotEmpty()) {
-            $balances = InventoryBalance::query()
-                ->where('business_id', $businessId)
-                ->where('outlet_id', $outletId)
-                ->whereIn('inventory_item_id', $items->pluck('id'))
-                ->get(['inventory_item_id', 'current_stock', 'average_cost', 'last_cost'])
-                ->keyBy('inventory_item_id');
-        }
-
-        $items->each(function ($item) use ($balances, $outletId, $canViewHpp) {
+        $items->transform(function ($item) use ($outletId, $canViewHpp) {
             $item->code = filled($item->sku) ? $item->sku : ($item->product_code ?: null);
 
             if ($outletId !== '') {
-                $bal = $balances->get($item->id);
-                $item->current_stock = (float) ($bal?->current_stock ?? 0);
+                $item->current_stock = (float) ($item->current_stock ?? 0);
 
                 if ($canViewHpp) {
-                    $avg = (float) ($bal?->average_cost ?? 0);
-                    $item->average_cost = $avg > 0 ? $avg : (float) ($bal?->last_cost ?? 0);
+                    $avg = (float) ($item->average_cost ?? 0);
+                    $item->average_cost = $avg > 0 ? $avg : (float) ($item->last_cost ?? 0);
+                    unset($item->last_cost);
                 }
             }
+
+            return $item;
         });
 
         return response()->json(['data' => $items]);
@@ -232,43 +281,31 @@ class StockConversionController extends Controller
         $user = Auth::user();
         abort_if($conversion->business_id !== $user->business_id, 404);
 
-        $canViewHpp = $user->business?->canUserViewConversionHpp($user) ?? false;
+        $business = $this->resolveBusiness($user);
+        $canViewHpp = $business?->canUserViewConversionHpp($user) ?? false;
 
-        $conversion->load([
-            'fromOutlet:id,name,is_stock_frozen',
-            'toOutlet:id,name,is_stock_frozen',
-            'creator:id,name',
-            'approver:id,name',
-            'receiver:id,name',
-            'voidedBy:id,name',
-            'items.sourceInventoryItem.uom:id,name,code',
-            'items.sourceInventoryItem.productItem.product:id,code',
-            'items.targetInventoryItem.uom:id,name,code',
-            'items.targetInventoryItem.productItem.product:id,code',
-            'items.template:id,name,source_qty,target_qty,is_bidirectional',
-        ]);
+        $this->loadConversionGraph($conversion, withTemplates: true);
 
-        // Hydrate live source & target stock for draft editing and option displays
-        $sourceIds = $conversion->items->pluck('source_inventory_item_id')->unique();
-        $targetIds = $conversion->items->pluck('target_inventory_item_id')->unique();
+        // Hydrate live source & target stock in a single batched InventoryBalance query
+        $allItemIds = $conversion->items
+            ->flatMap(fn ($item) => [$item->source_inventory_item_id, $item->target_inventory_item_id])
+            ->unique()
+            ->values();
 
-        $sourceBalances = InventoryBalance::query()
-            ->where('business_id', $conversion->business_id)
-            ->where('outlet_id', $conversion->from_outlet_id)
-            ->whereIn('inventory_item_id', $sourceIds)
-            ->get(['inventory_item_id', 'current_stock', 'average_cost', 'last_cost'])
-            ->keyBy('inventory_item_id');
+        $outletIds = array_values(array_unique([$conversion->from_outlet_id, $conversion->to_outlet_id]));
 
-        $targetBalances = InventoryBalance::query()
-            ->where('business_id', $conversion->business_id)
-            ->where('outlet_id', $conversion->to_outlet_id)
-            ->whereIn('inventory_item_id', $targetIds)
-            ->get(['inventory_item_id', 'current_stock'])
-            ->keyBy('inventory_item_id');
+        $balancesByOutletItem = $allItemIds->isNotEmpty()
+            ? InventoryBalance::query()
+                ->where('business_id', $conversion->business_id)
+                ->whereIn('outlet_id', $outletIds)
+                ->whereIn('inventory_item_id', $allItemIds)
+                ->get(['outlet_id', 'inventory_item_id', 'current_stock', 'average_cost', 'last_cost'])
+                ->keyBy(fn (InventoryBalance $b) => $b->outlet_id.':'.$b->inventory_item_id)
+            : collect();
 
-        $conversion->items->each(function ($item) use ($sourceBalances, $targetBalances, $canViewHpp) {
-            $srcBal = $sourceBalances->get($item->source_inventory_item_id);
-            $tgtBal = $targetBalances->get($item->target_inventory_item_id);
+        $conversion->items->each(function ($item) use ($balancesByOutletItem, $conversion, $canViewHpp) {
+            $srcBal = $balancesByOutletItem->get($conversion->from_outlet_id.':'.$item->source_inventory_item_id);
+            $tgtBal = $balancesByOutletItem->get($conversion->to_outlet_id.':'.$item->target_inventory_item_id);
 
             $item->setAttribute('current_source_stock', (float) ($srcBal?->current_stock ?? 0));
             $item->setAttribute('current_target_stock', (float) ($tgtBal?->current_stock ?? 0));
@@ -328,7 +365,8 @@ class StockConversionController extends Controller
         abort_if($conversion->business_id !== Auth::user()->business_id, 404);
 
         $user = Auth::user();
-        if ($sodService->isSupervisionEnabled($user->business)) {
+        $business = $this->resolveBusiness($user);
+        if ($sodService->isSupervisionEnabled($business)) {
             abort_if(! $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value), 403, 'Kamu tidak memiliki wewenang supervisi untuk menyetujui konversi stok ini.');
         } else {
             abort_if(
@@ -398,28 +436,88 @@ class StockConversionController extends Controller
         $user = Auth::user();
         abort_if($conversion->business_id !== $user->business_id, 404);
 
-        $canViewHpp = $user->business?->canUserViewConversionHpp($user) ?? false;
+        $business = $this->resolveBusiness($user);
+        $canViewHpp = $business?->canUserViewConversionHpp($user) ?? false;
 
-        $conversion->load([
-            'fromOutlet',
-            'toOutlet',
-            'creator',
-            'approver',
-            'receiver',
-            'voidedBy',
-            'items.sourceInventoryItem.uom',
-            'items.sourceInventoryItem.productItem.product:id,code',
-            'items.targetInventoryItem.uom',
-            'items.targetInventoryItem.productItem.product:id,code',
-        ]);
+        $this->loadConversionGraph($conversion, withTemplates: false);
 
         $pdf = Pdf::loadView('pdf.inventory.conversion-detail', [
             'data' => $conversion,
-            'business' => $user->business,
+            'business' => $business,
             'outlet' => $conversion->fromOutlet,
             'canViewHpp' => $canViewHpp,
         ])->setPaper('a4', 'portrait');
 
         return $pdf->download('Konversi_Stok_'.$conversion->conversion_number.'.pdf');
+    }
+
+    protected function resolveBusiness(User $user): ?Business
+    {
+        return $user->relationLoaded('business')
+            ? $user->business
+            : ($user->business_id ? Business::findCached($user->business_id) : null);
+    }
+
+    /**
+     * Load outlets, users, items, and inventory items via deduplicated batch queries.
+     */
+    protected function loadConversionGraph(StockConversion $conversion, bool $withTemplates = false): void
+    {
+        $outletIds = array_values(array_unique(array_filter([$conversion->from_outlet_id, $conversion->to_outlet_id])));
+        $outlets = Outlet::query()
+            ->whereIn('id', $outletIds)
+            ->get(['id', 'name', 'is_stock_frozen'])
+            ->keyBy('id');
+
+        $conversion->setRelation('fromOutlet', $outlets->get($conversion->from_outlet_id));
+        $conversion->setRelation('toOutlet', $outlets->get($conversion->to_outlet_id));
+
+        $userIds = array_values(array_unique(array_filter([
+            $conversion->created_by,
+            $conversion->approved_by,
+            $conversion->received_by,
+            $conversion->voided_by,
+        ])));
+
+        $users = $userIds !== []
+            ? User::query()
+                ->whereIn('id', $userIds)
+                ->get(['id', 'name'])
+                ->each(fn (User $u) => $u->makeHidden(['has_pin', 'has_web_access', 'photo_url']))
+                ->keyBy('id')
+            : collect();
+
+        $conversion->setRelation('creator', $conversion->created_by ? $users->get($conversion->created_by) : null);
+        $conversion->setRelation('approver', $conversion->approved_by ? $users->get($conversion->approved_by) : null);
+        $conversion->setRelation('receiver', $conversion->received_by ? $users->get($conversion->received_by) : null);
+        $conversion->setRelation('voidedBy', $conversion->voided_by ? $users->get($conversion->voided_by) : null);
+
+        $conversion->load($withTemplates ? ['items.template:id,name,source_qty,target_qty,is_bidirectional'] : ['items']);
+
+        $allItemIds = $conversion->items
+            ->flatMap(fn ($item) => [$item->source_inventory_item_id, $item->target_inventory_item_id])
+            ->unique()
+            ->values();
+
+        if ($allItemIds->isEmpty()) {
+            return;
+        }
+
+        $inventoryItems = InventoryItem::query()
+            ->select(['id', 'business_id', 'product_item_id', 'uom_id', 'name'])
+            ->whereIn('id', $allItemIds)
+            ->with([
+                'uom:id,name,code',
+                'productItem:id,product_id,uom_id,sku,barcode,item_type',
+                'productItem.uom:id,code',
+                'productItem.product:id,code',
+            ])
+            ->get()
+            ->keyBy('id');
+
+        $conversion->items->each(function ($item) use ($inventoryItems) {
+            $item->setRelation('sourceInventoryItem', $inventoryItems->get($item->source_inventory_item_id));
+            $item->setRelation('targetInventoryItem', $inventoryItems->get($item->target_inventory_item_id));
+        });
     }
 }

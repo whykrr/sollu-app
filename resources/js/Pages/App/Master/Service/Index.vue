@@ -12,6 +12,7 @@
                 :filters="activeFilters"
                 :categories="categories"
                 :view-mode="viewMode"
+                :is-transfer-running="isTransferRunning"
                 @update:view-mode="setViewMode"
                 @open-import="showImportModal = true"
                 @create="openCreate"
@@ -121,6 +122,7 @@ import CreateEditWrapper from './CreateEditWrapper.vue'
 import ImportCsvModal from '@/Components/Modals/ImportCsvModal.vue'
 import { useModalStore } from '@/store/notification.js'
 import { useAuth } from '@/Composable/useAuth'
+import { useProductTransferLock } from '@/Composable/useProductTransferLock'
 
 const VIEW_MODE_KEY = 'sollu_service_view_mode'
 
@@ -175,7 +177,16 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    activeTransferJob: {
+        type: Object,
+        default: null,
+    },
 })
+
+const { isTransferRunning } = useProductTransferLock(
+    () => props.activeTransferJob,
+    ['services', 'activeTransferJob']
+)
 
 const activeFilters = computed(() => {
     if (props.params && typeof props.params === 'object' && !Array.isArray(props.params)) {

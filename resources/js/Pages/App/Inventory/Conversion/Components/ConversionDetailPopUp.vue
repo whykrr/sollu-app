@@ -152,7 +152,8 @@
                                         Kode:
                                         {{
                                             item.source_inventory_item?.sku ||
-                                            item.source_inventory_item?.product_item?.product?.code ||
+                                            item.source_inventory_item?.product_item?.product
+                                                ?.code ||
                                             '-'
                                         }}
                                         •
@@ -179,7 +180,8 @@
                                         Kode:
                                         {{
                                             item.target_inventory_item?.sku ||
-                                            item.target_inventory_item?.product_item?.product?.code ||
+                                            item.target_inventory_item?.product_item?.product
+                                                ?.code ||
                                             '-'
                                         }}
                                         •

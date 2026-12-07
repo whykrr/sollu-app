@@ -28,7 +28,7 @@
         </Teleport>
 
         <div class="sidebar-container relative z-30">
-            <div>
+            <div class="pt-[env(safe-area-inset-top,0px)]">
                 <div class="flex justify-between items-center px-3 min-h-16 relative">
                     <Link href="#" class="flex items-end gap-2">
                         <img src="/img/logo-colored.png" class="h-7 w-auto" alt="Sollu Cockpit" />
@@ -73,7 +73,7 @@
                 </div>
             </div>
 
-            <SidebarNavCockpit class="mb-2" />
+            <SidebarNavCockpit class="mb-2 pb-[env(safe-area-inset-bottom,0px)]" />
         </div>
     </aside>
 </template>

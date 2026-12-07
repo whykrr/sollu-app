@@ -234,7 +234,9 @@
                                 }}</span>
                             </div>
 
-                            <div class="pt-2 mt-2 border-t border-dashed border-slate-200 space-y-1.5">
+                            <div
+                                class="pt-2 mt-2 border-t border-dashed border-slate-200 space-y-1.5"
+                            >
                                 <div
                                     class="text-[11px] font-semibold text-slate-600 uppercase tracking-wider"
                                 >
@@ -256,7 +258,10 @@
                                 </div>
                             </div>
 
-                            <div v-if="shift.closing_note" class="text-xs text-slate-600 pt-1 italic">
+                            <div
+                                v-if="shift.closing_note"
+                                class="text-xs text-slate-600 pt-1 italic"
+                            >
                                 Catatan Tutup: "{{ shift.closing_note }}"
                             </div>
 
@@ -278,9 +283,7 @@
                             <div
                                 class="p-3 mt-3 bg-blue-50 text-blue-700 rounded-lg text-center text-xs border border-blue-200 space-y-2"
                             >
-                                <p>
-                                    Shift masih aktif. Saldo aktual belum diinput oleh kasir.
-                                </p>
+                                <p>Shift masih aktif. Saldo aktual belum diinput oleh kasir.</p>
                                 <button
                                     v-can="'transaction.validation_supervision'"
                                     type="button"

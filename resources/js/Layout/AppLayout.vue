@@ -1,5 +1,5 @@
 <template>
-    <div class="flex h-screen w-screen">
+    <div class="flex h-svh w-screen">
         <div
             v-if="loading"
             class="fixed inset-0 flex items-center justify-center bg-gray-100/50 z-50"
@@ -11,7 +11,7 @@
         <Sidebar />
 
         <!-- Main content -->
-        <div class="grow flex flex-col h-screen overflow-hidden">
+        <div class="grow flex flex-col h-svh overflow-hidden">
             <Header />
             <div
                 v-if="isInGracePeriod"
@@ -36,7 +36,7 @@
                 </Link>
             </div>
             <main
-                class="flex-1 relative overflow-hidden p-4 bg-slate-50 border border-slate-200"
+                class="flex-1 relative overflow-hidden p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] bg-slate-50 border border-slate-200"
                 :class="{
                     'rounded-tl-lg': !appStore.sidebar.minimize && !isInGracePeriod,
                 }"

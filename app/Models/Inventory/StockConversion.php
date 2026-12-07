@@ -8,6 +8,7 @@ use App\Models\Business;
 use App\Models\Outlet;
 use App\Models\User;
 use App\Trait\HasBusiness;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -114,36 +115,43 @@ class StockConversion extends Model
         return $query
             ->when($filters['search'] ?? null, function (Builder $q, string $search) {
                 $q->where(function (Builder $sub) use ($search) {
-                    $sub->whereLike('conversion_number', "%{$search}%")
-                        ->orWhereLike('notes', "%{$search}%");
+                    $sub->whereLike('stock_conversions.conversion_number', "%{$search}%")
+                        ->orWhereLike('stock_conversions.notes', "%{$search}%");
                 });
             })
-            ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('status', $status))
-            ->when($filters['conversion_mode'] ?? null, fn (Builder $q, string $mode) => $q->where('conversion_mode', $mode))
+            ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('stock_conversions.status', $status))
+            ->when($filters['conversion_mode'] ?? null, fn (Builder $q, string $mode) => $q->where('stock_conversions.conversion_mode', $mode))
             ->when($filters['scope'] ?? null, function (Builder $q, string $scope) {
                 if ($scope === 'intra') {
-                    $q->whereColumn('from_outlet_id', 'to_outlet_id');
+                    $q->whereColumn('stock_conversions.from_outlet_id', 'stock_conversions.to_outlet_id');
                 } elseif ($scope === 'cross_outlet') {
-                    $q->whereColumn('from_outlet_id', '!=', 'to_outlet_id');
+                    $q->whereColumn('stock_conversions.from_outlet_id', '!=', 'stock_conversions.to_outlet_id');
                 }
             })
             ->when($outletId, function (Builder $q) use ($outletId, $filters) {
                 $tab = $filters['conversion_type'] ?? 'all';
                 if ($tab === 'intra') {
-                    $q->where('from_outlet_id', $outletId)->where('to_outlet_id', $outletId);
+                    $q->where('stock_conversions.from_outlet_id', $outletId)
+                        ->where('stock_conversions.to_outlet_id', $outletId);
                 } elseif ($tab === 'incoming') {
-                    $q->where('to_outlet_id', $outletId)->where('from_outlet_id', '!=', $outletId);
+                    $q->where('stock_conversions.to_outlet_id', $outletId)
+                        ->where('stock_conversions.from_outlet_id', '!=', $outletId);
                 } elseif ($tab === 'outgoing') {
-                    $q->where('from_outlet_id', $outletId)->where('to_outlet_id', '!=', $outletId);
+                    $q->where('stock_conversions.from_outlet_id', $outletId)
+                        ->where('stock_conversions.to_outlet_id', '!=', $outletId);
                 } else {
                     $q->where(function (Builder $sub) use ($outletId) {
-                        $sub->where('from_outlet_id', $outletId)
-                            ->orWhere('to_outlet_id', $outletId);
+                        $sub->where('stock_conversions.from_outlet_id', $outletId)
+                            ->orWhere('stock_conversions.to_outlet_id', $outletId);
                     });
                 }
             })
-            ->when($filters['date_from'] ?? null, fn (Builder $q, string $from) => $q->whereDate('created_at', '>=', $from))
-            ->when($filters['date_to'] ?? null, fn (Builder $q, string $to) => $q->whereDate('created_at', '<=', $to));
+            ->when($filters['date_from'] ?? null, function (Builder $q, string $from) {
+                $q->where('stock_conversions.created_at', '>=', Carbon::parse($from)->startOfDay());
+            })
+            ->when($filters['date_to'] ?? null, function (Builder $q, string $to) {
+                $q->where('stock_conversions.created_at', '<=', Carbon::parse($to)->endOfDay());
+            });
     }
 
     public function scopeSortable(Builder $query, string $sort = 'created_at', string $direction = 'desc'): Builder
@@ -152,6 +160,6 @@ class StockConversion extends Model
         $column = in_array($sort, $allowed, true) ? $sort : 'created_at';
         $dir = strtolower($direction) === 'asc' ? 'asc' : 'desc';
 
-        return $query->orderBy($column, $dir);
+        return $query->orderBy('stock_conversions.'.$column, $dir);
     }
 }

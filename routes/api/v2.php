@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\API\V2\POS\StockAdjustmentController;
+use App\Http\Controllers\API\V2\POS\StockConversionController;
+use App\Http\Controllers\API\V2\POS\StockConversionTemplateController;
 use App\Http\Controllers\API\V2\POS\SyncController;
 use App\Http\Controllers\API\V2\POS\TransactionHistoryController;
 use Illuminate\Support\Facades\Route;
@@ -37,4 +39,25 @@ Route::prefix('pos')->name('pos.')->middleware(['auth:sanctum', 'pos.device'])->
 
     Route::post('/stock/freeze', [StockAdjustmentController::class, 'freeze'])->name('stock.freeze');
     Route::post('/stock/unfreeze', [StockAdjustmentController::class, 'unfreeze'])->name('stock.unfreeze');
+
+    Route::prefix('stock-conversions')->name('stock-conversions.')->group(function () {
+        Route::get('/', [StockConversionController::class, 'index'])->name('index');
+        Route::get('/outlets', [StockConversionController::class, 'outlets'])->name('outlets');
+        Route::get('/search-items', [StockConversionController::class, 'searchItems'])->name('search-items');
+        Route::post('/', [StockConversionController::class, 'store'])->name('store');
+        Route::get('/{id}', [StockConversionController::class, 'show'])->name('show');
+        Route::put('/{id}', [StockConversionController::class, 'update'])->name('update');
+        Route::delete('/{id}', [StockConversionController::class, 'destroy'])->name('destroy');
+        Route::post('/{id}/approve', [StockConversionController::class, 'approve'])->name('approve');
+        Route::post('/{id}/reject', [StockConversionController::class, 'reject'])->name('reject');
+        Route::post('/{id}/receive', [StockConversionController::class, 'receive'])->name('receive');
+        Route::post('/{id}/void', [StockConversionController::class, 'void'])->name('void');
+    });
+
+    Route::prefix('stock-conversion-templates')->name('stock-conversion-templates.')->group(function () {
+        Route::get('/', [StockConversionTemplateController::class, 'index'])->name('index');
+        Route::post('/', [StockConversionTemplateController::class, 'store'])->name('store');
+        Route::put('/{id}', [StockConversionTemplateController::class, 'update'])->name('update');
+        Route::delete('/{id}', [StockConversionTemplateController::class, 'destroy'])->name('destroy');
+    });
 });

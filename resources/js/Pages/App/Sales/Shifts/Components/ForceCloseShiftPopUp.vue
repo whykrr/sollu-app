@@ -98,7 +98,9 @@
             :error="form.errors.retained_cash"
         />
 
-        <div class="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 border border-slate-200 text-xs">
+        <div
+            class="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 border border-slate-200 text-xs"
+        >
             <div>
                 <span class="text-slate-500 block mb-0.5">Kas Disetor (Otomatis)</span>
                 <span class="font-semibold text-slate-900">{{
@@ -109,7 +111,13 @@
                 <span class="text-slate-500 block mb-0.5">Estimasi Selisih Kas</span>
                 <span
                     class="font-semibold"
-                    :class="discrepancy < 0 ? 'text-rose-600' : discrepancy > 0 ? 'text-amber-600' : 'text-emerald-600'"
+                    :class="
+                        discrepancy < 0
+                            ? 'text-rose-600'
+                            : discrepancy > 0
+                              ? 'text-amber-600'
+                              : 'text-emerald-600'
+                    "
                 >
                     {{ discrepancy > 0 ? '+' : '' }}{{ formatCurrency(discrepancy) }}
                 </span>
@@ -193,9 +201,7 @@ const closingCashNum = computed(() => Math.max(0, Number(form.closing_cash || 0)
 const retainedCashNum = computed(() =>
     Math.min(closingCashNum.value, Math.max(0, Number(form.retained_cash || 0)))
 )
-const depositedCash = computed(() =>
-    Math.max(0, closingCashNum.value - retainedCashNum.value)
-)
+const depositedCash = computed(() => Math.max(0, closingCashNum.value - retainedCashNum.value))
 const expectedCashNum = computed(() =>
     Number(resolvedSummary.value?.expected_cash ?? props.shift?.opening_cash ?? 0)
 )

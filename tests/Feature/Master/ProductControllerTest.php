@@ -21,6 +21,7 @@ use App\Models\Uom;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
@@ -1343,5 +1344,92 @@ class ProductControllerTest extends TestCase
         $this->assertNotEmpty($data['recipe_versions']);
         $this->assertNotEmpty($data['active_recipe']);
         $this->assertEquals(30, $data['active_recipe']['items'][0]['qty']);
+    }
+
+    public function test_store_with_many_variants_uses_bounded_batch_uniqueness_queries(): void
+    {
+        $options = [];
+        $combinations = [];
+        for ($i = 1; $i <= 10; $i++) {
+            $optName = "V{$i}";
+            $options[] = ['name' => $optName];
+            $combinations[] = [
+                'options' => ['Ukuran' => $optName],
+                'sku' => "BATCH-SKU-{$i}",
+                'barcode' => "899100000{$i}",
+                'price' => 25000 + ($i * 1000),
+            ];
+        }
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $response = $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/master/products", [
+                'name' => 'Kaos Batch Query Test',
+                'code' => 'BATCH-PARENT',
+                'product_type' => 'basic',
+                'base_price' => 25000,
+                'has_variant' => true,
+                'track_inventory' => false,
+                'variants' => [
+                    [
+                        'name' => 'Ukuran',
+                        'options' => $options,
+                    ],
+                ],
+                'variant_combinations' => $combinations,
+            ]);
+
+        $queries = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+
+        $response->assertSessionHasNoErrors();
+
+        $uniquenessSelects = $queries->filter(
+            fn ($sql) => str_contains($sql, 'from "product_items"') && str_contains($sql, '"sku"') && str_contains($sql, '"barcode"')
+        );
+        $this->assertLessThanOrEqual(1, $uniquenessSelects->count());
+    }
+
+    public function test_show_endpoint_queries_inventory_movements_at_most_once(): void
+    {
+        $uom = Uom::where('status', 'active')->firstOrFail();
+        $outlet = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Outlet Query Show',
+            'is_active' => true,
+        ]);
+
+        $createResponse = $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/master/products", [
+                'name' => 'Produk Show Query',
+                'code' => 'SHW-QRY-01',
+                'product_type' => 'basic',
+                'base_price' => 15000,
+                'track_inventory' => true,
+                'uom_id' => $uom->id,
+                'initial_stocks' => [
+                    ['outlet_id' => $outlet->id, 'qty' => 10, 'purchase_price' => 8000],
+                ],
+            ]);
+        $createResponse->assertSessionHasNoErrors();
+
+        $product = Product::where('code', 'SHW-QRY-01')->firstOrFail();
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $response = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/master/products/{$product->id}");
+
+        $queries = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+
+        $response->assertStatus(200);
+        $movementSelects = $queries->filter(
+            fn ($sql) => str_contains($sql, 'from "inventory_movements"')
+        );
+        $this->assertCount(1, $movementSelects);
     }
 }

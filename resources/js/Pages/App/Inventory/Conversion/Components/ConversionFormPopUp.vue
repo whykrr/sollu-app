@@ -190,10 +190,7 @@
                                 <th class="px-2.5 py-2 min-w-[105px]">
                                     Qty Hasil <span class="text-danger">*</span>
                                 </th>
-                                <th
-                                    v-if="canViewHpp"
-                                    class="px-2.5 py-2 min-w-[145px] text-right"
-                                >
+                                <th v-if="canViewHpp" class="px-2.5 py-2 min-w-[145px] text-right">
                                     Estimasi HPP Hasil
                                 </th>
                                 <th class="px-2.5 py-2 w-24 text-center">Simpan Preset</th>
@@ -218,11 +215,15 @@
                                             <AsyncSelectField
                                                 :id="'tpl_' + row._key"
                                                 v-model="row.template_id"
-                                                :selected-label="formatTemplateLabel(row._template_meta)"
+                                                :selected-label="
+                                                    formatTemplateLabel(row._template_meta)
+                                                "
                                                 size="sm"
                                                 placeholder="Pilih template..."
                                                 search-placeholder="Cari template atau barang..."
-                                                :api-url="route('inventory.conversions.templates.index')"
+                                                :api-url="
+                                                    route('inventory.conversions.templates.index')
+                                                "
                                                 :api-params="{
                                                     is_active: true,
                                                     from_outlet_id: form.from_outlet_id,
@@ -238,11 +239,17 @@
                                             >
                                                 <template #option="{ item: tpl }">
                                                     <div class="space-y-0.5">
-                                                        <div class="flex items-center justify-between gap-2">
-                                                            <span class="font-medium text-slate-800 truncate">
+                                                        <div
+                                                            class="flex items-center justify-between gap-2"
+                                                        >
+                                                            <span
+                                                                class="font-medium text-slate-800 truncate"
+                                                            >
                                                                 {{ formatTemplateLabel(tpl) }}
                                                             </span>
-                                                            <span class="text-[10px] font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">
+                                                            <span
+                                                                class="text-[10px] font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded shrink-0"
+                                                            >
                                                                 {{
                                                                     tpl.suggested_reversed
                                                                         ? `${tpl.target_qty} ${tpl.is_bidirectional ? '⇄' : '→'} ${tpl.source_qty}`
@@ -250,27 +257,39 @@
                                                                 }}
                                                             </span>
                                                         </div>
-                                                        <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                                                        <div
+                                                            class="flex items-center justify-between gap-2 text-[10px] text-slate-400"
+                                                        >
                                                             <span class="truncate">
                                                                 Kode:
                                                                 {{
                                                                     tpl.suggested_reversed
-                                                                        ? getItemCode(tpl.target_inventory_item)
-                                                                        : getItemCode(tpl.source_inventory_item)
+                                                                        ? getItemCode(
+                                                                              tpl.target_inventory_item
+                                                                          )
+                                                                        : getItemCode(
+                                                                              tpl.source_inventory_item
+                                                                          )
                                                                 }}
                                                                 →
                                                                 {{
                                                                     tpl.suggested_reversed
-                                                                        ? getItemCode(tpl.source_inventory_item)
-                                                                        : getItemCode(tpl.target_inventory_item)
+                                                                        ? getItemCode(
+                                                                              tpl.source_inventory_item
+                                                                          )
+                                                                        : getItemCode(
+                                                                              tpl.target_inventory_item
+                                                                          )
                                                                 }}
                                                             </span>
                                                             <span class="shrink-0 text-slate-500">
                                                                 Stok asal:
                                                                 {{
                                                                     tpl.suggested_reversed
-                                                                        ? tpl.target_at_from_stock ?? 0
-                                                                        : tpl.source_current_stock ?? 0
+                                                                        ? (tpl.target_at_from_stock ??
+                                                                          0)
+                                                                        : (tpl.source_current_stock ??
+                                                                          0)
                                                                 }}
                                                             </span>
                                                         </div>
@@ -308,18 +327,27 @@
                                         option-value="id"
                                         option-label="name"
                                         :clearable="false"
-                                        :error="form.errors[`items.${index}.source_inventory_item_id`]"
+                                        :error="
+                                            form.errors[`items.${index}.source_inventory_item_id`]
+                                        "
                                         required
                                         @select="onSourceSelected(index, $event)"
                                     >
                                         <template #option="{ item }">
                                             <div class="space-y-0.5">
-                                                <div class="flex items-center justify-between gap-2">
-                                                    <span class="font-medium text-slate-800 truncate">
+                                                <div
+                                                    class="flex items-center justify-between gap-2"
+                                                >
+                                                    <span
+                                                        class="font-medium text-slate-800 truncate"
+                                                    >
                                                         {{ item.name }}
                                                     </span>
-                                                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
-                                                        Stok: {{ item.current_stock ?? 0 }} {{ item.uom || 'Pcs' }}
+                                                    <span
+                                                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0"
+                                                    >
+                                                        Stok: {{ item.current_stock ?? 0 }}
+                                                        {{ item.uom || 'Pcs' }}
                                                     </span>
                                                 </div>
                                                 <div class="text-[10px] text-slate-400 truncate">
@@ -379,18 +407,27 @@
                                         option-value="id"
                                         option-label="name"
                                         :clearable="false"
-                                        :error="form.errors[`items.${index}.target_inventory_item_id`]"
+                                        :error="
+                                            form.errors[`items.${index}.target_inventory_item_id`]
+                                        "
                                         required
                                         @select="onTargetSelected(index, $event)"
                                     >
                                         <template #option="{ item }">
                                             <div class="space-y-0.5">
-                                                <div class="flex items-center justify-between gap-2">
-                                                    <span class="font-medium text-slate-800 truncate">
+                                                <div
+                                                    class="flex items-center justify-between gap-2"
+                                                >
+                                                    <span
+                                                        class="font-medium text-slate-800 truncate"
+                                                    >
                                                         {{ item.name }}
                                                     </span>
-                                                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
-                                                        Stok: {{ item.current_stock ?? 0 }} {{ item.uom || 'Pcs' }}
+                                                    <span
+                                                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0"
+                                                    >
+                                                        Stok: {{ item.current_stock ?? 0 }}
+                                                        {{ item.uom || 'Pcs' }}
                                                     </span>
                                                 </div>
                                                 <div class="text-[10px] text-slate-400 truncate">
@@ -503,7 +540,11 @@
                         :disabled="form.processing || !form.isDirty || form.items.length === 0"
                         @click="submit(false)"
                     >
-                        <FontAwesomeIcon v-if="form.processing" :icon="faSpinner" class="animate-spin" />
+                        <FontAwesomeIcon
+                            v-if="form.processing"
+                            :icon="faSpinner"
+                            class="animate-spin"
+                        />
                         <span>{{ primaryActionLabel }}</span>
                     </button>
                 </div>

@@ -15,33 +15,60 @@ class ProductObserver
         protected PosNudgeQueueService $nudgeQueue
     ) {}
 
+    /**
+     * @var array<string, array<string>>
+     */
+    protected static array $outletIdsCache = [];
+
+    /**
+     * @var array<string, array<string>>
+     */
+    protected static array $businessOutletIdsCache = [];
+
+    public static function flushCache(): void
+    {
+        static::$outletIdsCache = [];
+        static::$businessOutletIdsCache = [];
+    }
+
     public function saved(Product $product): void
     {
+        unset(static::$outletIdsCache[$product->id]);
         $this->broadcastNudge($product);
     }
 
     public function deleted(Product $product): void
     {
+        unset(static::$outletIdsCache[$product->id]);
         $this->broadcastNudge($product);
     }
 
     public function restored(Product $product): void
     {
+        unset(static::$outletIdsCache[$product->id]);
         $this->broadcastNudge($product);
     }
 
     protected function broadcastNudge(Product $product): void
     {
-        $outletIds = DB::table('outlet_product')
-            ->where('product_id', $product->id)
-            ->where('is_enabled', true)
-            ->pluck('outlet_id')
-            ->all();
+        if (! isset(static::$outletIdsCache[$product->id])) {
+            $outletIds = DB::table('outlet_product')
+                ->where('product_id', $product->id)
+                ->where('is_enabled', true)
+                ->pluck('outlet_id')
+                ->all();
 
-        if (empty($outletIds) && $product->business_id) {
-            $outletIds = Outlet::where('business_id', $product->business_id)->pluck('id')->all();
+            if (empty($outletIds) && $product->business_id) {
+                $businessId = (string) $product->business_id;
+                if (! isset(static::$businessOutletIdsCache[$businessId])) {
+                    static::$businessOutletIdsCache[$businessId] = Outlet::where('business_id', $businessId)->pluck('id')->all();
+                }
+                $outletIds = static::$businessOutletIdsCache[$businessId];
+            }
+
+            static::$outletIdsCache[$product->id] = $outletIds;
         }
 
-        $this->nudgeQueue->queueSignalsForOutlets($outletIds, 'product');
+        $this->nudgeQueue->queueSignalsForOutlets(static::$outletIdsCache[$product->id], 'product');
     }
 }

@@ -41,7 +41,9 @@
                                 <span class="font-medium text-slate-800 truncate">
                                     {{ item.name }}
                                 </span>
-                                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                                <span
+                                    class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0"
+                                >
                                     {{ item.uom || 'Pcs' }}
                                 </span>
                             </div>
@@ -80,7 +82,9 @@
                                 <span class="font-medium text-slate-800 truncate">
                                     {{ item.name }}
                                 </span>
-                                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                                <span
+                                    class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0"
+                                >
                                     {{ item.uom || 'Pcs' }}
                                 </span>
                             </div>

@@ -10,6 +10,7 @@ use App\Enums\ShiftStatus;
 use App\Enums\TransactionStatus;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\StockAdjustment;
+use App\Models\Inventory\StockConversion;
 use App\Models\OutletDevice;
 use App\Models\Pos\PosSyncIdempotencyKey;
 use App\Models\Pos\PosSyncLog;
@@ -30,6 +31,7 @@ class PosSyncPushService
         private readonly TransactionService $transactionService,
         private readonly ActivityLoggerInterface $auditLogger,
         private readonly PosStockAdjustmentService $posStockAdjustmentService,
+        private readonly PosStockConversionService $posStockConversionService,
     ) {}
 
     /**
@@ -98,6 +100,9 @@ class PosSyncPushService
                         'stock_adjustment.create' => $this->applyStockAdjustmentCreate($device, $entityId, $occurredAt, $payload),
                         'stock_adjustment.update' => $this->applyStockAdjustmentUpdate($device, $entityId, $occurredAt, $payload),
                         'stock_adjustment.delete' => $this->applyStockAdjustmentDelete($device, $entityId, $occurredAt, $payload),
+                        'stock_conversion.create' => $this->applyStockConversionCreate($device, $entityId, $occurredAt, $payload),
+                        'stock_conversion.update' => $this->applyStockConversionUpdate($device, $entityId, $occurredAt, $payload),
+                        'stock_conversion.delete' => $this->applyStockConversionDelete($device, $entityId, $occurredAt, $payload),
                         default => throw new InvalidArgumentException("Unsupported sync operation type: {$type}"),
                     };
 
@@ -148,6 +153,8 @@ class PosSyncPushService
                     'error_message' => null,
                     'adjustment_number' => $opOutcome['adjustment_number'] ?? null,
                     'adjustment_status' => $opOutcome['adjustment_status'] ?? null,
+                    'conversion_number' => $opOutcome['conversion_number'] ?? null,
+                    'conversion_status' => $opOutcome['conversion_status'] ?? null,
                 ], static fn ($v, $k) => $v !== null || in_array($k, ['error_code', 'error_message'], true), ARRAY_FILTER_USE_BOTH);
             } catch (Throwable $e) {
                 $failedCount++;
@@ -602,6 +609,146 @@ class PosSyncPushService
         return [
             'status' => 'applied',
             'entity_id' => $adjustmentId,
+            'inventory_item_ids' => [],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>, conversion_number?: string, conversion_status?: string}
+     */
+    private function applyStockConversionCreate(OutletDevice $device, string $entityId, Carbon $occurredAt, array $payload): array
+    {
+        $conversionId = ! empty($payload['id']) && Str::isUuid((string) $payload['id'])
+            ? (string) $payload['id']
+            : $entityId;
+
+        $toOutletId = ! empty($payload['to_outlet_id']) ? (string) $payload['to_outlet_id'] : $device->outlet_id;
+        if ($toOutletId !== $device->outlet_id) {
+            throw new InvalidArgumentException('Konversi stok lintas outlet tidak dapat disinkronkan melalui antrean offline.');
+        }
+
+        $existing = StockConversion::with('items')
+            ->where('from_outlet_id', $device->outlet_id)
+            ->where('id', $conversionId)
+            ->first();
+
+        if ($existing) {
+            $itemIds = $existing->items
+                ->flatMap(fn ($i) => [$i->source_inventory_item_id, $i->target_inventory_item_id])
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            return [
+                'status' => 'duplicate',
+                'entity_id' => $existing->id,
+                'conversion_number' => $existing->conversion_number,
+                'conversion_status' => $existing->status instanceof \BackedEnum ? (string) $existing->status->value : (string) $existing->status,
+                'inventory_item_ids' => $itemIds,
+            ];
+        }
+
+        $actorId = $this->resolveUserId($device, $payload['actor_id'] ?? $payload['user_id'] ?? null);
+
+        $res = $this->posStockConversionService->createForDevice($device, [
+            'id' => $conversionId,
+            'actor_id' => $actorId,
+            'to_outlet_id' => $device->outlet_id,
+            'occurred_at' => $payload['occurred_at'] ?? $occurredAt->toIso8601String(),
+            'notes' => $payload['notes'] ?? null,
+            'is_draft' => (bool) ($payload['is_draft'] ?? false),
+            'items' => $payload['items'] ?? [],
+        ]);
+
+        $conv = $res['conversion'];
+        $itemIds = collect($conv['items'] ?? [])
+            ->flatMap(fn ($i) => [$i['source_inventory_item_id'] ?? null, $i['target_inventory_item_id'] ?? null])
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        return [
+            'status' => 'applied',
+            'entity_id' => (string) $conv['id'],
+            'conversion_number' => (string) $conv['conversion_number'],
+            'conversion_status' => (string) $conv['status'],
+            'inventory_item_ids' => $itemIds,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>, conversion_number?: string, conversion_status?: string}
+     */
+    private function applyStockConversionUpdate(OutletDevice $device, string $entityId, Carbon $occurredAt, array $payload): array
+    {
+        $conversionId = ! empty($payload['id']) && Str::isUuid((string) $payload['id'])
+            ? (string) $payload['id']
+            : $entityId;
+
+        $toOutletId = ! empty($payload['to_outlet_id']) ? (string) $payload['to_outlet_id'] : $device->outlet_id;
+        if ($toOutletId !== $device->outlet_id) {
+            throw new InvalidArgumentException('Konversi stok lintas outlet tidak dapat disinkronkan melalui antrean offline.');
+        }
+
+        $actorId = $this->resolveUserId($device, $payload['actor_id'] ?? $payload['user_id'] ?? null);
+
+        $res = $this->posStockConversionService->updateForDevice($device, $conversionId, [
+            'actor_id' => $actorId,
+            'to_outlet_id' => $device->outlet_id,
+            'notes' => $payload['notes'] ?? null,
+            'is_draft' => (bool) ($payload['is_draft'] ?? false),
+            'items' => $payload['items'] ?? [],
+        ]);
+
+        $conv = $res['conversion'];
+        $itemIds = collect($conv['items'] ?? [])
+            ->flatMap(fn ($i) => [$i['source_inventory_item_id'] ?? null, $i['target_inventory_item_id'] ?? null])
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        return [
+            'status' => 'applied',
+            'entity_id' => (string) $conv['id'],
+            'conversion_number' => (string) $conv['conversion_number'],
+            'conversion_status' => (string) $conv['status'],
+            'inventory_item_ids' => $itemIds,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>}
+     */
+    private function applyStockConversionDelete(OutletDevice $device, string $entityId, Carbon $occurredAt, array $payload): array
+    {
+        $conversionId = ! empty($payload['id']) && Str::isUuid((string) $payload['id'])
+            ? (string) $payload['id']
+            : $entityId;
+
+        $exists = StockConversion::where('from_outlet_id', $device->outlet_id)
+            ->where('id', $conversionId)
+            ->exists();
+
+        if (! $exists) {
+            return [
+                'status' => 'duplicate',
+                'entity_id' => $conversionId,
+                'inventory_item_ids' => [],
+            ];
+        }
+
+        $actorId = $this->resolveUserId($device, $payload['actor_id'] ?? $payload['user_id'] ?? null);
+        $this->posStockConversionService->deleteForDevice($device, $conversionId, $actorId);
+
+        return [
+            'status' => 'applied',
+            'entity_id' => $conversionId,
             'inventory_item_ids' => [],
         ];
     }

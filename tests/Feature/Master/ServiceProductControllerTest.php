@@ -20,12 +20,15 @@ use App\Models\Outlet;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
+use App\Services\App\Master\ProductTransferLockService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -772,8 +775,15 @@ class ServiceProductControllerTest extends TestCase
         $response->assertStatus(200);
         $response->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 
-        $sheets = Excel::toArray(new class {}, $response->getFile()->getPathname());
+        $templatePath = $response->getFile()->getPathname();
+        $sheets = Excel::toArray(new class {}, $templatePath);
         $headers = $sheets[0][0] ?? [];
+
+        $spreadsheet = IOFactory::load($templatePath);
+        foreach ($spreadsheet->getAllSheets() as $worksheet) {
+            $this->assertTrue($worksheet->getStyle('A1')->getFont()->getBold());
+            $this->assertTrue($worksheet->getColumnDimension('A')->getWidth() > 0);
+        }
 
         $this->assertEquals([
             'Kode Layanan',
@@ -898,5 +908,36 @@ class ServiceProductControllerTest extends TestCase
             85000,
             'Tidak',
         ], $rows[1] ?? []);
+    }
+
+    public function test_service_import_and_export_are_locked_while_transfer_job_is_running(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+
+        $lockService = app(ProductTransferLockService::class);
+
+        $exportResponse = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/master/services/export");
+        $exportResponse->assertSessionHas(FlashDataVariable::SUCCESS->value);
+        Queue::assertPushed(ExportProductJob::class, 1);
+
+        $indexResponse = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/master/services");
+        $indexResponse->assertStatus(200);
+        $indexResponse->assertInertia(fn (Assert $page) => $page
+            ->where('activeTransferJob.type', 'export')
+            ->where('activeTransferJob.module', 'Produk Layanan')
+        );
+
+        $blockedImport = $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/master/services/import", [
+                'file' => UploadedFile::fake()->create('services.csv', 10, 'text/csv'),
+            ]);
+        $blockedImport->assertSessionHas(FlashDataVariable::FAILED->value);
+        Queue::assertNotPushed(ImportProductJob::class);
+
+        $lockService->release($this->business->id);
+        $this->assertNull($lockService->getActiveJob($this->business->id));
     }
 }

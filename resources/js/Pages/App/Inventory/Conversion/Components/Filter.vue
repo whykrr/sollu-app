@@ -117,7 +117,10 @@ const toolItems = computed(() => {
     ]
 
     if (
-        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_VALIDATE || 'inventory.conversion.validate') ||
+        can(
+            enums.value?.PermissionEnum?.INVENTORY_CONVERSION_VALIDATE ||
+                'inventory.conversion.validate'
+        ) ||
         can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_VALIDATE || 'inventory.adjust.validate')
     ) {
         items.push({

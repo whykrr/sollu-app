@@ -6,6 +6,7 @@ use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
+use App\Exports\Master\AutoSizedArraySheet;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Master\Service\GetServiceProductRequest;
@@ -19,23 +20,24 @@ use App\Models\Master\Product;
 use App\Models\Master\ProductCategory;
 use App\Models\Outlet;
 use App\Services\App\Master\ProductService;
+use App\Services\App\Master\ProductTransferLockService;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
-use Maatwebsite\Excel\Concerns\FromArray;
-use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
-use Maatwebsite\Excel\Concerns\WithTitle;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Throwable;
 
 class ServiceProductController extends Controller
 {
     public function __construct(
-        protected ProductService $productService
+        protected ProductService $productService,
+        protected ProductTransferLockService $transferLockService,
     ) {}
 
     public function index(GetServiceProductRequest $request): Response
@@ -85,6 +87,7 @@ class ServiceProductController extends Controller
                     'value' => $row->id,
                     'label' => $row->name,
                 ]),
+            'activeTransferJob' => $this->transferLockService->getActiveJob((string) auth()->user()->business_id),
         ]);
     }
 
@@ -190,8 +193,24 @@ class ServiceProductController extends Controller
     {
         $this->authorize(PermissionEnum::PRODUCT_VIEW->value);
 
-        $filters = array_merge($request->all(), ['product_type' => 'service']);
-        ExportProductJob::dispatch(auth()->user(), auth()->user()->business_id, $filters);
+        $user = auth()->user();
+        $businessId = (string) $user->business_id;
+
+        if (! $this->transferLockService->acquire($businessId, 'export', 'Produk Layanan', (string) $user->id)) {
+            return redirect()->back()->with(
+                FlashDataVariable::FAILED->value,
+                'Proses impor atau ekspor produk masih berjalan. Harap tunggu hingga selesai.'
+            );
+        }
+
+        try {
+            $filters = array_merge($request->all(), ['product_type' => 'service']);
+            ExportProductJob::dispatch($user, $businessId, $filters);
+        } catch (Throwable $e) {
+            $this->transferLockService->release($businessId);
+
+            throw $e;
+        }
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,
@@ -253,39 +272,8 @@ class ServiceProductController extends Controller
             public function sheets(): array
             {
                 return [
-                    new class($this->headers, $this->dummyData) implements FromArray, WithHeadings, WithTitle
-                    {
-                        public function __construct(private array $headers, private array $data) {}
-
-                        public function array(): array
-                        {
-                            return $this->data;
-                        }
-
-                        public function headings(): array
-                        {
-                            return $this->headers;
-                        }
-
-                        public function title(): string
-                        {
-                            return 'Template Impor Layanan';
-                        }
-                    },
-                    new class($this->instructions) implements FromArray, WithTitle
-                    {
-                        public function __construct(private array $instructions) {}
-
-                        public function array(): array
-                        {
-                            return $this->instructions;
-                        }
-
-                        public function title(): string
-                        {
-                            return 'Petunjuk & Kamus Data';
-                        }
-                    },
+                    new AutoSizedArraySheet($this->dummyData, 'Template Impor Layanan', $this->headers),
+                    new AutoSizedArraySheet($this->instructions, 'Petunjuk & Kamus Data'),
                 ];
             }
         };
@@ -300,9 +288,27 @@ class ServiceProductController extends Controller
         $this->authorize(PermissionEnum::PRODUCT_CREATE->value);
 
         $request->validate(['file' => 'required|mimes:xlsx,xls,csv|max:10240']);
+
+        $user = auth()->user();
+        $businessId = (string) $user->business_id;
+
+        if (! $this->transferLockService->acquire($businessId, 'import', 'Produk Layanan', (string) $user->id)) {
+            return redirect()->back()->with(
+                FlashDataVariable::FAILED->value,
+                'Proses impor atau ekspor produk masih berjalan. Harap tunggu hingga selesai.'
+            );
+        }
+
         $path = $request->file('file')->store('imports', 'local');
 
-        ImportProductJob::dispatch(auth()->user(), $path, auth()->user()->business_id);
+        try {
+            ImportProductJob::dispatch($user, $path, $businessId);
+        } catch (Throwable $e) {
+            Storage::disk('local')->delete($path);
+            $this->transferLockService->release($businessId);
+
+            throw $e;
+        }
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,

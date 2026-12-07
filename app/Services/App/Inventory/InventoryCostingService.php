@@ -26,7 +26,8 @@ class InventoryCostingService
         InventoryMovementType $movementType,
         ?Model $reference = null,
         ?string $description = null,
-        ?User $user = null
+        ?User $user = null,
+        ?InventoryBalance $preloadedBalance = null,
     ): InventoryMovement {
         if ($qty <= 0) {
             throw new \InvalidArgumentException('Kuantitas stok masuk harus lebih besar dari 0.');
@@ -41,10 +42,11 @@ class InventoryCostingService
             $movementType,
             $reference,
             $description,
-            $user
+            $user,
+            $preloadedBalance
         ) {
             // 1. Ambil atau inisialisasi saldo stok berjalan
-            $balance = InventoryBalance::firstOrCreate([
+            $balance = $preloadedBalance ?? InventoryBalance::firstOrCreate([
                 'business_id' => $business->id,
                 'outlet_id' => $outlet->id,
                 'inventory_item_id' => $item->id,

@@ -164,9 +164,7 @@ const hasLogo = computed(() => !!preview.value)
 const stencilComponent = computed(() =>
     props.stencil === 'rectangle' ? RectangleStencil : CircleStencil
 )
-const stencilProps = computed(() =>
-    props.stencil === 'rectangle' ? {} : { aspectRatio: 1 }
-)
+const stencilProps = computed(() => (props.stencil === 'rectangle' ? {} : { aspectRatio: 1 }))
 
 watch(
     () => props.url,

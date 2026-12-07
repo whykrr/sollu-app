@@ -8,7 +8,9 @@
         >
             <div class="spinner" />
         </div>
-        <div class="h-full w-full grid grid-cols-1 lg:grid-cols-12 gap-0 lg:gap-6 p-0 lg:p-6">
+        <div
+            class="h-full w-full grid grid-cols-1 lg:grid-cols-12 gap-0 lg:gap-6 p-0 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] lg:p-6"
+        >
             <div
                 class="hidden lg:flex lg:col-span-6 h-full max-h-full rounded-2xl overflow-hidden border border-slate-200"
             >

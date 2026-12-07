@@ -163,11 +163,17 @@ class PosSettingsPayloadBuilder
             : [];
 
         $inventorySod = $this->inventorySodService->getSettings($outlet->business);
+        $inventoryConversion = $outlet->business?->getInventoryConversionSettings() ?? [
+            'workflow_mode' => 'direct',
+            'allow_cross_outlet' => false,
+            'show_hpp' => true,
+        ];
 
         return [
             'active_features' => $activeFeatures,
             'enable_supervisor_pin' => $enableSupervisorPin,
             'inventory_sod' => $inventorySod,
+            'inventory_conversion' => $inventoryConversion,
             'tax_percentage' => $financialTax,
             'service_charge_percentage' => $financialServiceFee,
             'tax_included_in_price' => $taxIncluded,

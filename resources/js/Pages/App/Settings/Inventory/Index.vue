@@ -555,9 +555,10 @@
                             <p class="text-[11px] text-slate-500 leading-relaxed">
                                 Menampilkan estimasi &amp; rincian HPP (biaya persediaan) pada form,
                                 detail dokumen, dan PDF Konversi Stok khusus untuk Pemilik &amp;
-                                peran yang memiliki hak akses <em>Akses Melihat HPP &amp; Nilai Stok</em>.
-                                Jika dinonaktifkan, seluruh info HPP akan disembunyikan dari semua
-                                pengguna termasuk Pemilik.
+                                peran yang memiliki hak akses
+                                <em>Akses Melihat HPP &amp; Nilai Stok</em>. Jika dinonaktifkan,
+                                seluruh info HPP akan disembunyikan dari semua pengguna termasuk
+                                Pemilik.
                             </p>
                         </div>
                         <Switch v-model="formConversion.show_hpp" size="md" />
@@ -642,8 +643,8 @@
                                 Filter Ketat Katalog Cabang
                             </div>
                             <p class="text-[11px] text-slate-500">
-                                Pada konversi lintas outlet, barang tujuan otomatis hanya menampilkan
-                                produk yang memang aktif di cabang tujuan.
+                                Pada konversi lintas outlet, barang tujuan otomatis hanya
+                                menampilkan produk yang memang aktif di cabang tujuan.
                             </p>
                         </div>
                     </div>

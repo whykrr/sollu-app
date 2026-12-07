@@ -737,4 +737,244 @@ class StockConversionTest extends TestCase
         $this->assertFalse($settings['show_hpp']);
         $this->assertFalse($this->business->canUserViewConversionHpp($this->owner));
     }
+
+    public function test_search_items_returns_exact_sku_barcode_code_and_uom_without_null_clobbering(): void
+    {
+        $uomPcs = Uom::whereRaw('LOWER(code) = ?', ['pcs'])->first();
+
+        // Create item with null inventory_items.uom_id so fallback to product_items.uom_id is tested
+        $product = Product::create([
+            'business_id' => $this->business->id,
+            'product_type' => ProductTypeEnum::BASIC,
+            'name' => 'Gula Pasir Curah',
+            'code' => 'PRD-GULA',
+            'track_inventory' => true,
+            'is_show' => true,
+            'sellable' => true,
+            'purchasable' => true,
+        ]);
+        DB::table('outlet_product')->insert([
+            'outlet_id' => $this->gudang->id,
+            'product_id' => $product->id,
+            'is_enabled' => true,
+            'is_available' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $pi = ProductItem::create([
+            'business_id' => $this->business->id,
+            'item_type' => 'variant_sku',
+            'product_id' => $product->id,
+            'uom_id' => $uomPcs->id,
+            'name' => 'Gula Pasir Curah',
+            'sku' => 'GULA-1KG',
+            'barcode' => '899000111222',
+            'track_inventory' => true,
+            'is_show' => true,
+            'sellable' => true,
+            'is_active' => true,
+        ]);
+        InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $pi->id,
+            'name' => 'Gula Pasir Curah',
+            'uom_id' => null,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->owner)
+            ->getJson(route('inventory.conversions.search-items', [
+                'outlet_id' => $this->gudang->id,
+                'role' => 'source',
+                'query' => 'GULA-1KG',
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.0.sku', 'GULA-1KG')
+            ->assertJsonPath('data.0.code', 'GULA-1KG')
+            ->assertJsonPath('data.0.barcode', '899000111222')
+            ->assertJsonPath('data.0.uom', $uomPcs->code);
+    }
+
+    public function test_endpoints_execute_bounded_constant_queries_without_duplicates_or_n_plus_one(): void
+    {
+        $uomPcs = Uom::whereRaw('LOWER(code) = ?', ['pcs'])->first();
+        $tplService = app(StockConversionTemplateService::class);
+
+        $targets = [];
+        for ($i = 1; $i <= 6; $i++) {
+            $item = $this->createTrackedItem(
+                name: "Item Uji {$i}",
+                sku: "UJI-{$i}",
+                uom: $uomPcs,
+                enabledOutletIds: [$this->gudang->id],
+                barcode: "899555000{$i}"
+            );
+            // Force null uom_id on even items to verify zero hidden UOM N+1
+            if ($i % 2 === 0) {
+                $item->update(['uom_id' => null]);
+            }
+            $targets[] = $item;
+
+            $tplService->create([
+                'name' => "Template Uji {$i}",
+                'source_inventory_item_id' => $this->aquaDus->id,
+                'target_inventory_item_id' => $item->id,
+                'source_qty' => 1,
+                'target_qty' => 10 + $i,
+                'is_bidirectional' => true,
+            ], $this->owner);
+        }
+
+        // Single-row conversion vs 5-row conversion
+        $singleConv = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->gudang->id,
+            'is_draft' => false,
+            'items' => [
+                [
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $targets[0]->id,
+                    'source_qty' => 1,
+                    'target_qty' => 10,
+                ],
+            ],
+        ], $this->staff);
+
+        $multiRows = array_map(fn ($target) => [
+            'source_inventory_item_id' => $this->aquaDus->id,
+            'target_inventory_item_id' => $target->id,
+            'source_qty' => 1,
+            'target_qty' => 12,
+        ], array_slice($targets, 0, 5));
+
+        $multiConv = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->gudang->id,
+            'is_draft' => false,
+            'items' => $multiRows,
+        ], $this->staff);
+
+        // Warm user/business/summary caches once
+        $this->actingAs($this->owner)->get(route('inventory.conversions.index'))->assertOk();
+
+        // 1. index(): zero duplicate users/outlets/businesses queries
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($this->owner)->get(route('inventory.conversions.index'))->assertOk();
+        $indexQueries = collect(DB::getQueryLog())->pluck('query')->all();
+        DB::disableQueryLog();
+
+        $conversionIndexQueries = array_values(array_filter(
+            $indexQueries,
+            fn (string $sql) => str_contains($sql, 'stock_conversions')
+        ));
+        $this->assertCount(2, $conversionIndexQueries); // Paginator count + single joined select
+        $userQueries = array_filter($indexQueries, fn (string $sql) => preg_match('/from ["`]?users["`]?/i', $sql) === 1);
+        $this->assertCount(0, $userQueries);
+
+        // 2. searchItems(): 1 single query against inventory_items + inventory_balances
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($this->owner)
+            ->getJson(route('inventory.conversions.search-items', [
+                'outlet_id' => $this->gudang->id,
+                'role' => 'source',
+                'limit' => 15,
+            ]))
+            ->assertOk();
+        $searchQueries = collect(DB::getQueryLog())
+            ->pluck('query')
+            ->filter(fn (string $sql) => str_contains($sql, 'inventory_items'))
+            ->values();
+        DB::disableQueryLog();
+        $this->assertCount(1, $searchQueries);
+
+        // 3. templates.index(): O(1) constant query count for limit=2 vs limit=6
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($this->owner)
+            ->getJson(route('inventory.conversions.templates.index', [
+                'is_active' => 1,
+                'from_outlet_id' => $this->gudang->id,
+                'to_outlet_id' => $this->gudang->id,
+                'limit' => 2,
+            ]))
+            ->assertOk()
+            ->assertJsonCount(2, 'data');
+        $tplCount2 = count(DB::getQueryLog());
+
+        DB::flushQueryLog();
+        $this->actingAs($this->owner)
+            ->getJson(route('inventory.conversions.templates.index', [
+                'is_active' => 1,
+                'from_outlet_id' => $this->gudang->id,
+                'to_outlet_id' => $this->gudang->id,
+                'limit' => 6,
+            ]))
+            ->assertOk()
+            ->assertJsonCount(6, 'data');
+        $tplCount6 = count(DB::getQueryLog());
+        DB::disableQueryLog();
+        $this->assertSame($tplCount2, $tplCount6);
+
+        // 4. show(): O(1) constant query count for 1-row vs 5-row conversion
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($this->owner)
+            ->getJson(route('inventory.conversions.show', $singleConv->id))
+            ->assertOk();
+        $showCount1 = count(DB::getQueryLog());
+
+        DB::flushQueryLog();
+        $this->actingAs($this->owner)
+            ->getJson(route('inventory.conversions.show', $multiConv->id))
+            ->assertOk();
+        $showCount5 = count(DB::getQueryLog());
+        DB::disableQueryLog();
+        $this->assertSame($showCount1, $showCount5);
+    }
+
+    public function test_multi_row_conversion_with_preloaded_balances_conserves_cost_and_handles_void(): void
+    {
+        $conversion = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->gudang->id,
+            'is_draft' => false,
+            'items' => [
+                [
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $this->aquaPcs->id,
+                    'source_qty' => 2,
+                    'target_qty' => 48,
+                ],
+                [
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $this->aquaPcs->id,
+                    'source_qty' => 3,
+                    'target_qty' => 72,
+                ],
+            ],
+        ], $this->staff);
+
+        $this->assertEquals(StockConversionStatus::Completed, $conversion->status);
+
+        $dusBalance = InventoryBalance::where('outlet_id', $this->gudang->id)
+            ->where('inventory_item_id', $this->aquaDus->id)->first();
+        $pcsBalance = InventoryBalance::where('outlet_id', $this->gudang->id)
+            ->where('inventory_item_id', $this->aquaPcs->id)->first();
+
+        $this->assertEquals(5.0, (float) $dusBalance->current_stock);
+        $this->assertEquals(120.0, (float) $pcsBalance->current_stock);
+        $this->assertEquals(2000.0, (float) $pcsBalance->average_cost);
+        $this->assertEquals(240000.0, (float) $pcsBalance->total_value);
+
+        // Void reverses both rows accurately via preloaded cumulative validation
+        $voided = $this->service->void($conversion, $this->supervisor, 'Batal massal');
+        $this->assertEquals(StockConversionStatus::Voided, $voided->status);
+
+        $dusBalance->refresh();
+        $pcsBalance->refresh();
+        $this->assertEquals(10.0, (float) $dusBalance->current_stock);
+        $this->assertEquals(0.0, (float) $pcsBalance->current_stock);
+    }
 }

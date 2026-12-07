@@ -1,5 +1,5 @@
 <template>
-    <div class="px-2 relative space-y-0 pb-3">
+    <div class="px-2 relative space-y-0 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
         <!-- Back to Main Menu Button (Only shown in Settings mode) -->
         <div v-if="isSetting" class="mb-2">
             <Link

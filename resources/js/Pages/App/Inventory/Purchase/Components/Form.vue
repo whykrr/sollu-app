@@ -1,12 +1,16 @@
 <template>
-    <form class="space-y-3" @submit.prevent="submit(purchaseMode === 'direct' ? 'direct' : 'submit')">
+    <form
+        class="space-y-3"
+        @submit.prevent="submit(purchaseMode === 'direct' ? 'direct' : 'submit')"
+    >
         <!-- Banner Alasan Penolakan (Jika Revisi PO Ditolak) -->
         <div
             v-if="purchase?.status === $enums.PurchaseOrderStatus?.Rejected"
             class="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 space-y-1"
         >
             <div class="font-bold text-red-900">
-                Pengajuan PO sebelumnya ditolak oleh {{ purchase.rejected_by?.name || 'Supervisor' }}
+                Pengajuan PO sebelumnya ditolak oleh
+                {{ purchase.rejected_by?.name || 'Supervisor' }}
             </div>
             <div v-if="purchase.rejection_reason">
                 Alasan: <span class="font-medium">{{ purchase.rejection_reason }}</span>

@@ -6,6 +6,7 @@ use App\Enums\PermissionEnum;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\Conversion\StoreStockConversionTemplateRequest;
 use App\Http\Requests\App\Inventory\Conversion\UpdateStockConversionTemplateRequest;
+use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\StockConversionTemplate;
@@ -30,7 +31,10 @@ class StockConversionTemplateController extends Controller
 
         $user = Auth::user();
         $businessId = $user->business_id;
-        $canViewHpp = $user->business?->canUserViewConversionHpp($user) ?? false;
+        $business = $user->relationLoaded('business')
+            ? $user->business
+            : ($businessId ? Business::findCached($businessId) : null);
+        $canViewHpp = $business?->canUserViewConversionHpp($user) ?? false;
 
         $fromOutletId = trim((string) $request->input('from_outlet_id', ''));
         $toOutletId = trim((string) $request->input('to_outlet_id', '')) ?: $fromOutletId;
@@ -38,31 +42,25 @@ class StockConversionTemplateController extends Controller
 
         $query = StockConversionTemplate::query()
             ->where('business_id', $businessId)
-            ->with([
-                'sourceInventoryItem.uom:id,name,code',
-                'sourceInventoryItem.productItem.product:id,code',
-                'targetInventoryItem.uom:id,name,code',
-                'targetInventoryItem.productItem.product:id,code',
-            ])
             ->filters($request->only(['search', 'query', 'is_active']));
 
-        // Filter templates compatible with selected source & destination outlet catalogs
+        // Flat 1-level EXISTS catalog compatibility check (supports bidirectional flip)
         if ($fromOutletId !== '' || $toOutletId !== '') {
             $query->where(function (Builder $outer) use ($fromOutletId, $toOutletId) {
                 $outer->where(function (Builder $forward) use ($fromOutletId, $toOutletId) {
                     if ($fromOutletId !== '') {
-                        $forward->whereHas('sourceInventoryItem', fn (Builder $iq) => $this->applyOutletCatalogFilter($iq, $fromOutletId, true));
+                        $this->applyFlatOutletCatalogExists($forward, 'stock_conversion_templates.source_inventory_item_id', $fromOutletId, true);
                     }
                     if ($toOutletId !== '') {
-                        $forward->whereHas('targetInventoryItem', fn (Builder $iq) => $this->applyOutletCatalogFilter($iq, $toOutletId, false));
+                        $this->applyFlatOutletCatalogExists($forward, 'stock_conversion_templates.target_inventory_item_id', $toOutletId, false);
                     }
                 })->orWhere(function (Builder $reverse) use ($fromOutletId, $toOutletId) {
-                    $reverse->where('is_bidirectional', true);
+                    $reverse->where('stock_conversion_templates.is_bidirectional', true);
                     if ($fromOutletId !== '') {
-                        $reverse->whereHas('targetInventoryItem', fn (Builder $iq) => $this->applyOutletCatalogFilter($iq, $fromOutletId, true));
+                        $this->applyFlatOutletCatalogExists($reverse, 'stock_conversion_templates.target_inventory_item_id', $fromOutletId, true);
                     }
                     if ($toOutletId !== '') {
-                        $reverse->whereHas('sourceInventoryItem', fn (Builder $iq) => $this->applyOutletCatalogFilter($iq, $toOutletId, false));
+                        $this->applyFlatOutletCatalogExists($reverse, 'stock_conversion_templates.source_inventory_item_id', $toOutletId, false);
                     }
                 });
             });
@@ -73,8 +71,9 @@ class StockConversionTemplateController extends Controller
             ->limit($limit)
             ->get();
 
-        if ($templates->isNotEmpty() && ($fromOutletId !== '' || $toOutletId !== '')) {
-            $this->hydrateTemplateMetadata($templates, $businessId, $fromOutletId, $toOutletId, $canViewHpp);
+        if ($templates->isNotEmpty()) {
+            $itemsMap = $this->preloadTemplateItems($templates);
+            $this->hydrateTemplateMetadata($templates, $itemsMap, $businessId, $fromOutletId, $toOutletId, $canViewHpp);
         }
 
         return response()->json(['data' => $templates]);
@@ -84,12 +83,7 @@ class StockConversionTemplateController extends Controller
     {
         try {
             $template = $this->templateService->create($request->validated(), $request->user());
-            $template->load([
-                'sourceInventoryItem.uom:id,name,code',
-                'sourceInventoryItem.productItem.product:id,code',
-                'targetInventoryItem.uom:id,name,code',
-                'targetInventoryItem.productItem.product:id,code',
-            ]);
+            $this->preloadTemplateItems(collect([$template]));
 
             return response()->json([
                 'message' => 'Template rasio konversi berhasil ditambahkan.',
@@ -106,12 +100,7 @@ class StockConversionTemplateController extends Controller
 
         try {
             $updated = $this->templateService->update($template, $request->validated());
-            $updated->load([
-                'sourceInventoryItem.uom:id,name,code',
-                'sourceInventoryItem.productItem.product:id,code',
-                'targetInventoryItem.uom:id,name,code',
-                'targetInventoryItem.productItem.product:id,code',
-            ]);
+            $this->preloadTemplateItems(collect([$updated]));
 
             return response()->json([
                 'message' => 'Template rasio konversi berhasil diperbarui.',
@@ -132,119 +121,153 @@ class StockConversionTemplateController extends Controller
         return response()->json(['message' => 'Template rasio konversi berhasil dihapus.']);
     }
 
-    protected function applyOutletCatalogFilter(Builder $itemQuery, string $outletId, bool $allowPositiveBalance): void
+    protected function applyFlatOutletCatalogExists(Builder $query, string $itemColumn, string $outletId, bool $allowPositiveBalance): void
     {
-        $itemQuery->where('is_active', true)
-            ->whereHas('productItem', function (Builder $pi) {
-                $pi->where('track_inventory', true)
-                    ->whereNull('deleted_at');
-            })
-            ->where(function (Builder $access) use ($outletId, $allowPositiveBalance) {
-                $access->whereHas('productItem', function (Builder $pi) use ($outletId) {
-                    $pi->where('item_type', 'raw_material')
-                        ->orWhereExists(function ($sub) use ($outletId) {
-                            $sub->select(DB::raw(1))
+        $query->whereExists(function ($sub) use ($itemColumn, $outletId, $allowPositiveBalance) {
+            $sub->select(DB::raw(1))
+                ->from('inventory_items as ii')
+                ->join('product_items as pi', 'ii.product_item_id', '=', 'pi.id')
+                ->whereColumn('ii.id', $itemColumn)
+                ->where('ii.is_active', true)
+                ->where('pi.track_inventory', true)
+                ->whereNull('pi.deleted_at')
+                ->where(function ($access) use ($outletId, $allowPositiveBalance) {
+                    $access->where('pi.item_type', 'raw_material')
+                        ->orWhereExists(function ($op) use ($outletId) {
+                            $op->select(DB::raw(1))
                                 ->from('outlet_product')
-                                ->whereColumn('outlet_product.product_id', 'product_items.product_id')
+                                ->whereColumn('outlet_product.product_id', 'pi.product_id')
                                 ->where('outlet_product.outlet_id', $outletId)
                                 ->where('outlet_product.is_enabled', true);
                         });
-                });
 
-                if ($allowPositiveBalance) {
-                    $access->orWhereHas('balances', fn (Builder $bal) => $bal->where('outlet_id', $outletId)->where('current_stock', '>', 0));
-                }
-            });
+                    if ($allowPositiveBalance) {
+                        $access->orWhereExists(function ($bal) use ($outletId) {
+                            $bal->select(DB::raw(1))
+                                ->from('inventory_balances')
+                                ->whereColumn('inventory_balances.inventory_item_id', 'ii.id')
+                                ->where('inventory_balances.outlet_id', $outletId)
+                                ->where('inventory_balances.current_stock', '>', 0);
+                        });
+                    }
+                });
+        });
     }
 
-    protected function hydrateTemplateMetadata(
-        Collection $templates,
-        string $businessId,
-        string $fromOutletId,
-        string $toOutletId,
-        bool $canViewHpp
-    ): void {
+    /**
+     * Load unique source & target inventory items once with bounded columns (zero hidden UOM N+1).
+     *
+     * @return Collection<string, InventoryItem>
+     */
+    protected function preloadTemplateItems(Collection $templates): Collection
+    {
         $allItemIds = $templates
             ->flatMap(fn (StockConversionTemplate $tpl) => [$tpl->source_inventory_item_id, $tpl->target_inventory_item_id])
             ->unique()
             ->values();
 
-        $fromBalances = $fromOutletId !== ''
+        if ($allItemIds->isEmpty()) {
+            return collect();
+        }
+
+        $itemsMap = InventoryItem::query()
+            ->select(['id', 'business_id', 'product_item_id', 'uom_id', 'name'])
+            ->whereIn('id', $allItemIds)
+            ->with([
+                'uom:id,name,code',
+                'productItem:id,product_id,uom_id,sku,barcode,item_type',
+                'productItem.uom:id,code',
+                'productItem.product:id,code',
+            ])
+            ->get()
+            ->keyBy('id');
+
+        $templates->each(function (StockConversionTemplate $tpl) use ($itemsMap) {
+            $tpl->setRelation('sourceInventoryItem', $itemsMap->get($tpl->source_inventory_item_id));
+            $tpl->setRelation('targetInventoryItem', $itemsMap->get($tpl->target_inventory_item_id));
+        });
+
+        return $itemsMap;
+    }
+
+    protected function hydrateTemplateMetadata(
+        Collection $templates,
+        Collection $itemsMap,
+        string $businessId,
+        string $fromOutletId,
+        string $toOutletId,
+        bool $canViewHpp
+    ): void {
+        if ($fromOutletId === '' && $toOutletId === '') {
+            return;
+        }
+
+        $allItemIds = $itemsMap->keys()->values();
+        $outletIds = array_values(array_unique(array_filter([$fromOutletId, $toOutletId])));
+
+        $balancesByOutletItem = $allItemIds->isNotEmpty()
             ? InventoryBalance::query()
                 ->where('business_id', $businessId)
-                ->where('outlet_id', $fromOutletId)
+                ->whereIn('outlet_id', $outletIds)
                 ->whereIn('inventory_item_id', $allItemIds)
-                ->get(['inventory_item_id', 'current_stock', 'average_cost', 'last_cost'])
-                ->keyBy('inventory_item_id')
+                ->get(['outlet_id', 'inventory_item_id', 'current_stock', 'average_cost', 'last_cost'])
+                ->keyBy(fn (InventoryBalance $b) => $b->outlet_id.':'.$b->inventory_item_id)
             : collect();
 
-        $toBalances = $toOutletId !== ''
-            ? ($toOutletId === $fromOutletId
-                ? $fromBalances
-                : InventoryBalance::query()
-                    ->where('business_id', $businessId)
-                    ->where('outlet_id', $toOutletId)
-                    ->whereIn('inventory_item_id', $allItemIds)
-                    ->get(['inventory_item_id', 'current_stock'])
-                    ->keyBy('inventory_item_id'))
-            : collect();
+        $productIds = $itemsMap
+            ->map(fn (InventoryItem $item) => $item->productItem?->product_id)
+            ->filter()
+            ->unique()
+            ->values();
 
-        $enabledProductsTo = $toOutletId !== ''
+        $enabledByOutletProduct = $productIds->isNotEmpty()
             ? DB::table('outlet_product')
-                ->where('outlet_id', $toOutletId)
+                ->whereIn('outlet_id', $outletIds)
+                ->whereIn('product_id', $productIds)
                 ->where('is_enabled', true)
-                ->pluck('product_id')
-                ->flip()
+                ->get(['outlet_id', 'product_id'])
+                ->mapWithKeys(fn ($row) => [$row->outlet_id.':'.$row->product_id => true])
             : collect();
 
-        $enabledProductsFrom = $fromOutletId !== ''
-            ? DB::table('outlet_product')
-                ->where('outlet_id', $fromOutletId)
-                ->where('is_enabled', true)
-                ->pluck('product_id')
-                ->flip()
-            : collect();
-
-        $isValidAt = function (?InventoryItem $item, Collection $enabledProducts, Collection $balances, bool $allowBalance): bool {
+        $isValidAt = function (?InventoryItem $item, string $outletId, bool $allowBalance) use ($enabledByOutletProduct, $balancesByOutletItem): bool {
             if (! $item || ! $item->productItem) {
                 return false;
             }
             if ($item->productItem->item_type === 'raw_material') {
                 return true;
             }
-            if ($item->productItem->product_id && $enabledProducts->has($item->productItem->product_id)) {
+            if ($item->productItem->product_id && $enabledByOutletProduct->has($outletId.':'.$item->productItem->product_id)) {
                 return true;
             }
 
-            return $allowBalance && (float) ($balances->get($item->id)?->current_stock ?? 0) > 0;
+            $bal = $balancesByOutletItem->get($outletId.':'.$item->id);
+
+            return $allowBalance && (float) ($bal?->current_stock ?? 0) > 0;
         };
 
         $templates->each(function (StockConversionTemplate $tpl) use (
             $fromOutletId,
             $toOutletId,
-            $fromBalances,
-            $toBalances,
-            $enabledProductsFrom,
-            $enabledProductsTo,
+            $balancesByOutletItem,
             $isValidAt,
             $canViewHpp
         ) {
-            $forwardValid = ($fromOutletId === '' || $isValidAt($tpl->sourceInventoryItem, $enabledProductsFrom, $fromBalances, true))
-                && ($toOutletId === '' || $isValidAt($tpl->targetInventoryItem, $enabledProductsTo, $toBalances, false));
+            $forwardValid = ($fromOutletId === '' || $isValidAt($tpl->sourceInventoryItem, $fromOutletId, true))
+                && ($toOutletId === '' || $isValidAt($tpl->targetInventoryItem, $toOutletId, false));
 
             $suggestedReversed = false;
             if (! $forwardValid && $tpl->is_bidirectional) {
-                $reverseValid = ($fromOutletId === '' || $isValidAt($tpl->targetInventoryItem, $enabledProductsFrom, $fromBalances, true))
-                    && ($toOutletId === '' || $isValidAt($tpl->sourceInventoryItem, $enabledProductsTo, $toBalances, false));
+                $reverseValid = ($fromOutletId === '' || $isValidAt($tpl->targetInventoryItem, $fromOutletId, true))
+                    && ($toOutletId === '' || $isValidAt($tpl->sourceInventoryItem, $toOutletId, false));
                 if ($reverseValid) {
                     $suggestedReversed = true;
                 }
             }
 
-            $srcBal = $fromBalances->get($tpl->source_inventory_item_id);
-            $tgtAtFromBal = $fromBalances->get($tpl->target_inventory_item_id);
-            $tgtAtToBal = $toBalances->get($tpl->target_inventory_item_id);
-            $srcAtToBal = $toBalances->get($tpl->source_inventory_item_id);
+            $srcBal = $fromOutletId !== '' ? $balancesByOutletItem->get($fromOutletId.':'.$tpl->source_inventory_item_id) : null;
+            $tgtAtFromBal = $fromOutletId !== '' ? $balancesByOutletItem->get($fromOutletId.':'.$tpl->target_inventory_item_id) : null;
+            $tgtAtToBal = $toOutletId !== '' ? $balancesByOutletItem->get($toOutletId.':'.$tpl->target_inventory_item_id) : null;
+            $srcAtToBal = $toOutletId !== '' ? $balancesByOutletItem->get($toOutletId.':'.$tpl->source_inventory_item_id) : null;
 
             $tpl->setAttribute('suggested_reversed', $suggestedReversed);
             $tpl->setAttribute('source_current_stock', (float) ($srcBal?->current_stock ?? 0));

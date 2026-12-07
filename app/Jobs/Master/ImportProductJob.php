@@ -3,6 +3,7 @@
 namespace App\Jobs\Master;
 
 use App\Enums\FeatureEnum;
+use App\Exports\Master\AutoSizedArraySheet;
 use App\Jobs\ImportExport\AbstractExcelImportJob;
 use App\Models\Business;
 use App\Models\Master\Product;
@@ -13,11 +14,12 @@ use App\Models\Uom;
 use App\Models\User;
 use App\Notifications\ExcelImportCompleted;
 use App\Services\App\Master\ProductService;
+use App\Services\App\Master\ProductTransferLockService;
 use Exception;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Storage;
-use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Facades\Excel;
+use Throwable;
 
 class ImportProductJob extends AbstractExcelImportJob
 {
@@ -69,6 +71,20 @@ class ImportProductJob extends AbstractExcelImportJob
 
     protected bool $hasMultiOutletFeature = true;
 
+    protected bool $hasPerOutletInitialStockColumns = false;
+
+    protected ?Business $businessCache = null;
+
+    /**
+     * @var array<int, string>
+     */
+    protected array $activeOutletIdsCache = [];
+
+    /**
+     * @var array<string, Outlet>
+     */
+    protected array $outletsByIdCache = [];
+
     public function __construct($user, string $filePath, string $businessId)
     {
         parent::__construct($user, $filePath);
@@ -87,214 +103,220 @@ class ImportProductJob extends AbstractExcelImportJob
 
     public function handle(): void
     {
-        if (! $this->user) {
-            $this->user = User::find($this->userId);
-        }
-
-        if (! $this->user) {
-            return;
-        }
-
-        $this->productService = app(ProductService::class);
-
-        if (! Storage::disk('local')->exists($this->filePath)) {
-            return;
-        }
-
-        $fullPath = Storage::disk('local')->path($this->filePath);
-        $sheet = [];
-
-        // Memory-safe stream reading for CSV; fallback to Excel reader for XLSX/XLS
-        if (str_ends_with(strtolower($this->filePath), '.csv')) {
-            if (($handle = fopen($fullPath, 'r')) !== false) {
-                while (($data = fgetcsv($handle)) !== false) {
-                    $sheet[] = $data;
-                }
-                fclose($handle);
-            }
-        } else {
-            $sheets = Excel::toArray(new class {}, $fullPath);
-            $sheet = $sheets[0] ?? [];
-        }
-
-        if (empty($sheet)) {
-            Storage::disk('local')->delete($this->filePath);
-
-            return;
-        }
-
-        $headers = array_map(function ($h) {
-            $clean = trim((string) $h);
-
-            return (string) preg_replace('/^\xEF\xBB\xBF/', '', $clean);
-        }, $sheet[0] ?? []);
-        $dataRows = array_slice($sheet, 1);
-
-        // Preload tenant SaaS features
-        $business = Business::findCached($this->businessId);
-        $this->hasVariantFeature = $business ? $business->hasFeature(FeatureEnum::PRODUCT_VARIANT) : true;
-        $this->hasMultiOutletFeature = $business ? $business->hasFeature(FeatureEnum::MULTI_OUTLET) : true;
-
-        // In-memory preloading of lookups for O(1) loop operations without DB queries
-        $this->activeOutletsCache = Outlet::where('business_id', $this->businessId)->active()->orderBy('name')->get();
-
-        $this->uomsCache = [];
-        foreach (Uom::where('status', 'active')->select(['id', 'name', 'code'])->get() as $uom) {
-            if (! empty($uom->name)) {
-                $this->uomsCache[mb_strtolower(trim($uom->name))] = $uom->id;
-            }
-            if (! empty($uom->code)) {
-                $this->uomsCache[mb_strtolower(trim($uom->code))] = $uom->id;
-            }
-        }
-
-        $this->categoriesCache = ProductCategory::where('business_id', $this->businessId)->pluck('id', 'name')->all();
-
-        $this->existingProductsCache = Product::where('business_id', $this->businessId)
-            ->select([
-                'id',
-                'business_id',
-                'name',
-                'code',
-                'has_variant',
-                'product_type',
-                'sellable',
-                'has_modifier',
-                'has_recipe',
-                'purchasable',
-                'track_inventory',
-                'is_show',
-            ])
-            ->get()
-            ->keyBy('name')
-            ->all();
-
-        $this->existingSkusCache = ProductItem::where('business_id', $this->businessId)
-            ->whereNull('deleted_at')
-            ->whereNotNull('sku')
-            ->pluck('product_id', 'sku')
-            ->all();
-
-        $this->existingBarcodesCache = ProductItem::where('business_id', $this->businessId)
-            ->whereNull('deleted_at')
-            ->whereNotNull('barcode')
-            ->pluck('product_id', 'barcode')
-            ->all();
-
-        $successCount = 0;
-        $failedRows = [];
-
-        $currentParentData = null;
-        $currentParentRows = [];
-
-        foreach ($dataRows as $row) {
-            if (empty(array_filter($row, fn ($val) => $val !== null && $val !== ''))) {
-                continue;
+        try {
+            if (! $this->user) {
+                $this->user = User::find($this->userId);
             }
 
-            $rowData = [];
-            foreach ($headers as $index => $headerName) {
-                $rowData[$headerName] = isset($row[$index]) ? trim((string) $row[$index]) : null;
+            if (! $this->user) {
+                return;
             }
 
-            $nama = trim($rowData['Nama Produk'] ?? $rowData['Nama Layanan'] ?? '');
+            $this->productService = app(ProductService::class);
 
-            if (! empty($nama)) {
-                // Save previous parent
-                if ($currentParentData) {
-                    try {
-                        $this->saveParentProduct($currentParentData);
-                        $successCount += count($currentParentRows);
-                    } catch (Exception $e) {
-                        foreach ($currentParentRows as $r) {
-                            $r['Error Message'] = $e->getMessage();
-                            $failedRows[] = $r;
-                        }
+            if (! Storage::disk('local')->exists($this->filePath)) {
+                return;
+            }
+
+            $fullPath = Storage::disk('local')->path($this->filePath);
+            $sheet = [];
+
+            // Memory-safe stream reading for CSV; fallback to Excel reader for XLSX/XLS
+            if (str_ends_with(strtolower($this->filePath), '.csv')) {
+                if (($handle = fopen($fullPath, 'r')) !== false) {
+                    while (($data = fgetcsv($handle)) !== false) {
+                        $sheet[] = $data;
                     }
-                }
-
-                // Start new parent
-                $currentParentRows = [$rowData];
-                try {
-                    $currentParentData = $this->buildParentData($rowData);
-                } catch (Exception $e) {
-                    $rowData['Error Message'] = $e->getMessage();
-                    $failedRows[] = $rowData;
-                    $currentParentData = null;
-                    $currentParentRows = [];
+                    fclose($handle);
                 }
             } else {
-                // Child row
-                if ($currentParentData) {
-                    $currentParentRows[] = $rowData;
-                    try {
-                        $this->buildChildData($currentParentData, $rowData);
-                    } catch (Exception $e) {
-                        // Fail the whole parent if child fails
-                        foreach ($currentParentRows as $r) {
-                            $r['Error Message'] = 'Error Varian: '.$e->getMessage();
-                            $failedRows[] = $r;
+                $sheets = Excel::toArray(new class {}, $fullPath);
+                $sheet = $sheets[0] ?? [];
+            }
+
+            if (empty($sheet)) {
+                Storage::disk('local')->delete($this->filePath);
+
+                return;
+            }
+
+            $headers = array_map(function ($h) {
+                $clean = trim((string) $h);
+
+                return (string) preg_replace('/^\xEF\xBB\xBF/', '', $clean);
+            }, $sheet[0] ?? []);
+            $dataRows = array_slice($sheet, 1);
+
+            $normalizedHeaders = array_map(fn ($h) => mb_strtolower($h), $headers);
+            $this->hasPerOutletInitialStockColumns = collect($normalizedHeaders)
+                ->contains(fn ($h) => str_starts_with($h, 'stok awal:'));
+
+            // Preload tenant SaaS features
+            $this->businessCache = Business::findCached($this->businessId);
+            $this->hasVariantFeature = $this->businessCache ? $this->businessCache->hasFeature(FeatureEnum::PRODUCT_VARIANT) : true;
+            $this->hasMultiOutletFeature = $this->businessCache ? $this->businessCache->hasFeature(FeatureEnum::MULTI_OUTLET) : true;
+
+            // In-memory preloading of lookups for O(1) loop operations without DB queries
+            $this->activeOutletsCache = Outlet::where('business_id', $this->businessId)->active()->orderBy('name')->get();
+            $this->activeOutletIdsCache = $this->activeOutletsCache->pluck('id')->all();
+            $this->outletsByIdCache = $this->activeOutletsCache->keyBy('id')->all();
+
+            $this->uomsCache = [];
+            foreach (Uom::where('status', 'active')->select(['id', 'name', 'code'])->get() as $uom) {
+                if (! empty($uom->name)) {
+                    $this->uomsCache[mb_strtolower(trim($uom->name))] = $uom->id;
+                }
+                if (! empty($uom->code)) {
+                    $this->uomsCache[mb_strtolower(trim($uom->code))] = $uom->id;
+                }
+            }
+
+            $this->categoriesCache = ProductCategory::where('business_id', $this->businessId)->pluck('id', 'name')->all();
+
+            $this->existingProductsCache = Product::where('business_id', $this->businessId)
+                ->select([
+                    'id',
+                    'business_id',
+                    'name',
+                    'code',
+                    'has_variant',
+                    'product_type',
+                    'sellable',
+                    'has_modifier',
+                    'has_recipe',
+                    'purchasable',
+                    'track_inventory',
+                    'is_show',
+                ])
+                ->get()
+                ->keyBy('name')
+                ->all();
+
+            $this->existingSkusCache = ProductItem::where('business_id', $this->businessId)
+                ->whereNull('deleted_at')
+                ->whereNotNull('sku')
+                ->pluck('product_id', 'sku')
+                ->all();
+
+            $this->existingBarcodesCache = ProductItem::where('business_id', $this->businessId)
+                ->whereNull('deleted_at')
+                ->whereNotNull('barcode')
+                ->pluck('product_id', 'barcode')
+                ->all();
+
+            $successCount = 0;
+            $failedRows = [];
+
+            $currentParentData = null;
+            $currentParentRows = [];
+
+            foreach ($dataRows as $row) {
+                if (empty(array_filter($row, fn ($val) => $val !== null && $val !== ''))) {
+                    continue;
+                }
+
+                $rowData = [];
+                foreach ($headers as $index => $headerName) {
+                    $rowData[$headerName] = isset($row[$index]) ? trim((string) $row[$index]) : null;
+                }
+
+                $nama = trim($rowData['Nama Produk'] ?? $rowData['Nama Layanan'] ?? '');
+
+                if (! empty($nama)) {
+                    // Save previous parent
+                    if ($currentParentData) {
+                        try {
+                            $this->saveParentProduct($currentParentData);
+                            $successCount += count($currentParentRows);
+                        } catch (Exception $e) {
+                            foreach ($currentParentRows as $r) {
+                                $r['Error Message'] = $e->getMessage();
+                                $failedRows[] = $r;
+                            }
                         }
+                    }
+
+                    // Start new parent
+                    $currentParentRows = [$rowData];
+                    try {
+                        $currentParentData = $this->buildParentData($rowData);
+                    } catch (Exception $e) {
+                        $rowData['Error Message'] = $e->getMessage();
+                        $failedRows[] = $rowData;
                         $currentParentData = null;
                         $currentParentRows = [];
                     }
                 } else {
-                    $rowData['Error Message'] = 'Baris varian ditemukan tanpa baris induk sebelumnya yang valid.';
-                    $failedRows[] = $rowData;
-                }
-            }
-        }
-
-        // Save the last parent
-        if ($currentParentData) {
-            try {
-                $this->saveParentProduct($currentParentData);
-                $successCount += count($currentParentRows);
-            } catch (Exception $e) {
-                foreach ($currentParentRows as $r) {
-                    $r['Error Message'] = $e->getMessage();
-                    $failedRows[] = $r;
-                }
-            }
-        }
-
-        Storage::disk('local')->delete($this->filePath);
-
-        $failedUrl = null;
-        $failedCount = count($failedRows);
-
-        if ($failedCount > 0) {
-            Storage::disk('public')->makeDirectory('exports');
-            $failedFileName = 'failed_import_'.time().'.xlsx';
-            $failedFilePath = 'exports/'.$failedFileName;
-
-            $exportFailed = new class($failedRows) implements FromArray
-            {
-                public function __construct(private array $data) {}
-
-                public function array(): array
-                {
-                    if (empty($this->data)) {
-                        return [];
+                    // Child row
+                    if ($currentParentData) {
+                        $currentParentRows[] = $rowData;
+                        try {
+                            $this->buildChildData($currentParentData, $rowData);
+                        } catch (Exception $e) {
+                            // Fail the whole parent if child fails
+                            foreach ($currentParentRows as $r) {
+                                $r['Error Message'] = 'Error Varian: '.$e->getMessage();
+                                $failedRows[] = $r;
+                            }
+                            $currentParentData = null;
+                            $currentParentRows = [];
+                        }
+                    } else {
+                        $rowData['Error Message'] = 'Baris varian ditemukan tanpa baris induk sebelumnya yang valid.';
+                        $failedRows[] = $rowData;
                     }
-                    $headers = array_keys($this->data[0]);
-
-                    return array_merge([$headers], $this->data);
                 }
-            };
+            }
 
-            Excel::store($exportFailed, $failedFilePath, 'public', \Maatwebsite\Excel\Excel::XLSX);
-            $failedUrl = route('exports.download', ['file' => $failedFileName]);
+            // Save the last parent
+            if ($currentParentData) {
+                try {
+                    $this->saveParentProduct($currentParentData);
+                    $successCount += count($currentParentRows);
+                } catch (Exception $e) {
+                    foreach ($currentParentRows as $r) {
+                        $r['Error Message'] = $e->getMessage();
+                        $failedRows[] = $r;
+                    }
+                }
+            }
+
+            Storage::disk('local')->delete($this->filePath);
+
+            $failedUrl = null;
+            $failedCount = count($failedRows);
+
+            if ($failedCount > 0) {
+                Storage::disk('public')->makeDirectory('exports');
+                $failedFileName = 'failed_import_'.time().'.xlsx';
+                $failedFilePath = 'exports/'.$failedFileName;
+
+                $exportFailed = new AutoSizedArraySheet(
+                    rows: $failedRows,
+                    sheetTitle: 'Data Gagal Impor',
+                    headings: array_keys($failedRows[0])
+                );
+
+                Excel::store($exportFailed, $failedFilePath, 'public', \Maatwebsite\Excel\Excel::XLSX);
+                $failedUrl = route('exports.download', ['file' => $failedFileName]);
+            }
+
+            $expiresAt = $failedCount > 0 ? now()->addDays(1) : null;
+            $this->user->notify(new ExcelImportCompleted(
+                $this->getModuleName(),
+                $successCount,
+                $failedCount,
+                $failedUrl,
+                $expiresAt
+            ));
+        } finally {
+            app(ProductTransferLockService::class)->release($this->businessId);
         }
+    }
 
-        $expiresAt = $failedCount > 0 ? now()->addDays(1) : null;
-        $this->user->notify(new ExcelImportCompleted(
-            $this->getModuleName(),
-            $successCount,
-            $failedCount,
-            $failedUrl,
-            $expiresAt
-        ));
+    public function failed(Throwable $exception): void
+    {
+        app(ProductTransferLockService::class)->release($this->businessId);
     }
 
     protected function saveParentProduct(array $data): void
@@ -355,7 +377,6 @@ class ImportProductJob extends AbstractExcelImportJob
             ? false
             : (mb_strtolower(trim((string) ($this->getRowField($normalizedRow, ['lacak stok']) ?? 'ya'))) === 'ya');
         $minStok = (float) ($this->getRowField($normalizedRow, ['minimum stok']) ?? 0);
-        $stokAwal = $this->parseNonNegativeFloat($this->getRowField($normalizedRow, ['stok awal']), 'Stok Awal');
         $hargaBeli = $this->parseNonNegativeFloat($this->getRowField($normalizedRow, ['harga beli']), 'Harga Beli');
         $statusTampil = mb_strtolower(trim((string) ($this->getRowField($normalizedRow, ['status tampil']) ?? 'ya'))) === 'ya';
 
@@ -451,20 +472,18 @@ class ImportProductJob extends AbstractExcelImportJob
         }
 
         if (! $hasOutletColumns) {
-            $targetOutletIds = $this->activeOutletsCache ? $this->activeOutletsCache->pluck('id')->all() : [];
+            $targetOutletIds = $this->activeOutletIdsCache;
         }
 
         $initialStocks = [];
-        if (! $hasVariantInRow && $lacakStok && $stokAwal > 0) {
-            foreach ($targetOutletIds as $outletId) {
-                $initialStocks[] = [
-                    'outlet_id' => $outletId,
-                    'qty' => $stokAwal,
-                    'initial_stock' => $stokAwal,
-                    'purchase_price' => $hargaBeli,
-                    'unit_cost' => $hargaBeli,
-                ];
-            }
+        $legacyStokAwal = 0.0;
+        if (! $hasVariantInRow) {
+            [$initialStocks, $legacyStokAwal] = $this->resolveInitialStocksForRow(
+                $normalizedRow,
+                $targetOutletIds,
+                $hargaBeli,
+                $lacakStok
+            );
         }
 
         $data = [
@@ -480,7 +499,7 @@ class ImportProductJob extends AbstractExcelImportJob
             'base_price' => $harga,
             'track_inventory' => $lacakStok,
             'minimum_stock' => $minStok,
-            'initial_stock' => ! $hasVariantInRow ? $stokAwal : 0.0,
+            'initial_stock' => $legacyStokAwal,
             'purchase_price' => ! $hasVariantInRow ? $hargaBeli : 0.0,
             'initial_stocks' => $initialStocks,
             'uom_id' => $uomId,
@@ -494,6 +513,9 @@ class ImportProductJob extends AbstractExcelImportJob
             'variant_combinations' => [],
             'outlets' => $outletsPayload,
             '_target_outlet_ids' => $targetOutletIds,
+            '_preloaded_business' => $this->businessCache,
+            '_preloaded_active_outlet_ids' => $this->activeOutletIdsCache,
+            '_preloaded_outlets_by_id' => $this->outletsByIdCache,
         ];
 
         // If parent has variant info, process it
@@ -525,7 +547,6 @@ class ImportProductJob extends AbstractExcelImportJob
         $minStokStr = trim((string) ($this->getRowField($normalizedRow, ['minimum stok']) ?? ''));
         $minStok = $minStokStr !== '' ? (float) $minStokStr : ($data['minimum_stock'] ?? 0);
 
-        $stokAwal = $this->parseNonNegativeFloat($this->getRowField($normalizedRow, ['stok awal']), 'Stok Awal');
         $hargaBeli = $this->parseNonNegativeFloat($this->getRowField($normalizedRow, ['harga beli']), 'Harga Beli');
 
         if (empty($v1Name) || empty($v1Opt)) {
@@ -593,18 +614,12 @@ class ImportProductJob extends AbstractExcelImportJob
             }
         }
 
-        $comboInitialStocks = [];
-        if (($data['track_inventory'] ?? false) && $stokAwal > 0) {
-            foreach ($data['_target_outlet_ids'] ?? [] as $outletId) {
-                $comboInitialStocks[] = [
-                    'outlet_id' => $outletId,
-                    'qty' => $stokAwal,
-                    'initial_stock' => $stokAwal,
-                    'purchase_price' => $hargaBeli,
-                    'unit_cost' => $hargaBeli,
-                ];
-            }
-        }
+        [$comboInitialStocks, $legacyStokAwal] = $this->resolveInitialStocksForRow(
+            $normalizedRow,
+            $data['_target_outlet_ids'] ?? [],
+            $hargaBeli,
+            (bool) ($data['track_inventory'] ?? false)
+        );
 
         $data['variant_combinations'][] = [
             'options' => $options,
@@ -612,7 +627,7 @@ class ImportProductJob extends AbstractExcelImportJob
             'barcode' => $barcode,
             'price' => $harga,
             'minimum_stock' => $minStok,
-            'initial_stock' => $stokAwal,
+            'initial_stock' => $legacyStokAwal,
             'purchase_price' => $hargaBeli,
             'initial_stocks' => $comboInitialStocks,
         ];
@@ -666,6 +681,61 @@ class ImportProductJob extends AbstractExcelImportJob
         }
 
         return false;
+    }
+
+    /**
+     * Resolve per-outlet initial stock entries (or legacy single-column fallback) for a row.
+     *
+     * @param  array<string, mixed>  $normalizedRow
+     * @param  array<int, string>  $targetOutletIds
+     * @return array{0: array<int, array<string, mixed>>, 1: float}
+     */
+    protected function resolveInitialStocksForRow(
+        array $normalizedRow,
+        array $targetOutletIds,
+        float $hargaBeli,
+        bool $trackInventory
+    ): array {
+        if ($this->hasPerOutletInitialStockColumns && $this->activeOutletsCache) {
+            $initialStocks = [];
+            $targetLookup = array_flip($targetOutletIds);
+
+            foreach ($this->activeOutletsCache as $outlet) {
+                $colKey = 'stok awal: '.mb_strtolower(trim($outlet->name));
+                if (! array_key_exists($colKey, $normalizedRow)) {
+                    continue;
+                }
+
+                $qty = $this->parseNonNegativeFloat($normalizedRow[$colKey], 'Stok Awal: '.$outlet->name);
+                if ($trackInventory && $qty > 0 && isset($targetLookup[$outlet->id])) {
+                    $initialStocks[] = [
+                        'outlet_id' => $outlet->id,
+                        'qty' => $qty,
+                        'initial_stock' => $qty,
+                        'purchase_price' => $hargaBeli,
+                        'unit_cost' => $hargaBeli,
+                    ];
+                }
+            }
+
+            return [$initialStocks, 0.0];
+        }
+
+        $stokAwal = $this->parseNonNegativeFloat($this->getRowField($normalizedRow, ['stok awal']), 'Stok Awal');
+        $initialStocks = [];
+        if ($trackInventory && $stokAwal > 0) {
+            foreach ($targetOutletIds as $outletId) {
+                $initialStocks[] = [
+                    'outlet_id' => $outletId,
+                    'qty' => $stokAwal,
+                    'initial_stock' => $stokAwal,
+                    'purchase_price' => $hargaBeli,
+                    'unit_cost' => $hargaBeli,
+                ];
+            }
+        }
+
+        return [$initialStocks, $stokAwal];
     }
 
     /**

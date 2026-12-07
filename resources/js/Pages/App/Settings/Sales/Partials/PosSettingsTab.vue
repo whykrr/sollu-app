@@ -161,10 +161,7 @@
                         </div>
                     </div>
 
-                    <div
-                        v-if="posForm.retained_cash_policy === 'fixed'"
-                        class="pt-1 max-w-xs"
-                    >
+                    <div v-if="posForm.retained_cash_policy === 'fixed'" class="pt-1 max-w-xs">
                         <NumberField
                             id="pos_default_retained_cash_amount"
                             v-model="posForm.default_retained_cash_amount"

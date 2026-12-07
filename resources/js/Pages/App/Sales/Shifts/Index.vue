@@ -51,13 +51,19 @@
                 <span v-else class="text-slate-400">-</span>
             </template>
             <template #deposited_cash="{ row }">
-                <span v-if="row.status === $enums.ShiftStatus.Closed" class="font-medium text-emerald-700">
+                <span
+                    v-if="row.status === $enums.ShiftStatus.Closed"
+                    class="font-medium text-emerald-700"
+                >
                     {{ formatCurrency(row.deposited_cash ?? 0) }}
                 </span>
                 <span v-else class="text-slate-400">-</span>
             </template>
             <template #retained_cash="{ row }">
-                <span v-if="row.status === $enums.ShiftStatus.Closed" class="font-medium text-sky-700">
+                <span
+                    v-if="row.status === $enums.ShiftStatus.Closed"
+                    class="font-medium text-sky-700"
+                >
                     {{ formatCurrency(row.retained_cash ?? 0) }}
                 </span>
                 <span v-else class="text-slate-400">-</span>

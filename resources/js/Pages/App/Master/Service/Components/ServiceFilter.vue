@@ -122,6 +122,10 @@ const props = defineProps({
         type: String,
         default: 'table',
     },
+    isTransferRunning: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 const emit = defineEmits(['open-import', 'update:viewMode', 'create'])
@@ -195,6 +199,12 @@ const actionItems = computed(() => {
             label: 'Ekspor Data CSV',
             icon: faDownload,
             iconClass: 'text-emerald-600',
+            disabled: props.isTransferRunning,
+            badge: props.isTransferRunning ? 'Proses' : undefined,
+            badgeClass: props.isTransferRunning ? 'bg-amber-100 text-amber-700' : undefined,
+            description: props.isTransferRunning
+                ? 'Menunggu proses impor/ekspor selesai'
+                : undefined,
             action: exportCsv,
         })
     }
@@ -203,6 +213,12 @@ const actionItems = computed(() => {
             label: 'Impor Data Massal',
             icon: faUpload,
             iconClass: 'text-blue-600',
+            disabled: props.isTransferRunning,
+            badge: props.isTransferRunning ? 'Proses' : undefined,
+            badgeClass: props.isTransferRunning ? 'bg-amber-100 text-amber-700' : undefined,
+            description: props.isTransferRunning
+                ? 'Menunggu proses impor/ekspor selesai'
+                : undefined,
             action: () => emit('open-import'),
         })
     }
