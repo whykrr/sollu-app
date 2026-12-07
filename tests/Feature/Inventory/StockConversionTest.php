@@ -148,6 +148,9 @@ class StockConversionTest extends TestCase
             'is_root_user' => false,
         ]);
 
+        $this->staff->outlets()->sync([$this->gudang->id, $this->cabang->id]);
+        $this->supervisor->outlets()->sync([$this->gudang->id, $this->cabang->id]);
+
         foreach (PermissionEnum::cases() as $perm) {
             if ($perm === PermissionEnum::INVENTORY_VIEW_COST || str_starts_with($perm->value, 'inventory.conversion.')) {
                 Permission::firstOrCreate(['name' => $perm->value, 'guard_name' => 'web']);
@@ -976,5 +979,72 @@ class StockConversionTest extends TestCase
         $pcsBalance->refresh();
         $this->assertEquals(10.0, (float) $dusBalance->current_stock);
         $this->assertEquals(0.0, (float) $pcsBalance->current_stock);
+    }
+
+    public function test_show_draft_includes_template_item_ids_and_non_root_cannot_send_to_unassigned_outlet(): void
+    {
+        $tplService = app(StockConversionTemplateService::class);
+        $template = $tplService->create([
+            'name' => 'Template Aqua',
+            'source_inventory_item_id' => $this->aquaDus->id,
+            'target_inventory_item_id' => $this->aquaPcs->id,
+            'source_qty' => 1,
+            'target_qty' => 24,
+            'is_bidirectional' => true,
+        ], $this->owner);
+
+        $draft = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->gudang->id,
+            'is_draft' => true,
+            'notes' => 'Draf edit test',
+            'items' => [
+                [
+                    'template_id' => $template->id,
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $this->aquaPcs->id,
+                    'source_qty' => 1,
+                    'target_qty' => 24,
+                ],
+            ],
+        ], $this->owner);
+
+        $this->actingAs($this->owner)
+            ->getJson(route('inventory.conversions.show', $draft->id))
+            ->assertOk()
+            ->assertJsonPath('data.id', $draft->id)
+            ->assertJsonPath('data.items.0.template.source_inventory_item_id', $this->aquaDus->id)
+            ->assertJsonPath('data.items.0.template.target_inventory_item_id', $this->aquaPcs->id);
+
+        // Enable cross-outlet and restrict staff strictly to Gudang
+        $this->business->update([
+            'settings' => array_merge($this->business->settings ?? [], [
+                'inventory_conversion' => [
+                    'workflow_mode' => 'direct',
+                    'allow_cross_outlet' => true,
+                    'show_hpp' => true,
+                ],
+            ]),
+        ]);
+        Business::clearCache($this->business->id);
+
+        $this->staff->outlets()->sync([$this->gudang->id]);
+
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessage('Anda tidak memiliki akses ke outlet yang dipilih.');
+
+        $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->cabang->id,
+            'is_draft' => true,
+            'items' => [
+                [
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $this->aquaPcs->id,
+                    'source_qty' => 1,
+                    'target_qty' => 24,
+                ],
+            ],
+        ], $this->staff);
     }
 }

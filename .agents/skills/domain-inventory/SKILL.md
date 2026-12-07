@@ -27,6 +27,7 @@ Semua entitas inventori berada dalam namespace backend `App\Models\Inventory\` d
 │ StockAdjustment (+Item)│ Penyesuaian stok draf/approval (waste, expired, damage) │
 │ StockOpname (+Item)    │ Stock opname fisik, selisih sistem vs aktual, audit     │
 │ StockTransfer (+Item)  │ Transfer stok hybrid (direct 1-step, in-transit 2-step) │
+│ StockConversion (+Item)│ Konversi stok antar-SKU (dalam/lintas outlet) → lihat domain-stock-conversion │
 │ PurchaseOrder (+Item)  │ Pengadaan PO dari Supplier (ordered, received, layers)  │
 │ GoodsReceipt (+Item)   │ Penerimaan fisik PO bertahap / multi-GR di outlet       │
 │ PurchaseReturn (+Item) │ Retur barang pembelian ke pemasok terikat GR item       │
@@ -181,6 +182,7 @@ Gunakan tabel ini sebagai panduan langsung untuk menghindari pencarian luas (*fu
 | **Penyesuaian Stok** | `routes/app/inventories.php`<br>`/inventories/adjustments` | `StockAdjustmentController` | `StoreStockAdjustmentRequest`<br>`UpdateStockAdjustmentRequest`<br>`RejectStockAdjustmentRequest` | `StockAdjustmentService` | `Adjustment/Index.vue`<br>`Adjustment/Components/AdjustmentDetailPopUp.vue` |
 | **Stock Opname** | `routes/app/inventories.php`<br>`/inventories/stock-opnames` | `StockOpnameController` | `StoreStockOpnameRequest`<br>`UpdateStockOpnameRequest` | `StockOpnameService` | `StockOpname/Index.vue`<br>`StockOpname/Components/OpnameDetailPopUp.vue` |
 | **Mutasi Stok (Transfer)** | `routes/app/inventories.php`<br>`/inventories/stock-transfers` | `StockTransferController` | `StoreStockTransferRequest`<br>`ProcessStockTransferRequest`<br>`VoidStockTransferRequest` | `StockTransferService` | `Transfer/Index.vue`<br>`Transfer/Components/TransferDetail.vue`<br>`Transfer/Components/TransferForm.vue`<br>`Transfer/Components/TransferReceiveForm.vue` |
+| **Konversi Stok** | `routes/app/inventories.php`<br>`/inventories/conversions` | `StockConversionController` | `StoreStockConversionRequest`<br>`UpdateStockConversionRequest` | `StockConversionService` | `Conversion/Index.vue`<br>Lihat skill `domain-stock-conversion` |
 | **Pengadaan & GR** | `routes/app/inventories.php`<br>`/inventories/purchases` | `StockPurchasesController` | `StorePurchaseOrderRequest`<br>`StoreGoodsReceiptRequest` | `PurchaseOrderService`<br>`GoodsReceiptService`<br>`PurchaseReturnService` | `Purchase/Index.vue`<br>`Purchase/Components/Detail.vue` |
 | **Pembekuan Stok** | `routes/app/inventories.php`<br>`/inventories/outlets/{outlet}/freeze` | `OutletFreezeController` | N/A (Inline toggle) | `StockFreezeService` | `Components/Inventory/FreezeStockPopUp.vue` |
 | **Pengaturan SoD** | `routes/app/settings.php`<br>`/settings/inventory` | `InventorySettingController` | `UpdateInventorySodSettingRequest` | `InventorySodService` | `Pages/App/Settings/Inventory/Index.vue` |

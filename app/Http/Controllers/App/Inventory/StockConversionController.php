@@ -492,7 +492,7 @@ class StockConversionController extends Controller
         $conversion->setRelation('receiver', $conversion->received_by ? $users->get($conversion->received_by) : null);
         $conversion->setRelation('voidedBy', $conversion->voided_by ? $users->get($conversion->voided_by) : null);
 
-        $conversion->load($withTemplates ? ['items.template:id,name,source_qty,target_qty,is_bidirectional'] : ['items']);
+        $conversion->load($withTemplates ? ['items.template:id,name,source_inventory_item_id,target_inventory_item_id,source_qty,target_qty,is_bidirectional'] : ['items']);
 
         $allItemIds = $conversion->items
             ->flatMap(fn ($item) => [$item->source_inventory_item_id, $item->target_inventory_item_id])

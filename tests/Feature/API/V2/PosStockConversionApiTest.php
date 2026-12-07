@@ -701,4 +701,70 @@ class PosStockConversionApiTest extends TestCase
             'actor_id' => $this->supervisor->id,
         ])->assertOk();
     }
+
+    public function test_destination_outlets_and_cross_outlet_access_respect_actor_outlet_assignments(): void
+    {
+        $this->business->update([
+            'settings' => array_merge($this->business->settings ?? [], [
+                'inventory_conversion' => [
+                    'workflow_mode' => 'direct',
+                    'allow_cross_outlet' => true,
+                    'show_hpp' => true,
+                ],
+            ]),
+        ]);
+        Business::clearCache($this->business->id);
+
+        // Create a 3rd outlet that neither cashier nor supervisor is assigned to
+        $unassignedOutlet = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Cabang Rahasia',
+            'slug' => 'cabang-rahasia-'.Str::random(5),
+            'is_active' => true,
+        ]);
+
+        // Restrict cashier strictly to Outlet Utama only (detach Cabang)
+        $this->cashier->outlets()->sync([$this->outlet->id]);
+
+        // 1. Cashier with access only to Gudang sees NO destination outlets
+        $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/outlets?actor_id='.$this->cashier->id)
+            ->assertOk()
+            ->assertJsonPath('data.allow_cross_outlet', false)
+            ->assertJsonCount(0, 'data.outlets');
+
+        // 2. Cashier is forbidden from searching items in unassigned Cabang
+        $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/search-items?actor_id='.$this->cashier->id.'&outlet_id='.$this->cabang->id.'&role=target')
+            ->assertForbidden();
+
+        // 3. Cashier is rejected when trying to store cross-outlet conversion to unassigned Cabang
+        $this->postJson('http://api.sollu.test/v2/pos/stock-conversions', [
+            'actor_id' => $this->cashier->id,
+            'to_outlet_id' => $this->cabang->id,
+            'is_draft' => true,
+            'items' => [
+                [
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $this->cabangOnlyPcs->id,
+                    'source_qty' => 1,
+                    'target_qty' => 24,
+                ],
+            ],
+        ])->assertStatus(422);
+
+        // 4. Non-root supervisor assigned to Outlet Utama & Cabang sees ONLY Cabang (not Cabang Rahasia)
+        $this->supervisor->outlets()->sync([$this->outlet->id, $this->cabang->id]);
+        $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/outlets?actor_id='.$this->supervisor->id)
+            ->assertOk()
+            ->assertJsonPath('data.allow_cross_outlet', true)
+            ->assertJsonCount(1, 'data.outlets')
+            ->assertJsonPath('data.outlets.0.id', $this->cabang->id);
+
+        // 5. Root user sees ALL other active outlets (Cabang + Cabang Rahasia)
+        $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/outlets?actor_id='.$this->rootUser->id)
+            ->assertOk()
+            ->assertJsonPath('data.allow_cross_outlet', true)
+            ->assertJsonCount(2, 'data.outlets');
+
+        $this->assertNotNull($unassignedOutlet->id);
+    }
 }

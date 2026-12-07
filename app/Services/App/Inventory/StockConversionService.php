@@ -45,6 +45,7 @@ class StockConversionService
                 business: $business,
                 fromOutletId: $data['from_outlet_id'],
                 toOutletId: $data['to_outlet_id'] ?? $data['from_outlet_id'],
+                user: $user,
             );
 
             $this->assertValidLineItems($business, $fromOutlet, $toOutlet, $data['items']);
@@ -141,6 +142,7 @@ class StockConversionService
                 business: $business,
                 fromOutletId: $data['from_outlet_id'] ?? $conversion->from_outlet_id,
                 toOutletId: $data['to_outlet_id'] ?? $data['from_outlet_id'] ?? $conversion->to_outlet_id,
+                user: $user,
             );
 
             $this->assertValidLineItems($business, $fromOutlet, $toOutlet, $data['items']);
@@ -697,7 +699,7 @@ class StockConversionService
     /**
      * @return array{0: Outlet, 1: Outlet}
      */
-    protected function resolveAndValidateOutlets(Business $business, string $fromOutletId, string $toOutletId): array
+    protected function resolveAndValidateOutlets(Business $business, string $fromOutletId, string $toOutletId, User $user): array
     {
         $fromOutlet = Outlet::query()
             ->where('business_id', $business->id)
@@ -713,6 +715,19 @@ class StockConversionService
 
         if ($fromOutlet->id !== $toOutlet->id && ! $business->isCrossOutletConversionEnabled()) {
             throw new \DomainException('Konversi stok lintas outlet belum diaktifkan. Aktifkan terlebih dahulu di Pengaturan Inventori.');
+        }
+
+        if (! $user->is_root_user) {
+            $requiredOutletIds = array_values(array_unique([$fromOutlet->id, $toOutlet->id]));
+            $accessibleCount = $user->outlets()
+                ->where('outlets.business_id', $business->id)
+                ->where('outlets.is_active', true)
+                ->whereIn('outlets.id', $requiredOutletIds)
+                ->count();
+
+            if ($accessibleCount < count($requiredOutletIds)) {
+                throw new \DomainException('Anda tidak memiliki akses ke outlet yang dipilih.');
+            }
         }
 
         return [$fromOutlet, $toOutlet];

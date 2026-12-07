@@ -189,14 +189,18 @@ class PosStockConversionService
                 throw new AuthorizationException('Konversi stok lintas outlet tidak diaktifkan.');
             }
 
-            $validTarget = Outlet::query()
-                ->where('business_id', $outlet->business_id)
-                ->where('is_active', true)
-                ->where('id', $targetOutletId)
-                ->exists();
+            $targetQuery = ($actor !== null && ! $actor->is_root_user)
+                ? $actor->outlets()
+                    ->where('outlets.business_id', $outlet->business_id)
+                    ->where('outlets.is_active', true)
+                    ->where('outlets.id', $targetOutletId)
+                : Outlet::query()
+                    ->where('business_id', $outlet->business_id)
+                    ->where('is_active', true)
+                    ->where('id', $targetOutletId);
 
-            if (! $validTarget) {
-                throw new AuthorizationException('Outlet tujuan tidak ditemukan atau tidak aktif.');
+            if (! $targetQuery->exists()) {
+                throw new AuthorizationException('Outlet tujuan tidak ditemukan, tidak aktif, atau Anda tidak memiliki akses ke outlet tersebut.');
             }
         }
 
@@ -322,6 +326,7 @@ class PosStockConversionService
         $business = $this->resolveBusiness($outlet);
         $this->assertFeatureEnabled($business);
 
+        $actor = null;
         if ($actorId !== null && $actorId !== '') {
             $actor = $this->resolveActor($device, $actorId);
             if (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_CONVERSION_VIEW->value])) {
@@ -336,12 +341,20 @@ class PosStockConversionService
             ];
         }
 
-        $outlets = Outlet::query()
-            ->where('business_id', $outlet->business_id)
-            ->where('is_active', true)
-            ->where('id', '!=', $outlet->id)
-            ->orderBy('name')
-            ->get(['id', 'name', 'is_stock_frozen'])
+        $outletsQuery = ($actor !== null && ! $actor->is_root_user)
+            ? $actor->outlets()
+                ->where('outlets.business_id', $outlet->business_id)
+                ->where('outlets.is_active', true)
+                ->where('outlets.id', '!=', $outlet->id)
+                ->orderBy('outlets.name')
+            : Outlet::query()
+                ->where('business_id', $outlet->business_id)
+                ->where('is_active', true)
+                ->where('id', '!=', $outlet->id)
+                ->orderBy('name');
+
+        $outlets = $outletsQuery
+            ->get(['outlets.id', 'outlets.name', 'outlets.is_stock_frozen'])
             ->map(fn (Outlet $o): array => [
                 'id' => $o->id,
                 'name' => $o->name,

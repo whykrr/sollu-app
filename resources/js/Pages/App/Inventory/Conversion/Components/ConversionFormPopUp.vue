@@ -554,7 +554,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
@@ -947,11 +947,14 @@ onMounted(async () => {
                     notes: i.notes || '',
                 }))
             }
+        } catch {
+            toastStore.error('Gagal memuat data draf konversi stok.')
         } finally {
             isLoading.value = false
         }
     }
 
+    await nextTick()
     form.defaults()
     isReady.value = true
 })
