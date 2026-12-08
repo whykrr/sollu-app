@@ -34,6 +34,21 @@
                     <FontAwesomeIcon :icon="faArrowsRotate" />
                     <span>Konversi Stok</span>
                 </button>
+
+                <button
+                    v-feature="$enums.FeatureEnum.STOCK_TRANSFERS"
+                    type="button"
+                    class="px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                    :class="[
+                        activeTab === 'transfer'
+                            ? 'border-main text-main font-bold'
+                            : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300',
+                    ]"
+                    @click="switchTab('transfer')"
+                >
+                    <FontAwesomeIcon :icon="faTruckArrowRight" />
+                    <span>Mutasi Stok</span>
+                </button>
             </div>
         </template>
 
@@ -237,13 +252,13 @@
                         >
                             <div class="text-xs font-bold text-slate-800 flex items-center gap-2">
                                 <FontAwesomeIcon :icon="faStore" class="text-slate-500 text-xs" />
-                                <span>Transfer Stok Antar-Cabang</span>
+                                <span>Mutasi Stok Antar-Cabang</span>
                             </div>
                             <p class="text-[11px] text-slate-500 leading-relaxed">
                                 {{
                                     formSod.enabled
-                                        ? 'Permintaan transfer perlu disetujui lebih dulu sebelum dikirim, dan penerima harus berbeda dari pengirim.'
-                                        : 'Transfer langsung berstatus disetujui saat dibuat sehingga bisa langsung dikirim dan diterima cabang.'
+                                        ? 'Pengajuan mutasi stok perlu disetujui supervisor lebih dulu sebelum dikirim/diterapkan, dan penerima harus berbeda dari pengirim/pengaju.'
+                                        : 'Staf bisa langsung mengirim atau menyelesaikan mutasi stok sesuai metode yang dikonfigurasi.'
                                 }}
                             </p>
                         </div>
@@ -651,6 +666,241 @@
                 </div>
             </div>
         </div>
+
+        <!-- Tab 3: Pengaturan Mutasi Stok -->
+        <div
+            v-show="activeTab === 'transfer'"
+            v-feature.mask="$enums.FeatureEnum.STOCK_TRANSFERS"
+            class="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-12"
+        >
+            <!-- Left Column: Transfer Method & HPP Configuration -->
+            <div class="lg:col-span-8 flex flex-col gap-4">
+                <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-bold text-slate-800">
+                                Metode Mutasi Stok Antar-Outlet
+                            </h3>
+                            <p class="text-xs text-slate-500 mt-0.5">
+                                Menentukan alur pemindahan stok secara global untuk seluruh dokumen
+                                mutasi di Web dan POS Client.
+                            </p>
+                        </div>
+                        <span
+                            class="badge text-xs font-semibold px-2.5 py-1"
+                            :class="
+                                formTransfer.transfer_mode === 'two_step'
+                                    ? 'badge-purple'
+                                    : 'badge-info'
+                            "
+                        >
+                            {{
+                                formTransfer.transfer_mode === 'two_step'
+                                    ? 'Metode: Kirim & Terima (2-Langkah)'
+                                    : 'Metode: Transfer Langsung (1-Langkah)'
+                            }}
+                        </span>
+                    </div>
+
+                    <div
+                        role="radiogroup"
+                        aria-label="Metode Mutasi Stok Antar-Outlet"
+                        class="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                    >
+                        <button
+                            type="button"
+                            role="radio"
+                            :aria-checked="formTransfer.transfer_mode === 'direct'"
+                            class="text-left rounded-xl border p-4 outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out cursor-pointer flex flex-col justify-between gap-2"
+                            :class="
+                                formTransfer.transfer_mode === 'direct'
+                                    ? 'border-sky-600 bg-sky-50/60 ring-1 ring-sky-600'
+                                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/40'
+                            "
+                            @click="formTransfer.transfer_mode = 'direct'"
+                        >
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <div class="text-sm font-bold text-slate-800">
+                                        Opsi 1: Transfer Langsung (1-Langkah)
+                                    </div>
+                                    <span class="text-[11px] font-medium text-slate-500">
+                                        {{
+                                            formSod.enabled
+                                                ? 'Draf → Pengajuan → Setujui → Selesai'
+                                                : 'Draf → Terapkan → Selesai'
+                                        }}
+                                    </span>
+                                </div>
+                                <FontAwesomeIcon
+                                    v-if="formTransfer.transfer_mode === 'direct'"
+                                    :icon="faCircleCheck"
+                                    class="text-sky-600 text-base shrink-0 mt-0.5"
+                                />
+                                <span
+                                    v-else
+                                    class="h-4 w-4 rounded-full border border-slate-300 shrink-0 mt-0.5"
+                                />
+                            </div>
+                            <p class="text-xs text-slate-600 leading-relaxed">
+                                Stok outlet asal terpotong dan stok outlet tujuan langsung bertambah
+                                secara atomik. Otomatis beralih ke 2-Langkah apabila pengguna tidak
+                                memiliki akses outlet tujuan.
+                            </p>
+                        </button>
+
+                        <button
+                            type="button"
+                            role="radio"
+                            :aria-checked="formTransfer.transfer_mode === 'two_step'"
+                            class="text-left rounded-xl border p-4 outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out cursor-pointer flex flex-col justify-between gap-2"
+                            :class="
+                                formTransfer.transfer_mode === 'two_step'
+                                    ? 'border-purple-600 bg-purple-50/60 ring-1 ring-purple-600'
+                                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/40'
+                            "
+                            @click="formTransfer.transfer_mode = 'two_step'"
+                        >
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <div class="text-sm font-bold text-slate-800">
+                                        Opsi 2: Kirim &amp; Terima (2-Langkah)
+                                    </div>
+                                    <span class="text-[11px] font-medium text-slate-500">
+                                        {{
+                                            formSod.enabled
+                                                ? 'Draf → Pengajuan → Dalam Perjalanan → Terima → Selesai'
+                                                : 'Draf → Dalam Perjalanan → Terima → Selesai'
+                                        }}
+                                    </span>
+                                </div>
+                                <FontAwesomeIcon
+                                    v-if="formTransfer.transfer_mode === 'two_step'"
+                                    :icon="faCircleCheck"
+                                    class="text-purple-600 text-base shrink-0 mt-0.5"
+                                />
+                                <span
+                                    v-else
+                                    class="h-4 w-4 rounded-full border border-slate-300 shrink-0 mt-0.5"
+                                />
+                            </div>
+                            <p class="text-xs text-slate-600 leading-relaxed">
+                                Stok outlet asal terpotong seketika saat dikirim/disetujui
+                                (<em>In-Transit</em>), lalu outlet tujuan mengonfirmasi fisik yang
+                                diterima beserta selisih transit jika ada.
+                            </p>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Toggle Visibilitas HPP Mutasi Stok -->
+                <div class="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+                    <div class="flex items-start justify-between gap-4">
+                        <div class="space-y-1">
+                            <div class="text-xs font-bold text-slate-800 flex items-center gap-2">
+                                <FontAwesomeIcon :icon="faEye" class="text-main" />
+                                <span>Tampilkan Informasi HPP pada Mutasi Stok</span>
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                Menampilkan estimasi &amp; rincian HPP pengiriman pada form, detail
+                                dokumen, PDF, dan struk thermal khusus untuk Pemilik &amp; peran
+                                yang memiliki hak akses
+                                <em>Akses Melihat HPP &amp; Nilai Stok</em>. Jika dinonaktifkan,
+                                seluruh info HPP akan disembunyikan dari semua pengguna termasuk
+                                Pemilik.
+                            </p>
+                        </div>
+                        <Switch v-model="formTransfer.show_hpp" size="md" />
+                    </div>
+                </div>
+
+                <!-- Sticky Bottom Action Bar (Tab Mutasi) -->
+                <div
+                    class="flex items-center justify-between sticky bottom-4 z-10 bg-white/95 backdrop-blur-xs p-4 rounded-xl border border-slate-200"
+                >
+                    <div class="text-xs text-slate-500">
+                        <span
+                            v-if="hasTransferChanges"
+                            class="text-amber-600 font-medium flex items-center gap-1"
+                        >
+                            <FontAwesomeIcon :icon="faInfoCircle" />
+                            Ada perubahan pengaturan mutasi stok yang belum disimpan.
+                        </span>
+                        <span v-else class="text-slate-400">
+                            Pengaturan mutasi stok sudah sesuai dengan data tersimpan.
+                        </span>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="btn btn-main px-5 py-2 text-sm flex items-center gap-2 cursor-pointer"
+                        :disabled="formTransfer.processing || !hasTransferChanges"
+                        @click="saveTransferSettings"
+                    >
+                        <FontAwesomeIcon
+                            v-if="formTransfer.processing"
+                            :icon="faSpinner"
+                            class="animate-spin"
+                        />
+                        <FontAwesomeIcon v-else :icon="faSave" />
+                        <span>{{
+                            formTransfer.processing ? 'Menyimpan...' : 'Simpan Perubahan'
+                        }}</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Right Column: Transfer Guide -->
+            <div class="lg:col-span-4 flex flex-col gap-4">
+                <div class="bg-white sticky top-0 rounded-xl border border-slate-200 p-4 space-y-3">
+                    <h4
+                        class="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-2 flex items-center gap-2"
+                    >
+                        <FontAwesomeIcon :icon="faTruckArrowRight" class="text-main" />
+                        <span>Panduan Mutasi Stok</span>
+                    </h4>
+
+                    <div class="space-y-2.5 text-xs text-slate-600 leading-relaxed">
+                        <div
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
+                        >
+                            <div class="font-semibold text-slate-700">
+                                Snapshot HPP Saat Pengiriman
+                            </div>
+                            <p class="text-[11px] text-slate-500">
+                                Pada mode 2-Langkah, HPP outlet asal dikunci saat barang dikirim
+                                agar nilai persediaan yang masuk ke outlet tujuan tetap konsisten.
+                            </p>
+                        </div>
+
+                        <div
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
+                        >
+                            <div class="font-semibold text-slate-700">
+                                Fallback Otomatis Lintas Akses
+                            </div>
+                            <p class="text-[11px] text-slate-500">
+                                Jika metode 1-Langkah dipilih namun staf tidak memiliki akses ke
+                                outlet tujuan, sistem otomatis mewajibkan konfirmasi terima di
+                                outlet tujuan.
+                            </p>
+                        </div>
+
+                        <div
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
+                        >
+                            <div class="font-semibold text-slate-700">
+                                Pencatatan Selisih Transit
+                            </div>
+                            <p class="text-[11px] text-slate-500">
+                                Pada mode Kirim &amp; Terima, barang yang rusak atau susut selama
+                                perjalanan dicatat kuantitas riil beserta alasannya saat diterima.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
     </MainPage>
 </template>
 
@@ -676,6 +926,7 @@ import {
     faShieldHalved,
     faArrowsRotate,
     faEye,
+    faTruckArrowRight,
 } from '@fortawesome/free-solid-svg-icons'
 import { useToastStore } from '@/store/toast'
 
@@ -695,6 +946,13 @@ const props = defineProps({
             show_hpp: true,
         }),
     },
+    transferSettings: {
+        type: Object,
+        default: () => ({
+            transfer_mode: 'direct',
+            show_hpp: true,
+        }),
+    },
     activeOutletsCount: {
         type: Number,
         default: 1,
@@ -705,7 +963,9 @@ const toastStore = useToastStore()
 
 const urlTab =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null
-const activeTab = ref(urlTab === 'conversion' ? 'conversion' : 'approval')
+const activeTab = ref(
+    urlTab === 'conversion' || urlTab === 'transfer' ? urlTab : 'approval'
+)
 
 const switchTab = tab => {
     activeTab.value = tab
@@ -765,6 +1025,31 @@ const saveConversionSettings = () => {
         },
         onError: () => {
             toastStore.error('Gagal menyimpan pengaturan konversi stok. Coba lagi ya.')
+        },
+    })
+}
+
+// Stock Transfer Settings Form
+const formTransfer = useForm({
+    transfer_mode: props.transferSettings?.transfer_mode ?? 'direct',
+    show_hpp: props.transferSettings?.show_hpp ?? true,
+})
+
+const hasTransferChanges = computed(() => {
+    return (
+        formTransfer.transfer_mode !== (props.transferSettings?.transfer_mode ?? 'direct') ||
+        formTransfer.show_hpp !== (props.transferSettings?.show_hpp ?? true)
+    )
+})
+
+const saveTransferSettings = () => {
+    formTransfer.put(route('settings.inventory.transfer.update'), {
+        preserveScroll: true,
+        onSuccess: () => {
+            toastStore.success('Pengaturan mutasi stok berhasil disimpan!')
+        },
+        onError: () => {
+            toastStore.error('Gagal menyimpan pengaturan mutasi stok. Coba lagi ya.')
         },
     })
 }

@@ -228,10 +228,18 @@ class StockTransferFeatureTest extends TestCase
 
     public function test_user_can_create_two_step_stock_transfer_in_transit(): void
     {
+        $settings = $this->business->settings ?? [];
+        $settings['inventory_transfer'] = [
+            'transfer_mode' => StockTransferMode::TWO_STEP->value,
+            'show_hpp' => true,
+        ];
+        $this->business->settings = $settings;
+        $this->business->save();
+        $this->business->clearMemoizedFeatures();
+
         $payload = [
             'from_outlet_id' => $this->outletA->id,
             'to_outlet_id' => $this->outletB->id,
-            'transfer_mode' => StockTransferMode::TWO_STEP->value,
             'transfer_date' => now()->format('Y-m-d'),
             'notes' => 'Kirim stok kopi ke Cabang B 2-langkah',
             'items' => [
@@ -385,9 +393,12 @@ class StockTransferFeatureTest extends TestCase
             'to_outlet_id' => $this->outletB->id,
             'transfer_number' => 'TF-202609-004',
             'transfer_mode' => StockTransferMode::TWO_STEP->value,
-            'transfer_date' => now()->format('Y-m-d'),
             'status' => StockTransferStatus::Pending,
             'requested_by' => $this->supervisor->id,
+        ]);
+        $transfer->items()->create([
+            'inventory_item_id' => $this->inventoryItem->id,
+            'qty' => 10,
         ]);
 
         $response = $this->actingAs($this->owner)
@@ -396,8 +407,9 @@ class StockTransferFeatureTest extends TestCase
         $response->assertRedirect();
         $this->assertDatabaseHas('stock_transfers', [
             'id' => $transfer->id,
-            'status' => StockTransferStatus::Approved->value,
+            'status' => StockTransferStatus::InTransit->value,
             'approved_by' => $this->owner->id,
+            'shipped_by' => $this->owner->id,
         ]);
     }
 
@@ -845,5 +857,58 @@ class StockTransferFeatureTest extends TestCase
             ->assertRedirect();
 
         $this->assertEquals(StockTransferStatus::Void, $transfer->fresh()->status);
+    }
+
+    public function test_user_can_create_edit_and_delete_draft_and_search_items_with_dual_gate_hpp(): void
+    {
+        $this->actingAs($this->supervisor)
+            ->post(route('inventory.transfers.store'), [
+                'from_outlet_id' => $this->outletA->id,
+                'to_outlet_id' => $this->outletB->id,
+                'submit_action' => 'draft',
+                'notes' => 'Draf awal',
+                'items' => [['inventory_item_id' => $this->inventoryItem->id, 'qty' => 5]],
+            ])
+            ->assertRedirect();
+
+        $draft = StockTransfer::where('business_id', $this->business->id)->latest('created_at')->first();
+        $this->assertEquals(StockTransferStatus::Draft, $draft->status);
+
+        // Search items endpoint returns Dual-Gate HPP null for supervisor without inventory.view_cost
+        $searchRes = $this->actingAs($this->supervisor)
+            ->getJson(route('inventory.transfers.search-items', ['outlet_id' => $this->outletA->id]))
+            ->assertOk();
+        $this->assertNull($searchRes->json('data.0.average_cost'));
+
+        // Delete draft
+        $this->actingAs($this->owner)
+            ->delete(route('inventory.transfers.destroy', $draft->id))
+            ->assertRedirect();
+        $this->assertDatabaseMissing('stock_transfers', ['id' => $draft->id]);
+    }
+
+    public function test_receive_validation_rejects_qty_received_exceeding_sent_qty(): void
+    {
+        $transfer = StockTransfer::create([
+            'business_id' => $this->business->id,
+            'from_outlet_id' => $this->outletA->id,
+            'to_outlet_id' => $this->outletB->id,
+            'transfer_number' => 'TF-202609-OVER',
+            'transfer_mode' => StockTransferMode::TWO_STEP->value,
+            'status' => StockTransferStatus::InTransit,
+            'requested_by' => $this->owner->id,
+            'shipped_by' => $this->owner->id,
+        ]);
+        $item = $transfer->items()->create([
+            'inventory_item_id' => $this->inventoryItem->id,
+            'qty' => 10,
+        ]);
+
+        $this->actingAs($this->supervisor)
+            ->postJson(route('inventory.transfers.receive', $transfer->id), [
+                'items' => [['id' => $item->id, 'qty_received' => 12]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['items.0.qty_received']);
     }
 }

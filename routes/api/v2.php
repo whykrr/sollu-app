@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\API\V2\POS\StockAdjustmentController;
 use App\Http\Controllers\API\V2\POS\StockConversionController;
 use App\Http\Controllers\API\V2\POS\StockConversionTemplateController;
+use App\Http\Controllers\API\V2\POS\StockTransferController;
 use App\Http\Controllers\API\V2\POS\SyncController;
 use App\Http\Controllers\API\V2\POS\TransactionHistoryController;
 use Illuminate\Support\Facades\Route;
@@ -60,5 +61,19 @@ Route::prefix('pos')->name('pos.')->middleware(['auth:sanctum', 'pos.device'])->
         Route::post('/', [StockConversionTemplateController::class, 'store'])->name('store');
         Route::put('/{id}', [StockConversionTemplateController::class, 'update'])->name('update');
         Route::delete('/{id}', [StockConversionTemplateController::class, 'destroy'])->name('destroy');
+    });
+
+    Route::prefix('stock-transfers')->name('stock-transfers.')->group(function () {
+        Route::get('/', [StockTransferController::class, 'index'])->name('index');
+        Route::get('/outlets', [StockTransferController::class, 'outlets'])->name('outlets');
+        Route::get('/search-items', [StockTransferController::class, 'searchItems'])->name('search-items');
+        Route::post('/', [StockTransferController::class, 'store'])->name('store');
+        Route::get('/{id}', [StockTransferController::class, 'show'])->name('show');
+        Route::put('/{id}', [StockTransferController::class, 'update'])->name('update');
+        Route::delete('/{id}', [StockTransferController::class, 'destroy'])->name('destroy');
+        Route::post('/{id}/approve', [StockTransferController::class, 'approve'])->name('approve');
+        Route::post('/{id}/reject', [StockTransferController::class, 'reject'])->name('reject');
+        Route::post('/{id}/receive', [StockTransferController::class, 'receive'])->name('receive');
+        Route::post('/{id}/void', [StockTransferController::class, 'void'])->name('void');
     });
 });

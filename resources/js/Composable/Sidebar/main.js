@@ -80,11 +80,11 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
         items: [
             {
                 type: 'item',
-                url: route('transactions.pos.index'),
-                label: 'Transaksi POS',
+                url: route('transactions.direct-sales.index'),
+                label: 'Penjualan Langsung',
                 feature: enums.FeatureEnum.POS,
                 permissions: ['transaction.view'],
-                activeRoute: 'transactions.pos.',
+                activeRoute: 'transactions.direct-sales.',
             },
             {
                 type: 'item',

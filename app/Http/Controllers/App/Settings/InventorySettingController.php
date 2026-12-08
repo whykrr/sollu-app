@@ -12,6 +12,7 @@ use App\Helpers\SummaryUser;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Settings\UpdateInventoryConversionSettingRequest;
 use App\Http\Requests\App\Settings\UpdateInventorySodSettingRequest;
+use App\Http\Requests\App\Settings\UpdateInventoryTransferSettingRequest;
 use App\Models\Business;
 use App\Services\App\Inventory\InventorySodService;
 use Illuminate\Http\RedirectResponse;
@@ -39,6 +40,7 @@ class InventorySettingController extends Controller
         return Inertia::render('Settings/Inventory/Index', [
             'sodSettings' => $business->getInventorySodSettings(),
             'conversionSettings' => $business->getInventoryConversionSettings(),
+            'transferSettings' => $business->getInventoryTransferSettings(),
             'activeOutletsCount' => $activeOutletsCount,
         ]);
     }
@@ -128,6 +130,54 @@ class InventorySettingController extends Controller
             properties: [
                 'old' => $oldConversion,
                 'new' => $settings['inventory_conversion'],
+            ]
+        );
+
+        SummaryUser::cacheDelete($request->user()->id);
+
+        return redirect()->back()->with(
+            FlashDataVariable::SUCCESS->value,
+            ResourceMessage::UPDATE_SUCCESS
+        );
+    }
+
+    public function updateTransfer(UpdateInventoryTransferSettingRequest $request): RedirectResponse
+    {
+        $validated = $request->validated();
+
+        /** @var Business */
+        $business = Auth::user()->business;
+
+        $hasTransferFeature = $business->hasFeature(FeatureEnum::STOCK_TRANSFERS)
+            || in_array(FeatureEnum::STOCK_TRANSFERS, $business->getAvailablePlanFeatures(), true);
+
+        if (! $hasTransferFeature) {
+            abort(403, 'Fitur Mutasi Stok Antar Outlet tidak tersedia pada paket langganan Anda.');
+        }
+
+        $settings = $business->settings ?? [];
+        $oldTransfer = $settings['inventory_transfer'] ?? [];
+
+        $settings['inventory_transfer'] = [
+            'transfer_mode' => $validated['transfer_mode'],
+            'show_hpp' => array_key_exists('show_hpp', $validated)
+                ? (bool) $validated['show_hpp']
+                : ($oldTransfer['show_hpp'] ?? true),
+        ];
+
+        $business->settings = $settings;
+        $business->save();
+
+        $this->auditLogger->log(
+            module: AuditModuleEnum::SETTINGS->value,
+            action: 'inventory_settings.transfer_updated',
+            description: 'Memperbarui konfigurasi metode & visibilitas HPP mutasi stok',
+            subject: $business,
+            causer: $request->user(),
+            businessId: $business->id,
+            properties: [
+                'old' => $oldTransfer,
+                'new' => $settings['inventory_transfer'],
             ]
         );
 

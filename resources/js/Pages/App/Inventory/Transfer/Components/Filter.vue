@@ -21,9 +21,9 @@
             <!-- Mode Filter -->
             <FilterDropdown
                 v-model="filterForm.transfer_mode"
-                label="Mode"
+                label="Metode"
                 :options="modeOptions"
-                all-option-label="Semua Mode"
+                all-option-label="Semua Metode"
                 @change="updateQuery"
             />
 
@@ -53,7 +53,7 @@
         <template #search>
             <FilterSearch
                 v-model="filterForm.search"
-                placeholder="Cari no. transfer..."
+                placeholder="Cari no. transfer atau item..."
                 @clear="updateQuery"
             />
         </template>
@@ -104,7 +104,9 @@ const outletOptions = computed(() =>
     }))
 )
 
-const statusOptions = computed(() => getOptions('StockTransferStatus'))
+const statusOptions = computed(() =>
+    getOptions('StockTransferStatus').filter(opt => opt.value !== 'approved')
+)
 const modeOptions = computed(() => getOptions('StockTransferMode'))
 
 const filterForm = reactive({
@@ -118,7 +120,13 @@ const filterForm = reactive({
     to_outlet_id: props.filters?.to_outlet_id ? String(props.filters.to_outlet_id) : '',
 })
 
-// Watch search with debounce
+watch(
+    () => props.filters?.status,
+    val => {
+        filterForm.status = val ?? ''
+    }
+)
+
 watch(
     () => filterForm.search,
     debounce(() => {

@@ -3,6 +3,7 @@
 namespace App\Http\Requests\App\Settings;
 
 use App\Enums\PermissionEnum;
+use App\Enums\PosDiscountModeEnum;
 use App\Enums\RetainedCashPolicyEnum;
 use App\Enums\SalesInvoiceTaxModeEnum;
 use App\Http\Requests\BaseInertiaFormRequest;
@@ -33,6 +34,7 @@ class UpdateSalesSettingRequest extends BaseInertiaFormRequest
             'retained_cash_policy' => ['sometimes', 'string', Rule::in(RetainedCashPolicyEnum::values())],
             'default_retained_cash_amount' => ['sometimes', 'numeric', 'min:0'],
             'blind_close_shift' => ['sometimes', 'boolean'],
+            'pos_discount_mode' => ['sometimes', 'string', Rule::in(PosDiscountModeEnum::values())],
 
             // Sales Invoice Settings (prefix si_* or direct keys inside sales_invoice section)
             'sales_invoice' => ['sometimes', 'array'],

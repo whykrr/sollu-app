@@ -25,6 +25,7 @@ use App\Enums\PaymentReferencePolicy;
 use App\Enums\PaymentTermEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
+use App\Enums\PosDiscountModeEnum;
 use App\Enums\ProductTypeEnum;
 use App\Enums\PromotionApplicationMode;
 use App\Enums\PromotionDiscountType;
@@ -91,6 +92,7 @@ class FrontendEnumProvider
         PaymentTermEnum::class,
         PermissionEnum::class,
         PlanEnum::class,
+        PosDiscountModeEnum::class,
         ProductTypeEnum::class,
         PromotionApplicationMode::class,
         PromotionDiscountType::class,

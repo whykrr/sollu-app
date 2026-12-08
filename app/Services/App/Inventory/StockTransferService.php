@@ -2,22 +2,36 @@
 
 namespace App\Services\App\Inventory;
 
+use App\Contracts\Audit\ActivityLoggerInterface;
+use App\Enums\AuditModuleEnum;
 use App\Enums\InventoryMovementType;
+use App\Enums\PermissionEnum;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
 use App\Models\Business;
+use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\StockTransfer;
+use App\Models\Inventory\StockTransferItem;
 use App\Models\Outlet;
 use App\Models\User;
-use App\Services\App\Master\ActivityLogService;
+use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class StockTransferService
 {
+    /**
+     * Request-lifecycle cache of accessible active outlet IDs per user.
+     *
+     * @var array<string, array<int, string>>
+     */
+    protected array $accessibleOutletsCache = [];
+
     public function __construct(
-        protected ActivityLogService $activityLogService,
+        protected ActivityLoggerInterface $auditLogger,
         protected StockFreezeService $stockFreezeService,
         protected InventoryCostingService $costingService,
         protected InventorySodService $inventorySodService
@@ -26,235 +40,221 @@ class StockTransferService
     public function createTransfer(array $data, User $creator): StockTransfer
     {
         return DB::transaction(function () use ($data, $creator) {
-            $business = $creator->business;
+            $business = $this->resolveBusiness($creator);
 
-            $fromOutlet = Outlet::query()
-                ->where('business_id', $creator->business_id)
-                ->where('is_active', true)
-                ->findOrFail($data['from_outlet_id'] ?? null);
+            [$fromOutlet, $toOutlet] = $this->resolveOutlets(
+                businessId: (string) $creator->business_id,
+                fromOutletId: (string) ($data['from_outlet_id'] ?? ''),
+                toOutletId: (string) ($data['to_outlet_id'] ?? ''),
+            );
+
             $this->assertUserHasOutletAccess(
                 $creator,
                 $business,
                 'Anda tidak memiliki akses ke outlet asal yang dipilih.',
                 $fromOutlet->id
             );
-            $this->stockFreezeService->assertNotFrozen($fromOutlet);
 
-            $toOutlet = Outlet::query()
-                ->where('business_id', $creator->business_id)
-                ->where('is_active', true)
-                ->findOrFail($data['to_outlet_id'] ?? null);
-            $this->stockFreezeService->assertNotFrozen($toOutlet);
+            $submitAction = (string) ($data['submit_action'] ?? 'submit');
+            $saveAsDraft = $submitAction === 'draft' || ! empty($data['is_draft']);
 
-            $data['business_id'] = $creator->business_id;
-            $data['requested_by'] = $creator->id;
+            $configuredMode = $business?->getStockTransferMode() ?? StockTransferMode::DIRECT;
+            $hasToAccess = $this->userHasOutletAccess($creator, $business, $toOutlet->id);
+            $effectiveMode = (! $hasToAccess && $configuredMode === StockTransferMode::DIRECT)
+                ? StockTransferMode::TWO_STEP
+                : $configuredMode;
 
-            $transferMode = isset($data['transfer_mode'])
-                ? ($data['transfer_mode'] instanceof StockTransferMode
-                    ? $data['transfer_mode']
-                    : (StockTransferMode::tryFrom($data['transfer_mode']) ?? StockTransferMode::DIRECT))
-                : StockTransferMode::DIRECT;
+            $requiresSupervision = ! $saveAsDraft
+                && ! $this->inventorySodService->canBypass($business, $creator)
+                && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer');
 
-            if (! $this->userHasOutletAccess($creator, $business, $toOutlet->id)) {
-                $transferMode = StockTransferMode::TWO_STEP;
-            }
-            $data['transfer_mode'] = $transferMode->value;
+            $initialStatus = match (true) {
+                $saveAsDraft => StockTransferStatus::Draft,
+                $requiresSupervision => StockTransferStatus::Pending,
+                $effectiveMode === StockTransferMode::DIRECT => StockTransferStatus::Completed,
+                default => StockTransferStatus::InTransit,
+            };
 
-            $count = StockTransfer::where('business_id', $creator->business_id)
-                ->whereYear('created_at', now()->year)
-                ->whereMonth('created_at', now()->month)
-                ->count();
-            $data['transfer_number'] = 'TF-'.now()->format('Ym').'-'.str_pad($count + 1, 3, '0', STR_PAD_LEFT);
-
-            $requiresSupervision = $this->inventorySodService->isSupervisionEnabled($creator->business);
-
-            if ($requiresSupervision) {
-                $data['status'] = StockTransferStatus::Pending->value;
-                $transfer = StockTransfer::create($data);
-
-                foreach ($data['items'] ?? [] as $itemData) {
-                    $transfer->items()->create([
-                        'inventory_item_id' => $itemData['inventory_item_id'],
-                        'qty' => $itemData['qty'],
-                        'qty_received' => 0,
-                        'qty_difference' => 0,
-                    ]);
-                }
-
-                $this->activityLogService->log(
-                    $transfer,
-                    'created',
-                    $creator,
-                    ['message' => 'Permintaan transfer dibuat (menunggu persetujuan supervisi)']
-                );
-
-                return $transfer;
+            if ($initialStatus === StockTransferStatus::Completed) {
+                $this->stockFreezeService->assertNotFrozen($fromOutlet);
+                $this->stockFreezeService->assertNotFrozen($toOutlet);
+            } elseif ($initialStatus === StockTransferStatus::InTransit) {
+                $this->stockFreezeService->assertNotFrozen($fromOutlet);
             }
 
-            // Flexible Mode (Supervision Disabled)
-            if ($transferMode === StockTransferMode::DIRECT) {
-                $data['status'] = StockTransferStatus::Completed->value;
-                $data['approved_by'] = $creator->id;
-                $data['received_by'] = $creator->id;
-                $data['received_at'] = now();
+            $timestamp = now();
+            $transferNumber = $this->generateTransferNumber((string) $creator->business_id, $timestamp);
 
-                $transfer = StockTransfer::create($data);
+            $transfer = StockTransfer::create([
+                'business_id' => $creator->business_id,
+                'from_outlet_id' => $fromOutlet->id,
+                'to_outlet_id' => $toOutlet->id,
+                'transfer_number' => $transferNumber,
+                'status' => $initialStatus,
+                'transfer_mode' => $effectiveMode,
+                'requires_approval' => $requiresSupervision,
+                'notes' => filled($data['notes'] ?? null) ? $data['notes'] : null,
+                'requested_by' => $creator->id,
+                'approved_by' => in_array($initialStatus, [StockTransferStatus::Completed, StockTransferStatus::InTransit], true) ? $creator->id : null,
+                'shipped_by' => $initialStatus === StockTransferStatus::InTransit ? $creator->id : null,
+                'shipped_at' => $initialStatus === StockTransferStatus::InTransit ? $timestamp : null,
+                'received_by' => $initialStatus === StockTransferStatus::Completed ? $creator->id : null,
+                'received_at' => $initialStatus === StockTransferStatus::Completed ? $timestamp : null,
+            ]);
 
-                foreach ($data['items'] ?? [] as $itemData) {
-                    $invItem = InventoryItem::findOrFail($itemData['inventory_item_id']);
-                    $qty = (float) $itemData['qty'];
+            $itemsInput = $data['items'] ?? [];
 
-                    // 1. Potong Stok & Hitung Nilai HPP di Outlet Asal (Transfer Out)
-                    $outResult = $this->costingService->recordOutgoingStock(
-                        business: $creator->business,
-                        outlet: $fromOutlet,
-                        item: $invItem,
-                        qty: $qty,
-                        movementType: InventoryMovementType::TransferOut,
-                        reference: $transfer,
-                        description: 'Transfer langsung ke '.$toOutlet->name.' (TF: '.$transfer->transfer_number.')',
-                        user: $creator
-                    );
-
-                    $unitCost = $outResult['unit_cogs'] > 0
-                        ? $outResult['unit_cogs']
-                        : (float) ($invItem->balances()->where('outlet_id', $fromOutlet->id)->value('average_cost') ?? 0);
-
-                    // 2. Tambah Stok di Outlet Tujuan (Transfer In)
-                    $this->costingService->recordIncomingStock(
-                        business: $creator->business,
-                        outlet: $toOutlet,
-                        item: $invItem,
-                        qty: $qty,
-                        unitCost: $unitCost,
-                        movementType: InventoryMovementType::TransferIn,
-                        reference: $transfer,
-                        description: 'Transfer langsung dari '.$fromOutlet->name.' (TF: '.$transfer->transfer_number.')',
-                        user: $creator
-                    );
-
-                    $transfer->items()->create([
-                        'inventory_item_id' => $invItem->id,
-                        'qty' => $qty,
-                        'qty_received' => $qty,
-                        'unit_cost' => $unitCost,
-                        'qty_difference' => 0,
-                    ]);
-                }
-
-                $this->activityLogService->log(
-                    $transfer,
-                    'created_and_completed',
-                    $creator,
-                    ['message' => 'Transfer langsung 1-langkah dibuat dan diselesaikan seketika']
-                );
-
-                return $transfer;
+            if ($initialStatus === StockTransferStatus::Completed) {
+                $this->executeDirectTransfer($transfer, $business, $fromOutlet, $toOutlet, $itemsInput, $creator);
+                $this->logAudit($transfer, 'stock_transfer.created_and_completed', 'Mutasi stok 1-langkah dibuat dan selesai seketika', $creator);
+            } elseif ($initialStatus === StockTransferStatus::InTransit) {
+                $this->executeTwoStepShipment($transfer, $business, $fromOutlet, $toOutlet, $itemsInput, $creator);
+                $this->logAudit($transfer, 'stock_transfer.created_and_shipped', 'Mutasi stok 2-langkah dibuat dan barang dalam perjalanan', $creator);
+            } else {
+                $this->insertTransferItems($transfer, $itemsInput);
+                $action = $initialStatus === StockTransferStatus::Pending ? 'stock_transfer.submitted' : 'stock_transfer.created';
+                $desc = $initialStatus === StockTransferStatus::Pending
+                    ? 'Pengajuan mutasi stok dibuat dan menunggu persetujuan supervisi'
+                    : 'Draf mutasi stok disimpan';
+                $this->logAudit($transfer, $action, $desc, $creator);
             }
 
-            // TWO_STEP Mode: Potong stok pengirim langsung (InTransit)
-            $data['status'] = StockTransferStatus::InTransit->value;
-            $data['approved_by'] = $creator->id;
-            $data['shipped_by'] = $creator->id;
-            $data['shipped_at'] = now();
-
-            $transfer = StockTransfer::create($data);
-
-            foreach ($data['items'] ?? [] as $itemData) {
-                $invItem = InventoryItem::findOrFail($itemData['inventory_item_id']);
-                $qty = (float) $itemData['qty'];
-
-                $outResult = $this->costingService->recordOutgoingStock(
-                    business: $creator->business,
-                    outlet: $fromOutlet,
-                    item: $invItem,
-                    qty: $qty,
-                    movementType: InventoryMovementType::TransferOut,
-                    reference: $transfer,
-                    description: 'Pengiriman transfer ke '.$toOutlet->name.' (TF: '.$transfer->transfer_number.')',
-                    user: $creator
-                );
-
-                $unitCost = $outResult['unit_cogs'] > 0
-                    ? $outResult['unit_cogs']
-                    : (float) ($invItem->balances()->where('outlet_id', $fromOutlet->id)->value('average_cost') ?? 0);
-
-                $transfer->items()->create([
-                    'inventory_item_id' => $invItem->id,
-                    'qty' => $qty,
-                    'qty_received' => 0,
-                    'unit_cost' => $unitCost,
-                    'qty_difference' => 0,
-                ]);
-            }
-
-            $this->activityLogService->log(
-                $transfer,
-                'created_and_shipped',
-                $creator,
-                ['message' => 'Transfer 2-langkah dibuat dan barang dikirim (dalam perjalanan)']
-            );
-
-            return $transfer;
+            return $transfer->load(['fromOutlet:id,name', 'toOutlet:id,name', 'items.inventoryItem.uom:id,name,code']);
         });
     }
 
     public function updateTransfer(StockTransfer $transfer, array $data, ?User $user = null): StockTransfer
     {
         return DB::transaction(function () use ($transfer, $data, $user) {
-            if ($transfer->status !== StockTransferStatus::Pending) {
-                abort(403, 'Hanya transfer berstatus Menunggu yang dapat diubah.');
+            if (! in_array($transfer->status, [StockTransferStatus::Draft, StockTransferStatus::Pending], true)) {
+                abort(403, 'Hanya mutasi stok berstatus Draf atau Pengajuan yang dapat diubah.');
             }
 
-            $business = $transfer->business ?? $user?->business;
-            $fromOutletId = $data['from_outlet_id'] ?? $transfer->from_outlet_id;
-            $toOutletId = $data['to_outlet_id'] ?? $transfer->to_outlet_id;
+            $business = $transfer->relationLoaded('business') && $transfer->business
+                ? $transfer->business
+                : ($user ? $this->resolveBusiness($user) : Business::find($transfer->business_id));
+
+            $fromOutletId = (string) ($data['from_outlet_id'] ?? $transfer->from_outlet_id);
+            $toOutletId = (string) ($data['to_outlet_id'] ?? $transfer->to_outlet_id);
 
             if ($user !== null) {
                 $this->assertUserHasOutletAccess(
                     $user,
                     $business,
-                    'Anda tidak memiliki akses ke outlet asal untuk mengubah mutasi transfer ini.',
+                    'Anda tidak memiliki akses ke outlet asal untuk mengubah mutasi stok ini.',
                     (string) $transfer->from_outlet_id,
-                    (string) $fromOutletId
+                    $fromOutletId
                 );
             }
 
-            $fromOutlet = Outlet::query()
-                ->where('business_id', $transfer->business_id)
-                ->where('is_active', true)
-                ->findOrFail($fromOutletId);
-            $this->stockFreezeService->assertNotFrozen($fromOutlet);
+            [$fromOutlet, $toOutlet] = $this->resolveOutlets(
+                businessId: (string) $transfer->business_id,
+                fromOutletId: $fromOutletId,
+                toOutletId: $toOutletId,
+            );
 
-            $toOutlet = Outlet::query()
-                ->where('business_id', $transfer->business_id)
-                ->where('is_active', true)
-                ->findOrFail($toOutletId);
-            $this->stockFreezeService->assertNotFrozen($toOutlet);
+            $submitAction = (string) ($data['submit_action'] ?? ($transfer->status === StockTransferStatus::Draft ? 'draft' : 'submit'));
+            $saveAsDraft = $submitAction === 'draft' || (isset($data['is_draft']) && (bool) $data['is_draft']);
 
-            if (isset($data['transfer_mode']) && is_string($data['transfer_mode'])) {
-                $data['transfer_mode'] = StockTransferMode::tryFrom($data['transfer_mode'])?->value ?? $data['transfer_mode'];
+            $configuredMode = $business?->getStockTransferMode() ?? StockTransferMode::DIRECT;
+            $hasToAccess = $user === null || $this->userHasOutletAccess($user, $business, $toOutlet->id);
+            $effectiveMode = (! $hasToAccess && $configuredMode === StockTransferMode::DIRECT)
+                ? StockTransferMode::TWO_STEP
+                : $configuredMode;
+
+            $requiresSupervision = ! $saveAsDraft
+                && $user !== null
+                && ! $this->inventorySodService->canBypass($business, $user)
+                && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer');
+
+            // Preserve Pending status if document was already Pending and edited without drafting
+            $nextStatus = match (true) {
+                $saveAsDraft && $transfer->status === StockTransferStatus::Draft => StockTransferStatus::Draft,
+                $requiresSupervision => StockTransferStatus::Pending,
+                $transfer->status === StockTransferStatus::Pending => StockTransferStatus::Pending,
+                $effectiveMode === StockTransferMode::DIRECT => StockTransferStatus::Completed,
+                default => StockTransferStatus::InTransit,
+            };
+
+            if ($nextStatus === StockTransferStatus::Completed) {
+                $this->stockFreezeService->assertNotFrozen($fromOutlet);
+                $this->stockFreezeService->assertNotFrozen($toOutlet);
+            } elseif ($nextStatus === StockTransferStatus::InTransit) {
+                $this->stockFreezeService->assertNotFrozen($fromOutlet);
             }
 
-            if ($user !== null && ! $this->userHasOutletAccess($user, $business, $toOutlet->id)) {
-                $data['transfer_mode'] = StockTransferMode::TWO_STEP->value;
-            }
-
-            $transfer->update($data);
+            $timestamp = now();
+            $transfer->update([
+                'from_outlet_id' => $fromOutlet->id,
+                'to_outlet_id' => $toOutlet->id,
+                'transfer_mode' => $effectiveMode,
+                'status' => $nextStatus,
+                'requires_approval' => $requiresSupervision || $nextStatus === StockTransferStatus::Pending,
+                'notes' => array_key_exists('notes', $data) ? (filled($data['notes']) ? $data['notes'] : null) : $transfer->notes,
+                'approved_by' => in_array($nextStatus, [StockTransferStatus::Completed, StockTransferStatus::InTransit], true) ? $user?->id : null,
+                'shipped_by' => $nextStatus === StockTransferStatus::InTransit ? $user?->id : null,
+                'shipped_at' => $nextStatus === StockTransferStatus::InTransit ? $timestamp : null,
+                'received_by' => $nextStatus === StockTransferStatus::Completed ? $user?->id : null,
+                'received_at' => $nextStatus === StockTransferStatus::Completed ? $timestamp : null,
+            ]);
 
             if (isset($data['items'])) {
                 $transfer->items()->delete();
-                foreach ($data['items'] as $itemData) {
-                    $transfer->items()->create([
-                        'inventory_item_id' => $itemData['inventory_item_id'],
-                        'qty' => $itemData['qty'],
-                        'qty_received' => 0,
-                        'qty_difference' => 0,
-                    ]);
+                $itemsInput = $data['items'];
+            } else {
+                $transfer->load('items');
+                $itemsInput = $transfer->items->map(fn (StockTransferItem $item) => [
+                    'inventory_item_id' => $item->inventory_item_id,
+                    'qty' => (float) $item->qty,
+                ])->all();
+                if (in_array($nextStatus, [StockTransferStatus::Completed, StockTransferStatus::InTransit], true)) {
+                    $transfer->items()->delete();
                 }
             }
 
-            return $transfer;
+            if ($nextStatus === StockTransferStatus::Completed && $user !== null) {
+                $this->executeDirectTransfer($transfer, $business, $fromOutlet, $toOutlet, $itemsInput, $user);
+                $this->logAudit($transfer, 'stock_transfer.updated_and_completed', 'Mutasi stok diperbarui dan diselesaikan seketika', $user);
+            } elseif ($nextStatus === StockTransferStatus::InTransit && $user !== null) {
+                $this->executeTwoStepShipment($transfer, $business, $fromOutlet, $toOutlet, $itemsInput, $user);
+                $this->logAudit($transfer, 'stock_transfer.updated_and_shipped', 'Mutasi stok diperbarui dan dikirim (dalam perjalanan)', $user);
+            } else {
+                if (isset($data['items'])) {
+                    $this->insertTransferItems($transfer, $itemsInput);
+                }
+                if ($user !== null) {
+                    $this->logAudit($transfer, 'stock_transfer.updated', 'Mutasi stok diperbarui', $user);
+                }
+            }
+
+            return $transfer->fresh(['fromOutlet:id,name', 'toOutlet:id,name', 'items.inventoryItem.uom:id,name,code']);
+        });
+    }
+
+    public function deleteDraft(StockTransfer $transfer, User $user): void
+    {
+        DB::transaction(function () use ($transfer, $user) {
+            if ($transfer->status !== StockTransferStatus::Draft) {
+                abort(403, 'Hanya mutasi stok berstatus Draf yang dapat dihapus.');
+            }
+
+            $business = $transfer->relationLoaded('business') && $transfer->business
+                ? $transfer->business
+                : $this->resolveBusiness($user);
+
+            $this->assertUserHasOutletAccess(
+                $user,
+                $business,
+                'Anda tidak memiliki akses ke outlet asal untuk menghapus draf mutasi stok ini.',
+                (string) $transfer->from_outlet_id
+            );
+
+            $this->logAudit($transfer, 'stock_transfer.deleted', 'Draf mutasi stok dihapus', $user, [
+                'transfer_number' => $transfer->transfer_number,
+            ]);
+
+            $transfer->items()->delete();
+            $transfer->delete();
         });
     }
 
@@ -262,22 +262,23 @@ class StockTransferService
     {
         return DB::transaction(function () use ($transfer, $approver) {
             if ($transfer->status !== StockTransferStatus::Pending) {
-                abort(403, 'Hanya transfer berstatus Menunggu yang dapat disetujui.');
+                abort(403, 'Hanya mutasi stok berstatus Pengajuan yang dapat disetujui.');
             }
 
-            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $approver->business;
+            $transfer->load(['fromOutlet.business', 'toOutlet.business', 'items.inventoryItem.uom:id,name,code']);
+            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $this->resolveBusiness($approver);
 
             $this->assertUserHasOutletAccess(
                 $approver,
                 $business,
-                'Anda tidak memiliki akses ke outlet asal untuk menyetujui transfer stok ini.',
+                'Anda tidak memiliki akses ke outlet asal untuk menyetujui mutasi stok ini.',
                 (string) $transfer->from_outlet_id
             );
 
             $this->inventorySodService->assertCanApproveTransfer($transfer, $approver);
 
-            $this->stockFreezeService->assertNotFrozen($transfer->fromOutlet);
-            $this->stockFreezeService->assertNotFrozen($transfer->toOutlet);
+            $fromOutlet = $transfer->fromOutlet;
+            $toOutlet = $transfer->toOutlet;
 
             $effectiveMode = $transfer->transfer_mode;
             if ($effectiveMode === StockTransferMode::DIRECT && ! $this->userHasOutletAccess($approver, $business, (string) $transfer->to_outlet_id)) {
@@ -285,41 +286,51 @@ class StockTransferService
                 $transfer->transfer_mode = StockTransferMode::TWO_STEP;
             }
 
-            // Mode DIRECT: Langsung mutasi keluar & masuk secara atomik -> status Completed
+            $itemIds = $transfer->items->pluck('inventory_item_id')->unique()->values();
+            $balances = $this->preloadBalances([$fromOutlet->id, $toOutlet->id], $itemIds);
+            $timestamp = now();
+
             if ($effectiveMode === StockTransferMode::DIRECT) {
-                $transfer->load(['items.inventoryItem', 'fromOutlet', 'toOutlet']);
+                $this->stockFreezeService->assertNotFrozen($fromOutlet);
+                $this->stockFreezeService->assertNotFrozen($toOutlet);
 
                 foreach ($transfer->items as $transferItem) {
                     $invItem = $transferItem->inventoryItem;
                     $qty = (float) $transferItem->qty;
 
-                    // 1. Potong Stok Asal (TransferOut)
+                    $fromKey = $this->balanceKey($fromOutlet->id, $invItem->id);
+                    $fromBalance = $balances->get($fromKey);
+
                     $outResult = $this->costingService->recordOutgoingStock(
                         business: $business,
-                        outlet: $transfer->fromOutlet,
+                        outlet: $fromOutlet,
                         item: $invItem,
                         qty: $qty,
                         movementType: InventoryMovementType::TransferOut,
                         reference: $transfer,
-                        description: 'Transfer keluar ke '.$transfer->toOutlet->name.' (TF: '.$transfer->transfer_number.')',
-                        user: $approver
+                        description: 'Transfer keluar ke '.$toOutlet->name.' (TF: '.$transfer->transfer_number.')',
+                        user: $approver,
+                        preloadedBalance: $fromBalance
                     );
 
                     $unitCost = $outResult['unit_cogs'] > 0
                         ? $outResult['unit_cogs']
-                        : (float) ($invItem->balances()->where('outlet_id', $transfer->fromOutlet->id)->value('average_cost') ?? 0);
+                        : (float) ($fromBalance?->average_cost ?? 0);
 
-                    // 2. Tambah Stok Tujuan (TransferIn)
+                    $toKey = $this->balanceKey($toOutlet->id, $invItem->id);
+                    $toBalance = $balances->get($toKey);
+
                     $this->costingService->recordIncomingStock(
                         business: $business,
-                        outlet: $transfer->toOutlet,
+                        outlet: $toOutlet,
                         item: $invItem,
                         qty: $qty,
                         unitCost: $unitCost,
                         movementType: InventoryMovementType::TransferIn,
                         reference: $transfer,
-                        description: 'Transfer masuk dari '.$transfer->fromOutlet->name.' (TF: '.$transfer->transfer_number.')',
-                        user: $approver
+                        description: 'Transfer masuk dari '.$fromOutlet->name.' (TF: '.$transfer->transfer_number.')',
+                        user: $approver,
+                        preloadedBalance: $toBalance
                     );
 
                     $transferItem->update([
@@ -331,33 +342,55 @@ class StockTransferService
 
                 $transfer->update([
                     'status' => StockTransferStatus::Completed,
+                    'transfer_mode' => $effectiveMode,
                     'approved_by' => $approver->id,
                     'received_by' => $approver->id,
-                    'received_at' => now(),
+                    'received_at' => $timestamp,
                 ]);
 
-                $this->activityLogService->log(
-                    $transfer,
-                    'approved_and_completed',
-                    $approver,
-                    ['message' => 'Transfer langsung 1-langkah disetujui dan diselesaikan seketika']
-                );
+                $this->logAudit($transfer, 'stock_transfer.approved_and_completed', 'Mutasi stok 1-langkah disetujui dan selesai seketika', $approver);
 
                 return $transfer;
             }
 
-            // Mode TWO_STEP: Status Approved, menunggu pengiriman oleh staf gudang/outlet
+            // Simplified 2-Step: Approval immediately deducts origin stock and enters InTransit
+            $this->stockFreezeService->assertNotFrozen($fromOutlet);
+
+            foreach ($transfer->items as $transferItem) {
+                $invItem = $transferItem->inventoryItem;
+                $qty = (float) $transferItem->qty;
+
+                $fromKey = $this->balanceKey($fromOutlet->id, $invItem->id);
+                $fromBalance = $balances->get($fromKey);
+
+                $outResult = $this->costingService->recordOutgoingStock(
+                    business: $business,
+                    outlet: $fromOutlet,
+                    item: $invItem,
+                    qty: $qty,
+                    movementType: InventoryMovementType::TransferOut,
+                    reference: $transfer,
+                    description: 'Pengiriman transfer keluar ke '.$toOutlet->name.' (TF: '.$transfer->transfer_number.')',
+                    user: $approver,
+                    preloadedBalance: $fromBalance
+                );
+
+                $unitCost = $outResult['unit_cogs'] > 0
+                    ? $outResult['unit_cogs']
+                    : (float) ($fromBalance?->average_cost ?? 0);
+
+                $transferItem->update(['unit_cost' => $unitCost]);
+            }
+
             $transfer->update([
-                'status' => StockTransferStatus::Approved,
+                'status' => StockTransferStatus::InTransit,
+                'transfer_mode' => $effectiveMode,
                 'approved_by' => $approver->id,
+                'shipped_by' => $approver->id,
+                'shipped_at' => $timestamp,
             ]);
 
-            $this->activityLogService->log(
-                $transfer,
-                'approved',
-                $approver,
-                ['message' => 'Transfer disetujui (siap dikirim)']
-            );
+            $this->logAudit($transfer, 'stock_transfer.approved_and_shipped', 'Mutasi stok 2-langkah disetujui dan barang dalam perjalanan', $approver);
 
             return $transfer;
         });
@@ -367,33 +400,42 @@ class StockTransferService
     {
         return DB::transaction(function () use ($transfer, $data, $rejecter) {
             if ($transfer->status !== StockTransferStatus::Pending) {
-                abort(403, 'Hanya transfer berstatus Menunggu yang dapat ditolak.');
+                abort(403, 'Hanya mutasi stok berstatus Pengajuan yang dapat ditolak.');
             }
 
-            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $rejecter->business;
+            $transfer->loadMissing(['fromOutlet.business']);
+            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $this->resolveBusiness($rejecter);
+
             $this->assertUserHasOutletAccess(
                 $rejecter,
                 $business,
-                'Anda tidak memiliki akses ke outlet asal untuk menolak transfer stok ini.',
+                'Anda tidak memiliki akses ke outlet asal untuk menolak mutasi stok ini.',
                 (string) $transfer->from_outlet_id
             );
 
+            $this->inventorySodService->assertCanApproveTransfer($transfer, $rejecter);
+
+            $reason = $data['rejection_reason'] ?? $data['notes'] ?? null;
+
             $transfer->update([
                 'status' => StockTransferStatus::Rejected,
+                'rejected_at' => now(),
+                'rejected_by' => $rejecter->id,
+                'rejection_reason' => $reason,
                 'notes' => $data['notes'] ?? $transfer->notes,
             ]);
 
-            $this->activityLogService->log(
-                $transfer,
-                'rejected',
-                $rejecter,
-                ['message' => 'Transfer ditolak', 'notes' => $data['notes'] ?? null]
-            );
+            $this->logAudit($transfer, 'stock_transfer.rejected', 'Pengajuan mutasi stok ditolak', $rejecter, [
+                'reason' => $reason,
+            ]);
 
             return $transfer;
         });
     }
 
+    /**
+     * Legacy compatibility for existing documents stuck in `Approved` status.
+     */
     public function shipTransfer(StockTransfer $transfer, User $shipper): StockTransfer
     {
         return DB::transaction(function () use ($transfer, $shipper) {
@@ -401,7 +443,9 @@ class StockTransferService
                 abort(403, 'Hanya transfer berstatus Disetujui yang dapat dikirim.');
             }
 
-            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $shipper->business;
+            $transfer->load(['items.inventoryItem', 'fromOutlet.business', 'toOutlet']);
+            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $this->resolveBusiness($shipper);
+
             $this->assertUserHasOutletAccess(
                 $shipper,
                 $business,
@@ -411,13 +455,14 @@ class StockTransferService
 
             $this->stockFreezeService->assertNotFrozen($transfer->fromOutlet);
 
-            $transfer->load(['items.inventoryItem', 'fromOutlet.business', 'toOutlet']);
+            $itemIds = $transfer->items->pluck('inventory_item_id')->unique()->values();
+            $balances = $this->preloadBalances([$transfer->fromOutlet->id], $itemIds);
 
             foreach ($transfer->items as $transferItem) {
                 $invItem = $transferItem->inventoryItem;
                 $qty = (float) $transferItem->qty;
+                $fromBalance = $balances->get($this->balanceKey($transfer->fromOutlet->id, $invItem->id));
 
-                // Potong Stok Asal & Rekam snapshot unit_cost
                 $outResult = $this->costingService->recordOutgoingStock(
                     business: $business,
                     outlet: $transfer->fromOutlet,
@@ -426,12 +471,13 @@ class StockTransferService
                     movementType: InventoryMovementType::TransferOut,
                     reference: $transfer,
                     description: 'Pengiriman transfer keluar ke '.$transfer->toOutlet->name.' (TF: '.$transfer->transfer_number.')',
-                    user: $shipper
+                    user: $shipper,
+                    preloadedBalance: $fromBalance
                 );
 
                 $unitCost = $outResult['unit_cogs'] > 0
                     ? $outResult['unit_cogs']
-                    : (float) ($invItem->balances()->where('outlet_id', $transfer->fromOutlet->id)->value('average_cost') ?? 0);
+                    : (float) ($fromBalance?->average_cost ?? 0);
 
                 $transferItem->update(['unit_cost' => $unitCost]);
             }
@@ -442,12 +488,7 @@ class StockTransferService
                 'shipped_by' => $shipper->id,
             ]);
 
-            $this->activityLogService->log(
-                $transfer,
-                'shipped',
-                $shipper,
-                ['message' => 'Transfer dikirim dan dalam perjalanan, stok outlet asal telah dipotong']
-            );
+            $this->logAudit($transfer, 'stock_transfer.shipped', 'Transfer dikirim dan dalam perjalanan', $shipper);
 
             return $transfer;
         });
@@ -457,27 +498,29 @@ class StockTransferService
     {
         return DB::transaction(function () use ($transfer, $receivedData, $receiver) {
             if ($transfer->status !== StockTransferStatus::InTransit) {
-                abort(403, 'Hanya transfer berstatus Dalam Perjalanan yang dapat diterima.');
+                abort(403, 'Hanya mutasi stok berstatus Dalam Perjalanan yang dapat diterima.');
             }
 
-            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $receiver->business;
+            $transfer->load(['items.inventoryItem', 'fromOutlet.business', 'toOutlet.business']);
+            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $this->resolveBusiness($receiver);
+
             $this->assertUserHasOutletAccess(
                 $receiver,
                 $business,
-                'Anda tidak memiliki akses ke outlet tujuan untuk menerima transfer stok ini.',
+                'Anda tidak memiliki akses ke outlet tujuan untuk menerima mutasi stok ini.',
                 (string) $transfer->to_outlet_id
             );
 
             $this->inventorySodService->assertCanReceiveTransfer($transfer, $receiver);
 
-            $this->stockFreezeService->assertNotFrozen($transfer->fromOutlet);
-            $this->stockFreezeService->assertNotFrozen($transfer->toOutlet);
-
-            $transfer->load(['items.inventoryItem', 'fromOutlet.business', 'toOutlet.business']);
             $fromOutlet = $transfer->fromOutlet;
             $toOutlet = $transfer->toOutlet;
+            $this->stockFreezeService->assertNotFrozen($toOutlet);
 
-            $itemsMap = collect($receivedData['items'])->keyBy('id');
+            $itemIds = $transfer->items->pluck('inventory_item_id')->unique()->values();
+            $balances = $this->preloadBalances([$fromOutlet->id, $toOutlet->id], $itemIds);
+
+            $itemsMap = collect($receivedData['items'] ?? [])->keyBy('id');
 
             foreach ($transfer->items as $transferItem) {
                 $itemInput = $itemsMap->get($transferItem->id);
@@ -493,11 +536,13 @@ class StockTransferService
 
                 if ($qtyToReceive > 0) {
                     $invItem = $transferItem->inventoryItem;
+                    $fromBalance = $balances->get($this->balanceKey($fromOutlet->id, $invItem->id));
+                    $toBalance = $balances->get($this->balanceKey($toOutlet->id, $invItem->id));
+
                     $unitCost = ($transferItem->unit_cost && $transferItem->unit_cost > 0)
                         ? (float) $transferItem->unit_cost
-                        : (float) ($invItem->balances()->where('outlet_id', $fromOutlet->id)->value('average_cost') ?? 0);
+                        : (float) ($fromBalance?->average_cost ?? 0);
 
-                    // Tambah Stok di Outlet Tujuan menggunakan unit_cost pengiriman
                     $this->costingService->recordIncomingStock(
                         business: $business,
                         outlet: $toOutlet,
@@ -507,7 +552,8 @@ class StockTransferService
                         movementType: InventoryMovementType::TransferIn,
                         reference: $transfer,
                         description: 'Transfer masuk dari '.$fromOutlet->name.' (TF: '.$transfer->transfer_number.')',
-                        user: $receiver
+                        user: $receiver,
+                        preloadedBalance: $toBalance
                     );
                 }
             }
@@ -517,15 +563,9 @@ class StockTransferService
             $transfer->received_at = now();
             $transfer->save();
 
-            $this->activityLogService->log(
-                $transfer,
-                'received',
-                $receiver,
-                [
-                    'message' => 'Transfer diterima di outlet tujuan',
-                    'items_received' => count($receivedData['items']),
-                ]
-            );
+            $this->logAudit($transfer, 'stock_transfer.received', 'Mutasi stok diterima di outlet tujuan', $receiver, [
+                'items_received' => count($receivedData['items'] ?? []),
+            ]);
 
             return $transfer;
         });
@@ -534,18 +574,18 @@ class StockTransferService
     public function voidTransfer(StockTransfer $transfer, array $data, User $user): StockTransfer
     {
         return DB::transaction(function () use ($transfer, $data, $user) {
-            if (in_array($transfer->status, [StockTransferStatus::Void, StockTransferStatus::Rejected], true)) {
-                abort(422, 'Mutasi transfer dengan status ini tidak dapat dibatalkan.');
+            if (in_array($transfer->status, [StockTransferStatus::Draft, StockTransferStatus::Void, StockTransferStatus::Rejected], true)) {
+                abort(422, 'Mutasi stok dengan status ini tidak dapat dibatalkan.');
             }
 
-            $transfer->load(['items.inventoryItem', 'fromOutlet.business', 'toOutlet.business']);
-            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $user->business;
+            $transfer->load(['items.inventoryItem.uom:id,name,code', 'fromOutlet.business', 'toOutlet.business']);
+            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $this->resolveBusiness($user);
 
             if ($transfer->status === StockTransferStatus::Completed) {
                 $this->assertUserHasOutletAccess(
                     $user,
                     $business,
-                    'Pembatalan (void) transfer stok yang sudah selesai memerlukan akses ke outlet asal dan outlet tujuan.',
+                    'Pembatalan (void) mutasi stok yang sudah selesai memerlukan akses ke outlet asal dan outlet tujuan.',
                     (string) $transfer->from_outlet_id,
                     (string) $transfer->to_outlet_id
                 );
@@ -553,101 +593,108 @@ class StockTransferService
                 $this->assertUserHasOutletAccess(
                     $user,
                     $business,
-                    'Anda tidak memiliki akses ke outlet asal untuk membatalkan transfer stok ini.',
+                    'Anda tidak memiliki akses ke outlet asal untuk membatalkan mutasi stok ini.',
                     (string) $transfer->from_outlet_id
                 );
             }
+
             $fromOutlet = $transfer->fromOutlet;
             $toOutlet = $transfer->toOutlet;
+            $itemIds = $transfer->items->pluck('inventory_item_id')->unique()->values();
 
-            // Kondisi 2: Status InTransit (Stok asal sudah terpotong, barang belum sampai di tujuan)
             if ($transfer->status === StockTransferStatus::InTransit) {
                 $this->stockFreezeService->assertNotFrozen($fromOutlet);
+                $balances = $this->preloadBalances([$fromOutlet->id], $itemIds);
 
                 foreach ($transfer->items as $transferItem) {
                     $qty = (float) $transferItem->qty;
-                    if ($qty > 0) {
-                        $invItem = $transferItem->inventoryItem;
-                        $unitCost = ($transferItem->unit_cost && $transferItem->unit_cost > 0)
-                            ? (float) $transferItem->unit_cost
-                            : (float) ($invItem->balances()->where('outlet_id', $fromOutlet->id)->value('average_cost') ?? 0);
-
-                        // Kembalikan stok ke outlet asal
-                        $this->costingService->recordIncomingStock(
-                            business: $business,
-                            outlet: $fromOutlet,
-                            item: $invItem,
-                            qty: $qty,
-                            unitCost: $unitCost,
-                            movementType: InventoryMovementType::TransferIn,
-                            reference: $transfer,
-                            description: 'Pembatalan Pengiriman Transfer TF: '.$transfer->transfer_number,
-                            user: $user
-                        );
+                    if ($qty <= 0) {
+                        continue;
                     }
-                }
-            }
 
-            // Kondisi 3: Status Completed (Stok sudah diterima di outlet tujuan)
-            if ($transfer->status === StockTransferStatus::Completed) {
+                    $invItem = $transferItem->inventoryItem;
+                    $fromBalance = $balances->get($this->balanceKey($fromOutlet->id, $invItem->id));
+                    $unitCost = ($transferItem->unit_cost && $transferItem->unit_cost > 0)
+                        ? (float) $transferItem->unit_cost
+                        : (float) ($fromBalance?->average_cost ?? 0);
+
+                    $this->costingService->recordIncomingStock(
+                        business: $business,
+                        outlet: $fromOutlet,
+                        item: $invItem,
+                        qty: $qty,
+                        unitCost: $unitCost,
+                        movementType: InventoryMovementType::TransferIn,
+                        reference: $transfer,
+                        description: 'Pembatalan Pengiriman Transfer TF: '.$transfer->transfer_number,
+                        user: $user,
+                        preloadedBalance: $fromBalance
+                    );
+                }
+            } elseif ($transfer->status === StockTransferStatus::Completed) {
                 $this->stockFreezeService->assertNotFrozen($fromOutlet);
                 $this->stockFreezeService->assertNotFrozen($toOutlet);
-                // Guard: Periksa saldo berjalan di toOutlet >= qty_received (mencegah stok negatif jika barang tujuan sudah terjual)
+                $balances = $this->preloadBalances([$fromOutlet->id, $toOutlet->id], $itemIds);
+
                 if (! $toOutlet->isNegativeStockAllowed()) {
                     foreach ($transfer->items as $transferItem) {
                         $qtyReceived = (float) $transferItem->qty_received;
-                        if ($qtyReceived > 0) {
-                            $invItem = $transferItem->inventoryItem;
-                            $currentStock = (float) ($invItem->balances()->where('outlet_id', $toOutlet->id)->value('current_stock') ?? 0);
+                        if ($qtyReceived <= 0) {
+                            continue;
+                        }
 
-                            if ($currentStock < $qtyReceived - 0.0001) {
-                                $name = $invItem->name ?? 'Barang';
-                                $unitName = $invItem->uom?->name ?? 'unit';
-                                throw new \DomainException("Mutasi transfer tidak dapat dibatalkan karena stok fisik {$name} di outlet tujuan ({$toOutlet->name}) saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$qtyReceived} {$unitName} (sebagian barang telah terjual).");
-                            }
+                        $invItem = $transferItem->inventoryItem;
+                        $toBalance = $balances->get($this->balanceKey($toOutlet->id, $invItem->id));
+                        $currentStock = (float) ($toBalance?->current_stock ?? 0);
+
+                        if ($currentStock < $qtyReceived - 0.0001) {
+                            $name = $invItem->name ?? 'Barang';
+                            $unitName = $invItem->uom?->name ?? 'unit';
+                            throw new \DomainException("Mutasi transfer tidak dapat dibatalkan karena stok fisik {$name} di outlet tujuan ({$toOutlet->name}) saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$qtyReceived} {$unitName} (sebagian barang telah terjual).");
                         }
                     }
                 }
 
-                // Mutasi pembalik simetris (storno):
-                // 1. Kurangi dari toOutlet (TransferOut)
-                // 2. Tambah kembali ke fromOutlet (TransferIn)
                 foreach ($transfer->items as $transferItem) {
                     $qtyReceived = (float) $transferItem->qty_received;
-                    if ($qtyReceived > 0) {
-                        $invItem = $transferItem->inventoryItem;
-
-                        $outResult = $this->costingService->recordOutgoingStock(
-                            business: $business,
-                            outlet: $toOutlet,
-                            item: $invItem,
-                            qty: $qtyReceived,
-                            movementType: InventoryMovementType::TransferOut,
-                            reference: $transfer,
-                            description: 'Void Transfer TF: '.$transfer->transfer_number,
-                            user: $user
-                        );
-
-                        $unitCost = $outResult['unit_cogs'] > 0
-                            ? $outResult['unit_cogs']
-                            : (($transferItem->unit_cost && $transferItem->unit_cost > 0) ? (float) $transferItem->unit_cost : 0);
-
-                        $this->costingService->recordIncomingStock(
-                            business: $business,
-                            outlet: $fromOutlet,
-                            item: $invItem,
-                            qty: $qtyReceived,
-                            unitCost: $unitCost,
-                            movementType: InventoryMovementType::TransferIn,
-                            reference: $transfer,
-                            description: 'Void Transfer TF: '.$transfer->transfer_number,
-                            user: $user
-                        );
+                    if ($qtyReceived <= 0) {
+                        continue;
                     }
+
+                    $invItem = $transferItem->inventoryItem;
+                    $toBalance = $balances->get($this->balanceKey($toOutlet->id, $invItem->id));
+                    $fromBalance = $balances->get($this->balanceKey($fromOutlet->id, $invItem->id));
+
+                    $outResult = $this->costingService->recordOutgoingStock(
+                        business: $business,
+                        outlet: $toOutlet,
+                        item: $invItem,
+                        qty: $qtyReceived,
+                        movementType: InventoryMovementType::TransferOut,
+                        reference: $transfer,
+                        description: 'Void Transfer TF: '.$transfer->transfer_number,
+                        user: $user,
+                        preloadedBalance: $toBalance
+                    );
+
+                    $unitCost = $outResult['unit_cogs'] > 0
+                        ? $outResult['unit_cogs']
+                        : (($transferItem->unit_cost && $transferItem->unit_cost > 0) ? (float) $transferItem->unit_cost : 0);
+
+                    $this->costingService->recordIncomingStock(
+                        business: $business,
+                        outlet: $fromOutlet,
+                        item: $invItem,
+                        qty: $qtyReceived,
+                        unitCost: $unitCost,
+                        movementType: InventoryMovementType::TransferIn,
+                        reference: $transfer,
+                        description: 'Void Transfer TF: '.$transfer->transfer_number,
+                        user: $user,
+                        preloadedBalance: $fromBalance
+                    );
                 }
             }
-
-            // Kondisi 1 (Pending / Approved): Belum ada mutasi stok, cukup perbarui status
 
             $transfer->status = StockTransferStatus::Void;
             $transfer->voided_at = now();
@@ -655,15 +702,9 @@ class StockTransferService
             $transfer->void_reason = $data['void_reason'] ?? $data['reason'] ?? null;
             $transfer->save();
 
-            $this->activityLogService->log(
-                $transfer,
-                'voided',
-                $user,
-                [
-                    'message' => 'Mutasi transfer dibatalkan (void)',
-                    'void_reason' => $transfer->void_reason,
-                ]
-            );
+            $this->logAudit($transfer, 'stock_transfer.voided', 'Mutasi stok dibatalkan (void)', $user, [
+                'void_reason' => $transfer->void_reason,
+            ]);
 
             return $transfer;
         });
@@ -673,7 +714,7 @@ class StockTransferService
     {
         $business = $transfer->relationLoaded('business') && $transfer->business
             ? $transfer->business
-            : $user->business;
+            : $this->resolveBusiness($user);
 
         if (! $business || $transfer->business_id !== $business->id) {
             return false;
@@ -681,6 +722,116 @@ class StockTransferService
 
         return $this->userHasOutletAccess($user, $business, (string) $transfer->from_outlet_id)
             || $this->userHasOutletAccess($user, $business, (string) $transfer->to_outlet_id);
+    }
+
+    /**
+     * Resolve per-action capabilities for UI/API parity based on RBAC, outlet ownership, and SoD.
+     *
+     * @return array<string, bool>
+     */
+    public function resolveActionCapabilities(StockTransfer $transfer, User $user): array
+    {
+        $business = $transfer->relationLoaded('business') && $transfer->business
+            ? $transfer->business
+            : $this->resolveBusiness($user);
+
+        $status = $transfer->status instanceof StockTransferStatus
+            ? $transfer->status
+            : StockTransferStatus::tryFrom((string) $transfer->status);
+
+        $hasFromAccess = $business !== null && $this->userHasOutletAccess($user, $business, (string) $transfer->from_outlet_id);
+        $hasToAccess = $business !== null && $this->userHasOutletAccess($user, $business, (string) $transfer->to_outlet_id);
+
+        $canView = $user->can(PermissionEnum::INVENTORY_TRANSFER_VIEW->value) && ($hasFromAccess || $hasToAccess);
+
+        $canEdit = in_array($status, [StockTransferStatus::Draft, StockTransferStatus::Pending], true)
+            && $user->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value)
+            && $hasFromAccess;
+
+        $canDelete = $status === StockTransferStatus::Draft
+            && $user->can(PermissionEnum::INVENTORY_TRANSFER_DELETE->value)
+            && $hasFromAccess;
+
+        $sodSupervision = $business !== null && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer_approval');
+        $canBypassSod = $business !== null && $this->inventorySodService->canBypass($business, $user);
+
+        $hasApprovePerm = $sodSupervision
+            ? $user->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value)
+            : ($user->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value) || $user->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value));
+
+        $notSelfRequesterForApprove = ! $sodSupervision || $canBypassSod || $transfer->requested_by !== $user->id;
+        $canApprove = $status === StockTransferStatus::Pending
+            && $hasFromAccess
+            && $hasApprovePerm
+            && $notSelfRequesterForApprove;
+
+        $canReject = $status === StockTransferStatus::Pending
+            && $hasFromAccess
+            && $user->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value)
+            && $notSelfRequesterForApprove;
+
+        $canShip = $status === StockTransferStatus::Approved
+            && $hasFromAccess
+            && $user->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value);
+
+        $sodReceive = $business !== null && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer_receive');
+        $notSelfSenderForReceive = ! $sodReceive || $canBypassSod || ($transfer->shipped_by !== $user->id && $transfer->requested_by !== $user->id);
+        $canReceive = $status === StockTransferStatus::InTransit
+            && $hasToAccess
+            && $user->can(PermissionEnum::INVENTORY_TRANSFER_RECEIVE->value)
+            && $notSelfSenderForReceive;
+
+        $hasVoidPerm = $user->can(PermissionEnum::INVENTORY_TRANSFER_DELETE->value)
+            || $user->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value);
+        $hasVoidOutletAccess = match ($status) {
+            StockTransferStatus::Pending, StockTransferStatus::Approved, StockTransferStatus::InTransit => $hasFromAccess,
+            StockTransferStatus::Completed => $hasFromAccess && $hasToAccess,
+            default => false,
+        };
+
+        return [
+            'has_from_access' => $hasFromAccess,
+            'has_to_access' => $hasToAccess,
+            'can_view' => $canView,
+            'can_edit' => $canEdit,
+            'can_delete' => $canDelete,
+            'can_approve' => $canApprove,
+            'can_reject' => $canReject,
+            'can_ship' => $canShip,
+            'can_receive' => $canReceive,
+            'can_void' => $hasVoidPerm && $hasVoidOutletAccess,
+        ];
+    }
+
+    /**
+     * Get cached active outlet IDs accessible by the user in a single query per request.
+     *
+     * @return array<int, string>
+     */
+    public function getAccessibleOutletIds(User $user, ?Business $business): array
+    {
+        if (! $business) {
+            return [];
+        }
+
+        $cacheKey = $user->id.':'.$business->id;
+        if (array_key_exists($cacheKey, $this->accessibleOutletsCache)) {
+            return $this->accessibleOutletsCache[$cacheKey];
+        }
+
+        if ($user->is_root_user) {
+            return $this->accessibleOutletsCache[$cacheKey] = Outlet::query()
+                ->where('business_id', $business->id)
+                ->where('is_active', true)
+                ->pluck('id')
+                ->all();
+        }
+
+        return $this->accessibleOutletsCache[$cacheKey] = $user->outlets()
+            ->where('outlets.business_id', $business->id)
+            ->where('outlets.is_active', true)
+            ->pluck('outlets.id')
+            ->all();
     }
 
     public function userHasOutletAccess(User $user, ?Business $business, string ...$outletIds): bool
@@ -698,13 +849,9 @@ class StockTransferService
             return true;
         }
 
-        $accessibleCount = $user->outlets()
-            ->where('outlets.business_id', $business->id)
-            ->where('outlets.is_active', true)
-            ->whereIn('outlets.id', $required)
-            ->count();
+        $accessibleIds = $this->getAccessibleOutletIds($user, $business);
 
-        return $accessibleCount === count($required);
+        return count(array_intersect($required, $accessibleIds)) === count($required);
     }
 
     /**
@@ -715,5 +862,277 @@ class StockTransferService
         if (! $this->userHasOutletAccess($user, $business, ...$outletIds)) {
             throw new AuthorizationException($message);
         }
+    }
+
+    /**
+     * @return array{0: Outlet, 1: Outlet}
+     */
+    protected function resolveOutlets(string $businessId, string $fromOutletId, string $toOutletId): array
+    {
+        $outlets = Outlet::query()
+            ->where('business_id', $businessId)
+            ->where('is_active', true)
+            ->whereIn('id', [$fromOutletId, $toOutletId])
+            ->get()
+            ->keyBy('id');
+
+        $fromOutlet = $outlets->get($fromOutletId);
+        $toOutlet = $outlets->get($toOutletId);
+
+        if (! $fromOutlet) {
+            abort(404, 'Outlet asal tidak ditemukan atau tidak aktif.');
+        }
+        if (! $toOutlet) {
+            abort(404, 'Outlet tujuan tidak ditemukan atau tidak aktif.');
+        }
+
+        return [$fromOutlet, $toOutlet];
+    }
+
+    protected function executeDirectTransfer(
+        StockTransfer $transfer,
+        ?Business $business,
+        Outlet $fromOutlet,
+        Outlet $toOutlet,
+        array $itemsInput,
+        User $actor
+    ): void {
+        $itemIds = collect($itemsInput)->pluck('inventory_item_id')->unique()->values();
+        $inventoryItems = $this->preloadInventoryItems((string) $transfer->business_id, $itemIds);
+        $balances = $this->preloadBalances([$fromOutlet->id, $toOutlet->id], $itemIds);
+
+        $rowsToInsert = [];
+
+        foreach ($itemsInput as $itemData) {
+            $invItem = $inventoryItems->get($itemData['inventory_item_id']);
+            if (! $invItem) {
+                throw new \InvalidArgumentException('Item inventori tidak valid.');
+            }
+
+            $qty = (float) $itemData['qty'];
+            $fromBalance = $balances->get($this->balanceKey($fromOutlet->id, $invItem->id));
+            $toBalance = $balances->get($this->balanceKey($toOutlet->id, $invItem->id));
+
+            $outResult = $this->costingService->recordOutgoingStock(
+                business: $business,
+                outlet: $fromOutlet,
+                item: $invItem,
+                qty: $qty,
+                movementType: InventoryMovementType::TransferOut,
+                reference: $transfer,
+                description: 'Transfer langsung ke '.$toOutlet->name.' (TF: '.$transfer->transfer_number.')',
+                user: $actor,
+                preloadedBalance: $fromBalance
+            );
+
+            $unitCost = $outResult['unit_cogs'] > 0
+                ? $outResult['unit_cogs']
+                : (float) ($fromBalance?->average_cost ?? 0);
+
+            $this->costingService->recordIncomingStock(
+                business: $business,
+                outlet: $toOutlet,
+                item: $invItem,
+                qty: $qty,
+                unitCost: $unitCost,
+                movementType: InventoryMovementType::TransferIn,
+                reference: $transfer,
+                description: 'Transfer langsung dari '.$fromOutlet->name.' (TF: '.$transfer->transfer_number.')',
+                user: $actor,
+                preloadedBalance: $toBalance
+            );
+
+            $rowsToInsert[] = [
+                'id' => (string) Str::uuid(),
+                'stock_transfer_id' => $transfer->id,
+                'inventory_item_id' => $invItem->id,
+                'qty' => $qty,
+                'qty_received' => $qty,
+                'unit_cost' => $unitCost,
+                'qty_difference' => 0,
+                'difference_reason' => null,
+            ];
+        }
+
+        if ($rowsToInsert !== []) {
+            StockTransferItem::insert($rowsToInsert);
+        }
+    }
+
+    protected function executeTwoStepShipment(
+        StockTransfer $transfer,
+        ?Business $business,
+        Outlet $fromOutlet,
+        Outlet $toOutlet,
+        array $itemsInput,
+        User $actor
+    ): void {
+        $itemIds = collect($itemsInput)->pluck('inventory_item_id')->unique()->values();
+        $inventoryItems = $this->preloadInventoryItems((string) $transfer->business_id, $itemIds);
+        $balances = $this->preloadBalances([$fromOutlet->id], $itemIds);
+
+        $rowsToInsert = [];
+
+        foreach ($itemsInput as $itemData) {
+            $invItem = $inventoryItems->get($itemData['inventory_item_id']);
+            if (! $invItem) {
+                throw new \InvalidArgumentException('Item inventori tidak valid.');
+            }
+
+            $qty = (float) $itemData['qty'];
+            $fromBalance = $balances->get($this->balanceKey($fromOutlet->id, $invItem->id));
+
+            $outResult = $this->costingService->recordOutgoingStock(
+                business: $business,
+                outlet: $fromOutlet,
+                item: $invItem,
+                qty: $qty,
+                movementType: InventoryMovementType::TransferOut,
+                reference: $transfer,
+                description: 'Pengiriman transfer ke '.$toOutlet->name.' (TF: '.$transfer->transfer_number.')',
+                user: $actor,
+                preloadedBalance: $fromBalance
+            );
+
+            $unitCost = $outResult['unit_cogs'] > 0
+                ? $outResult['unit_cogs']
+                : (float) ($fromBalance?->average_cost ?? 0);
+
+            $rowsToInsert[] = [
+                'id' => (string) Str::uuid(),
+                'stock_transfer_id' => $transfer->id,
+                'inventory_item_id' => $invItem->id,
+                'qty' => $qty,
+                'qty_received' => 0,
+                'unit_cost' => $unitCost,
+                'qty_difference' => 0,
+                'difference_reason' => null,
+            ];
+        }
+
+        if ($rowsToInsert !== []) {
+            StockTransferItem::insert($rowsToInsert);
+        }
+    }
+
+    protected function insertTransferItems(StockTransfer $transfer, array $itemsInput): void
+    {
+        $rows = [];
+        foreach ($itemsInput as $itemData) {
+            $rows[] = [
+                'id' => (string) Str::uuid(),
+                'stock_transfer_id' => $transfer->id,
+                'inventory_item_id' => $itemData['inventory_item_id'],
+                'qty' => (float) $itemData['qty'],
+                'qty_received' => 0,
+                'unit_cost' => null,
+                'qty_difference' => 0,
+                'difference_reason' => null,
+            ];
+        }
+
+        if ($rows !== []) {
+            StockTransferItem::insert($rows);
+        }
+    }
+
+    /**
+     * @return Collection<string, InventoryItem>
+     */
+    protected function preloadInventoryItems(string $businessId, iterable $itemIds): Collection
+    {
+        $ids = collect($itemIds)->unique()->filter()->values();
+        if ($ids->isEmpty()) {
+            return collect();
+        }
+
+        return InventoryItem::query()
+            ->where('business_id', $businessId)
+            ->whereIn('id', $ids)
+            ->with('uom:id,name,code')
+            ->get()
+            ->keyBy('id');
+    }
+
+    /**
+     * Preload and row-lock InventoryBalance rows across outlets in 1 query.
+     *
+     * @param  array<int, string>  $outletIds
+     * @return Collection<string, InventoryBalance>
+     */
+    protected function preloadBalances(array $outletIds, iterable $itemIds): Collection
+    {
+        $oIds = array_values(array_unique(array_filter($outletIds)));
+        $iIds = collect($itemIds)->unique()->filter()->values();
+
+        if ($oIds === [] || $iIds->isEmpty()) {
+            return collect();
+        }
+
+        return InventoryBalance::query()
+            ->whereIn('outlet_id', $oIds)
+            ->whereIn('inventory_item_id', $iIds)
+            ->lockForUpdate()
+            ->get()
+            ->keyBy(fn (InventoryBalance $b) => $this->balanceKey($b->outlet_id, $b->inventory_item_id));
+    }
+
+    protected function balanceKey(string $outletId, string $inventoryItemId): string
+    {
+        return "{$outletId}:{$inventoryItemId}";
+    }
+
+    protected function resolveBusiness(User $user): ?Business
+    {
+        return $user->relationLoaded('business') && $user->business
+            ? $user->business
+            : ($user->business_id ? Business::findCached($user->business_id) : null);
+    }
+
+    protected function generateTransferNumber(string $businessId, ?Carbon $referenceTime = null): string
+    {
+        $prefix = 'TF-'.($referenceTime ?? now())->format('Ym').'-';
+        $latest = StockTransfer::query()
+            ->where('business_id', $businessId)
+            ->where('transfer_number', 'like', "{$prefix}%")
+            ->lockForUpdate()
+            ->orderBy('transfer_number', 'desc')
+            ->first(['id', 'transfer_number']);
+
+        if ($latest) {
+            $sequence = (int) str_replace($prefix, '', $latest->transfer_number);
+            $nextSequence = str_pad((string) ($sequence + 1), 3, '0', STR_PAD_LEFT);
+        } else {
+            $nextSequence = '001';
+        }
+
+        return $prefix.$nextSequence;
+    }
+
+    /**
+     * @param  array<string, mixed>  $properties
+     */
+    protected function logAudit(
+        StockTransfer $transfer,
+        string $action,
+        string $description,
+        User $causer,
+        array $properties = []
+    ): void {
+        $this->auditLogger->log(
+            module: AuditModuleEnum::INVENTORY->value,
+            action: $action,
+            description: $description." ({$transfer->transfer_number})",
+            subject: $transfer,
+            causer: $causer,
+            businessId: $transfer->business_id,
+            outletId: $transfer->from_outlet_id,
+            properties: array_merge([
+                'transfer_number' => $transfer->transfer_number,
+                'from_outlet_id' => $transfer->from_outlet_id,
+                'to_outlet_id' => $transfer->to_outlet_id,
+                'status' => $transfer->status instanceof StockTransferStatus ? $transfer->status->value : $transfer->status,
+            ], $properties)
+        );
     }
 }

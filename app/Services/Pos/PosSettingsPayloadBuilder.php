@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Pos;
 
 use App\Enums\FeatureEnum;
+use App\Enums\PosDiscountModeEnum;
 use App\Enums\ReceiptLogoSourceEnum;
 use App\Enums\RetainedCashPolicyEnum;
 use App\Models\Outlet;
@@ -154,6 +155,10 @@ class PosSettingsPayloadBuilder
             $outletSettings->where('category', 'pos')->firstWhere('key', 'blind_close_shift')?->value ?? false,
             FILTER_VALIDATE_BOOLEAN
         );
+        $posDiscountModeRaw = (string) ($outletSettings->where('category', 'pos')->firstWhere('key', 'pos_discount_mode')?->value ?? PosDiscountModeEnum::Both->value);
+        $posDiscountMode = in_array($posDiscountModeRaw, PosDiscountModeEnum::values(), true)
+            ? $posDiscountModeRaw
+            : PosDiscountModeEnum::Both->value;
 
         $activeFeatures = $outlet->business
             ? array_values(array_map(
@@ -168,12 +173,17 @@ class PosSettingsPayloadBuilder
             'allow_cross_outlet' => false,
             'show_hpp' => true,
         ];
+        $inventoryTransfer = $outlet->business?->getInventoryTransferSettings() ?? [
+            'transfer_mode' => 'direct',
+            'show_hpp' => true,
+        ];
 
         return [
             'active_features' => $activeFeatures,
             'enable_supervisor_pin' => $enableSupervisorPin,
             'inventory_sod' => $inventorySod,
             'inventory_conversion' => $inventoryConversion,
+            'inventory_transfer' => $inventoryTransfer,
             'tax_percentage' => $financialTax,
             'service_charge_percentage' => $financialServiceFee,
             'tax_included_in_price' => $taxIncluded,
@@ -184,6 +194,7 @@ class PosSettingsPayloadBuilder
             'retained_cash_policy' => $retainedCashPolicy,
             'default_retained_cash_amount' => $defaultRetainedCashAmount,
             'blind_close_shift' => $blindCloseShift,
+            'pos_discount_mode' => $posDiscountMode,
             'receipt' => $receiptSetting,
         ];
     }

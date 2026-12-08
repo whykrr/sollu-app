@@ -13,14 +13,19 @@ use App\Http\Requests\App\Inventory\Transfer\ProcessStockTransferRequest;
 use App\Http\Requests\App\Inventory\Transfer\StoreStockTransferRequest;
 use App\Http\Requests\App\Inventory\Transfer\UpdateStockTransferRequest;
 use App\Http\Requests\App\Inventory\Transfer\VoidStockTransferRequest;
+use App\Http\Resources\Inventory\StockTransferResource;
+use App\Models\Business;
 use App\Models\Inventory\StockTransfer;
 use App\Models\Outlet;
+use App\Models\User;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockTransferService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 class StockTransferController extends Controller
@@ -29,18 +34,25 @@ class StockTransferController extends Controller
         protected StockTransferService $stockTransferService
     ) {}
 
-    public function index(GetStockTransferRequest $request)
+    public function index(GetStockTransferRequest $request, InventorySodService $sodService)
     {
-        $business = Auth::user()->business;
-        $activeOutletsCount = $business?->outlets()->where('is_active', true)->count() ?? 0;
-        if ($activeOutletsCount <= 1) {
+        $user = Auth::user();
+        $businessId = $user->business_id;
+        $business = $this->resolveBusiness($user);
+
+        $businessOutlets = Outlet::query()
+            ->where('business_id', $businessId)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'is_stock_frozen'])
+            ->values();
+
+        if ($businessOutlets->count() <= 1) {
             return redirect()->route('inventories.items.index')->with(
                 FlashDataVariable::FAILED->value,
                 'Fitur Mutasi Stok membutuhkan minimal 2 outlet aktif.'
             );
         }
-
-        $businessId = Auth::user()->business_id;
 
         $sort = $request->input('sort', 'created_at');
         $direction = $request->input('direction', 'desc');
@@ -59,36 +71,179 @@ class StockTransferController extends Controller
                 'date_to' => $dateRange['end_date'],
             ]
         );
-        $filterData['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId($request->user(), $filterData['outlet_id'] ?? null);
+        $filterData['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId($user, $filterData['outlet_id'] ?? null);
 
         $transfers = StockTransfer::query()
-            ->where('business_id', $businessId)
-            ->with(['fromOutlet:id,name', 'toOutlet:id,name', 'requester:id,name'])
+            ->where('stock_transfers.business_id', $businessId)
+            ->leftJoin('outlets as from_outlets', 'stock_transfers.from_outlet_id', '=', 'from_outlets.id')
+            ->leftJoin('outlets as to_outlets', 'stock_transfers.to_outlet_id', '=', 'to_outlets.id')
+            ->leftJoin('users as requesters', 'stock_transfers.requested_by', '=', 'requesters.id')
+            ->select([
+                'stock_transfers.id',
+                'stock_transfers.business_id',
+                'stock_transfers.from_outlet_id',
+                'stock_transfers.to_outlet_id',
+                'stock_transfers.transfer_number',
+                'stock_transfers.status',
+                'stock_transfers.transfer_mode',
+                'stock_transfers.requires_approval',
+                'stock_transfers.notes',
+                'stock_transfers.requested_by',
+                'stock_transfers.created_at',
+                'from_outlets.name as _from_outlet_name',
+                'to_outlets.name as _to_outlet_name',
+                'requesters.name as _requester_name',
+            ])
             ->withCount('items')
             ->filters($filterData)
             ->sortable($sort, $direction)
             ->paginate($request->input('per_page', 20))
             ->withQueryString();
 
+        $transfers->getCollection()->each(function (StockTransfer $row) {
+            $row->setRelation(
+                'fromOutlet',
+                $row->from_outlet_id ? (new Outlet)->forceFill(['id' => $row->from_outlet_id, 'name' => $row->_from_outlet_name]) : null
+            );
+            $row->setRelation(
+                'toOutlet',
+                $row->to_outlet_id ? (new Outlet)->forceFill(['id' => $row->to_outlet_id, 'name' => $row->_to_outlet_name]) : null
+            );
+            $row->setRelation(
+                'requester',
+                $row->requested_by ? (new User)->forceFill(['id' => $row->requested_by, 'name' => $row->_requester_name])->makeHidden(['has_pin', 'has_web_access', 'photo_url']) : null
+            );
+            $row->makeHidden(['_from_outlet_name', '_to_outlet_name', '_requester_name']);
+        });
+
         $params = array_merge($filterData, [
             'sort' => $sort,
             'direction' => $direction,
         ]);
 
-        $businessOutlets = Outlet::query()
-            ->where('business_id', $businessId)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get(['id', 'name', 'is_stock_frozen'])
-            ->values()
-            ->all();
+        $isSupervisionEnabled = ! $sodService->canBypass($business, $user)
+            && $sodService->isSupervisionEnabledFor($business, 'stock_transfer_approval');
+
+        $transferSettings = $business?->getInventoryTransferSettings() ?? [
+            'transfer_mode' => 'direct',
+            'show_hpp' => true,
+        ];
+
+        $accessibleOutletIds = $this->stockTransferService->getAccessibleOutletIds($user, $business);
 
         return inertia('Inventory/Transfer/Index', [
             'transfers' => $transfers,
             'filters' => $params,
             'params' => $params,
-            'businessOutlets' => $businessOutlets,
+            'businessOutlets' => $businessOutlets->all(),
+            'accessibleOutletIds' => $accessibleOutletIds,
+            'transferSettings' => $transferSettings,
+            'canViewHpp' => $business ? $business->canUserViewTransferHpp($user) : false,
+            'isSupervisionEnabled' => $isSupervisionEnabled,
         ]);
+    }
+
+    /**
+     * Single-query O(1) item search for Stock Transfer form picker.
+     */
+    public function searchItems(Request $request): JsonResponse
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_TRANSFER_VIEW->value);
+
+        $user = Auth::user();
+        $businessId = $user->business_id;
+        $business = $this->resolveBusiness($user);
+        $canViewHpp = $business?->canUserViewTransferHpp($user) ?? false;
+        $outletId = trim((string) $request->input('outlet_id', ''));
+        $search = trim((string) ($request->input('query') ?? $request->input('search', '')));
+        $limit = max(1, min(100, (int) $request->input('limit', 20)));
+
+        if ($outletId !== '') {
+            $outletExists = Outlet::query()
+                ->where('business_id', $businessId)
+                ->where('is_active', true)
+                ->where('id', $outletId)
+                ->exists();
+
+            abort_if(! $outletExists, 403, 'Outlet tidak ditemukan atau tidak aktif.');
+            abort_if(
+                ! $this->stockTransferService->userHasOutletAccess($user, $business, $outletId),
+                403,
+                'Anda tidak memiliki akses ke outlet asal yang dipilih.'
+            );
+        }
+
+        $query = DB::table('inventory_items')
+            ->where('inventory_items.business_id', $businessId)
+            ->where('inventory_items.is_active', true)
+            ->leftJoin('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
+            ->leftJoin('products', 'product_items.product_id', '=', 'products.id')
+            ->leftJoin('uoms as ii_uoms', 'inventory_items.uom_id', '=', 'ii_uoms.id')
+            ->leftJoin('uoms as pi_uoms', 'product_items.uom_id', '=', 'pi_uoms.id')
+            ->where(function ($q) {
+                $q->whereNull('inventory_items.product_item_id')
+                    ->orWhere(function ($pq) {
+                        $pq->where('product_items.track_inventory', true)
+                            ->whereNull('product_items.deleted_at');
+                    });
+            });
+
+        if ($outletId !== '') {
+            $query->leftJoin('inventory_balances', function ($join) use ($businessId, $outletId) {
+                $join->on('inventory_balances.inventory_item_id', '=', 'inventory_items.id')
+                    ->where('inventory_balances.business_id', '=', $businessId)
+                    ->where('inventory_balances.outlet_id', '=', $outletId);
+            });
+        }
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->whereLike('inventory_items.name', "%{$search}%")
+                    ->orWhereLike('product_items.name', "%{$search}%")
+                    ->orWhereLike('product_items.sku', "%{$search}%")
+                    ->orWhereLike('products.code', "%{$search}%")
+                    ->orWhereLike('products.name', "%{$search}%")
+                    ->orWhereLike('product_items.barcode', "%{$search}%");
+            });
+        }
+
+        $selectColumns = [
+            'inventory_items.id',
+            DB::raw('COALESCE(inventory_items.name, product_items.name) as name'),
+            DB::raw('COALESCE(product_items.sku, products.code) as sku'),
+            'product_items.barcode',
+            DB::raw("COALESCE(ii_uoms.name, pi_uoms.name, 'Pcs') as uom_name"),
+            DB::raw("COALESCE(ii_uoms.code, pi_uoms.code, 'Pcs') as uom_code"),
+        ];
+
+        if ($outletId !== '') {
+            $selectColumns[] = DB::raw('COALESCE(inventory_balances.current_stock, 0) as current_stock');
+            if ($canViewHpp) {
+                $selectColumns[] = 'inventory_balances.average_cost';
+                $selectColumns[] = 'inventory_balances.last_cost';
+            }
+        }
+
+        $items = $query
+            ->select($selectColumns)
+            ->orderBy('name')
+            ->limit($limit)
+            ->get();
+
+        $items->transform(function ($item) use ($outletId, $canViewHpp) {
+            $item->current_stock = $outletId !== '' ? (float) ($item->current_stock ?? 0) : 0.0;
+            if ($canViewHpp && $outletId !== '') {
+                $avg = (float) ($item->average_cost ?? 0);
+                $item->average_cost = $avg > 0 ? $avg : (float) ($item->last_cost ?? 0);
+            } else {
+                $item->average_cost = null;
+            }
+            unset($item->last_cost);
+
+            return $item;
+        });
+
+        return response()->json(['data' => $items]);
     }
 
     public function create()
@@ -111,9 +266,10 @@ class StockTransferController extends Controller
             $transfer = $this->stockTransferService->createTransfer($request->validated(), $request->user());
 
             $message = match ($transfer->status) {
+                StockTransferStatus::Draft => 'Draf mutasi stok berhasil disimpan.',
                 StockTransferStatus::Completed => 'Mutasi stok 1-langkah berhasil diselesaikan seketika.',
                 StockTransferStatus::InTransit => 'Mutasi stok berhasil dibuat dan barang langsung ditandai dalam perjalanan.',
-                default => 'Permintaan mutasi stok berhasil disimpan sebagai draf. Menunggu persetujuan.',
+                default => 'Pengajuan mutasi stok berhasil dikirim. Menunggu persetujuan supervisor.',
             };
 
             return redirect()->back()->with(
@@ -127,26 +283,21 @@ class StockTransferController extends Controller
         }
     }
 
-    public function show(StockTransfer $transfer)
+    public function show(StockTransfer $transfer): JsonResponse
     {
         Gate::authorize(PermissionEnum::INVENTORY_TRANSFER_VIEW->value);
         $user = Auth::user();
         abort_if($transfer->business_id !== $user->business_id, 404);
-        abort_if(! $this->stockTransferService->canUserView($transfer, $user), 403, 'Anda tidak memiliki akses untuk melihat dokumen transfer stok ini.');
+        abort_if(! $this->stockTransferService->canUserView($transfer, $user), 403, 'Anda tidak memiliki akses untuk melihat dokumen mutasi stok ini.');
 
-        $transfer->load([
-            'fromOutlet:id,name,is_stock_frozen',
-            'toOutlet:id,name,is_stock_frozen',
-            'requester:id,name',
-            'approver:id,name',
-            'receiver:id,name',
-            'shipper:id,name',
-            'voidedBy:id,name',
-            'items.inventoryItem.uom:id,name,code',
-        ]);
+        $business = $this->resolveBusiness($user);
+        $canViewHpp = $business?->canUserViewTransferHpp($user) ?? false;
+
+        $this->loadTransferGraph($transfer);
+        $capabilities = $this->stockTransferService->resolveActionCapabilities($transfer, $user);
 
         return response()->json([
-            'data' => $transfer,
+            'data' => (new StockTransferResource($transfer, $canViewHpp, $capabilities))->resolve(),
         ]);
     }
 
@@ -155,23 +306,18 @@ class StockTransferController extends Controller
         Gate::authorize(PermissionEnum::INVENTORY_TRANSFER_VIEW->value);
         $user = Auth::user();
         abort_if($transfer->business_id !== $user->business_id, 404);
-        abort_if(! $this->stockTransferService->canUserView($transfer, $user), 403, 'Anda tidak memiliki akses untuk mengunduh dokumen transfer stok ini.');
+        abort_if(! $this->stockTransferService->canUserView($transfer, $user), 403, 'Anda tidak memiliki akses untuk mengunduh dokumen mutasi stok ini.');
 
-        $transfer->load([
-            'fromOutlet',
-            'toOutlet',
-            'requester',
-            'approver',
-            'receiver',
-            'shipper',
-            'voidedBy',
-            'items.inventoryItem.uom',
-        ]);
+        $business = $this->resolveBusiness($user);
+        $canViewHpp = $business?->canUserViewTransferHpp($user) ?? false;
+
+        $this->loadTransferGraph($transfer);
 
         $pdf = Pdf::loadView('pdf.inventory.transfer-detail', [
             'data' => $transfer,
-            'business' => Auth::user()->business,
+            'business' => $business,
             'outlet' => $transfer->fromOutlet,
+            'canViewHpp' => $canViewHpp,
         ])->setPaper('a4', 'portrait');
 
         return $pdf->download('Transfer_Stok_'.$transfer->transfer_number.'.pdf');
@@ -182,11 +328,37 @@ class StockTransferController extends Controller
         abort_if($transfer->business_id !== Auth::user()->business_id, 404);
 
         try {
-            $this->stockTransferService->updateTransfer($transfer, $request->validated(), $request->user());
+            $updated = $this->stockTransferService->updateTransfer($transfer, $request->validated(), $request->user());
+
+            $message = match ($updated->status) {
+                StockTransferStatus::Completed => 'Mutasi stok berhasil diperbarui dan diselesaikan.',
+                StockTransferStatus::InTransit => 'Mutasi stok berhasil diperbarui dan barang dalam perjalanan.',
+                StockTransferStatus::Pending => 'Pengajuan mutasi stok berhasil diperbarui.',
+                default => 'Draf mutasi stok berhasil diperbarui.',
+            };
 
             return redirect()->back()->with(
                 FlashDataVariable::SUCCESS->value,
-                'Mutasi stok berhasil diperbarui.'
+                $message
+            );
+        } catch (AuthorizationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
+    }
+
+    public function destroy(StockTransfer $transfer)
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_TRANSFER_DELETE->value);
+        abort_if($transfer->business_id !== Auth::user()->business_id, 404);
+
+        try {
+            $this->stockTransferService->deleteDraft($transfer, Auth::user());
+
+            return redirect()->back()->with(
+                FlashDataVariable::SUCCESS->value,
+                'Draf mutasi stok berhasil dihapus.'
             );
         } catch (AuthorizationException $e) {
             throw $e;
@@ -198,10 +370,10 @@ class StockTransferController extends Controller
     public function approve(StockTransfer $transfer, InventorySodService $sodService)
     {
         abort_if($transfer->business_id !== Auth::user()->business_id, 404);
-        $business = Auth::user()?->business;
+        $business = $this->resolveBusiness(Auth::user());
 
         if ($sodService->isSupervisionEnabled($business)) {
-            abort_if(! Auth::user()?->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value), 403, 'Kamu tidak memiliki wewenang supervisi untuk memvalidasi transfer stok ini.');
+            abort_if(! Auth::user()?->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value), 403, 'Kamu tidak memiliki wewenang supervisi untuk memvalidasi mutasi stok ini.');
         } else {
             abort_if(
                 ! Auth::user()?->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value) &&
@@ -211,11 +383,15 @@ class StockTransferController extends Controller
         }
 
         try {
-            $this->stockTransferService->approveTransfer($transfer, Auth::user());
+            $approved = $this->stockTransferService->approveTransfer($transfer, Auth::user());
+
+            $message = $approved->status === StockTransferStatus::InTransit
+                ? 'Mutasi stok disetujui dan barang langsung dikirim (Dalam Perjalanan).'
+                : 'Mutasi stok disetujui dan langsung selesai.';
 
             return redirect()->back()->with(
                 FlashDataVariable::SUCCESS->value,
-                'Mutasi stok berhasil disetujui.'
+                $message
             );
         } catch (AuthorizationException $e) {
             throw $e;
@@ -229,7 +405,7 @@ class StockTransferController extends Controller
         abort_if($transfer->business_id !== Auth::user()->business_id, 404);
         $this->authorize(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value);
 
-        $request->validate(['notes' => 'required|string']);
+        $request->validate(['notes' => 'required|string|max:500']);
 
         try {
             $this->stockTransferService->rejectTransfer($transfer, $request->only('notes'), Auth::user());
@@ -298,5 +474,58 @@ class StockTransferController extends Controller
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
+    }
+
+    protected function resolveBusiness(User $user): ?Business
+    {
+        return $user->relationLoaded('business') && $user->business
+            ? $user->business
+            : ($user->business_id ? Business::findCached($user->business_id) : null);
+    }
+
+    /**
+     * Load outlets, users, items, and inventory items via deduplicated batch queries.
+     */
+    protected function loadTransferGraph(StockTransfer $transfer): void
+    {
+        $outletIds = array_values(array_unique(array_filter([$transfer->from_outlet_id, $transfer->to_outlet_id])));
+        $outlets = Outlet::query()
+            ->whereIn('id', $outletIds)
+            ->get(['id', 'name', 'address', 'phone', 'is_stock_frozen'])
+            ->keyBy('id');
+
+        $transfer->setRelation('fromOutlet', $outlets->get($transfer->from_outlet_id));
+        $transfer->setRelation('toOutlet', $outlets->get($transfer->to_outlet_id));
+
+        $userIds = array_values(array_unique(array_filter([
+            $transfer->requested_by,
+            $transfer->approved_by,
+            $transfer->shipped_by,
+            $transfer->received_by,
+            $transfer->rejected_by,
+            $transfer->voided_by,
+        ])));
+
+        $users = $userIds !== []
+            ? User::query()
+                ->whereIn('id', $userIds)
+                ->get(['id', 'name'])
+                ->each(fn (User $u) => $u->makeHidden(['has_pin', 'has_web_access', 'photo_url']))
+                ->keyBy('id')
+            : collect();
+
+        $transfer->setRelation('requester', $transfer->requested_by ? $users->get($transfer->requested_by) : null);
+        $transfer->setRelation('approver', $transfer->approved_by ? $users->get($transfer->approved_by) : null);
+        $transfer->setRelation('shipper', $transfer->shipped_by ? $users->get($transfer->shipped_by) : null);
+        $transfer->setRelation('receiver', $transfer->received_by ? $users->get($transfer->received_by) : null);
+        $transfer->setRelation('rejecter', $transfer->rejected_by ? $users->get($transfer->rejected_by) : null);
+        $transfer->setRelation('voidedBy', $transfer->voided_by ? $users->get($transfer->voided_by) : null);
+
+        $transfer->load([
+            'items.inventoryItem:id,business_id,product_item_id,uom_id,name',
+            'items.inventoryItem.uom:id,name,code',
+            'items.inventoryItem.productItem:id,product_id,sku,barcode',
+            'items.inventoryItem.productItem.product:id,code',
+        ]);
     }
 }

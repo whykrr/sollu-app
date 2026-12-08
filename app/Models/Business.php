@@ -6,6 +6,7 @@ use App\Enums\BusinessStatus;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\StockConversionMode;
+use App\Enums\StockTransferMode;
 use App\Models\Master\Product;
 use App\Services\App\Inventory\InventorySodService;
 use Carbon\Carbon;
@@ -537,6 +538,55 @@ class Business extends Model
     public function canUserViewConversionHpp(?User $user): bool
     {
         if (! $user || ! $this->isConversionHppVisible()) {
+            return false;
+        }
+
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        return $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+    }
+
+    /**
+     * Get the inventory stock transfer configuration.
+     *
+     * @return array{transfer_mode: string, show_hpp: bool}
+     */
+    public function getInventoryTransferSettings(): array
+    {
+        $raw = $this->settings['inventory_transfer'] ?? [];
+        $mode = StockTransferMode::tryFrom((string) ($raw['transfer_mode'] ?? '')) ?? StockTransferMode::DIRECT;
+
+        return [
+            'transfer_mode' => $mode->value,
+            'show_hpp' => array_key_exists('show_hpp', $raw) ? (bool) $raw['show_hpp'] : true,
+        ];
+    }
+
+    /**
+     * Get the active stock transfer workflow mode for this business.
+     */
+    public function getStockTransferMode(): StockTransferMode
+    {
+        return StockTransferMode::from($this->getInventoryTransferSettings()['transfer_mode']);
+    }
+
+    /**
+     * Check if HPP / cost visibility is globally enabled in Stock Transfer settings.
+     */
+    public function isTransferHppVisible(): bool
+    {
+        return $this->getInventoryTransferSettings()['show_hpp'];
+    }
+
+    /**
+     * Dual-gate (AND) check: HPP is visible only if global transfer setting is enabled
+     * AND the user is Root User or holds the inventory.view_cost permission.
+     */
+    public function canUserViewTransferHpp(?User $user): bool
+    {
+        if (! $user || ! $this->isTransferHppVisible()) {
             return false;
         }
 

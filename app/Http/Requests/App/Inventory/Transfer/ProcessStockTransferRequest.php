@@ -26,12 +26,13 @@ class ProcessStockTransferRequest extends BaseInertiaFormRequest
     public function withValidator($validator): void
     {
         $validator->after(function ($validator) {
+            $itemsData = $this->input('items', []);
             $transfer = $this->route('transfer');
             if (is_string($transfer)) {
                 $transfer = StockTransfer::find($transfer);
             }
 
-            if (! ($transfer instanceof StockTransfer) || empty($itemsData)) {
+            if (! ($transfer instanceof StockTransfer) || empty($itemsData) || ! is_array($itemsData)) {
                 return;
             }
 
@@ -39,12 +40,15 @@ class ProcessStockTransferRequest extends BaseInertiaFormRequest
 
             foreach ($itemsData as $index => $item) {
                 $transferItemId = $item['id'] ?? null;
-                $qtyReceived = $item['qty_received'] ?? 0;
+                $qtyReceived = (float) ($item['qty_received'] ?? 0);
 
                 if ($transferItemId && isset($transferItems[$transferItemId])) {
-                    $maxQty = $transferItems[$transferItemId];
+                    $maxQty = (float) $transferItems[$transferItemId];
                     if ($qtyReceived > $maxQty) {
-                        $validator->errors()->add("items.{$index}.qty_received", "Jumlah diterima tidak boleh melebihi jumlah yang dikirim ({$maxQty}).");
+                        $validator->errors()->add(
+                            "items.{$index}.qty_received",
+                            "Jumlah diterima tidak boleh melebihi jumlah yang dikirim ({$maxQty})."
+                        );
                     }
                 }
             }

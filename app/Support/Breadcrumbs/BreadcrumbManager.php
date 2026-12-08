@@ -233,14 +233,14 @@ class BreadcrumbManager
             ],
 
             // Transactions Module
-            'transactions.pos.index' => [
+            'transactions.direct-sales.index' => [
                 ['label' => 'Transaksi', 'url' => null],
-                ['label' => 'Transaksi POS', 'url' => self::safeRoute('transactions.pos.index')],
+                ['label' => 'Penjualan Langsung', 'url' => self::safeRoute('transactions.direct-sales.index')],
             ],
-            'transactions.pos.show' => [
+            'transactions.direct-sales.show' => [
                 ['label' => 'Transaksi', 'url' => null],
-                ['label' => 'Transaksi POS', 'url' => self::safeRoute('transactions.pos.index')],
-                ['label' => 'Detail Transaksi', 'url' => null],
+                ['label' => 'Penjualan Langsung', 'url' => self::safeRoute('transactions.direct-sales.index')],
+                ['label' => 'Detail Penjualan Langsung', 'url' => null],
             ],
             'transactions.invoices.index' => [
                 ['label' => 'Transaksi', 'url' => null],
@@ -532,7 +532,7 @@ class BreadcrumbManager
             'adjustments' => 'Penyesuaian Stok',
             'transfers' => 'Mutasi Stok',
             'transactions' => 'Transaksi',
-            'pos' => 'Transaksi POS',
+            'direct-sales' => 'Penjualan Langsung',
             'invoices' => 'Faktur Penjualan',
             'shifts' => 'Shift Kasir',
             'cash-flows' => 'Kas & Arus Kas',

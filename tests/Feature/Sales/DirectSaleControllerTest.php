@@ -28,7 +28,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
-class PosTransactionControllerTest extends TestCase
+class DirectSaleControllerTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -147,7 +147,7 @@ class PosTransactionControllerTest extends TestCase
         ]);
     }
 
-    public function test_it_renders_pos_transactions_index_and_excludes_wholesale_transactions(): void
+    public function test_it_renders_direct_sales_index_and_excludes_wholesale_transactions(): void
     {
         Transaction::create([
             'outlet_id' => $this->outlet->id,
@@ -182,11 +182,11 @@ class PosTransactionControllerTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/transactions/pos");
+            ->get("http://{$this->appDomain}/transactions/direct-sales");
 
         $response->assertOk();
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('Transactions/Pos/Index')
+            ->component('Transactions/DirectSales/Index')
             ->has('transactions.data', 1)
             ->where('transactions.data.0.transaction_number', 'TRX/POS/0001')
             ->has('filters')
@@ -194,7 +194,7 @@ class PosTransactionControllerTest extends TestCase
         );
     }
 
-    public function test_it_filters_pos_transactions_by_type_status_and_search(): void
+    public function test_it_filters_direct_sales_by_type_status_and_search(): void
     {
         Transaction::create([
             'outlet_id' => $this->outlet->id,
@@ -230,30 +230,30 @@ class PosTransactionControllerTest extends TestCase
         ]);
 
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/transactions/pos?type=dine_in")
+            ->getJson("http://{$this->appDomain}/transactions/direct-sales?type=dine_in")
             ->assertOk()
             ->assertJsonPath('total', 1)
             ->assertJsonPath('data.0.transaction_number', 'TRX/POS/DINE01');
 
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/transactions/pos?status=void")
+            ->getJson("http://{$this->appDomain}/transactions/direct-sales?status=void")
             ->assertOk()
             ->assertJsonPath('total', 1)
             ->assertJsonPath('data.0.transaction_number', 'TRX/POS/VOID01');
 
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/transactions/pos?search=Andi")
+            ->getJson("http://{$this->appDomain}/transactions/direct-sales?search=Andi")
             ->assertOk()
             ->assertJsonPath('total', 2);
 
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/transactions/pos?search=Budi")
+            ->getJson("http://{$this->appDomain}/transactions/direct-sales?search=Budi")
             ->assertOk()
             ->assertJsonPath('total', 1)
             ->assertJsonPath('data.0.transaction_number', 'TRX/POS/DINE01');
     }
 
-    public function test_it_shows_pos_transaction_detail_and_enforces_channel_and_tenant_isolation(): void
+    public function test_it_shows_direct_sale_detail_and_enforces_channel_and_tenant_isolation(): void
     {
         $posTransaction = Transaction::create([
             'outlet_id' => $this->outlet->id,
@@ -286,19 +286,19 @@ class PosTransactionControllerTest extends TestCase
             'updated_by' => $this->user->id,
         ]);
 
-        // Valid POS detail
+        // Valid Direct Sale (POS) detail
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/transactions/pos/{$posTransaction->id}")
+            ->getJson("http://{$this->appDomain}/transactions/direct-sales/{$posTransaction->id}")
             ->assertOk()
             ->assertJsonPath('data.id', $posTransaction->id)
             ->assertJsonPath('data.shift.shift_number', 'SHF/202612/0001');
 
-        // Wholesale transaction cannot be accessed via /transactions/pos/{id}
+        // Wholesale transaction cannot be accessed via /transactions/direct-sales/{id}
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/transactions/pos/{$wholesaleTransaction->id}")
+            ->getJson("http://{$this->appDomain}/transactions/direct-sales/{$wholesaleTransaction->id}")
             ->assertNotFound();
 
-        // POS transaction cannot be accessed via /transactions/invoices/{id}
+        // Direct sale transaction cannot be accessed via /transactions/invoices/{id}
         $this->actingAs($this->user, 'business')
             ->getJson("http://{$this->appDomain}/transactions/invoices/{$posTransaction->id}")
             ->assertNotFound();
@@ -333,12 +333,16 @@ class PosTransactionControllerTest extends TestCase
         ]);
 
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/transactions/pos/{$otherPosTx->id}")
+            ->getJson("http://{$this->appDomain}/transactions/direct-sales/{$otherPosTx->id}")
             ->assertForbidden();
     }
 
-    public function test_legacy_sales_urls_return_404(): void
+    public function test_legacy_pos_and_sales_urls_return_404(): void
     {
+        $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/transactions/pos")
+            ->assertNotFound();
+
         $this->actingAs($this->user, 'business')
             ->get("http://{$this->appDomain}/sales/pos")
             ->assertNotFound();

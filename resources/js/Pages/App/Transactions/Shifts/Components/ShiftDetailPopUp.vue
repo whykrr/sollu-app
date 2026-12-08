@@ -174,13 +174,10 @@
                 Belum ada catatan pergerakan kas.
             </div>
 
-            <div
-                v-else
-                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll bg-white"
-            >
+            <DrawerTableContainer v-else aria-label="Riwayat pergerakan kas shift" class="bg-white">
                 <table class="w-full text-xs text-left min-w-[640px] border-collapse">
                     <thead
-                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                     >
                         <tr>
                             <th class="px-2.5 py-2 min-w-[140px]">Waktu</th>
@@ -229,7 +226,7 @@
                         </tr>
                     </tbody>
                 </table>
-            </div>
+            </DrawerTableContainer>
         </div>
 
         <!-- Teleport Actions to Drawer Footer -->
@@ -264,6 +261,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import axios from 'axios'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
 import { formatDateTimeSimple } from '@/Composable/date'

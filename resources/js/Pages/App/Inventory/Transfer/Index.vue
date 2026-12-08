@@ -1,5 +1,5 @@
 <template>
-    <MainPage>
+    <MainPage v-feature="$enums.FeatureEnum.STOCK_TRANSFERS">
         <template #header>
             <MainPageHeader
                 title="Mutasi Stok"
@@ -10,6 +10,18 @@
         <template #filter>
             <Filter :filters="filters" @create="openForm()" />
         </template>
+
+        <!-- Stock Freeze Banner -->
+        <div
+            v-if="isSelectedOutletFrozen"
+            class="mb-3 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2"
+        >
+            <FontAwesomeIcon :icon="faSnowflake" class="text-amber-600 shrink-0" />
+            <span>
+                <strong>Stok Outlet Sedang Dibekukan:</strong> Transaksi mutasi keluar/masuk untuk
+                outlet ini sementara terkunci hingga pembekuan stok dibuka.
+            </span>
+        </div>
 
         <!-- Quick Filter Tabs (Konteks Outlet Terpilih) -->
         <div
@@ -32,19 +44,6 @@
                 type="button"
                 class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer"
                 :class="
-                    filters?.transfer_type === 'incoming'
-                        ? 'border-emerald-600 text-emerald-700 font-semibold'
-                        : 'border-transparent text-slate-500 hover:text-slate-700'
-                "
-                @click="setTab('incoming')"
-            >
-                <span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
-                Mutasi Masuk
-            </button>
-            <button
-                type="button"
-                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer"
-                :class="
                     filters?.transfer_type === 'outgoing'
                         ? 'border-amber-600 text-amber-700 font-semibold'
                         : 'border-transparent text-slate-500 hover:text-slate-700'
@@ -53,6 +52,19 @@
             >
                 <span class="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>
                 Mutasi Keluar
+            </button>
+            <button
+                type="button"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer"
+                :class="
+                    filters?.transfer_type === 'incoming'
+                        ? 'border-emerald-600 text-emerald-700 font-semibold'
+                        : 'border-transparent text-slate-500 hover:text-slate-700'
+                "
+                @click="setTab('incoming')"
+            >
+                <span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
+                Mutasi Masuk
             </button>
         </div>
 
@@ -65,12 +77,7 @@
             @row-click="openDetail"
         >
             <template #created_at="{ row }">
-                {{
-                    new Date(row.created_at).toLocaleString('id-ID', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                    })
-                }}
+                {{ formatDateTimeSimple(row.created_at) }}
             </template>
             <template #direction="{ row }">
                 <span
@@ -131,17 +138,34 @@
             </template>
             <template #actions="{ row }">
                 <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
-                    <!-- Terima Barang Mutasi (in_transit & untuk outlet tujuan atau HQ) -->
+                    <!-- Edit Draf -->
                     <button
                         v-if="
-                            row.status === 'in_transit' &&
+                            row.status === $enums.StockTransferStatus.Draft &&
+                            can($enums.PermissionEnum.INVENTORY_TRANSFER_UPDATE) &&
+                            hasOutletAccess(row.from_outlet_id)
+                        "
+                        type="button"
+                        class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Edit atau Terapkan Draf Mutasi"
+                        @click="openEditFromRow(row)"
+                    >
+                        <FontAwesomeIcon :icon="faPencil" />
+                        <span>Edit</span>
+                    </button>
+
+                    <!-- Terima Barang Mutasi -->
+                    <button
+                        v-if="
+                            row.status === $enums.StockTransferStatus.InTransit &&
+                            can($enums.PermissionEnum.INVENTORY_TRANSFER_RECEIVE) &&
                             hasOutletAccess(row.to_outlet_id) &&
                             (!currentOutletId || row.to_outlet_id === currentOutletId)
                         "
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
                         title="Terima Barang Mutasi Masuk"
-                        @click="openReceive(row)"
+                        @click="openDetail(row)"
                     >
                         <FontAwesomeIcon :icon="faBoxOpen" />
                         <span>Terima</span>
@@ -149,10 +173,14 @@
 
                     <!-- Cetak Bukti Mutasi PDF -->
                     <button
-                        v-if="row.status !== 'void' && row.status !== 'rejected'"
+                        v-if="
+                            row.status !== $enums.StockTransferStatus.Draft &&
+                            row.status !== $enums.StockTransferStatus.Void &&
+                            row.status !== $enums.StockTransferStatus.Rejected
+                        "
                         type="button"
                         class="btn btn-flat btn-sm text-slate-600 hover:text-red-600 h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
-                        title="Cetak Bukti Transfer Mutasi"
+                        title="Cetak Bukti Mutasi Stok"
                         @click="exportPdf(row.id)"
                     >
                         <FontAwesomeIcon :icon="faFilePdf" />
@@ -175,6 +203,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import axios from 'axios'
 import { router, usePage } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
@@ -183,6 +212,8 @@ import {
     faArrowRight,
     faBoxOpen,
     faFilePdf,
+    faPencil,
+    faSnowflake,
 } from '@fortawesome/free-solid-svg-icons'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
@@ -192,13 +223,14 @@ import Filter from './Components/Filter.vue'
 import TransferForm from './Components/TransferForm.vue'
 import TransferDetail from './Components/TransferDetail.vue'
 import TransferReceiveForm from './Components/TransferReceiveForm.vue'
+import { formatDateTimeSimple } from '@/Composable/date.js'
 import { usePopUpStore } from '@/store/popup'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 
 const page = usePage()
 const popUpStore = usePopUpStore()
-const { can: _can, outlets: userOutlets, isRoot } = useAuth()
+const { can, outlets: userOutlets, isRoot } = useAuth()
 const { getLabel, getColor } = useEnum()
 
 const hasOutletAccess = outletId => {
@@ -220,6 +252,25 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    accessibleOutletIds: {
+        type: Array,
+        default: () => [],
+    },
+    transferSettings: {
+        type: Object,
+        default: () => ({
+            transfer_mode: 'direct',
+            show_hpp: true,
+        }),
+    },
+    canViewHpp: {
+        type: Boolean,
+        default: false,
+    },
+    isSupervisionEnabled: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 const currentOutletId = computed(() => {
@@ -231,12 +282,20 @@ const currentOutletId = computed(() => {
     )
 })
 
+const isSelectedOutletFrozen = computed(() => {
+    if (!currentOutletId.value) return false
+    const match = (props.businessOutlets || []).find(
+        o => String(o.id) === String(currentOutletId.value)
+    )
+    return Boolean(match?.is_stock_frozen)
+})
+
 const setTab = type => {
     router.get(
         route('inventory.transfers.index'),
         {
             ...props.filters,
-            transfer_type: type === 'all' ? null : type,
+            transfer_type: type === 'all' ? undefined : type,
             page: 1,
         },
         { preserveState: true, preserveScroll: true }
@@ -247,18 +306,8 @@ const headers = computed(() => {
     if (currentOutletId.value) {
         return [
             { label: 'Nomor Transfer', field: 'transfer_number', sortable: true },
-            {
-                label: 'Tanggal',
-                field: 'created_at',
-                slot: 'created_at',
-                sortable: true,
-            },
-            {
-                label: 'Arah',
-                field: 'direction',
-                slot: 'direction',
-                sortable: false,
-            },
+            { label: 'Tanggal', field: 'created_at', slot: 'created_at', sortable: true },
+            { label: 'Arah', field: 'direction', slot: 'direction', sortable: false },
             {
                 label: 'Asal / Tujuan',
                 field: 'counterparty',
@@ -266,38 +315,32 @@ const headers = computed(() => {
                 sortable: false,
             },
             { label: 'Jumlah Item', field: 'items_count', slot: 'items_count', sortable: false },
-            { label: 'Mode', field: 'transfer_mode', slot: 'transfer_mode', sortable: true },
+            { label: 'Metode', field: 'transfer_mode', slot: 'transfer_mode', sortable: true },
             { label: 'Status', field: 'status', slot: 'status', sortable: true },
         ]
     }
 
     return [
         { label: 'Nomor Transfer', field: 'transfer_number', sortable: true },
-        {
-            label: 'Tanggal',
-            field: 'created_at',
-            slot: 'created_at',
-            sortable: true,
-        },
-        {
-            label: 'Rute',
-            field: 'route',
-            slot: 'route',
-            sortable: false,
-        },
+        { label: 'Tanggal', field: 'created_at', slot: 'created_at', sortable: true },
+        { label: 'Rute', field: 'route', slot: 'route', sortable: false },
         { label: 'Jumlah Item', field: 'items_count', slot: 'items_count', sortable: false },
-        { label: 'Mode', field: 'transfer_mode', slot: 'transfer_mode', sortable: true },
+        { label: 'Metode', field: 'transfer_mode', slot: 'transfer_mode', sortable: true },
         { label: 'Status', field: 'status', slot: 'status', sortable: true },
     ]
 })
 
-const openForm = () => {
+const openForm = (transferData = null) => {
     popUpStore.open({
-        title: 'Buat Mutasi Stok',
+        title: transferData ? `Edit Mutasi (${transferData.transfer_number})` : 'Buat Mutasi Stok',
         size: 'xl',
         component: TransferForm,
         props: {
+            transferData,
             businessOutlets: props.businessOutlets,
+            transferSettings: props.transferSettings,
+            canViewHpp: props.canViewHpp,
+            isSupervisionEnabled: props.isSupervisionEnabled,
         },
         events: {
             refresh: refreshData,
@@ -305,14 +348,27 @@ const openForm = () => {
     })
 }
 
+const openEditFromRow = async row => {
+    try {
+        const response = await axios.get(route('inventory.transfers.show', row.id))
+        openForm(response.data.data)
+    } catch {
+        openDetail(row)
+    }
+}
+
 const openDetail = row => {
     popUpStore.open({
         title: 'Detail Mutasi Stok',
         size: 'xl',
         component: TransferDetail,
-        props: { transferId: row.id },
+        props: {
+            transferId: row.id,
+            canViewHpp: props.canViewHpp,
+        },
         events: {
             refresh: refreshData,
+            openEdit: data => openForm(data),
             openReceive: data => openReceive(data),
         },
     })

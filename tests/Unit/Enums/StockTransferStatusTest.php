@@ -9,6 +9,7 @@ class StockTransferStatusTest extends TestCase
 {
     public function test_all_cases_have_valid_values(): void
     {
+        $this->assertEquals('draft', StockTransferStatus::Draft->value);
         $this->assertEquals('pending', StockTransferStatus::Pending->value);
         $this->assertEquals('approved', StockTransferStatus::Approved->value);
         $this->assertEquals('in_transit', StockTransferStatus::InTransit->value);
@@ -19,7 +20,8 @@ class StockTransferStatusTest extends TestCase
 
     public function test_all_cases_have_labels(): void
     {
-        $this->assertEquals('Menunggu', StockTransferStatus::Pending->label());
+        $this->assertEquals('Draf', StockTransferStatus::Draft->label());
+        $this->assertEquals('Pengajuan', StockTransferStatus::Pending->label());
         $this->assertEquals('Disetujui', StockTransferStatus::Approved->label());
         $this->assertEquals('Dalam Perjalanan', StockTransferStatus::InTransit->label());
         $this->assertEquals('Selesai', StockTransferStatus::Completed->label());
@@ -29,6 +31,7 @@ class StockTransferStatusTest extends TestCase
 
     public function test_all_cases_have_colors(): void
     {
+        $this->assertEquals('badge-neutral', StockTransferStatus::Draft->color());
         $this->assertEquals('badge-warning', StockTransferStatus::Pending->color());
         $this->assertEquals('badge-info', StockTransferStatus::Approved->color());
         $this->assertEquals('badge-purple', StockTransferStatus::InTransit->color());

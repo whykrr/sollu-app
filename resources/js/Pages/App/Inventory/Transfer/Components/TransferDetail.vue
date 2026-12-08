@@ -4,22 +4,41 @@
             <div
                 class="inline-block animate-spin rounded-full h-6 w-6 border-2 border-primary border-t-transparent mb-2"
             ></div>
-            <p class="text-xs">Memuat rincian transfer...</p>
+            <p class="text-xs">Memuat rincian mutasi stok...</p>
         </div>
 
         <div v-else-if="transferData" class="space-y-3">
+            <!-- Conditional DocumentProgressStepper (1:1 Konversi & Penyesuaian Stok) -->
+            <DocumentProgressStepper
+                v-if="showProgressStepper"
+                :steps="stepperSteps"
+                :current-step="currentStepperStep"
+                :is-voided="transferData.status === 'void'"
+                :void-info="{
+                    voided_at: transferData.voided_at,
+                    voided_by: transferData.voided_by_user,
+                    void_reason: transferData.void_reason,
+                }"
+                :is-rejected="transferData.status === 'rejected'"
+                :reject-info="{
+                    rejected_at: transferData.rejected_at,
+                    rejected_by: transferData.rejecter,
+                    notes: transferData.rejection_reason || transferData.notes,
+                }"
+            />
+
             <!-- Header Info Card -->
             <div
                 class="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs"
             >
                 <div>
-                    <span class="text-slate-500 font-medium">No. Dokumen Transfer</span>
+                    <span class="text-slate-500 font-medium">No. Dokumen Mutasi</span>
                     <p class="font-bold text-sm text-slate-900 mt-0.5">
                         {{ transferData.transfer_number }}
                     </p>
                 </div>
                 <div>
-                    <span class="text-slate-500 font-medium">Mode Mutasi</span>
+                    <span class="text-slate-500 font-medium">Metode Mutasi</span>
                     <div class="mt-0.5">
                         <span
                             class="badge text-xs"
@@ -51,154 +70,20 @@
                 <div>
                     <span class="text-slate-500 font-medium">Outlet Asal (Pengirim)</span>
                     <p class="font-semibold text-slate-800 mt-0.5">
-                        {{ transferData.from_outlet?.name || transferData.fromOutlet?.name || '-' }}
+                        {{ transferData.from_outlet?.name || '-' }}
                     </p>
                 </div>
                 <div class="sm:col-span-2">
                     <span class="text-slate-500 font-medium">Outlet Tujuan (Penerima)</span>
                     <p class="font-semibold text-slate-800 mt-0.5">
-                        {{ transferData.to_outlet?.name || transferData.toOutlet?.name || '-' }}
+                        {{ transferData.to_outlet?.name || '-' }}
                     </p>
                 </div>
                 <div v-if="transferData.notes" class="col-span-full pt-1 border-t border-slate-200">
-                    <span class="text-slate-500 font-medium">Catatan Transfer</span>
+                    <span class="text-slate-500 font-medium">Catatan Mutasi</span>
                     <p class="text-slate-700 mt-0.5 whitespace-pre-line">
                         {{ transferData.notes }}
                     </p>
-                </div>
-            </div>
-
-            <!-- Voided Alert Banner -->
-            <div
-                v-if="transferData.status === 'void'"
-                class="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-rose-800 space-y-1"
-            >
-                <div class="flex items-center gap-1.5 font-bold text-rose-900">
-                    <span>⚠️ Mutasi Stok Telah Dibatalkan (Void)</span>
-                </div>
-                <div v-if="transferData.void_reason" class="text-rose-700">
-                    <span class="font-semibold">Alasan Pembatalan:</span>
-                    {{ transferData.void_reason }}
-                </div>
-                <div class="text-[11px] text-rose-500">
-                    Dibatalkan pada {{ formatDate(transferData.voided_at) }}
-                    <span v-if="transferData.voided_by || transferData.voidedBy">
-                        oleh {{ transferData.voided_by?.name || transferData.voidedBy?.name }}
-                    </span>
-                </div>
-            </div>
-            <!-- Visual Timeline -->
-            <div class="bg-white p-3 rounded-lg border border-slate-200">
-                <span
-                    class="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-2"
-                >
-                    Tahapan Siklus Transfer
-                </span>
-                <div class="flex items-center justify-between text-xs">
-                    <template v-if="transferData.transfer_mode === 'two_step'">
-                        <div class="flex flex-col items-center flex-1">
-                            <div
-                                class="w-6 h-6 rounded-full flex items-center justify-center font-bold text-[11px] bg-primary text-white"
-                            >
-                                1
-                            </div>
-                            <span class="mt-1 font-semibold text-slate-800">Draf</span>
-                        </div>
-                        <div
-                            class="h-0.5 flex-1"
-                            :class="isStepApproved ? 'bg-primary' : 'bg-slate-200'"
-                        ></div>
-                        <div class="flex flex-col items-center flex-1">
-                            <div
-                                class="w-6 h-6 rounded-full flex items-center justify-center font-bold text-[11px]"
-                                :class="
-                                    isStepApproved
-                                        ? 'bg-primary text-white'
-                                        : 'bg-slate-100 text-slate-400 border border-slate-300'
-                                "
-                            >
-                                2
-                            </div>
-                            <span
-                                class="mt-1 font-semibold"
-                                :class="isStepApproved ? 'text-slate-800' : 'text-slate-400'"
-                                >Disetujui</span
-                            >
-                        </div>
-                        <div
-                            class="h-0.5 flex-1"
-                            :class="isStepShipped ? 'bg-primary' : 'bg-slate-200'"
-                        ></div>
-                        <div class="flex flex-col items-center flex-1">
-                            <div
-                                class="w-6 h-6 rounded-full flex items-center justify-center font-bold text-[11px]"
-                                :class="
-                                    isStepShipped
-                                        ? 'bg-primary text-white'
-                                        : 'bg-slate-100 text-slate-400 border border-slate-300'
-                                "
-                            >
-                                3
-                            </div>
-                            <span
-                                class="mt-1 font-semibold"
-                                :class="isStepShipped ? 'text-slate-800' : 'text-slate-400'"
-                                >Dikirim</span
-                            >
-                        </div>
-                        <div
-                            class="h-0.5 flex-1"
-                            :class="isStepReceived ? 'bg-emerald-600' : 'bg-slate-200'"
-                        ></div>
-                        <div class="flex flex-col items-center flex-1">
-                            <div
-                                class="w-6 h-6 rounded-full flex items-center justify-center font-bold text-[11px]"
-                                :class="
-                                    isStepReceived
-                                        ? 'bg-emerald-600 text-white'
-                                        : 'bg-slate-100 text-slate-400 border border-slate-300'
-                                "
-                            >
-                                4
-                            </div>
-                            <span
-                                class="mt-1 font-semibold"
-                                :class="isStepReceived ? 'text-emerald-700' : 'text-slate-400'"
-                                >Diterima</span
-                            >
-                        </div>
-                    </template>
-                    <template v-else>
-                        <div class="flex flex-col items-center flex-1">
-                            <div
-                                class="w-6 h-6 rounded-full flex items-center justify-center font-bold text-[11px] bg-primary text-white"
-                            >
-                                1
-                            </div>
-                            <span class="mt-1 font-semibold text-slate-800">Draf Dibuat</span>
-                        </div>
-                        <div
-                            class="h-0.5 flex-1"
-                            :class="isStepReceived ? 'bg-emerald-600' : 'bg-slate-200'"
-                        ></div>
-                        <div class="flex flex-col items-center flex-1">
-                            <div
-                                class="w-6 h-6 rounded-full flex items-center justify-center font-bold text-[11px]"
-                                :class="
-                                    isStepReceived
-                                        ? 'bg-emerald-600 text-white'
-                                        : 'bg-slate-100 text-slate-400 border border-slate-300'
-                                "
-                            >
-                                2
-                            </div>
-                            <span
-                                class="mt-1 font-semibold"
-                                :class="isStepReceived ? 'text-emerald-700' : 'text-slate-400'"
-                                >Transfer Selesai</span
-                            >
-                        </div>
-                    </template>
                 </div>
             </div>
 
@@ -207,7 +92,7 @@
                 class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-white p-3 rounded-lg border border-slate-200 text-xs text-slate-600"
             >
                 <div>
-                    <span class="text-slate-400 block mb-0.5 font-medium">Diajukan Oleh</span>
+                    <span class="text-slate-400 block mb-0.5 font-medium">Dibuat Oleh</span>
                     <p class="font-semibold text-slate-800">
                         {{ transferData.requester?.name || '-' }}
                     </p>
@@ -219,9 +104,6 @@
                     <span class="text-slate-400 block mb-0.5 font-medium">Disetujui Oleh</span>
                     <p class="font-semibold text-slate-800">
                         {{ transferData.approver?.name || '-' }}
-                    </p>
-                    <p v-if="transferData.approved_at" class="text-[11px] text-slate-500">
-                        {{ formatDate(transferData.approved_at) }}
                     </p>
                 </div>
                 <div>
@@ -247,23 +129,17 @@
             <!-- Summary KPI Widgets -->
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div class="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-center">
-                    <span class="text-[11px] text-slate-500 font-medium block"
-                        >Total Jenis Item</span
-                    >
+                    <span class="text-[11px] text-slate-500 font-medium block">Total Item</span>
                     <span class="text-base font-bold text-slate-800">{{
                         transferData.items?.length || 0
                     }}</span>
                 </div>
                 <div class="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-center">
-                    <span class="text-[11px] text-slate-500 font-medium block"
-                        >Total Qty Dikirim</span
-                    >
+                    <span class="text-[11px] text-slate-500 font-medium block">Qty Dikirim</span>
                     <span class="text-base font-bold text-slate-800">{{ totalQtySent }}</span>
                 </div>
                 <div class="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-center">
-                    <span class="text-[11px] text-slate-500 font-medium block"
-                        >Total Qty Diterima</span
-                    >
+                    <span class="text-[11px] text-slate-500 font-medium block">Qty Diterima</span>
                     <span
                         class="text-base font-bold"
                         :class="isReceived ? 'text-emerald-600' : 'text-slate-400'"
@@ -271,7 +147,22 @@
                         {{ isReceived ? totalQtyReceived : '-' }}
                     </span>
                 </div>
-                <div class="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-center">
+                <div
+                    v-if="canViewHpp"
+                    class="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-center"
+                >
+                    <span class="text-[11px] text-slate-500 font-medium block"
+                        >Total Nilai HPP</span
+                    >
+                    <span class="text-base font-bold text-slate-800">
+                        {{
+                            transferData.total_cost !== null
+                                ? formatCurrency(transferData.total_cost)
+                                : '-'
+                        }}
+                    </span>
+                </div>
+                <div v-else class="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-center">
                     <span class="text-[11px] text-slate-500 font-medium block">Total Selisih</span>
                     <span
                         class="text-base font-bold"
@@ -286,25 +177,31 @@
             <div class="space-y-1.5">
                 <div class="flex items-center justify-between">
                     <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                        Rincian Item Transfer ({{ transferData.items?.length || 0 }})
+                        Rincian Item Mutasi ({{ transferData.items?.length || 0 }})
                     </h3>
                 </div>
 
-                <DrawerTableContainer aria-label="Rincian item transfer stok">
+                <DrawerTableContainer aria-label="Rincian item mutasi stok">
                     <table class="w-full text-xs text-left min-w-[640px] border-collapse">
                         <thead
                             class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
-                                <th class="px-2.5 py-2 min-w-[220px]">Item / Bahan</th>
-                                <th class="px-2.5 py-2 min-w-[90px] text-center">Satuan</th>
-                                <th class="px-2.5 py-2 min-w-[110px] text-right">Qty Dikirim</th>
-                                <th v-if="isReceived" class="px-2.5 py-2 min-w-[110px] text-right">
+                                <th class="px-2.5 py-2 min-w-[200px]">Item / Bahan</th>
+                                <th class="px-2.5 py-2 min-w-[85px] text-center">Satuan</th>
+                                <th class="px-2.5 py-2 min-w-[100px] text-right">Qty Dikirim</th>
+                                <th v-if="isReceived" class="px-2.5 py-2 min-w-[100px] text-right">
                                     Qty Diterima
                                 </th>
-                                <th v-if="isReceived" class="px-2.5 py-2 min-w-[110px] text-right">
+                                <th v-if="isReceived" class="px-2.5 py-2 min-w-[95px] text-right">
                                     Selisih
+                                </th>
+                                <th v-if="canViewHpp" class="px-2.5 py-2 min-w-[115px] text-right">
+                                    HPP / Unit
+                                </th>
+                                <th v-if="canViewHpp" class="px-2.5 py-2 min-w-[125px] text-right">
+                                    Total Nilai
                                 </th>
                             </tr>
                         </thead>
@@ -320,32 +217,19 @@
                                 <td class="px-2.5 py-2">
                                     <div
                                         class="font-semibold text-slate-800 max-w-[220px] truncate"
-                                        :title="
-                                            item.inventory_item?.name ||
-                                            item.inventoryItem?.name ||
-                                            '-'
-                                        "
+                                        :title="item.inventory_item?.name || '-'"
                                     >
-                                        {{
-                                            item.inventory_item?.name ||
-                                            item.inventoryItem?.name ||
-                                            '-'
-                                        }}
+                                        {{ item.inventory_item?.name || '-' }}
                                     </div>
                                     <div
-                                        v-if="item.inventory_item?.sku || item.inventoryItem?.sku"
+                                        v-if="item.inventory_item?.sku"
                                         class="text-[11px] text-slate-400"
                                     >
-                                        SKU:
-                                        {{ item.inventory_item?.sku || item.inventoryItem?.sku }}
+                                        SKU: {{ item.inventory_item.sku }}
                                     </div>
                                 </td>
                                 <td class="px-2.5 py-2 text-center text-slate-600">
-                                    {{
-                                        item.inventory_item?.uom?.name ||
-                                        item.inventoryItem?.uom?.name ||
-                                        '-'
-                                    }}
+                                    {{ item.inventory_item?.uom?.name || '-' }}
                                 </td>
                                 <td class="px-2.5 py-2 text-right font-medium text-slate-800">
                                     {{ item.qty_formatted }}
@@ -380,6 +264,26 @@
                                         {{ item.difference_reason }}
                                     </div>
                                 </td>
+                                <td
+                                    v-if="canViewHpp"
+                                    class="px-2.5 py-2 text-right text-slate-700"
+                                >
+                                    {{
+                                        item.unit_cost !== null
+                                            ? formatCurrency(item.unit_cost)
+                                            : '-'
+                                    }}
+                                </td>
+                                <td
+                                    v-if="canViewHpp"
+                                    class="px-2.5 py-2 text-right font-semibold text-slate-800"
+                                >
+                                    {{
+                                        item.total_cost !== null
+                                            ? formatCurrency(item.total_cost)
+                                            : '-'
+                                    }}
+                                </td>
                             </tr>
                         </tbody>
                     </table>
@@ -391,20 +295,14 @@
                 v-if="showRejectForm"
                 class="bg-rose-50 p-3 rounded-lg border border-rose-200 space-y-2"
             >
-                <div class="flex items-center justify-between">
-                    <h4 class="text-xs font-bold text-rose-800 uppercase tracking-wider">
-                        Form Penolakan Transfer Stok
-                    </h4>
-                </div>
-                <p class="text-xs text-rose-600">
-                    Tuliskan alasan penolakan transfer stok ini secara jelas agar pemohon dapat
-                    mengetahuinya.
-                </p>
+                <h4 class="text-xs font-bold text-rose-800 uppercase tracking-wider">
+                    Form Penolakan Mutasi Stok
+                </h4>
                 <TextareaField
                     id="reject_notes"
                     v-model="rejectForm.notes"
                     label="Alasan Penolakan"
-                    placeholder="Misal: Stok di outlet asal sedang dibutuhkan untuk pesanan katering mendadak."
+                    placeholder="Tuliskan alasan penolakan mutasi stok ini..."
                     rows="2"
                     required
                 />
@@ -423,7 +321,7 @@
                         :disabled="rejectForm.processing || !rejectForm.notes?.trim()"
                         @click="submitReject"
                     >
-                        Konfirmasi Tolak Transfer
+                        Konfirmasi Tolak Mutasi
                     </button>
                 </div>
             </div>
@@ -433,20 +331,18 @@
                 v-if="showVoidForm"
                 class="bg-rose-50 p-3 rounded-lg border border-rose-200 space-y-2"
             >
-                <div class="flex items-center justify-between">
-                    <h4 class="text-xs font-bold text-rose-800 uppercase tracking-wider">
-                        Form Pembatalan (Void) Transfer Stok
-                    </h4>
-                </div>
+                <h4 class="text-xs font-bold text-rose-800 uppercase tracking-wider">
+                    Form Pembatalan (Void) Mutasi Stok
+                </h4>
                 <p class="text-xs text-rose-600">
-                    Membatalkan transfer stok ini akan menghasilkan entri pembalik simetris (storno)
+                    Membatalkan mutasi stok ini akan menerbitkan entri pembalik simetris (storno)
                     yang aman untuk audit.
                 </p>
                 <TextareaField
                     id="void_reason"
                     v-model="voidForm.void_reason"
                     label="Alasan Pembatalan"
-                    placeholder="Misal: Salah memilih outlet tujuan atau pesanan barang dibatalkan."
+                    placeholder="Misal: Salah memilih outlet tujuan atau pengiriman dibatalkan."
                     rows="2"
                     required
                 />
@@ -465,7 +361,7 @@
                         :disabled="voidForm.processing || !voidForm.void_reason?.trim()"
                         @click="submitVoid"
                     >
-                        Konfirmasi Void Transfer
+                        Konfirmasi Void Mutasi
                     </button>
                 </div>
             </div>
@@ -473,10 +369,11 @@
 
         <!-- Teleport Drawer Footer -->
         <Teleport v-if="isMounted && transferData" to="#popUpFooter">
-            <div class="flex justify-between w-full">
+            <div class="flex justify-between w-full gap-2">
                 <div class="flex items-center gap-2">
                     <button type="button" class="btn btn-flat btn-sm" @click="close">Tutup</button>
                     <a
+                        v-if="canDownloadPdf"
                         :href="route('inventory.transfers.export.pdf', transferId)"
                         target="_blank"
                         class="btn btn-flat text-rose-600 btn-sm hover:bg-rose-50"
@@ -486,10 +383,41 @@
                 </div>
 
                 <div class="flex items-center gap-2">
-                    <!-- Actions for PENDING -->
-                    <template v-if="transferData.status === 'pending'">
+                    <!-- Actions for DRAFT -->
+                    <template v-if="transferData.status === 'draft'">
                         <button
-                            v-if="canApprove && !showRejectForm && !showVoidForm"
+                            v-if="capabilities?.can_delete"
+                            type="button"
+                            class="btn btn-outline-danger btn-sm"
+                            :disabled="actionForm.processing"
+                            @click="confirmDeleteDraft"
+                        >
+                            Hapus Draf
+                        </button>
+                        <button
+                            v-if="capabilities?.can_edit"
+                            type="button"
+                            class="btn btn-main btn-sm"
+                            :disabled="actionForm.processing"
+                            @click="emitEdit"
+                        >
+                            Edit Draf
+                        </button>
+                    </template>
+
+                    <!-- Actions for PENDING -->
+                    <template v-else-if="transferData.status === 'pending'">
+                        <button
+                            v-if="capabilities?.can_edit && !showRejectForm && !showVoidForm"
+                            type="button"
+                            class="btn btn-outline-secondary btn-sm"
+                            :disabled="actionForm.processing"
+                            @click="emitEdit"
+                        >
+                            Edit
+                        </button>
+                        <button
+                            v-if="capabilities?.can_reject && !showRejectForm && !showVoidForm"
                             type="button"
                             class="btn btn-danger btn-sm"
                             :disabled="actionForm.processing"
@@ -498,7 +426,7 @@
                             Tolak
                         </button>
                         <button
-                            v-if="canApprove && !showRejectForm && !showVoidForm"
+                            v-if="capabilities?.can_approve && !showRejectForm && !showVoidForm"
                             type="button"
                             class="btn btn-main btn-sm"
                             :disabled="actionForm.processing"
@@ -506,16 +434,16 @@
                         >
                             {{
                                 transferData.transfer_mode === 'two_step'
-                                    ? 'Setujui Transfer'
+                                    ? 'Setujui & Kirim'
                                     : 'Setujui & Selesaikan'
                             }}
                         </button>
                     </template>
 
-                    <!-- Actions for APPROVED -->
+                    <!-- Legacy Actions for APPROVED -->
                     <template v-else-if="transferData.status === 'approved'">
                         <button
-                            v-if="canShip && !showVoidForm"
+                            v-if="capabilities?.can_ship && !showVoidForm"
                             type="button"
                             class="btn btn-main btn-sm"
                             :disabled="actionForm.processing"
@@ -528,7 +456,7 @@
                     <!-- Actions for IN_TRANSIT -->
                     <template v-else-if="transferData.status === 'in_transit'">
                         <button
-                            v-if="canReceive && !showVoidForm"
+                            v-if="capabilities?.can_receive && !showVoidForm"
                             type="button"
                             class="btn btn-main btn-sm"
                             @click="emit('openReceive', transferData)"
@@ -537,14 +465,9 @@
                         </button>
                     </template>
 
-                    <!-- Void Action for non-void, non-rejected statuses -->
+                    <!-- Void Action -->
                     <button
-                        v-if="
-                            canVoid &&
-                            !['void', 'rejected'].includes(transferData.status) &&
-                            !showVoidForm &&
-                            !showRejectForm
-                        "
+                        v-if="capabilities?.can_void && !showVoidForm && !showRejectForm"
                         type="button"
                         class="btn btn-outline-danger btn-sm"
                         :disabled="actionForm.processing"
@@ -566,27 +489,24 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faFilePdf } from '@fortawesome/free-solid-svg-icons'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
-import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
+import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
 
 const props = defineProps({
     transferId: String,
+    canViewHpp: {
+        type: Boolean,
+        default: false,
+    },
 })
 
-const emit = defineEmits(['openReceive', 'refresh'])
+const emit = defineEmits(['openReceive', 'openEdit', 'refresh'])
 
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
 const { getLabel, getColor } = useEnum()
-const { canAny, outlets: userOutlets, isRoot } = useAuth()
-
-const hasOutletAccess = outletId => {
-    if (isRoot.value) return true
-    if (!outletId) return false
-    return (userOutlets.value || []).some(o => String(o.id) === String(outletId))
-}
 
 const isMounted = ref(false)
 const loading = ref(false)
@@ -598,56 +518,44 @@ const actionForm = useForm({})
 const rejectForm = useForm({ notes: '' })
 const voidForm = useForm({ void_reason: '' })
 
-// SoD & RBAC Checks
-const canApprove = computed(() => {
-    if (!transferData.value || !hasOutletAccess(transferData.value.from_outlet_id)) return false
-    return canAny([
-        'inventory.transfer.validate',
-        'inventory.transfer.approve',
-        'inventory.*',
-        'business.*',
-    ])
-})
+const capabilities = computed(() => transferData.value?.capabilities || {})
 
-const canShip = computed(() => {
-    if (!transferData.value || !hasOutletAccess(transferData.value.from_outlet_id)) return false
-    return canAny(['inventory.transfer.update', 'inventory.transfer.ship', 'inventory.*', 'business.*'])
-})
-const canReceive = computed(() => {
-    if (!transferData.value || !hasOutletAccess(transferData.value.to_outlet_id)) return false
-    return canAny(['inventory.transfer.receive', 'inventory.*', 'business.*'])
-})
-const canVoid = computed(() => {
+const showProgressStepper = computed(() => {
     if (!transferData.value) return false
-    const hasPerm = canAny([
-        'inventory.transfer.delete',
-        'inventory.transfer.validate',
-        'inventory.*',
-        'business.*',
-    ])
-    if (!hasPerm) return false
-    if (transferData.value.status === 'completed') {
-        return (
-            hasOutletAccess(transferData.value.from_outlet_id) &&
-            hasOutletAccess(transferData.value.to_outlet_id)
-        )
+    const status = transferData.value.status
+    return (
+        transferData.value.requires_approval ||
+        transferData.value.transfer_mode === 'two_step' ||
+        status === 'draft' ||
+        status === 'rejected' ||
+        status === 'void'
+    )
+})
+
+const stepperSteps = computed(() => {
+    if (!transferData.value) return []
+    const steps = [{ key: 'draft', label: 'Draf' }]
+    if (transferData.value.requires_approval) {
+        steps.push({ key: 'pending', label: 'Pengajuan' })
     }
-    return hasOutletAccess(transferData.value.from_outlet_id)
+    if (transferData.value.transfer_mode === 'two_step') {
+        steps.push({ key: 'in_transit', label: 'Dalam Perjalanan' })
+    }
+    steps.push({ key: 'completed', label: 'Selesai' })
+    return steps
 })
 
-const isStepApproved = computed(() => {
-    const s = transferData.value?.status
-    return ['approved', 'in_transit', 'completed'].includes(s) || !!transferData.value?.approved_by
+const currentStepperStep = computed(() => {
+    const status = transferData.value?.status
+    if (!status) return 'draft'
+    if (status === 'rejected' || status === 'void') return 'completed'
+    if (status === 'approved') return 'pending'
+    return status
 })
 
-const isStepShipped = computed(() => {
-    const s = transferData.value?.status
-    return ['in_transit', 'completed'].includes(s) || !!transferData.value?.shipped_at
-})
-
-const isStepReceived = computed(() => {
-    const s = transferData.value?.status
-    return s === 'completed' || !!transferData.value?.received_at
+const canDownloadPdf = computed(() => {
+    if (!transferData.value) return false
+    return !['draft', 'rejected', 'void'].includes(transferData.value.status)
 })
 
 const isReceived = computed(() => {
@@ -686,7 +594,7 @@ const fetchDetail = async () => {
         const response = await axios.get(route('inventory.transfers.show', props.transferId))
         transferData.value = response.data.data
     } catch (error) {
-        console.error('Gagal mengambil detail transfer', error)
+        console.error('Gagal mengambil detail mutasi stok', error)
     } finally {
         loading.value = false
     }
@@ -705,14 +613,38 @@ const close = () => {
     popUpStore.close()
 }
 
+const emitEdit = () => {
+    emit('openEdit', transferData.value)
+}
+
+const confirmDeleteDraft = () => {
+    modalStore.open({
+        title: 'Hapus Draf Mutasi Stok?',
+        message: 'Draf ini akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.',
+        confirmText: 'Ya, Hapus Draf',
+        confirmButtonClass: 'btn btn-danger',
+        onConfirm: () => {
+            actionForm.delete(route('inventory.transfers.destroy', props.transferId), {
+                preserveScroll: true,
+                onSuccess: () => {
+                    close()
+                    emit('refresh')
+                },
+            })
+        },
+    })
+}
+
 const confirmApprove = () => {
     const isDirect = transferData.value?.transfer_mode === 'direct'
     modalStore.open({
-        title: isDirect ? 'Setujui & Selesaikan Transfer Langsung?' : 'Setujui Dokumen Transfer?',
+        title: isDirect
+            ? 'Setujui & Selesaikan Mutasi Langsung?'
+            : 'Setujui & Kirim Barang Mutasi?',
         message: isDirect
-            ? 'Transfer 1-langkah akan langsung memotong stok dari outlet pengirim dan menambah stok di outlet tujuan seketika.'
-            : 'Transfer stok yang disetujui akan siap untuk dikirimkan dari outlet asal ke outlet tujuan.',
-        confirmText: isDirect ? 'Ya, Setujui & Selesaikan' : 'Ya, Setujui',
+            ? 'Mutasi 1-langkah akan langsung memotong stok dari outlet pengirim dan menambah stok di outlet tujuan seketika.'
+            : 'Menyetujui dokumen 2-langkah ini akan langsung memotong stok di outlet asal dan menandai barang Dalam Perjalanan.',
+        confirmText: isDirect ? 'Ya, Setujui & Selesaikan' : 'Ya, Setujui & Kirim',
         confirmButtonClass: 'btn btn-main',
         onConfirm: () => {
             actionForm.post(route('inventory.transfers.approve', props.transferId), {
@@ -728,9 +660,9 @@ const confirmApprove = () => {
 
 const confirmShip = () => {
     modalStore.open({
-        title: 'Kirim Barang Transfer?',
+        title: 'Kirim Barang Mutasi?',
         message:
-            'Stok pada outlet asal akan langsung dipotong dari saldo aktif dan status dokumen berubah menjadi Dalam Perjalanan.',
+            'Stok pada outlet asal akan langsung dipotong dan status berubah menjadi Dalam Perjalanan.',
         confirmText: 'Ya, Kirim Sekarang',
         confirmButtonClass: 'btn btn-main',
         onConfirm: () => {
@@ -747,10 +679,10 @@ const confirmShip = () => {
 
 const submitReject = () => {
     modalStore.open({
-        title: 'Konfirmasi Tolak Transfer?',
+        title: 'Konfirmasi Tolak Mutasi?',
         message:
-            'Transfer stok yang ditolak tidak dapat diproses lebih lanjut dan tidak akan memotong saldo stok.',
-        confirmText: 'Ya, Tolak Transfer',
+            'Mutasi stok yang ditolak tidak dapat diproses lebih lanjut dan tidak akan memotong saldo stok.',
+        confirmText: 'Ya, Tolak Mutasi',
         confirmButtonClass: 'btn btn-danger',
         onConfirm: () => {
             rejectForm.post(route('inventory.transfers.reject', props.transferId), {
@@ -767,7 +699,7 @@ const submitReject = () => {
 
 const submitVoid = () => {
     modalStore.open({
-        title: 'Konfirmasi Pembatalan (Void) Transfer?',
+        title: 'Konfirmasi Pembatalan (Void) Mutasi?',
         message:
             'Mutasi pembalik (storno) akan otomatis diterbitkan untuk mengembalikan saldo stok ke kondisi semula. Tindakan ini tidak dapat dibatalkan.',
         confirmText: 'Ya, Batalkan (Void)',
@@ -802,5 +734,13 @@ const formatNumber = num => {
         minimumFractionDigits: 0,
         maximumFractionDigits: 2,
     })
+}
+
+const formatCurrency = val => {
+    return new Intl.NumberFormat('id-ID', {
+        style: 'currency',
+        currency: 'IDR',
+        maximumFractionDigits: 0,
+    }).format(Number(val || 0))
 }
 </script>

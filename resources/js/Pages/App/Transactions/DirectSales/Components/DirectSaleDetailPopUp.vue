@@ -9,7 +9,7 @@
                     <span
                         class="px-2 py-0.5 rounded text-[10px] font-bold tracking-wide uppercase bg-emerald-100 text-emerald-800 border border-emerald-200"
                     >
-                        Kasir POS
+                        Penjualan Langsung
                     </span>
                     <span
                         v-if="transaction.type"
@@ -83,12 +83,10 @@
         <!-- Items Table -->
         <div class="space-y-2.5">
             <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Rincian Item</h3>
-            <div
-                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-            >
+            <DrawerTableContainer aria-label="Rincian item penjualan langsung">
                 <table class="w-full text-xs text-left min-w-[640px] border-collapse">
                     <thead
-                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                     >
                         <tr>
                             <th class="px-2.5 py-2 w-10 text-center">#</th>
@@ -171,7 +169,7 @@
                         </tr>
                     </tbody>
                 </table>
-            </div>
+            </DrawerTableContainer>
         </div>
 
         <!-- Financial Summary -->
@@ -301,6 +299,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import axios from 'axios'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification.js'
 import { useEnum } from '@/Composable/useEnum.js'
@@ -333,13 +332,15 @@ const totalChangeAmount = computed(() => {
 
 const fetchDetail = async () => {
     try {
-        const response = await axios.get(route('transactions.pos.show', props.transactionId))
+        const response = await axios.get(
+            route('transactions.direct-sales.show', props.transactionId)
+        )
         transaction.value = response.data.data
     } catch {
         modalStore.alert({
             type: 'danger',
             title: 'Gagal Memuat Transaksi',
-            message: 'Terjadi kesalahan saat memuat detail transaksi POS.',
+            message: 'Terjadi kesalahan saat memuat detail penjualan langsung.',
             confirmText: 'Tutup',
         })
         popUpStore.close()

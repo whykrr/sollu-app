@@ -1,7 +1,7 @@
 <?php
 
 use App\Enums\FeatureEnum;
-use App\Http\Controllers\App\Sales\PosTransactionController;
+use App\Http\Controllers\App\Sales\DirectSaleController;
 use App\Http\Controllers\App\Sales\ShiftController;
 use App\Http\Controllers\App\Transactions\CashCategoryController;
 use App\Http\Controllers\App\Transactions\CashFlowController;
@@ -9,16 +9,16 @@ use App\Http\Controllers\App\Transactions\SalesInvoiceController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('transactions')->name('transactions.')->group(function () {
-    // 1. Transaksi POS
-    Route::prefix('pos')
-        ->name('pos.')
+    // 1. Penjualan Langsung
+    Route::prefix('direct-sales')
+        ->name('direct-sales.')
         ->middleware(['plan.feature:'.FeatureEnum::POS->value])
         ->group(function () {
-            Route::get('/', [PosTransactionController::class, 'index'])
+            Route::get('/', [DirectSaleController::class, 'index'])
                 ->middleware('permission:transaction.view')
                 ->name('index');
 
-            Route::get('/{transaction}', [PosTransactionController::class, 'show'])
+            Route::get('/{transaction}', [DirectSaleController::class, 'show'])
                 ->middleware('permission:transaction.view')
                 ->name('show');
         });

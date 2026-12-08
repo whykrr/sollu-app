@@ -266,7 +266,7 @@ class InventorySodService
             return;
         }
 
-        if ($transfer->requested_by === $user->id) {
+        if ($transfer->shipped_by === $user->id || $transfer->requested_by === $user->id) {
             throw new \Exception('Pemisahan tugas aktif: Staf pengirim/pengaju transfer dilarang merangkap sebagai penerima transfer di outlet tujuan.');
         }
     }

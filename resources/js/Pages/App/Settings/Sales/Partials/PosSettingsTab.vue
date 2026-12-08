@@ -198,6 +198,53 @@
                         size="md"
                     />
                 </label>
+
+                <!-- Tipe Diskon Manual Kasir -->
+                <div class="p-3.5 border border-slate-200 rounded-lg bg-slate-50/50 space-y-3">
+                    <div>
+                        <div class="font-medium text-sm text-slate-700">
+                            Tipe Diskon Manual Kasir (Diskon Item &amp; Nota)
+                        </div>
+                        <div class="text-xs text-slate-500 mt-0.5">
+                            Atur jenis potongan manual yang boleh digunakan kasir di perangkat POS.
+                            Promo Master yang diatur di web tetap berlaku sesuai konfigurasinya.
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div
+                            v-for="mode in posDiscountModeOptions"
+                            :key="mode.value"
+                            class="flex items-start justify-between gap-2 p-3 border rounded-lg cursor-pointer transition-colors"
+                            :class="
+                                posForm.pos_discount_mode === mode.value
+                                    ? 'border-main bg-main/5'
+                                    : 'border-slate-200 bg-white hover:bg-slate-50/80'
+                            "
+                            @click="posForm.pos_discount_mode = mode.value"
+                        >
+                            <div>
+                                <div class="font-semibold text-xs text-slate-800">
+                                    {{ mode.label }}
+                                </div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">
+                                    {{ mode.desc }}
+                                </div>
+                            </div>
+                            <input
+                                type="radio"
+                                name="pos_discount_mode"
+                                :value="mode.value"
+                                :checked="posForm.pos_discount_mode === mode.value"
+                                class="radio radio-sm radio-primary mt-0.5"
+                                @click.stop="posForm.pos_discount_mode = mode.value"
+                            />
+                        </div>
+                    </div>
+                    <div v-if="posForm.errors.pos_discount_mode" class="text-xs text-rose-500 mt-1">
+                        {{ posForm.errors.pos_discount_mode }}
+                    </div>
+                </div>
             </div>
 
             <!-- Save POS Settings button -->
@@ -237,6 +284,7 @@ const props = defineProps({
             retained_cash_policy: 'zero',
             default_retained_cash_amount: 0,
             blind_close_shift: false,
+            pos_discount_mode: 'both',
         }),
     },
 })
@@ -277,6 +325,24 @@ const posOrderTypeOptions = [
     },
 ]
 
+const posDiscountModeOptions = [
+    {
+        value: 'both',
+        label: 'Persen (%) & Rupiah (Rp)',
+        desc: 'Kasir dapat memilih diskon persentase maupun nominal rupiah.',
+    },
+    {
+        value: 'percentage',
+        label: 'Hanya Persen (%)',
+        desc: 'Kasir hanya dapat memasukkan potongan persentase (%).',
+    },
+    {
+        value: 'fixed',
+        label: 'Hanya Rupiah (Rp)',
+        desc: 'Kasir hanya dapat memasukkan potongan nominal rupiah (Rp).',
+    },
+]
+
 const posForm = useForm({
     outlet_id: props.outlet?.id,
     enable_supervisor_pin: props.posSettings?.enable_supervisor_pin ?? false,
@@ -285,6 +351,7 @@ const posForm = useForm({
     retained_cash_policy: props.posSettings?.retained_cash_policy || 'zero',
     default_retained_cash_amount: props.posSettings?.default_retained_cash_amount ?? 0,
     blind_close_shift: props.posSettings?.blind_close_shift ?? false,
+    pos_discount_mode: props.posSettings?.pos_discount_mode || 'both',
 })
 
 const togglePosOrderType = type => {
@@ -313,6 +380,7 @@ watch(
         posForm.retained_cash_policy = newSettings?.retained_cash_policy || 'zero'
         posForm.default_retained_cash_amount = newSettings?.default_retained_cash_amount ?? 0
         posForm.blind_close_shift = newSettings?.blind_close_shift ?? false
+        posForm.pos_discount_mode = newSettings?.pos_discount_mode || 'both'
     },
     { deep: true }
 )

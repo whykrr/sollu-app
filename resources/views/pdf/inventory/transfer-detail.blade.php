@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>Transfer Stok - {{ $data->transfer_number }}</title>
+    <title>Mutasi Stok - {{ $data->transfer_number }}</title>
     <style>
         body {
             font-family: sans-serif;
@@ -80,20 +80,28 @@
     @include('pdf.partials.header', [
         'business' => $business ?? null,
         'outlet' => $outlet ?? null,
-        'title' => 'BUKTI TRANSFER STOK',
+        'title' => 'BUKTI MUTASI STOK',
         'subtitle' => 'No: ' . $data->transfer_number
     ])
 
     @php
         $statusVal = is_object($data->status) ? $data->status->value : $data->status;
         $modeVal = is_object($data->transfer_mode) ? $data->transfer_mode->value : $data->transfer_mode;
+        $showHpp = (bool) ($canViewHpp ?? false);
         $isReceivedOrCompleted = ($statusVal === 'completed') || ($statusVal === 'void' && $data->received_at);
         $hasDiscrepancy = $data->items->contains(fn($i) => ($i->qty_difference ?? 0) > 0);
+        $totalHppValue = $showHpp
+            ? $data->items->sum(fn($i) => (float) ($i->qty ?? 0) * (float) ($i->unit_cost ?? 0))
+            : 0;
+        $colCount = 4
+            + ($isReceivedOrCompleted ? 1 : 0)
+            + ($isReceivedOrCompleted && $hasDiscrepancy ? 1 : 0)
+            + ($showHpp ? 2 : 0);
     @endphp
 
     @if($statusVal === 'void')
     <div class="void-banner">
-        <strong>PERHATIAN: DOKUMEN TRANSFER INI TELAH DIBATALKAN (VOID)</strong><br>
+        <strong>PERHATIAN: DOKUMEN MUTASI STOK INI TELAH DIBATALKAN (VOID)</strong><br>
         @if($data->void_reason)
         <span>Alasan: {{ $data->void_reason }}</span><br>
         @endif
@@ -108,26 +116,27 @@
             <td class="label">Dari Outlet</td>
             <td>: {{ $data->fromOutlet->name ?? '-' }}</td>
             <td class="label">Tanggal Dibuat</td>
-            <td>: {{ $data->created_at->format('d M Y, H:i') }}</td>
+            <td>: {{ $data->created_at?->format('d M Y, H:i') ?? '-' }}</td>
         </tr>
         <tr>
             <td class="label">Ke Outlet</td>
             <td>: {{ $data->toOutlet->name ?? '-' }}</td>
             <td class="label">Status</td>
-            <td>: 
-                @if($statusVal == 'pending') Menunggu
-                @elseif($statusVal == 'approved') Disetujui
-                @elseif($statusVal == 'in_transit') Dalam Perjalanan
-                @elseif($statusVal == 'completed') Selesai
-                @elseif($statusVal == 'rejected') Ditolak
-                @elseif($statusVal == 'void') Dibatalkan (Void)
+            <td>:
+                @if($statusVal === 'draft') Draf
+                @elseif($statusVal === 'pending') Pengajuan
+                @elseif($statusVal === 'approved') Disetujui
+                @elseif($statusVal === 'in_transit') Dalam Perjalanan
+                @elseif($statusVal === 'completed') Selesai
+                @elseif($statusVal === 'rejected') Ditolak
+                @elseif($statusVal === 'void') Dibatalkan (Void)
                 @else {{ $statusVal }}
                 @endif
             </td>
         </tr>
         <tr>
-            <td class="label">Mode Transfer</td>
-            <td>: {{ is_object($data->transfer_mode) ? $data->transfer_mode->label() : ($modeVal == 'two_step' ? 'Kirim & Terima (2-Langkah)' : 'Transfer Langsung (1-Langkah)') }}</td>
+            <td class="label">Metode Mutasi</td>
+            <td>: {{ is_object($data->transfer_mode) ? $data->transfer_mode->label() : ($modeVal === 'two_step' ? 'Kirim & Terima (2-Langkah)' : 'Transfer Langsung (1-Langkah)') }}</td>
             <td class="label">Catatan</td>
             <td>: {{ $data->notes ?? '-' }}</td>
         </tr>
@@ -138,19 +147,27 @@
         <thead>
             <tr>
                 <th style="width: 5%">No</th>
-                <th style="width: {{ $isReceivedOrCompleted ? ($hasDiscrepancy ? '35%' : '40%') : '50%' }}">Nama Item</th>
-                <th style="width: 15%">Satuan</th>
-                <th class="text-right" style="width: 15%">Qty Dikirim</th>
+                <th>Nama Item</th>
+                <th style="width: 12%">Satuan</th>
+                <th class="text-right" style="width: 12%">Qty Kirim</th>
                 @if($isReceivedOrCompleted)
-                <th class="text-right" style="width: 15%">Qty Diterima</th>
+                <th class="text-right" style="width: 12%">Qty Terima</th>
                 @if($hasDiscrepancy)
-                <th class="text-right" style="width: 15%">Selisih</th>
+                <th class="text-right" style="width: 11%">Selisih</th>
                 @endif
+                @endif
+                @if($showHpp)
+                <th class="text-right" style="width: 14%">HPP / Unit</th>
+                <th class="text-right" style="width: 15%">Total Nilai</th>
                 @endif
             </tr>
         </thead>
         <tbody>
             @forelse($data->items as $index => $item)
+            @php
+                $unitCost = (float) ($item->unit_cost ?? 0);
+                $lineTotalCost = (float) ($item->qty ?? 0) * $unitCost;
+            @endphp
             <tr>
                 <td>{{ $index + 1 }}</td>
                 <td>
@@ -171,22 +188,30 @@
                 </td>
                 @endif
                 @endif
+                @if($showHpp)
+                <td class="text-right">{{ $item->unit_cost !== null ? 'Rp ' . number_format($unitCost, 0, ',', '.') : '-' }}</td>
+                <td class="text-right">{{ $item->unit_cost !== null ? 'Rp ' . number_format($lineTotalCost, 0, ',', '.') : '-' }}</td>
+                @endif
             </tr>
             @empty
             <tr>
-                <td colspan="{{ $isReceivedOrCompleted ? ($hasDiscrepancy ? 6 : 5) : 4 }}" class="text-center">Tidak ada data item</td>
+                <td colspan="{{ $colCount }}" class="text-center">Tidak ada data item</td>
             </tr>
             @endforelse
         </tbody>
         <tfoot>
             <tr>
-                <th colspan="3" class="text-right">Total Item:</th>
+                <th colspan="3" class="text-right">Total:</th>
                 <th class="text-right">{{ app(\App\Models\Inventory\StockTransferItem::class)->formatQuantity($data->items->sum('qty')) }}</th>
                 @if($isReceivedOrCompleted)
                 <th class="text-right">{{ app(\App\Models\Inventory\StockTransferItem::class)->formatQuantity($data->items->sum('qty_received')) }}</th>
                 @if($hasDiscrepancy)
                 <th class="text-right">{{ app(\App\Models\Inventory\StockTransferItem::class)->formatQuantity($data->items->sum('qty_difference')) }}</th>
                 @endif
+                @endif
+                @if($showHpp)
+                <th class="text-right">Total Nilai:</th>
+                <th class="text-right">Rp {{ number_format($totalHppValue, 0, ',', '.') }}</th>
                 @endif
             </tr>
         </tfoot>

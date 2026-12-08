@@ -95,6 +95,7 @@ class InventorySettingTest extends TestCase
         $response->assertInertia(fn (Assert $page) => $page
             ->component('Settings/Inventory/Index')
             ->has('sodSettings')
+            ->has('transferSettings')
             ->missing('costingMethod')
             ->missing('isConfigured')
             ->missing('options')
@@ -224,5 +225,27 @@ class InventorySettingTest extends TestCase
         $business = $user->business->fresh();
         $this->assertTrue($business->isInventorySodEnabled());
         $this->assertFalse($business->allowsOwnerSodBypass());
+    }
+
+    public function test_authorized_user_can_update_inventory_transfer_settings(): void
+    {
+        $user = $this->createMerchantUser();
+        $this->subscribeBusinessToPlan($user, PlanEnum::PRO);
+        $user->givePermissionTo(PermissionEnum::BUSINESS_VIEW->value);
+        $user->update(['is_root_user' => true]);
+
+        $response = $this->actingAs($user, 'business')->put("http://{$this->appDomain}/settings/inventory/transfer", [
+            'transfer_mode' => 'two_step',
+            'show_hpp' => false,
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::UPDATE_SUCCESS);
+
+        $business = $user->business->fresh();
+        $this->assertEquals([
+            'transfer_mode' => 'two_step',
+            'show_hpp' => false,
+        ], $business->getInventoryTransferSettings());
     }
 }

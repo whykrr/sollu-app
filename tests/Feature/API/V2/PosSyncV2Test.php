@@ -27,6 +27,7 @@ use App\Models\Master\VariantGroup;
 use App\Models\Master\VariantGroupOption;
 use App\Models\Outlet;
 use App\Models\OutletDevice;
+use App\Models\OutletSetting;
 use App\Models\Pos\PosSyncIdempotencyKey;
 use App\Models\Pos\PosSyncLog;
 use App\Models\Promotion\Promotion;
@@ -1005,5 +1006,29 @@ class PosSyncV2Test extends TestCase
         $balanceRow = collect($changes['inventory_balances'])->firstWhere('inventory_item_id', $trackedInv->id);
         $this->assertNotNull($balanceRow);
         $this->assertEquals(15.0, (float) $balanceRow['current_stock']);
+    }
+
+    public function test_pull_exposes_pos_discount_mode_setting_in_full_and_delta_sync(): void
+    {
+        Sanctum::actingAs($this->device, ['pos-client']);
+
+        // Default full pull returns 'both'
+        $fullResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?full=1');
+        $fullResp->assertOk();
+        $this->assertEquals('both', $fullResp->json('data.snapshot.settings.pos_discount_mode'));
+        $cursor = (string) $fullResp->json('data.server_cursor');
+
+        // Update setting to 'fixed' and pull delta
+        $this->travel(2)->seconds();
+        OutletSetting::updateOrCreate(
+            ['outlet_id' => $this->outlet->id, 'category' => 'pos', 'key' => 'pos_discount_mode'],
+            ['value' => 'fixed']
+        );
+
+        $deltaResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?cursor='.urlencode($cursor).'&entities=setting');
+        $deltaResp->assertOk();
+        $this->assertEquals('fixed', $deltaResp->json('data.settings.settings.pos_discount_mode'));
     }
 }

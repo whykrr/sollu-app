@@ -6,6 +6,7 @@ use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
+use App\Enums\PosDiscountModeEnum;
 use App\Enums\RetainedCashPolicyEnum;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
@@ -56,6 +57,7 @@ class SalesSettingController extends Controller
             'retained_cash_policy' => RetainedCashPolicyEnum::Zero->value,
             'default_retained_cash_amount' => 0.0,
             'blind_close_shift' => false,
+            'pos_discount_mode' => PosDiscountModeEnum::Both->value,
         ];
 
         $taxSettings = [
@@ -94,6 +96,11 @@ class SalesSettingController extends Controller
                         $posSettings['default_retained_cash_amount'] = max(0.0, (float) $setting->value);
                     } elseif ($setting->key === 'blind_close_shift') {
                         $posSettings['blind_close_shift'] = filter_var($setting->value, FILTER_VALIDATE_BOOLEAN);
+                    } elseif ($setting->key === 'pos_discount_mode') {
+                        $mode = (string) $setting->value;
+                        $posSettings['pos_discount_mode'] = in_array($mode, PosDiscountModeEnum::values(), true)
+                            ? $mode
+                            : PosDiscountModeEnum::Both->value;
                     }
                 } elseif ($setting->category === 'sales') {
                     if ($setting->key === 'allow_negative_stock') {
@@ -182,6 +189,10 @@ class SalesSettingController extends Controller
 
         if (array_key_exists('blind_close_shift', $validated)) {
             $settingsArray[] = ['category' => 'pos', 'key' => 'blind_close_shift', 'value' => (bool) $validated['blind_close_shift']];
+        }
+
+        if (array_key_exists('pos_discount_mode', $validated)) {
+            $settingsArray[] = ['category' => 'pos', 'key' => 'pos_discount_mode', 'value' => $validated['pos_discount_mode']];
         }
 
         // 2. Sales Invoice settings (Feature Gated: SALES_INVOICE)

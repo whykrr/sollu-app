@@ -102,7 +102,28 @@ class PosSettingsPayloadBuilderTest extends TestCase
         $this->assertEquals('zero', $result['retained_cash_policy']);
         $this->assertEquals(0.0, $result['default_retained_cash_amount']);
         $this->assertFalse($result['blind_close_shift']);
+        $this->assertEquals('both', $result['pos_discount_mode']);
         $this->assertArrayHasKey('receipt', $result);
+    }
+
+    public function test_build_structured_settings_exposes_pos_discount_mode(): void
+    {
+        $outletSettings = collect([
+            (object) ['category' => 'pos', 'key' => 'pos_discount_mode', 'value' => 'percentage'],
+        ]);
+
+        $result = $this->builder->buildStructuredSettings($this->outlet, $outletSettings);
+        $this->assertEquals('percentage', $result['pos_discount_mode']);
+
+        $fixedSettings = collect([
+            (object) ['category' => 'pos', 'key' => 'pos_discount_mode', 'value' => 'fixed'],
+        ]);
+        $this->assertEquals('fixed', $this->builder->buildStructuredSettings($this->outlet, $fixedSettings)['pos_discount_mode']);
+
+        $invalidSettings = collect([
+            (object) ['category' => 'pos', 'key' => 'pos_discount_mode', 'value' => 'invalid_mode'],
+        ]);
+        $this->assertEquals('both', $this->builder->buildStructuredSettings($this->outlet, $invalidSettings)['pos_discount_mode']);
     }
 
     public function test_build_structured_settings_exposes_shift_reconciliation_settings(): void

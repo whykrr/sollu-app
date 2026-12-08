@@ -9,7 +9,7 @@ use App\Enums\DatePresetEnum;
 use App\Enums\SalesChannelEnum;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
-use App\Http\Requests\App\Sales\Pos\GetPosTransactionRequest;
+use App\Http\Requests\App\Sales\DirectSales\GetDirectSaleRequest;
 use App\Models\Sales\Transaction;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -19,12 +19,12 @@ use Illuminate\Support\Facades\Response;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
-class PosTransactionController extends Controller
+class DirectSaleController extends Controller
 {
     /**
-     * Display a listing of POS transactions.
+     * Display a listing of direct sales (POS) transactions.
      */
-    public function index(GetPosTransactionRequest $request): InertiaResponse|JsonResponse
+    public function index(GetDirectSaleRequest $request): InertiaResponse|JsonResponse
     {
         $user = $request->user();
         $validated = $request->validated();
@@ -114,7 +114,7 @@ class PosTransactionController extends Controller
             return Response::json($transactions);
         }
 
-        return Inertia::render('Transactions/Pos/Index', [
+        return Inertia::render('Transactions/DirectSales/Index', [
             'transactions' => $transactions,
             'filters' => $filters,
             'params' => $filters,
@@ -123,7 +123,7 @@ class PosTransactionController extends Controller
     }
 
     /**
-     * Display the specified POS transaction details.
+     * Display the specified direct sale (POS) transaction details.
      */
     public function show(Request $request, Transaction $transaction): JsonResponse
     {

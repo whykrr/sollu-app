@@ -1,11 +1,50 @@
 <template>
     <div>
-        <form class="space-y-3" @submit.prevent="submit">
+        <form class="space-y-3" @submit.prevent="submit('submit')">
+            <!-- Active Method Banner (Read-Only Global Configuration) -->
+            <div
+                class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+                :class="
+                    effectiveMode === 'two_step'
+                        ? 'bg-purple-50/70 border-purple-200 text-purple-900'
+                        : 'bg-sky-50/70 border-sky-200 text-sky-900'
+                "
+            >
+                <div class="flex items-center gap-2">
+                    <span
+                        class="badge text-[11px]"
+                        :class="effectiveMode === 'two_step' ? 'badge-purple' : 'badge-info'"
+                    >
+                        {{
+                            effectiveMode === 'two_step'
+                                ? 'Kirim & Terima (2-Langkah)'
+                                : 'Transfer Langsung (1-Langkah)'
+                        }}
+                    </span>
+                    <span class="text-[11px] text-slate-600">
+                        {{
+                            isForcedTwoStep
+                                ? 'Otomatis beralih ke 2-Langkah karena Anda tidak memiliki akses ke outlet tujuan.'
+                                : effectiveMode === 'two_step'
+                                  ? 'Stok asal terpotong saat dikirim dan perlu konfirmasi terima di outlet tujuan.'
+                                  : 'Stok outlet asal langsung berpindah ke outlet tujuan secara atomik.'
+                        }}
+                    </span>
+                </div>
+                <span class="text-[11px] font-medium text-slate-500">
+                    {{
+                        isSupervisionEnabled
+                            ? 'Alur: Pengajuan Supervisor'
+                            : 'Alur: Langsung Diproses'
+                    }}
+                </span>
+            </div>
+
             <div
                 class="grid grid-cols-1 md:grid-cols-2 gap-2"
                 :class="{ '!grid-cols-1': !(userOutlets.length > 1 && !selectedOutlet) }"
             >
-                <!-- Pilihan Outlet Asal: HANYA jika userOutlets > 1 DAN tidak ada selectedOutlet aktif di sidebar -->
+                <!-- Pilihan Outlet Asal -->
                 <div v-if="userOutlets.length > 1 && !selectedOutlet">
                     <SearchableDropdownField
                         id="from_outlet_id"
@@ -33,72 +72,6 @@
                         :disabled="!form.from_outlet_id"
                         required
                     />
-                </div>
-            </div>
-
-            <!-- Pilihan Mode Transfer -->
-            <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Metode / Alur Mutasi Stok
-                </label>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <label
-                        class="relative flex flex-col p-2.5 border rounded-lg transition-colors text-xs"
-                        :class="[
-                            isDirectModeDisabled
-                                ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-70'
-                                : form.transfer_mode === 'direct'
-                                  ? 'border-primary bg-primary/5 text-primary-dark font-medium cursor-pointer'
-                                  : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer',
-                        ]"
-                    >
-                        <div class="flex items-center gap-2 mb-1">
-                            <input
-                                v-model="form.transfer_mode"
-                                type="radio"
-                                value="direct"
-                                :disabled="isDirectModeDisabled"
-                                class="text-primary focus:ring-primary h-3.5 w-3.5"
-                            />
-                            <span
-                                class="font-bold text-xs"
-                                :class="isDirectModeDisabled ? 'text-slate-400' : 'text-slate-900'"
-                                >Transfer Langsung (1-Langkah)</span
-                            >
-                        </div>
-                        <p class="text-[11px] text-slate-500 pl-5.5 leading-relaxed">
-                            {{
-                                isDirectModeDisabled
-                                    ? 'Dinonaktifkan otomatis karena Anda tidak memiliki akses ke outlet tujuan.'
-                                    : 'Stok langsung terpotong dari asal dan seketika masuk ke outlet tujuan.'
-                            }}
-                        </p>
-                    </label>
-
-                    <label
-                        class="relative flex flex-col p-2.5 border rounded-lg cursor-pointer transition-colors text-xs"
-                        :class="
-                            form.transfer_mode === 'two_step'
-                                ? 'border-primary bg-primary/5 text-primary-dark font-medium'
-                                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                        "
-                    >
-                        <div class="flex items-center gap-2 mb-1">
-                            <input
-                                v-model="form.transfer_mode"
-                                type="radio"
-                                value="two_step"
-                                class="text-primary focus:ring-primary h-3.5 w-3.5"
-                            />
-                            <span class="font-bold text-xs text-slate-900"
-                                >Kirim & Terima (2-Langkah)</span
-                            >
-                        </div>
-                        <p class="text-[11px] text-slate-500 pl-5.5 leading-relaxed">
-                            Stok asal dipotong saat dikirim dan butuh konfirmasi penerimaan di
-                            outlet tujuan.
-                        </p>
-                    </label>
                 </div>
             </div>
 
@@ -132,11 +105,6 @@
                             type="button"
                             class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
                             :disabled="!form.from_outlet_id"
-                            :title="
-                                !form.from_outlet_id
-                                    ? 'Pilih outlet asal terlebih dahulu'
-                                    : 'Buka daftar barang untuk mutasi'
-                            "
                             @click="showItemPicker = true"
                         >
                             <FontAwesomeIcon :icon="faPlus" />
@@ -149,7 +117,6 @@
                     {{ form.errors.items }}
                 </div>
 
-                <!-- Petunjuk Jika Outlet Belum Terpilih -->
                 <div
                     v-if="!form.from_outlet_id"
                     class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50"
@@ -157,7 +124,6 @@
                     Pilih outlet asal terlebih dahulu untuk mencari barang inventori.
                 </div>
 
-                <!-- Empty State Jika Belum Ada Item -->
                 <div
                     v-else-if="form.items.length === 0"
                     class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50 space-y-2"
@@ -174,7 +140,6 @@
                     </button>
                 </div>
 
-                <!-- Daftar Item Mutasi (Tabel Single-Line Horizontal Scroll) -->
                 <DrawerTableContainer v-else aria-label="Daftar barang mutasi stok">
                     <table class="w-full text-xs text-left min-w-[820px] border-collapse">
                         <thead
@@ -190,6 +155,12 @@
                                     Kuantitas Transfer <span class="text-danger">*</span>
                                 </th>
                                 <th class="px-2.5 py-2 min-w-[125px] text-right">Sisa Stok Asal</th>
+                                <th
+                                    v-if="canViewHpp"
+                                    class="px-2.5 py-2 min-w-[130px] text-right"
+                                >
+                                    Estimasi HPP
+                                </th>
                                 <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
                             </tr>
                         </thead>
@@ -257,6 +228,19 @@
                                     </span>
                                 </td>
 
+                                <td
+                                    v-if="canViewHpp"
+                                    class="px-2.5 py-2.5 text-right font-medium text-slate-700"
+                                >
+                                    {{
+                                        item.average_cost
+                                            ? formatCurrency(
+                                                  Number(item.average_cost) * Number(item.qty || 0)
+                                              )
+                                            : '-'
+                                    }}
+                                </td>
+
                                 <td class="px-2 py-2 text-center">
                                     <button
                                         type="button"
@@ -275,12 +259,18 @@
                 <!-- Ringkasan Total Mutasi -->
                 <div
                     v-if="form.items.length > 0"
-                    class="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-lg mt-2"
+                    class="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-lg mt-2"
                 >
                     <div>
                         <div class="text-xs text-slate-500">Total Barang:</div>
                         <div class="font-bold text-xs text-slate-800">
                             {{ form.items.length }} Item
+                        </div>
+                    </div>
+                    <div v-if="canViewHpp" class="text-right">
+                        <div class="text-xs text-slate-500">Estimasi Total Nilai HPP:</div>
+                        <div class="font-bold text-sm text-slate-800">
+                            {{ formatCurrency(totalEstimatedHpp) }}
                         </div>
                     </div>
                     <div class="text-right">
@@ -293,10 +283,10 @@
             </div>
         </form>
 
-        <!-- Reusable Multi-Select Item Picker Modal -->
         <ItemPickerModal
             :show="showItemPicker"
             :outlet-id="form.from_outlet_id"
+            :api-url="transferSearchUrl"
             :already-selected-ids="form.items.map(i => i.inventory_item_id)"
             title="Pilih Barang Mutasi / Transfer"
             @close="showItemPicker = false"
@@ -304,49 +294,45 @@
         />
 
         <Teleport v-if="isMounted" to="#popUpFooter">
-            <button
-                type="button"
-                class="btn btn-flat cursor-pointer"
-                title="Batal dan tutup formulir"
-                aria-label="Batal"
-                :disabled="form.processing"
-                @click="handleCancel"
-            >
-                Batal
-            </button>
-            <button
-                type="button"
-                class="btn btn-main cursor-pointer"
-                :title="
-                    isEdit
-                        ? 'Simpan perubahan mutasi transfer'
-                        : form.transfer_mode === 'two_step'
-                          ? 'Kirim barang ke outlet tujuan (butuh konfirmasi)'
-                          : 'Proses transfer langsung antar-outlet'
-                "
-                :aria-label="
-                    isEdit
-                        ? 'Simpan Perubahan'
-                        : form.transfer_mode === 'two_step'
-                          ? 'Kirim'
-                          : 'Transfer'
-                "
-                :disabled="
-                    form.processing ||
-                    form.items.length === 0 ||
-                    !form.from_outlet_id ||
-                    !form.to_outlet_id
-                "
-                @click="submit"
-            >
-                {{
-                    isEdit
-                        ? 'Simpan Perubahan'
-                        : form.transfer_mode === 'two_step'
-                          ? 'Kirim'
-                          : 'Transfer'
-                }}
-            </button>
+            <div class="flex items-center justify-between w-full gap-2">
+                <button
+                    type="button"
+                    class="btn btn-flat cursor-pointer"
+                    :disabled="form.processing"
+                    @click="handleCancel"
+                >
+                    Batal
+                </button>
+                <div class="flex items-center gap-2">
+                    <button
+                        v-if="!isEdit || props.transferData?.status === 'draft'"
+                        type="button"
+                        class="btn btn-outline-secondary cursor-pointer"
+                        :disabled="
+                            form.processing ||
+                            form.items.length === 0 ||
+                            !form.from_outlet_id ||
+                            !form.to_outlet_id
+                        "
+                        @click="submit('draft')"
+                    >
+                        Simpan Draf
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-main cursor-pointer"
+                        :disabled="
+                            form.processing ||
+                            form.items.length === 0 ||
+                            !form.from_outlet_id ||
+                            !form.to_outlet_id
+                        "
+                        @click="submit('submit')"
+                    >
+                        {{ primarySubmitLabel }}
+                    </button>
+                </div>
+            </div>
         </Teleport>
     </div>
 </template>
@@ -374,23 +360,35 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    transferSettings: {
+        type: Object,
+        default: () => ({
+            transfer_mode: 'direct',
+            show_hpp: true,
+        }),
+    },
+    canViewHpp: {
+        type: Boolean,
+        default: false,
+    },
+    isSupervisionEnabled: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 const emit = defineEmits(['refresh'])
-const { outlets: userOutlets, selectedOutlet, business, isRoot } = useAuth()
+const { outlets: userOutlets, selectedOutlet, isRoot } = useAuth()
 const isMounted = ref(false)
 const showItemPicker = ref(false)
-
-const initialTransferMode = computed(
-    () => business.value?.settings?.default_transfer_mode || 'direct'
-)
+const transferSearchUrl = route('inventory.transfers.search-items')
 
 const form = useForm({
     from_outlet_id:
         selectedOutlet.value?.id ||
-        (userOutlets.value?.length === 1 ? userOutlets.value[0].id : ''),
+        (userOutlets.value?.length === 1 ? String(userOutlets.value[0].id) : ''),
     to_outlet_id: '',
-    transfer_mode: initialTransferMode.value,
+    submit_action: 'submit',
     notes: '',
     items: [],
 })
@@ -421,21 +419,46 @@ const hasDestinationAccess = computed(() => {
     return (userOutlets.value || []).some(store => String(store.id) === String(form.to_outlet_id))
 })
 
-const isDirectModeDisabled = computed(() => Boolean(form.to_outlet_id) && !hasDestinationAccess.value)
-
-watch(
-    () => form.to_outlet_id,
-    newVal => {
-        if (newVal && !hasDestinationAccess.value) {
-            form.transfer_mode = 'two_step'
-        }
-    }
+const configuredMode = computed(() => props.transferSettings?.transfer_mode || 'direct')
+const isForcedTwoStep = computed(
+    () =>
+        configuredMode.value === 'direct' &&
+        Boolean(form.to_outlet_id) &&
+        !hasDestinationAccess.value
 )
+const effectiveMode = computed(() =>
+    isForcedTwoStep.value ? 'two_step' : configuredMode.value
+)
+
+const primarySubmitLabel = computed(() => {
+    if (isEdit.value && props.transferData?.status === 'pending') {
+        return 'Simpan Perubahan'
+    }
+    if (props.isSupervisionEnabled) {
+        return 'Ajukan Mutasi'
+    }
+    return effectiveMode.value === 'two_step' ? 'Kirim Mutasi' : 'Simpan & Terapkan'
+})
 
 const totalQtyTransfer = computed(() => {
     const total = form.items.reduce((sum, item) => sum + Number(item.qty || 0), 0)
     return total.toFixed(2).replace(/\.00$/, '')
 })
+
+const totalEstimatedHpp = computed(() => {
+    return form.items.reduce(
+        (sum, item) => sum + Number(item.average_cost || 0) * Number(item.qty || 0),
+        0
+    )
+})
+
+const formatCurrency = val => {
+    return new Intl.NumberFormat('id-ID', {
+        style: 'currency',
+        currency: 'IDR',
+        maximumFractionDigits: 0,
+    }).format(Number(val || 0))
+}
 
 watch(
     () => form.from_outlet_id,
@@ -460,7 +483,6 @@ onMounted(() => {
         form.to_outlet_id = props.transferData.to_outlet_id
             ? String(props.transferData.to_outlet_id)
             : ''
-        form.transfer_mode = props.transferData.transfer_mode || 'direct'
         form.notes = props.transferData.notes || ''
         form.items = (props.transferData.items || []).map(i => ({
             inventory_item_id: i.inventory_item_id,
@@ -468,6 +490,7 @@ onMounted(() => {
             sku: i.inventory_item?.sku || i.inventoryItem?.sku || '-',
             uom: i.inventory_item?.uom?.name || i.inventoryItem?.uom?.name || '-',
             system_qty: Number(i.current_stock ?? 0),
+            average_cost: i.unit_cost ?? null,
             qty: Number(i.qty ?? 1),
         }))
         form.defaults()
@@ -484,6 +507,7 @@ const onItemsSelected = newItems => {
                 sku: item.sku || '-',
                 uom: item.uom?.name || item.uom_name || '-',
                 system_qty: Number(item.current_stock ?? 0),
+                average_cost: item.average_cost ?? null,
                 qty: 1,
             })
         }
@@ -494,7 +518,8 @@ const removeItem = index => {
     form.items.splice(index, 1)
 }
 
-const submit = () => {
+const submit = action => {
+    form.submit_action = action
     if (isEdit.value) {
         form.put(route('inventory.transfers.update', props.transferData.id), {
             preserveScroll: true,

@@ -325,4 +325,33 @@ class SalesSettingTest extends TestCase
             ->where('initialTab', 'tax')
         );
     }
+
+    public function test_user_can_update_pos_discount_mode_and_rejects_invalid_mode(): void
+    {
+        [$user, $business, $outlet] = $this->createMerchantUser();
+
+        $response = $this->actingAs($user, 'business')
+            ->from("http://{$this->appDomain}/settings/transactions")
+            ->put("http://{$this->appDomain}/settings/transactions", [
+                'outlet_id' => $outlet->id,
+                'pos_discount_mode' => 'percentage',
+            ]);
+
+        $response->assertRedirect("http://{$this->appDomain}/settings/transactions");
+        $response->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::UPDATE_SUCCESS);
+
+        $savedMode = OutletSetting::where('outlet_id', $outlet->id)
+            ->where('category', 'pos')
+            ->where('key', 'pos_discount_mode')
+            ->value('value');
+        $this->assertEquals('percentage', $savedMode);
+
+        $invalidResponse = $this->actingAs($user, 'business')
+            ->from("http://{$this->appDomain}/settings/transactions")
+            ->put("http://{$this->appDomain}/settings/transactions", [
+                'outlet_id' => $outlet->id,
+                'pos_discount_mode' => 'invalid_mode',
+            ]);
+        $invalidResponse->assertSessionHasErrors(['pos_discount_mode']);
+    }
 }

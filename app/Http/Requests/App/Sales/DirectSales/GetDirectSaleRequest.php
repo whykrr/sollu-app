@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Http\Requests\App\Sales\Pos;
+namespace App\Http\Requests\App\Sales\DirectSales;
 
 use App\Enums\PermissionEnum;
 use App\Enums\TransactionStatus;
@@ -12,7 +12,7 @@ use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 
-class GetPosTransactionRequest extends BaseInertiaFormRequest
+class GetDirectSaleRequest extends BaseInertiaFormRequest
 {
     public function authorize(): bool
     {

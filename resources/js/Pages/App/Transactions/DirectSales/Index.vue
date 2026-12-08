@@ -2,8 +2,8 @@
     <MainPage>
         <template #header>
             <MainPageHeader
-                title="Transaksi POS"
-                description="Pantau riwayat transaksi penjualan dari aplikasi kasir (POS) di seluruh outlet."
+                title="Penjualan Langsung"
+                description="Pantau riwayat transaksi penjualan langsung dari aplikasi kasir di seluruh outlet."
             />
         </template>
 
@@ -95,7 +95,7 @@ import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import Table from '@/Components/Tables/Table.vue'
 import Pagination from '@/Components/Tables/Pagination.vue'
 import Filter from './Components/Filter.vue'
-import PosDetailPopUp from './Components/PosDetailPopUp.vue'
+import DirectSaleDetailPopUp from './Components/DirectSaleDetailPopUp.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
 import { formatIDR as formatCurrency } from '@/Composable/currency-format.js'
 import { useAuth } from '@/Composable/useAuth.js'
@@ -179,8 +179,8 @@ const headers = computed(() => {
 
 const openDetail = row => {
     popUpStore.open({
-        title: 'Detail Transaksi POS',
-        component: PosDetailPopUp,
+        title: 'Detail Penjualan Langsung',
+        component: DirectSaleDetailPopUp,
         size: 'lg',
         props: {
             transactionId: row.id,

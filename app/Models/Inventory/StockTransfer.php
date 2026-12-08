@@ -56,6 +56,7 @@ class StockTransfer extends Model
         'transfer_number',
         'status',
         'transfer_mode',
+        'requires_approval',
         'notes',
         'requested_by',
         'approved_by',
@@ -63,6 +64,9 @@ class StockTransfer extends Model
         'shipped_at',
         'shipped_by',
         'received_at',
+        'rejected_at',
+        'rejected_by',
+        'rejection_reason',
         'voided_at',
         'voided_by',
         'void_reason',
@@ -81,8 +85,10 @@ class StockTransfer extends Model
         return [
             'status' => StockTransferStatus::class,
             'transfer_mode' => StockTransferMode::class,
+            'requires_approval' => 'boolean',
             'shipped_at' => 'datetime',
             'received_at' => 'datetime',
+            'rejected_at' => 'datetime',
             'voided_at' => 'datetime',
         ];
     }
@@ -134,6 +140,11 @@ class StockTransfer extends Model
         return $this->belongsTo(User::class, 'voided_by');
     }
 
+    public function rejecter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'rejected_by');
+    }
+
     // ── Scopes ───────────────────────────────────────────────────
 
     public function scopeFilters(Builder $builder, array $filters): Builder
@@ -142,7 +153,7 @@ class StockTransfer extends Model
             $filters['search'] ?? false,
             function (Builder $q, $value) {
                 $q->where(function ($sub) use ($value) {
-                    $sub->whereLike('transfer_number', "%{$value}%")
+                    $sub->whereLike('stock_transfers.transfer_number', "%{$value}%")
                         ->orWhereHas('items.inventoryItem', function ($itemQ) use ($value) {
                             $itemQ->where(function ($iq) use ($value) {
                                 $iq->whereLike('inventory_items.name', "%{$value}%")
@@ -156,37 +167,46 @@ class StockTransfer extends Model
             }
         )->when(
             $filters['status'] ?? false,
-            fn (Builder $q, $value) => $q->where('status', $value)
+            fn (Builder $q, $value) => $q->where('stock_transfers.status', $value)
         )->when(
             $filters['transfer_mode'] ?? false,
-            fn (Builder $q, $value) => $q->where('transfer_mode', $value)
+            fn (Builder $q, $value) => $q->where('stock_transfers.transfer_mode', $value)
         )->when(
             $filters['from_outlet_id'] ?? false,
-            fn (Builder $q, $value) => $q->where('from_outlet_id', $value)
+            fn (Builder $q, $value) => $q->where('stock_transfers.from_outlet_id', $value)
         )->when(
             $filters['to_outlet_id'] ?? false,
-            fn (Builder $q, $value) => $q->where('to_outlet_id', $value)
+            fn (Builder $q, $value) => $q->where('stock_transfers.to_outlet_id', $value)
         )->when(
             $filters['outlet_id'] ?? false,
             function (Builder $q, $value) use ($filters) {
                 $transferType = $filters['transfer_type'] ?? null;
                 if ($transferType === 'incoming') {
-                    $q->where('to_outlet_id', $value);
+                    $q->where('stock_transfers.to_outlet_id', $value);
                 } elseif ($transferType === 'outgoing') {
-                    $q->where('from_outlet_id', $value);
+                    $q->where('stock_transfers.from_outlet_id', $value);
                 } else {
                     $q->where(function (Builder $sub) use ($value) {
-                        $sub->where('from_outlet_id', $value)
-                            ->orWhere('to_outlet_id', $value);
+                        $sub->where('stock_transfers.from_outlet_id', $value)
+                            ->orWhere('stock_transfers.to_outlet_id', $value);
                     });
                 }
             }
         )->when(
             $filters['date_from'] ?? false,
-            fn (Builder $q, $value) => $q->whereDate('created_at', '>=', $value)
+            fn (Builder $q, $value) => $q->where('stock_transfers.created_at', '>=', Carbon::parse($value)->startOfDay())
         )->when(
             $filters['date_to'] ?? false,
-            fn (Builder $q, $value) => $q->whereDate('created_at', '<=', $value)
+            fn (Builder $q, $value) => $q->where('stock_transfers.created_at', '<=', Carbon::parse($value)->endOfDay())
         );
+    }
+
+    public function scopeSortable(Builder $query, $sort = 'created_at', $direction = 'desc'): Builder
+    {
+        $allowed = ['transfer_number', 'status', 'transfer_mode', 'created_at', 'updated_at'];
+        $column = in_array($sort, $allowed, true) ? $sort : 'created_at';
+        $dir = strtolower((string) $direction) === 'asc' ? 'asc' : 'desc';
+
+        return $query->orderBy('stock_transfers.'.$column, $dir);
     }
 }

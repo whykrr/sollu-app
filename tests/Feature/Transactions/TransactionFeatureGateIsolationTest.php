@@ -119,7 +119,7 @@ class TransactionFeatureGateIsolationTest extends TestCase
 
         // Other modules stay 200 OK
         $this->actingAs($this->owner, 'business')
-            ->get("http://{$this->appDomain}/transactions/pos")
+            ->get("http://{$this->appDomain}/transactions/direct-sales")
             ->assertOk();
 
         $this->actingAs($this->owner, 'business')
@@ -154,7 +154,7 @@ class TransactionFeatureGateIsolationTest extends TestCase
 
         // Other modules stay 200 OK
         $this->actingAs($this->owner, 'business')
-            ->get("http://{$this->appDomain}/transactions/pos")
+            ->get("http://{$this->appDomain}/transactions/direct-sales")
             ->assertOk();
 
         $this->actingAs($this->owner, 'business')
