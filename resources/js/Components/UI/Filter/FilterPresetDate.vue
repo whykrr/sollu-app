@@ -133,7 +133,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faCalendarAlt, faChevronDown, faCheck } from '@fortawesome/free-solid-svg-icons'
 
@@ -306,6 +306,25 @@ if (!activeStartDate.value && !activeEndDate.value && currentPreset.value !== 'c
     activeStartDate.value = initialRange.start
     activeEndDate.value = initialRange.end
 }
+
+watch(
+    () => [props.modelValue, props.startDate, props.endDate],
+    ([newPreset, newStart, newEnd]) => {
+        if (newPreset && newPreset !== currentPreset.value) {
+            currentPreset.value = newPreset
+        }
+        if (newStart !== undefined && newStart !== null && newStart !== '') {
+            activeStartDate.value = newStart
+        } else if (newPreset && newPreset !== 'custom') {
+            activeStartDate.value = computeRangeForPreset(newPreset).start
+        }
+        if (newEnd !== undefined && newEnd !== null && newEnd !== '') {
+            activeEndDate.value = newEnd
+        } else if (newPreset && newPreset !== 'custom') {
+            activeEndDate.value = computeRangeForPreset(newPreset).end
+        }
+    }
+)
 
 const updatePresetPosition = () => {
     if (!presetTriggerRef.value) return

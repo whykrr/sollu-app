@@ -64,6 +64,13 @@ class Transaction extends Model
         'voided_by',
     ];
 
+    protected static function booted(): void
+    {
+        static::creating(function (Transaction $transaction): void {
+            $transaction->transaction_date ??= $transaction->created_at ?? now();
+        });
+    }
+
     public function setSalesChannelAttribute($value): void
     {
         $this->attributes['channel'] = $value;

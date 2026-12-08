@@ -1,17 +1,20 @@
 <template>
-    <div class="flex flex-col gap-2 p-3 bg-white rounded-lg border border-neutral-200/80 h-full">
-        <div>
-            <h3 class="text-sm sm:text-base font-bold text-neutral-800 flex items-center gap-1.5">
-                <FontAwesomeIcon :icon="faLayerGroup" class="text-main text-xs" />
-                Pendapatan per Kategori
-            </h3>
-            <p class="text-xs text-neutral-500">
-                Distribusi omset penjualan 5 kategori produk teratas
-            </p>
+    <div class="flex flex-col gap-2 p-2.5 sm:p-3 bg-white rounded-lg border border-slate-200 h-full">
+        <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+                <h3 class="text-xs sm:text-sm font-bold text-neutral-800 flex items-center gap-1.5 truncate">
+                    <FontAwesomeIcon :icon="faLayerGroup" class="text-main text-xs shrink-0" />
+                    <span class="truncate">Pendapatan per Kategori</span>
+                </h3>
+                <p class="text-[11px] text-neutral-500 truncate">
+                    Top 5 kategori penyumbang omset produk
+                </p>
+            </div>
+            <CardSourceLink :href="sourceLink" label="Laporan Produk" />
         </div>
 
         <div
-            class="relative flex-1 min-h-[200px] sm:min-h-[220px] flex items-center justify-center"
+            class="relative flex-1 min-h-[230px] sm:min-h-[220px] flex items-center justify-center"
         >
             <canvas ref="chartCanvas" class="w-full h-full max-h-[230px]" />
         </div>
@@ -24,6 +27,7 @@ import { Chart } from 'chart.js/auto'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faLayerGroup } from '@fortawesome/free-solid-svg-icons'
 import { formatIDR } from '@/Composable/currency-format'
+import CardSourceLink from './CardSourceLink.vue'
 
 const props = defineProps({
     categorySales: {
@@ -32,6 +36,10 @@ const props = defineProps({
             label: [],
             value: [],
         }),
+    },
+    sourceLink: {
+        type: String,
+        default: null,
     },
 })
 
@@ -104,7 +112,17 @@ const renderChart = () => {
 
 onMounted(() => {
     renderChart()
+    window.addEventListener('resize', handleResize)
 })
+
+let lastIsMobile = typeof window !== 'undefined' ? window.innerWidth < 640 : false
+const handleResize = () => {
+    const currentIsMobile = window.innerWidth < 640
+    if (currentIsMobile !== lastIsMobile) {
+        lastIsMobile = currentIsMobile
+        renderChart()
+    }
+}
 
 watch(
     () => props.categorySales,
@@ -115,6 +133,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+    window.removeEventListener('resize', handleResize)
     if (chartInstance) {
         chartInstance.destroy()
     }

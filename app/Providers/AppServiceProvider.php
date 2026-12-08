@@ -10,6 +10,11 @@ use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Feature;
 use App\Models\Inventory\InventoryBalance;
+use App\Models\Inventory\PurchaseOrder;
+use App\Models\Inventory\StockAdjustment;
+use App\Models\Inventory\StockConversion;
+use App\Models\Inventory\StockOpname;
+use App\Models\Inventory\StockTransfer;
 use App\Models\Master\ModifierGroup;
 use App\Models\Master\ModifierOption;
 use App\Models\Master\Product;
@@ -17,9 +22,13 @@ use App\Models\Master\ProductItem;
 use App\Models\Master\ProductPrice;
 use App\Models\Outlet;
 use App\Models\OutletSetting;
+use App\Models\Sales\Shift;
+use App\Models\Sales\Transaction;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
+use App\Models\Transactions\CashTransaction;
 use App\Models\User;
+use App\Observers\DashboardCacheObserver;
 use App\Observers\POS\InventoryBalanceObserver;
 use App\Observers\POS\ModifierGroupObserver;
 use App\Observers\POS\ModifierOptionObserver;
@@ -27,6 +36,7 @@ use App\Observers\POS\OutletSettingObserver;
 use App\Observers\POS\ProductItemObserver;
 use App\Observers\POS\ProductObserver;
 use App\Observers\POS\ProductPriceObserver;
+use App\Observers\POS\TransactionObserver;
 use App\Observers\UserCacheObserver;
 use App\Services\App\Audit\ActivityLogService;
 use App\Services\App\Inventory\InventoryDeductionService;
@@ -152,6 +162,14 @@ class AppServiceProvider extends ServiceProvider
         ModifierOption::observe(ModifierOptionObserver::class);
         InventoryBalance::observe(InventoryBalanceObserver::class);
         OutletSetting::observe(OutletSettingObserver::class);
+        Transaction::observe(TransactionObserver::class);
+        CashTransaction::observe(DashboardCacheObserver::class);
+        Shift::observe(DashboardCacheObserver::class);
+        PurchaseOrder::observe(DashboardCacheObserver::class);
+        StockOpname::observe(DashboardCacheObserver::class);
+        StockAdjustment::observe(DashboardCacheObserver::class);
+        StockTransfer::observe(DashboardCacheObserver::class);
+        StockConversion::observe(DashboardCacheObserver::class);
 
         Event::listen(Authenticated::class, function ($event) {
             if (isset($event->user->business_id)) {

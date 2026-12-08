@@ -124,3 +124,11 @@ export function useSettingSidebar() {
 }
 
 export const settingSidebars = getSettingSidebars()
+
+export const settingBusinessPermissions = [
+    ...new Set(
+        settingSidebars
+            .filter(item => item.type === 'item' && item.activeRoute !== 'settings.account')
+            .flatMap(item => item.permissions || [])
+    ),
+]

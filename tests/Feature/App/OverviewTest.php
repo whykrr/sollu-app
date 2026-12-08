@@ -2,9 +2,14 @@
 
 namespace Tests\Feature\App;
 
+use App\Enums\PermissionEnum;
+use App\Enums\PlanEnum;
+use App\Enums\SubscriptionStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Outlet;
+use App\Models\Subscription;
+use App\Models\SubscriptionPlan;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -48,6 +53,19 @@ class OverviewTest extends TestCase
             'business_type_id' => $type->id,
         ]);
 
+        $proPlan = SubscriptionPlan::where('code', PlanEnum::PRO->value)->first();
+        if ($proPlan) {
+            Subscription::create([
+                'business_id' => $this->business->id,
+                'plan_id' => $proPlan->id,
+                'status' => SubscriptionStatus::Active,
+                'billing_cycle' => 'monthly',
+                'started_at' => now()->subDay(),
+                'expired_at' => now()->addMonth(),
+            ]);
+        }
+        $this->business->clearMemoizedFeatures();
+
         $this->user = User::create([
             'business_id' => $this->business->id,
             'name' => 'Merchant User',
@@ -85,7 +103,18 @@ class OverviewTest extends TestCase
             ->has('totalSales')
             ->has('totalTransactions')
             ->has('averageSales')
+            ->has('flashSummary')
+            ->where('flashSummary.can_view_cost', true)
             ->has('lowStockCount')
+            ->has('inventoryHealth')
+            ->has('channelBreakdown')
+            ->has('financePulse')
+            ->has('activeShifts')
+            ->has('actionCenter')
+            ->has('peakHours')
+            ->has('outletPerformance')
+            ->has('recentTransactions')
+            ->has('capabilities')
             ->has('salesTrend')
             ->has('categorySalesTrend')
             ->has('paymentMethodSummary')
@@ -95,6 +124,72 @@ class OverviewTest extends TestCase
             ->has('filters')
             ->where('filters.period', 'today')
             ->where('filters.period_label', 'Hari Ini')
+        );
+    }
+
+    public function test_staff_without_view_cost_permission_cannot_receive_gross_profit_in_overview(): void
+    {
+        $staff = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Kasir Staff',
+            'email' => 'kasir_'.uniqid().'@test.test',
+            'password' => bcrypt('password'),
+            'is_root_user' => false,
+            'email_verified_at' => now(),
+        ]);
+        $staff->outlets()->attach($this->outlet->id);
+
+        $response = $this->actingAs($staff, 'business')
+            ->get("http://{$this->appDomain}/");
+
+        $response->assertStatus(200);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Overview/Index')
+            ->where('flashSummary.can_view_cost', false)
+            ->where('flashSummary.total_cogs', null)
+            ->where('flashSummary.gross_profit', null)
+            ->where('inventoryHealth.total_stock_value', null)
+            ->where('capabilities.view_cost', false)
+            ->where('capabilities.report_sales', false)
+            ->where('capabilities.report_product', false)
+            ->where('capabilities.inventory', false)
+            ->where('capabilities.cash_flow', false)
+            ->where('capabilities.sales_invoice', false)
+            ->where('totalSales.now', 0)
+            ->where('inventoryHealth.enabled', false)
+        );
+    }
+
+    public function test_inventory_staff_receives_inventory_capability_without_sales_or_product_reports(): void
+    {
+        $warehouseStaff = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Admin Gudang',
+            'email' => 'gudang_'.uniqid().'@test.test',
+            'password' => bcrypt('password'),
+            'is_root_user' => false,
+            'email_verified_at' => now(),
+        ]);
+        $warehouseStaff->outlets()->attach($this->outlet->id);
+        $warehouseStaff->givePermissionTo([
+            PermissionEnum::INVENTORY_VIEW->value,
+            PermissionEnum::PURCHASE_VIEW->value,
+        ]);
+
+        $response = $this->actingAs($warehouseStaff, 'business')
+            ->get("http://{$this->appDomain}/");
+
+        $response->assertStatus(200);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Overview/Index')
+            ->where('capabilities.inventory', true)
+            ->where('capabilities.purchase_order', true)
+            ->where('capabilities.report_sales', false)
+            ->where('capabilities.report_product', false)
+            ->where('capabilities.view_cost', false)
+            ->where('inventoryHealth.enabled', true)
+            ->where('totalSales.now', 0)
+            ->where('mostSoldProducts', [])
         );
     }
 

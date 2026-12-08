@@ -1,26 +1,29 @@
 <template>
-    <div class="flex flex-col gap-2 p-3 bg-white rounded-lg border border-neutral-200/80">
-        <div class="flex flex-col sm:flex-row justify-between gap-2 items-start sm:items-center">
-            <div>
+    <div class="flex flex-col gap-2 p-2.5 sm:p-3 bg-white rounded-lg border border-slate-200 h-full">
+        <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
                 <h3
-                    class="text-sm sm:text-base font-bold text-neutral-800 flex items-center gap-1.5"
+                    class="text-xs sm:text-sm font-bold text-neutral-800 flex items-center gap-1.5 truncate"
                 >
-                    <FontAwesomeIcon :icon="faChartLine" class="text-main text-xs" />
-                    Tren Penjualan
+                    <FontAwesomeIcon :icon="faChartLine" class="text-main text-xs shrink-0" />
+                    <span class="truncate">Tren Penjualan</span>
                 </h3>
-                <p class="text-xs text-neutral-500">
-                    Performa grafik omset penjualan ({{ periodLabel || 'Periode Ini' }})
+                <p class="text-[11px] text-neutral-500 truncate">
+                    Performa grafik net omset ({{ periodLabel || 'Periode Ini' }}) vs periode lalu
                 </p>
             </div>
-            <div class="text-right">
-                <span class="text-xs text-neutral-400">Total Periode:</span>
-                <span class="text-sm font-bold text-neutral-800 ml-1">
-                    {{ formatIDR(totalPeriodSales) }}
-                </span>
+            <div class="flex items-center gap-2 shrink-0">
+                <div class="text-right hidden sm:block">
+                    <span class="text-[10px] text-neutral-400 block">Total Periode</span>
+                    <span class="text-xs font-bold text-neutral-800">
+                        {{ formatIDR(totalPeriodSales) }}
+                    </span>
+                </div>
+                <CardSourceLink :href="sourceLink" label="Laporan" />
             </div>
         </div>
 
-        <div class="relative w-full h-[220px] sm:h-[260px]">
+        <div class="relative w-full h-[200px] sm:h-[235px]">
             <canvas ref="chartCanvas" class="w-full h-full" />
         </div>
     </div>
@@ -32,6 +35,7 @@ import { Chart } from 'chart.js/auto'
 import { formatIDR } from '@/Composable/currency-format'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faChartLine } from '@fortawesome/free-solid-svg-icons'
+import CardSourceLink from './CardSourceLink.vue'
 
 const props = defineProps({
     trend: {
@@ -41,6 +45,10 @@ const props = defineProps({
     periodLabel: {
         type: String,
         default: '',
+    },
+    sourceLink: {
+        type: String,
+        default: null,
     },
 })
 

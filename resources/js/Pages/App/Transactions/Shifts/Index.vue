@@ -107,9 +107,10 @@ const headers = [
         field: 'created_at',
         slot: 'created_at',
         sortable: true,
+        nowrap: true,
     },
-    { label: 'Kasir', field: 'user_id', slot: 'user', sortable: false },
-    { label: 'Outlet', field: 'outlet_id', slot: 'outlet', sortable: false },
+    { label: 'Kasir', field: 'user_id', slot: 'user', sortable: false, nowrap: true },
+    { label: 'Outlet', field: 'outlet_id', slot: 'outlet', sortable: false, nowrap: true },
     { label: 'Perangkat POS', field: 'outlet_device_id', slot: 'outlet_device', sortable: false },
     { label: 'Status', field: 'status', slot: 'status', sortable: true },
     {

@@ -43,7 +43,7 @@
 
                 <div class="hidden sm:block w-px h-6 bg-gray-200" />
 
-                <TopBarBusiness v-can="'business.*'" />
+                <TopBarBusiness v-can="settingBusinessPermissions" />
 
                 <TopBarAccount />
             </div>
@@ -59,6 +59,7 @@ import TopBarNotification from '@/Components/Layout/Header/TopBarNotification.vu
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faBars, faClose } from '@fortawesome/free-solid-svg-icons'
 import { useAppStore } from '@/store/app'
+import { settingBusinessPermissions } from '@/Composable/Sidebar/setting'
 
 const appStore = useAppStore()
 </script>
