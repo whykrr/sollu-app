@@ -5,11 +5,13 @@ namespace App\Services\App\Inventory;
 use App\Enums\InventoryMovementType;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
+use App\Models\Business;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\StockTransfer;
 use App\Models\Outlet;
 use App\Models\User;
 use App\Services\App\Master\ActivityLogService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
 class StockTransferService
@@ -24,10 +26,24 @@ class StockTransferService
     public function createTransfer(array $data, User $creator): StockTransfer
     {
         return DB::transaction(function () use ($data, $creator) {
-            $fromOutlet = Outlet::findOrFail($data['from_outlet_id'] ?? null);
+            $business = $creator->business;
+
+            $fromOutlet = Outlet::query()
+                ->where('business_id', $creator->business_id)
+                ->where('is_active', true)
+                ->findOrFail($data['from_outlet_id'] ?? null);
+            $this->assertUserHasOutletAccess(
+                $creator,
+                $business,
+                'Anda tidak memiliki akses ke outlet asal yang dipilih.',
+                $fromOutlet->id
+            );
             $this->stockFreezeService->assertNotFrozen($fromOutlet);
 
-            $toOutlet = Outlet::findOrFail($data['to_outlet_id'] ?? null);
+            $toOutlet = Outlet::query()
+                ->where('business_id', $creator->business_id)
+                ->where('is_active', true)
+                ->findOrFail($data['to_outlet_id'] ?? null);
             $this->stockFreezeService->assertNotFrozen($toOutlet);
 
             $data['business_id'] = $creator->business_id;
@@ -38,6 +54,10 @@ class StockTransferService
                     ? $data['transfer_mode']
                     : (StockTransferMode::tryFrom($data['transfer_mode']) ?? StockTransferMode::DIRECT))
                 : StockTransferMode::DIRECT;
+
+            if (! $this->userHasOutletAccess($creator, $business, $toOutlet->id)) {
+                $transferMode = StockTransferMode::TWO_STEP;
+            }
             $data['transfer_mode'] = $transferMode->value;
 
             $count = StockTransfer::where('business_id', $creator->business_id)
@@ -179,27 +199,45 @@ class StockTransferService
         });
     }
 
-    public function updateTransfer(StockTransfer $transfer, array $data): StockTransfer
+    public function updateTransfer(StockTransfer $transfer, array $data, ?User $user = null): StockTransfer
     {
-        return DB::transaction(function () use ($transfer, $data) {
+        return DB::transaction(function () use ($transfer, $data, $user) {
             if ($transfer->status !== StockTransferStatus::Pending) {
                 abort(403, 'Hanya transfer berstatus Menunggu yang dapat diubah.');
             }
 
+            $business = $transfer->business ?? $user?->business;
             $fromOutletId = $data['from_outlet_id'] ?? $transfer->from_outlet_id;
             $toOutletId = $data['to_outlet_id'] ?? $transfer->to_outlet_id;
 
-            $fromOutlet = Outlet::find($fromOutletId);
-            if ($fromOutlet) {
-                $this->stockFreezeService->assertNotFrozen($fromOutlet);
+            if ($user !== null) {
+                $this->assertUserHasOutletAccess(
+                    $user,
+                    $business,
+                    'Anda tidak memiliki akses ke outlet asal untuk mengubah mutasi transfer ini.',
+                    (string) $transfer->from_outlet_id,
+                    (string) $fromOutletId
+                );
             }
-            $toOutlet = Outlet::find($toOutletId);
-            if ($toOutlet) {
-                $this->stockFreezeService->assertNotFrozen($toOutlet);
-            }
+
+            $fromOutlet = Outlet::query()
+                ->where('business_id', $transfer->business_id)
+                ->where('is_active', true)
+                ->findOrFail($fromOutletId);
+            $this->stockFreezeService->assertNotFrozen($fromOutlet);
+
+            $toOutlet = Outlet::query()
+                ->where('business_id', $transfer->business_id)
+                ->where('is_active', true)
+                ->findOrFail($toOutletId);
+            $this->stockFreezeService->assertNotFrozen($toOutlet);
 
             if (isset($data['transfer_mode']) && is_string($data['transfer_mode'])) {
                 $data['transfer_mode'] = StockTransferMode::tryFrom($data['transfer_mode'])?->value ?? $data['transfer_mode'];
+            }
+
+            if ($user !== null && ! $this->userHasOutletAccess($user, $business, $toOutlet->id)) {
+                $data['transfer_mode'] = StockTransferMode::TWO_STEP->value;
             }
 
             $transfer->update($data);
@@ -227,15 +265,28 @@ class StockTransferService
                 abort(403, 'Hanya transfer berstatus Menunggu yang dapat disetujui.');
             }
 
+            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $approver->business;
+
+            $this->assertUserHasOutletAccess(
+                $approver,
+                $business,
+                'Anda tidak memiliki akses ke outlet asal untuk menyetujui transfer stok ini.',
+                (string) $transfer->from_outlet_id
+            );
+
             $this->inventorySodService->assertCanApproveTransfer($transfer, $approver);
 
             $this->stockFreezeService->assertNotFrozen($transfer->fromOutlet);
             $this->stockFreezeService->assertNotFrozen($transfer->toOutlet);
 
-            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $approver->business;
+            $effectiveMode = $transfer->transfer_mode;
+            if ($effectiveMode === StockTransferMode::DIRECT && ! $this->userHasOutletAccess($approver, $business, (string) $transfer->to_outlet_id)) {
+                $effectiveMode = StockTransferMode::TWO_STEP;
+                $transfer->transfer_mode = StockTransferMode::TWO_STEP;
+            }
 
             // Mode DIRECT: Langsung mutasi keluar & masuk secara atomik -> status Completed
-            if ($transfer->transfer_mode === StockTransferMode::DIRECT) {
+            if ($effectiveMode === StockTransferMode::DIRECT) {
                 $transfer->load(['items.inventoryItem', 'fromOutlet', 'toOutlet']);
 
                 foreach ($transfer->items as $transferItem) {
@@ -319,6 +370,14 @@ class StockTransferService
                 abort(403, 'Hanya transfer berstatus Menunggu yang dapat ditolak.');
             }
 
+            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $rejecter->business;
+            $this->assertUserHasOutletAccess(
+                $rejecter,
+                $business,
+                'Anda tidak memiliki akses ke outlet asal untuk menolak transfer stok ini.',
+                (string) $transfer->from_outlet_id
+            );
+
             $transfer->update([
                 'status' => StockTransferStatus::Rejected,
                 'notes' => $data['notes'] ?? $transfer->notes,
@@ -342,10 +401,17 @@ class StockTransferService
                 abort(403, 'Hanya transfer berstatus Disetujui yang dapat dikirim.');
             }
 
+            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $shipper->business;
+            $this->assertUserHasOutletAccess(
+                $shipper,
+                $business,
+                'Anda tidak memiliki akses ke outlet asal untuk mengirim transfer stok ini.',
+                (string) $transfer->from_outlet_id
+            );
+
             $this->stockFreezeService->assertNotFrozen($transfer->fromOutlet);
 
             $transfer->load(['items.inventoryItem', 'fromOutlet.business', 'toOutlet']);
-            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $shipper->business;
 
             foreach ($transfer->items as $transferItem) {
                 $invItem = $transferItem->inventoryItem;
@@ -394,13 +460,20 @@ class StockTransferService
                 abort(403, 'Hanya transfer berstatus Dalam Perjalanan yang dapat diterima.');
             }
 
+            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $receiver->business;
+            $this->assertUserHasOutletAccess(
+                $receiver,
+                $business,
+                'Anda tidak memiliki akses ke outlet tujuan untuk menerima transfer stok ini.',
+                (string) $transfer->to_outlet_id
+            );
+
             $this->inventorySodService->assertCanReceiveTransfer($transfer, $receiver);
 
             $this->stockFreezeService->assertNotFrozen($transfer->fromOutlet);
             $this->stockFreezeService->assertNotFrozen($transfer->toOutlet);
 
             $transfer->load(['items.inventoryItem', 'fromOutlet.business', 'toOutlet.business']);
-            $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $receiver->business;
             $fromOutlet = $transfer->fromOutlet;
             $toOutlet = $transfer->toOutlet;
 
@@ -467,6 +540,23 @@ class StockTransferService
 
             $transfer->load(['items.inventoryItem', 'fromOutlet.business', 'toOutlet.business']);
             $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $user->business;
+
+            if ($transfer->status === StockTransferStatus::Completed) {
+                $this->assertUserHasOutletAccess(
+                    $user,
+                    $business,
+                    'Pembatalan (void) transfer stok yang sudah selesai memerlukan akses ke outlet asal dan outlet tujuan.',
+                    (string) $transfer->from_outlet_id,
+                    (string) $transfer->to_outlet_id
+                );
+            } else {
+                $this->assertUserHasOutletAccess(
+                    $user,
+                    $business,
+                    'Anda tidak memiliki akses ke outlet asal untuk membatalkan transfer stok ini.',
+                    (string) $transfer->from_outlet_id
+                );
+            }
             $fromOutlet = $transfer->fromOutlet;
             $toOutlet = $transfer->toOutlet;
 
@@ -577,5 +667,53 @@ class StockTransferService
 
             return $transfer;
         });
+    }
+
+    public function canUserView(StockTransfer $transfer, User $user): bool
+    {
+        $business = $transfer->relationLoaded('business') && $transfer->business
+            ? $transfer->business
+            : $user->business;
+
+        if (! $business || $transfer->business_id !== $business->id) {
+            return false;
+        }
+
+        return $this->userHasOutletAccess($user, $business, (string) $transfer->from_outlet_id)
+            || $this->userHasOutletAccess($user, $business, (string) $transfer->to_outlet_id);
+    }
+
+    public function userHasOutletAccess(User $user, ?Business $business, string ...$outletIds): bool
+    {
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        if (! $business) {
+            return false;
+        }
+
+        $required = array_values(array_unique(array_filter($outletIds)));
+        if ($required === []) {
+            return true;
+        }
+
+        $accessibleCount = $user->outlets()
+            ->where('outlets.business_id', $business->id)
+            ->where('outlets.is_active', true)
+            ->whereIn('outlets.id', $required)
+            ->count();
+
+        return $accessibleCount === count($required);
+    }
+
+    /**
+     * @throws AuthorizationException
+     */
+    protected function assertUserHasOutletAccess(User $user, ?Business $business, string $message, string ...$outletIds): void
+    {
+        if (! $this->userHasOutletAccess($user, $business, ...$outletIds)) {
+            throw new AuthorizationException($message);
+        }
     }
 }

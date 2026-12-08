@@ -24,12 +24,10 @@
                 </div>
             </div>
 
-            <div
-                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-            >
+            <DrawerTableContainer aria-label="Daftar penerimaan barang konversi">
                 <table class="w-full text-xs text-left min-w-[740px] border-collapse">
                     <thead
-                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                     >
                         <tr>
                             <th class="px-2.5 py-2 min-w-[200px]">Barang Tujuan</th>
@@ -94,7 +92,7 @@
                         </tr>
                     </tbody>
                 </table>
-            </div>
+            </DrawerTableContainer>
         </form>
 
         <Teleport to="#popUpFooter">
@@ -132,6 +130,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faSpinner } from '@fortawesome/free-solid-svg-icons'
 import NumberField from '@/Components/Form/NumberField.vue'
 import TextField from '@/Components/Form/TextField.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { usePopUpStore } from '@/store/popup'
 import { useToastStore } from '@/store/toast'
 

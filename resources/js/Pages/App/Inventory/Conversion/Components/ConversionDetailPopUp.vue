@@ -105,15 +105,13 @@
             <!-- Tabel Detail Read-Only (Single-Line Horizontally-Scrollable Table) -->
             <div>
                 <h4 class="font-bold text-xs text-slate-700 mb-1.5">Daftar Barang Konversi</h4>
-                <div
-                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-                >
+                <DrawerTableContainer aria-label="Rincian barang konversi stok">
                     <table
                         class="w-full text-xs text-left border-collapse"
                         :class="showHppColumns ? 'min-w-[820px]' : 'min-w-[620px]'"
                     >
                         <thead
-                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 min-w-[200px]">Barang Sumber</th>
@@ -212,7 +210,7 @@
                             </tr>
                         </tbody>
                     </table>
-                </div>
+                </DrawerTableContainer>
             </div>
         </div>
 
@@ -244,7 +242,7 @@
                 <div class="flex items-center gap-2">
                     <template v-if="conversion.status === $enums.StockConversionStatus.Draft">
                         <button
-                            v-if="can($enums.PermissionEnum.INVENTORY_CONVERSION_DELETE)"
+                            v-if="canDeleteDraft"
                             type="button"
                             class="btn btn-outline-danger btn-sm h-[30px] cursor-pointer"
                             @click="confirmDelete"
@@ -252,7 +250,7 @@
                             Hapus Draf
                         </button>
                         <button
-                            v-if="can($enums.PermissionEnum.INVENTORY_CONVERSION_UPDATE)"
+                            v-if="canEditDraft"
                             type="button"
                             class="btn btn-main btn-sm h-[30px] cursor-pointer"
                             @click="emit('openEdit', conversion)"
@@ -261,13 +259,9 @@
                         </button>
                     </template>
 
-                    <template
-                        v-if="
-                            conversion.status === $enums.StockConversionStatus.PendingApproval &&
-                            can($enums.PermissionEnum.INVENTORY_CONVERSION_VALIDATE)
-                        "
-                    >
+                    <template v-if="conversion.status === $enums.StockConversionStatus.PendingApproval">
                         <button
+                            v-if="canReject"
                             type="button"
                             class="btn btn-outline-danger btn-sm h-[30px] cursor-pointer"
                             @click="confirmReject"
@@ -275,6 +269,7 @@
                             Tolak
                         </button>
                         <button
+                            v-if="canApprove"
                             type="button"
                             class="btn btn-main btn-sm h-[30px] cursor-pointer"
                             @click="confirmApprove"
@@ -284,10 +279,7 @@
                     </template>
 
                     <button
-                        v-if="
-                            conversion.status === $enums.StockConversionStatus.WaitingReceipt &&
-                            can($enums.PermissionEnum.INVENTORY_CONVERSION_RECEIVE)
-                        "
+                        v-if="canReceiveConversion"
                         type="button"
                         class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
                         @click="emit('openReceive', conversion)"
@@ -308,6 +300,7 @@ import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faBan, faBoxOpen, faFilePdf } from '@fortawesome/free-solid-svg-icons'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
@@ -327,7 +320,7 @@ const props = defineProps({
 
 const emit = defineEmits(['refresh', 'openEdit', 'openReceive'])
 
-const { can } = useAuth()
+const { can, outlets: userOutlets, isRoot } = useAuth()
 const { getLabel, getColor, enums } = useEnum()
 const modalStore = useModalStore()
 const popUpStore = usePopUpStore()
@@ -335,6 +328,13 @@ const popUpStore = usePopUpStore()
 const isLoading = ref(true)
 const conversion = ref(null)
 const serverCanViewHpp = ref(null)
+const capabilities = ref(null)
+
+const hasOutletAccess = outletId => {
+    if (isRoot.value) return true
+    if (!outletId) return false
+    return (userOutlets.value || []).some(o => String(o.id) === String(outletId))
+}
 
 const showHppColumns = computed(() =>
     serverCanViewHpp.value !== null ? serverCanViewHpp.value : props.canViewHpp
@@ -378,13 +378,69 @@ const canDownloadPdf = computed(() => {
 
 const canVoid = computed(() => {
     if (!conversion.value) return false
-    const allowedStatus = ['pending_approval', 'waiting_receipt', 'completed'].includes(
-        conversion.value.status
-    )
+    if (capabilities.value) return Boolean(capabilities.value.can_void)
+    const status = conversion.value.status
+    const allowedStatus = ['pending_approval', 'waiting_receipt', 'completed'].includes(status)
+    const hasPerm =
+        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_DELETE) ||
+        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_VALIDATE)
+    if (!allowedStatus || !hasPerm) return false
+    if (status === 'completed' && conversion.value.is_cross_outlet) {
+        return (
+            hasOutletAccess(conversion.value.from_outlet_id) &&
+            hasOutletAccess(conversion.value.to_outlet_id)
+        )
+    }
+    return hasOutletAccess(conversion.value.from_outlet_id)
+})
+
+const canDeleteDraft = computed(() => {
+    if (!conversion.value) return false
+    if (capabilities.value) return Boolean(capabilities.value.can_delete)
     return (
-        allowedStatus &&
-        (can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_DELETE) ||
-            can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_VALIDATE))
+        conversion.value.status === enums.value?.StockConversionStatus?.Draft &&
+        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_DELETE) &&
+        hasOutletAccess(conversion.value.from_outlet_id)
+    )
+})
+
+const canEditDraft = computed(() => {
+    if (!conversion.value) return false
+    if (capabilities.value) return Boolean(capabilities.value.can_edit)
+    return (
+        conversion.value.status === enums.value?.StockConversionStatus?.Draft &&
+        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_UPDATE) &&
+        hasOutletAccess(conversion.value.from_outlet_id)
+    )
+})
+
+const canApprove = computed(() => {
+    if (!conversion.value) return false
+    if (capabilities.value) return Boolean(capabilities.value.can_approve)
+    return (
+        conversion.value.status === enums.value?.StockConversionStatus?.PendingApproval &&
+        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_VALIDATE) &&
+        hasOutletAccess(conversion.value.from_outlet_id)
+    )
+})
+
+const canReject = computed(() => {
+    if (!conversion.value) return false
+    if (capabilities.value) return Boolean(capabilities.value.can_reject)
+    return (
+        conversion.value.status === enums.value?.StockConversionStatus?.PendingApproval &&
+        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_VALIDATE) &&
+        hasOutletAccess(conversion.value.from_outlet_id)
+    )
+})
+
+const canReceiveConversion = computed(() => {
+    if (!conversion.value) return false
+    if (capabilities.value) return Boolean(capabilities.value.can_receive)
+    return (
+        conversion.value.status === enums.value?.StockConversionStatus?.WaitingReceipt &&
+        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_RECEIVE) &&
+        hasOutletAccess(conversion.value.to_outlet_id)
     )
 })
 
@@ -499,6 +555,7 @@ onMounted(async () => {
     try {
         const res = await axios.get(route('inventory.conversions.show', props.conversionId))
         conversion.value = res.data?.data || null
+        capabilities.value = res.data?.capabilities || null
         if (typeof res.data?.can_view_hpp === 'boolean') {
             serverCanViewHpp.value = res.data.can_view_hpp
         }

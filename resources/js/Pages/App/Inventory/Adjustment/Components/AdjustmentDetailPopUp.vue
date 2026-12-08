@@ -86,12 +86,10 @@
 
             <div>
                 <h4 class="font-bold text-xs text-slate-700 mb-1.5">Daftar Barang Penyesuaian</h4>
-                <div
-                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-                >
+                <DrawerTableContainer aria-label="Rincian barang penyesuaian stok">
                     <table class="w-full text-xs text-left min-w-[640px] border-collapse">
                         <thead
-                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 min-w-[210px]">Barang</th>
@@ -179,7 +177,7 @@
                             </tr>
                         </tbody>
                     </table>
-                </div>
+                </DrawerTableContainer>
             </div>
         </div>
 
@@ -299,6 +297,7 @@ import {
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import ReasonPromptModal from '@/Components/Modals/ReasonPromptModal.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'

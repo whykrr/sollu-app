@@ -13,15 +13,37 @@ class ExportStockJob extends AbstractExcelExportJob
 
     protected $filters;
 
-    public function __construct(User $user, $businessId, array $filters = [])
+    protected bool $canViewCost;
+
+    public function __construct(User $user, $businessId, array $filters = [], bool $canViewCost = false)
     {
         parent::__construct($user);
         $this->businessId = $businessId;
         $this->filters = $filters;
+        $this->canViewCost = $canViewCost;
     }
 
     public function getQuery()
     {
+        $columns = [
+            'inventory_balances.current_stock',
+            'inventory_balances.minimum_stock',
+            DB::raw('COALESCE(inventory_items.name, product_items.name) as item_name'),
+            'product_items.item_type',
+            'product_items.sku',
+            'product_items.barcode',
+            'inventory_items.is_active',
+            'uoms.name as uom_name',
+            'uoms.code as uom_code',
+            'outlets.name as outlet_name',
+            'product_categories.name as category_name',
+        ];
+
+        if ($this->canViewCost) {
+            $columns[] = 'inventory_balances.last_purchase_cost';
+            $columns[] = 'inventory_balances.average_cost';
+        }
+
         $stockQuery = InventoryBalance::query()
             ->where('inventory_balances.business_id', $this->businessId)
             ->join('inventory_items', 'inventory_balances.inventory_item_id', '=', 'inventory_items.id')
@@ -30,19 +52,7 @@ class ExportStockJob extends AbstractExcelExportJob
             ->leftJoin('products', 'product_items.product_id', '=', 'products.id')
             ->leftJoin('product_categories', 'products.product_category_id', '=', 'product_categories.id')
             ->join('outlets', 'inventory_balances.outlet_id', '=', 'outlets.id')
-            ->select([
-                'inventory_balances.current_stock',
-                'inventory_balances.minimum_stock',
-                DB::raw('COALESCE(inventory_items.name, product_items.name) as item_name'),
-                'product_items.item_type',
-                'product_items.sku',
-                'product_items.barcode',
-                'inventory_items.is_active',
-                'uoms.name as uom_name',
-                'uoms.code as uom_code',
-                'outlets.name as outlet_name',
-                'product_categories.name as category_name',
-            ]);
+            ->select($columns);
 
         if (! empty($this->filters['outlet_id'])) {
             $stockQuery->where('inventory_balances.outlet_id', $this->filters['outlet_id']);
@@ -95,6 +105,10 @@ class ExportStockJob extends AbstractExcelExportJob
             'minimum_stock' => 'inventory_balances.minimum_stock',
             'updated_at' => 'inventory_balances.updated_at',
         ];
+        if ($this->canViewCost) {
+            $allowedSorts['last_purchase_cost'] = 'inventory_balances.last_purchase_cost';
+            $allowedSorts['average_cost'] = 'inventory_balances.average_cost';
+        }
         $sort = $allowedSorts[$this->filters['sort'] ?? 'item_name'] ?? 'product_items.name';
         $direction = in_array(strtolower((string) ($this->filters['direction'] ?? 'asc')), ['asc', 'desc'], true)
             ? strtolower((string) ($this->filters['direction'] ?? 'asc'))
@@ -105,7 +119,7 @@ class ExportStockJob extends AbstractExcelExportJob
 
     public function getHeaders(): array
     {
-        return [
+        $headers = [
             'Outlet',
             'Nama',
             'SKU',
@@ -117,6 +131,13 @@ class ExportStockJob extends AbstractExcelExportJob
             'Stok Saat Ini',
             'Status',
         ];
+
+        if ($this->canViewCost) {
+            $headers[] = 'Harga Beli Terakhir';
+            $headers[] = 'HPP (Rata-rata)';
+        }
+
+        return $headers;
     }
 
     public function mapRow($row): array
@@ -128,7 +149,7 @@ class ExportStockJob extends AbstractExcelExportJob
             $status = 'Menipis';
         }
 
-        return [
+        $mapped = [
             $row->outlet_name ?? '-',
             $row->item_name ?? '-',
             $row->sku ?? '-',
@@ -140,6 +161,13 @@ class ExportStockJob extends AbstractExcelExportJob
             (float) $row->current_stock,
             $status,
         ];
+
+        if ($this->canViewCost) {
+            $mapped[] = $row->last_purchase_cost !== null ? (float) $row->last_purchase_cost : '-';
+            $mapped[] = (float) ($row->average_cost ?? 0);
+        }
+
+        return $mapped;
     }
 
     public function getModuleName(): string

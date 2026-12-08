@@ -3,6 +3,7 @@
 namespace App\Services\App\Inventory;
 
 use App\Enums\InventoryMovementType;
+use App\Enums\PermissionEnum;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
 use App\Models\Business;
@@ -14,6 +15,7 @@ use App\Models\Outlet;
 use App\Models\User;
 use App\Services\App\Master\ActivityLogService;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -50,7 +52,7 @@ class StockConversionService
 
             $this->assertValidLineItems($business, $fromOutlet, $toOutlet, $data['items']);
 
-            $conversionMode = $business->getStockConversionMode();
+            $conversionMode = $this->resolveEffectiveConversionMode($business, $fromOutlet, $toOutlet, $user);
             $saveAsDraft = (bool) ($data['is_draft'] ?? false);
             $requiresSupervision = ! $saveAsDraft
                 && ! $this->inventorySodService->canBypass($business, $user)
@@ -138,6 +140,13 @@ class StockConversionService
             /** @var Business $business */
             $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($user);
 
+            $this->assertUserHasOutletAccess(
+                $user,
+                $business,
+                'Anda tidak memiliki akses ke outlet asal untuk mengubah draf konversi stok ini.',
+                (string) $conversion->from_outlet_id
+            );
+
             [$fromOutlet, $toOutlet] = $this->resolveAndValidateOutlets(
                 business: $business,
                 fromOutletId: $data['from_outlet_id'] ?? $conversion->from_outlet_id,
@@ -147,7 +156,7 @@ class StockConversionService
 
             $this->assertValidLineItems($business, $fromOutlet, $toOutlet, $data['items']);
 
-            $conversionMode = $business->getStockConversionMode();
+            $conversionMode = $this->resolveEffectiveConversionMode($business, $fromOutlet, $toOutlet, $user);
             $saveAsDraft = (bool) ($data['is_draft'] ?? true);
             $requiresSupervision = ! $saveAsDraft
                 && ! $this->inventorySodService->canBypass($business, $user)
@@ -209,6 +218,14 @@ class StockConversionService
             throw new \DomainException('Hanya konversi stok berstatus Draf yang dapat dihapus.');
         }
 
+        $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($user);
+        $this->assertUserHasOutletAccess(
+            $user,
+            $business,
+            'Anda tidak memiliki akses ke outlet asal untuk menghapus draf konversi stok ini.',
+            (string) $conversion->from_outlet_id
+        );
+
         DB::transaction(function () use ($conversion, $user) {
             $this->activityLogService->log($conversion, 'deleted', $user);
             $conversion->items()->delete();
@@ -227,14 +244,29 @@ class StockConversionService
             throw new \DomainException('Hanya konversi stok berstatus Pengajuan yang dapat disetujui.');
         }
 
+        $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($approver);
+        $this->assertUserHasOutletAccess(
+            $approver,
+            $business,
+            'Anda tidak memiliki akses ke outlet asal untuk menyetujui konversi stok ini.',
+            (string) $conversion->from_outlet_id
+        );
+
         $this->inventorySodService->assertCanApproveConversion($conversion, $approver);
 
-        return DB::transaction(function () use ($conversion, $approver) {
+        return DB::transaction(function () use ($conversion, $approver, $business) {
             $conversion->load(['fromOutlet', 'toOutlet', 'items.sourceInventoryItem', 'items.targetInventoryItem']);
 
             $this->stockFreezeService->assertNotFrozen($conversion->fromOutlet);
 
-            if ($conversion->conversion_mode === StockConversionMode::DIRECT) {
+            $effectiveMode = $conversion->conversion_mode;
+            if ($conversion->isCrossOutletConversion()
+                && $effectiveMode === StockConversionMode::DIRECT
+                && ! $this->userHasOutletAccess($approver, $business, (string) $conversion->to_outlet_id)) {
+                $effectiveMode = StockConversionMode::WITH_RECEIPT;
+            }
+
+            if ($effectiveMode === StockConversionMode::DIRECT) {
                 if ($conversion->toOutlet->id !== $conversion->fromOutlet->id) {
                     $this->stockFreezeService->assertNotFrozen($conversion->toOutlet);
                 }
@@ -261,6 +293,7 @@ class StockConversionService
             $this->applySourceDeduction($conversion, $approver);
 
             $conversion->update([
+                'conversion_mode' => StockConversionMode::WITH_RECEIPT,
                 'status' => StockConversionStatus::WaitingReceipt,
                 'requires_approval' => true,
                 'approved_by' => $approver->id,
@@ -283,6 +316,14 @@ class StockConversionService
         if ($conversion->status !== StockConversionStatus::PendingApproval) {
             throw new \DomainException('Hanya konversi stok berstatus Pengajuan yang dapat ditolak.');
         }
+
+        $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($rejecter);
+        $this->assertUserHasOutletAccess(
+            $rejecter,
+            $business,
+            'Anda tidak memiliki akses ke outlet asal untuk menolak pengajuan konversi stok ini.',
+            (string) $conversion->from_outlet_id
+        );
 
         return DB::transaction(function () use ($conversion, $notes, $rejecter) {
             $conversion->update([
@@ -310,6 +351,14 @@ class StockConversionService
         if ($conversion->status !== StockConversionStatus::WaitingReceipt) {
             throw new \DomainException('Hanya konversi stok berstatus Menunggu Penerimaan yang dapat dikonfirmasi.');
         }
+
+        $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($receiver);
+        $this->assertUserHasOutletAccess(
+            $receiver,
+            $business,
+            'Anda tidak memiliki akses ke outlet tujuan untuk mengonfirmasi penerimaan konversi stok ini.',
+            (string) $conversion->to_outlet_id
+        );
 
         $this->inventorySodService->assertCanReceiveConversion($conversion, $receiver);
 
@@ -390,6 +439,24 @@ class StockConversionService
     {
         if (in_array($conversion->status, [StockConversionStatus::Draft, StockConversionStatus::Rejected, StockConversionStatus::Voided], true)) {
             throw new \DomainException('Konversi stok dengan status ini tidak dapat dibatalkan.');
+        }
+
+        $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($user);
+        if ($conversion->status === StockConversionStatus::Completed && $conversion->isCrossOutletConversion()) {
+            $this->assertUserHasOutletAccess(
+                $user,
+                $business,
+                'Pembatalan (void) konversi lintas outlet yang sudah selesai memerlukan akses ke outlet asal dan outlet tujuan.',
+                (string) $conversion->from_outlet_id,
+                (string) $conversion->to_outlet_id
+            );
+        } else {
+            $this->assertUserHasOutletAccess(
+                $user,
+                $business,
+                'Anda tidak memiliki akses ke outlet asal untuk membatalkan konversi stok ini.',
+                (string) $conversion->from_outlet_id
+            );
         }
 
         return DB::transaction(function () use ($conversion, $user, $reason) {
@@ -697,6 +764,147 @@ class StockConversionService
     }
 
     /**
+     * Check whether the user is allowed to view a stock conversion document (root or involved outlet).
+     */
+    public function canUserView(StockConversion $conversion, User $user): bool
+    {
+        $business = $conversion->relationLoaded('business') && $conversion->business
+            ? $conversion->business
+            : $this->resolveBusiness($user);
+
+        if (! $business || $conversion->business_id !== $business->id) {
+            return false;
+        }
+
+        return $this->userHasOutletAccess($user, $business, (string) $conversion->from_outlet_id)
+            || $this->userHasOutletAccess($user, $business, (string) $conversion->to_outlet_id);
+    }
+
+    /**
+     * Resolve per-action capabilities for UI/API parity based on RBAC, outlet ownership, and SoD.
+     *
+     * @return array<string, bool>
+     */
+    public function resolveActionCapabilities(StockConversion $conversion, User $user): array
+    {
+        $business = $conversion->relationLoaded('business') && $conversion->business
+            ? $conversion->business
+            : $this->resolveBusiness($user);
+
+        $status = $conversion->status instanceof StockConversionStatus
+            ? $conversion->status
+            : StockConversionStatus::tryFrom((string) $conversion->status);
+
+        $hasFromAccess = $business !== null && $this->userHasOutletAccess($user, $business, (string) $conversion->from_outlet_id);
+        $hasToAccess = $business !== null && $this->userHasOutletAccess($user, $business, (string) $conversion->to_outlet_id);
+        $isCross = $conversion->isCrossOutletConversion();
+
+        $canView = $user->can(PermissionEnum::INVENTORY_CONVERSION_VIEW->value) && ($hasFromAccess || $hasToAccess);
+
+        $canEdit = $status === StockConversionStatus::Draft
+            && $user->can(PermissionEnum::INVENTORY_CONVERSION_UPDATE->value)
+            && $hasFromAccess;
+
+        $canDelete = $status === StockConversionStatus::Draft
+            && $user->can(PermissionEnum::INVENTORY_CONVERSION_DELETE->value)
+            && $hasFromAccess;
+
+        $sodSupervision = $business !== null && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_conversion');
+        $canBypassSod = $business !== null && $this->inventorySodService->canBypass($business, $user);
+
+        $hasApprovePerm = $sodSupervision
+            ? $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value)
+            : ($user->can(PermissionEnum::INVENTORY_CONVERSION_UPDATE->value) || $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value));
+
+        $notSelfCreatorForApprove = ! $sodSupervision || $canBypassSod || $conversion->created_by !== $user->id;
+        $canApprove = $status === StockConversionStatus::PendingApproval
+            && $hasFromAccess
+            && $hasApprovePerm
+            && $notSelfCreatorForApprove;
+
+        $canReject = $status === StockConversionStatus::PendingApproval
+            && $hasFromAccess
+            && $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value)
+            && $notSelfCreatorForApprove;
+
+        $sodReceive = $business !== null && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_conversion_receive');
+        $notSelfCreatorForReceive = ! $sodReceive || $canBypassSod || $conversion->created_by !== $user->id;
+        $canReceive = $status === StockConversionStatus::WaitingReceipt
+            && $hasToAccess
+            && $user->can(PermissionEnum::INVENTORY_CONVERSION_RECEIVE->value)
+            && $notSelfCreatorForReceive;
+
+        $hasVoidPerm = $user->can(PermissionEnum::INVENTORY_CONVERSION_DELETE->value)
+            || $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value);
+        $hasVoidOutletAccess = match ($status) {
+            StockConversionStatus::PendingApproval, StockConversionStatus::WaitingReceipt => $hasFromAccess,
+            StockConversionStatus::Completed => $isCross ? ($hasFromAccess && $hasToAccess) : $hasFromAccess,
+            default => false,
+        };
+
+        return [
+            'has_from_access' => $hasFromAccess,
+            'has_to_access' => $hasToAccess,
+            'can_view' => $canView,
+            'can_edit' => $canEdit,
+            'can_delete' => $canDelete,
+            'can_approve' => $canApprove,
+            'can_reject' => $canReject,
+            'can_receive' => $canReceive,
+            'can_void' => $hasVoidPerm && $hasVoidOutletAccess,
+        ];
+    }
+
+    /**
+     * Check whether user has access to all specified active outlets in the business.
+     */
+    public function userHasOutletAccess(User $user, ?Business $business, string ...$outletIds): bool
+    {
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        if (! $business) {
+            return false;
+        }
+
+        $required = array_values(array_unique(array_filter($outletIds)));
+        if ($required === []) {
+            return true;
+        }
+
+        $accessibleCount = $user->outlets()
+            ->where('outlets.business_id', $business->id)
+            ->where('outlets.is_active', true)
+            ->whereIn('outlets.id', $required)
+            ->count();
+
+        return $accessibleCount === count($required);
+    }
+
+    /**
+     * @throws AuthorizationException
+     */
+    protected function assertUserHasOutletAccess(User $user, ?Business $business, string $message, string ...$outletIds): void
+    {
+        if (! $this->userHasOutletAccess($user, $business, ...$outletIds)) {
+            throw new AuthorizationException($message);
+        }
+    }
+
+    /**
+     * Force WITH_RECEIPT whenever creator lacks access to destination outlet in a cross-outlet conversion.
+     */
+    protected function resolveEffectiveConversionMode(Business $business, Outlet $fromOutlet, Outlet $toOutlet, User $user): StockConversionMode
+    {
+        if ($fromOutlet->id !== $toOutlet->id && ! $this->userHasOutletAccess($user, $business, $toOutlet->id)) {
+            return StockConversionMode::WITH_RECEIPT;
+        }
+
+        return $business->getStockConversionMode();
+    }
+
+    /**
      * @return array{0: Outlet, 1: Outlet}
      */
     protected function resolveAndValidateOutlets(Business $business, string $fromOutletId, string $toOutletId, User $user): array
@@ -717,18 +925,12 @@ class StockConversionService
             throw new \DomainException('Konversi stok lintas outlet belum diaktifkan. Aktifkan terlebih dahulu di Pengaturan Inventori.');
         }
 
-        if (! $user->is_root_user) {
-            $requiredOutletIds = array_values(array_unique([$fromOutlet->id, $toOutlet->id]));
-            $accessibleCount = $user->outlets()
-                ->where('outlets.business_id', $business->id)
-                ->where('outlets.is_active', true)
-                ->whereIn('outlets.id', $requiredOutletIds)
-                ->count();
-
-            if ($accessibleCount < count($requiredOutletIds)) {
-                throw new \DomainException('Anda tidak memiliki akses ke outlet yang dipilih.');
-            }
-        }
+        $this->assertUserHasOutletAccess(
+            $user,
+            $business,
+            'Anda tidak memiliki akses ke outlet asal yang dipilih.',
+            $fromOutlet->id
+        );
 
         return [$fromOutlet, $toOutlet];
     }

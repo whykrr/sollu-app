@@ -135,6 +135,7 @@
                     <button
                         v-if="
                             row.status === 'in_transit' &&
+                            hasOutletAccess(row.to_outlet_id) &&
                             (!currentOutletId || row.to_outlet_id === currentOutletId)
                         "
                         type="button"
@@ -197,8 +198,14 @@ import { useEnum } from '@/Composable/useEnum'
 
 const page = usePage()
 const popUpStore = usePopUpStore()
-const { can: _can } = useAuth()
+const { can: _can, outlets: userOutlets, isRoot } = useAuth()
 const { getLabel, getColor } = useEnum()
+
+const hasOutletAccess = outletId => {
+    if (isRoot.value) return true
+    if (!outletId) return false
+    return (userOutlets.value || []).some(o => String(o.id) === String(outletId))
+}
 
 const props = defineProps({
     transfers: {
@@ -208,6 +215,10 @@ const props = defineProps({
     filters: {
         type: Object,
         default: () => ({}),
+    },
+    businessOutlets: {
+        type: Array,
+        default: () => [],
     },
 })
 
@@ -285,6 +296,9 @@ const openForm = () => {
         title: 'Buat Mutasi Stok',
         size: 'xl',
         component: TransferForm,
+        props: {
+            businessOutlets: props.businessOutlets,
+        },
         events: {
             refresh: refreshData,
         },

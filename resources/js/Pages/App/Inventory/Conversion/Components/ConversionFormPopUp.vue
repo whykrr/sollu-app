@@ -17,21 +17,24 @@
                 <span
                     class="badge text-[11px]"
                     :class="
-                        conversionSettings.workflow_mode === 'with_receipt'
-                            ? 'badge-purple'
-                            : 'badge-info'
+                        effectiveWorkflowMode === 'with_receipt' ? 'badge-purple' : 'badge-info'
                     "
                 >
                     {{
-                        conversionSettings.workflow_mode === 'with_receipt'
-                            ? 'Opsi 2: Konfirmasi Terima'
+                        effectiveWorkflowMode === 'with_receipt'
+                            ? isForcedWithReceipt
+                                ? 'Opsi 2: Konfirmasi Terima (Otomatis Lintas Outlet)'
+                                : 'Opsi 2: Konfirmasi Terima'
                             : 'Opsi 1: Langsung Selesai'
                     }}
                 </span>
             </div>
 
-            <!-- Pilihan Arah Outlet (hanya jika Lintas Outlet diaktifkan & outlet > 1) -->
-            <div v-if="allowCrossOutletConversion && outletOptions.length > 1" class="space-y-2">
+            <!-- Pilihan Arah Outlet (hanya jika Lintas Outlet diaktifkan & outlet bisnis > 1) -->
+            <div
+                v-if="allowCrossOutletConversion && destinationOutletCandidates.length > 1"
+                class="space-y-2"
+            >
                 <label class="block text-xs font-semibold text-slate-700">Lokasi Konversi</label>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
@@ -164,16 +167,13 @@
                 </div>
 
                 <!-- Single-Line Horizontally-Scrollable Table (Rule 04) -->
-                <div
-                    v-else
-                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-                >
+                <DrawerTableContainer v-else aria-label="Daftar baris konversi stok">
                     <table
                         class="w-full text-xs text-left border-collapse"
                         :class="canViewHpp ? 'min-w-[1080px]' : 'min-w-[920px]'"
                     >
                         <thead
-                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
@@ -497,7 +497,7 @@
                             </tr>
                         </tbody>
                     </table>
-                </div>
+                </DrawerTableContainer>
 
                 <!-- Ringkasan Nilai HPP di luar container table -->
                 <div
@@ -565,6 +565,7 @@ import NumberField from '@/Components/Form/NumberField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
 import Switch from '@/Components/Form/Switch.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { useAuth } from '@/Composable/useAuth'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 import { useToastStore } from '@/store/toast'
@@ -590,6 +591,10 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    businessOutlets: {
+        type: Array,
+        default: () => [],
+    },
     canViewHpp: {
         type: Boolean,
         default: false,
@@ -598,7 +603,7 @@ const props = defineProps({
 
 const emit = defineEmits(['refresh'])
 
-const { outlets: userOutlets, selectedOutlet } = useAuth()
+const { outlets: userOutlets, selectedOutlet, isRoot } = useAuth()
 const toastStore = useToastStore()
 
 const isLoading = ref(false)
@@ -613,6 +618,14 @@ const outletOptions = computed(() =>
         label: o.name,
     }))
 )
+
+const destinationOutletCandidates = computed(() => {
+    const source = props.businessOutlets?.length > 0 ? props.businessOutlets : userOutlets.value || []
+    return source.map(o => ({
+        value: String(o.id),
+        label: o.name,
+    }))
+})
 
 const defaultOutletId = computed(() => {
     if (selectedOutlet.value?.id) return String(selectedOutlet.value.id)
@@ -631,8 +644,30 @@ const form = useForm({
 const { handleCancel, forceClose } = useFormDirtyGuard(form, isReady)
 
 const destinationOutletOptions = computed(() =>
-    outletOptions.value.filter(o => o.value !== String(form.from_outlet_id))
+    destinationOutletCandidates.value.filter(o => o.value !== String(form.from_outlet_id))
 )
+
+const hasDestinationAccess = computed(() => {
+    if (isRoot.value || !isCrossOutlet.value) return true
+    if (!form.to_outlet_id) return true
+    return outletOptions.value.some(o => o.value === String(form.to_outlet_id))
+})
+
+const isForcedWithReceipt = computed(() => {
+    return (
+        isCrossOutlet.value &&
+        Boolean(form.to_outlet_id) &&
+        !hasDestinationAccess.value &&
+        props.conversionSettings?.workflow_mode !== 'with_receipt'
+    )
+})
+
+const effectiveWorkflowMode = computed(() => {
+    if (isCrossOutlet.value && form.to_outlet_id && !hasDestinationAccess.value) {
+        return 'with_receipt'
+    }
+    return props.conversionSettings?.workflow_mode || 'direct'
+})
 
 const effectiveToOutletId = computed(() =>
     isCrossOutlet.value ? form.to_outlet_id : form.from_outlet_id
@@ -645,7 +680,7 @@ const canAddRow = computed(() => {
 })
 
 const activeFlowLabel = computed(() => {
-    const isReceipt = props.conversionSettings?.workflow_mode === 'with_receipt'
+    const isReceipt = effectiveWorkflowMode.value === 'with_receipt'
     if (props.requiresSupervision) {
         return isReceipt
             ? 'Draf → Ajukan → Approval → Terima → Selesai'

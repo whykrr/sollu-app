@@ -86,13 +86,10 @@
                 Tidak ada item transfer untuk diverifikasi.
             </div>
 
-            <div
-                v-else
-                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-            >
+            <DrawerTableContainer v-else aria-label="Verifikasi fisik barang diterima">
                 <table class="w-full text-xs text-left min-w-[900px] border-collapse">
                     <thead
-                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                     >
                         <tr>
                             <th class="px-2.5 py-2 w-10 text-center">#</th>
@@ -174,7 +171,7 @@
                         </tr>
                     </tbody>
                 </table>
-            </div>
+            </DrawerTableContainer>
         </div>
 
         <!-- Teleport Drawer Footer -->
@@ -206,6 +203,7 @@ import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 import { useModalStore } from '@/store/notification'
 import NumberField from '@/Components/Form/NumberField.vue'
 import TextField from '@/Components/Form/TextField.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 
 const props = defineProps({
     transferData: Object,

@@ -8,7 +8,7 @@
         </template>
 
         <template #widgets>
-            <StockWidgets :summary="summary" />
+            <StockWidgets :summary="summary" :can-view-cost="showCostColumns" />
         </template>
 
         <template #filter>
@@ -45,6 +45,26 @@
                     <span class="text-xs text-gray-500 font-normal">{{ item.uom }}</span>
                 </span>
             </template>
+            <template #last_purchase_cost="{ item }">
+                <span
+                    v-if="item.last_purchase_cost !== null && item.last_purchase_cost !== undefined"
+                    class="font-medium text-slate-800 whitespace-nowrap"
+                >
+                    {{ formatCurrency(item.last_purchase_cost) }}
+                    <span class="text-[11px] text-slate-400 font-normal">/{{ item.uom }}</span>
+                </span>
+                <span v-else class="text-slate-400">-</span>
+            </template>
+            <template #average_cost="{ item }">
+                <span
+                    v-if="Number(item.average_cost || 0) > 0"
+                    class="font-medium text-slate-800 whitespace-nowrap"
+                >
+                    {{ formatCurrency(item.average_cost) }}
+                    <span class="text-[11px] text-slate-400 font-normal">/{{ item.uom }}</span>
+                </span>
+                <span v-else class="text-slate-400">-</span>
+            </template>
             <template #status="{ item }">
                 <div class="flex items-center gap-1.5">
                     <button
@@ -79,21 +99,26 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { router } from '@inertiajs/vue3'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import Table from '@/Components/Tables/Table.vue'
 import Pagination from '@/Components/Tables/Pagination.vue'
+import { useAuth } from '@/Composable/useAuth'
+import { useEnum } from '@/Composable/useEnum'
+import { usePopUpStore } from '@/store/popup'
+import { useModalStore } from '@/store/notification'
 import StockWidgets from './Components/StockWidgets.vue'
 import StockFilter from './Components/StockFilter.vue'
 import Detail from './Components/Detail.vue'
-import { usePopUpStore } from '@/store/popup'
-import { useModalStore } from '@/store/notification'
 
+const { can } = useAuth()
+const { enums } = useEnum()
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
 
-defineProps({
+const props = defineProps({
     stocks: {
         type: Object,
         default: () => ({ data: [], links: [] }),
@@ -106,35 +131,75 @@ defineProps({
         type: Object,
         default: () => ({}),
     },
+    canViewCost: {
+        type: Boolean,
+        default: false,
+    },
     filters: {
         type: Object,
         default: () => ({}),
     },
 })
 
-const headers = [
-    { label: 'Item', field: 'item_name', sortable: true },
-    { label: 'Outlet', field: 'outlet_name', sortable: false },
-    {
-        label: 'Kategori',
-        field: 'category_name',
-        slot: 'category_name',
-        sortable: false,
-    },
-    {
-        label: 'Min. Stok',
-        field: 'minimum_stock',
-        slot: 'minimum_stock',
-        sortable: false,
-    },
-    {
-        label: 'Stok',
-        field: 'current_stock',
-        slot: 'current_stock',
-        sortable: true,
-    },
-    { label: 'Status', field: 'status', slot: 'status', sortable: false },
-]
+const showCostColumns = computed(
+    () => props.canViewCost && can(enums.PermissionEnum?.INVENTORY_VIEW_COST)
+)
+
+const headers = computed(() => {
+    const base = [
+        { label: 'Item', field: 'item_name', sortable: true, nowrap: true },
+        { label: 'Outlet', field: 'outlet_name', sortable: false, nowrap: true },
+        {
+            label: 'Kategori',
+            field: 'category_name',
+            slot: 'category_name',
+            sortable: false,
+        },
+        {
+            label: 'Min. Stok',
+            field: 'minimum_stock',
+            slot: 'minimum_stock',
+            sortable: false,
+        },
+        {
+            label: 'Stok',
+            field: 'current_stock',
+            slot: 'current_stock',
+            sortable: true,
+        },
+    ]
+
+    if (showCostColumns.value) {
+        base.push(
+            {
+                label: 'Harga Beli Terakhir',
+                field: 'last_purchase_cost',
+                slot: 'last_purchase_cost',
+                sortable: true,
+                show: 'md',
+            },
+            {
+                label: 'HPP',
+                field: 'average_cost',
+                slot: 'average_cost',
+                sortable: true,
+                show: 'lg',
+            }
+        )
+    }
+
+    base.push({ label: 'Status', field: 'status', slot: 'status', sortable: false })
+
+    return base
+})
+
+const formatCurrency = value => {
+    return new Intl.NumberFormat('id-ID', {
+        style: 'currency',
+        currency: 'IDR',
+        maximumFractionDigits: 0,
+    }).format(value || 0)
+}
 
 const openDetail = item => {
     popUpStore.open({
@@ -142,7 +207,10 @@ const openDetail = item => {
         subTitle: item.category_name || item.outlet_name || '',
         size: 'xl',
         component: Detail,
-        props: { item },
+        props: {
+            item,
+            canViewCost: showCostColumns.value,
+        },
     })
 }
 

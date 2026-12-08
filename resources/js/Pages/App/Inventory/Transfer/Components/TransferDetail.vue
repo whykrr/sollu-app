@@ -290,12 +290,10 @@
                     </h3>
                 </div>
 
-                <div
-                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-                >
+                <DrawerTableContainer aria-label="Rincian item transfer stok">
                     <table class="w-full text-xs text-left min-w-[640px] border-collapse">
                         <thead
-                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
@@ -385,7 +383,7 @@
                             </tr>
                         </tbody>
                     </table>
-                </div>
+                </DrawerTableContainer>
             </div>
 
             <!-- In-place Reject Form -->
@@ -570,6 +568,7 @@ import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
 
 const props = defineProps({
@@ -581,7 +580,13 @@ const emit = defineEmits(['openReceive', 'refresh'])
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
 const { getLabel, getColor } = useEnum()
-const { canAny } = useAuth()
+const { canAny, outlets: userOutlets, isRoot } = useAuth()
+
+const hasOutletAccess = outletId => {
+    if (isRoot.value) return true
+    if (!outletId) return false
+    return (userOutlets.value || []).some(o => String(o.id) === String(outletId))
+}
 
 const isMounted = ref(false)
 const loading = ref(false)
@@ -595,6 +600,7 @@ const voidForm = useForm({ void_reason: '' })
 
 // SoD & RBAC Checks
 const canApprove = computed(() => {
+    if (!transferData.value || !hasOutletAccess(transferData.value.from_outlet_id)) return false
     return canAny([
         'inventory.transfer.validate',
         'inventory.transfer.approve',
@@ -603,13 +609,31 @@ const canApprove = computed(() => {
     ])
 })
 
-const canShip = computed(() =>
-    canAny(['inventory.transfer.update', 'inventory.transfer.ship', 'inventory.*', 'business.*'])
-)
-const canReceive = computed(() =>
-    canAny(['inventory.transfer.receive', 'inventory.*', 'business.*'])
-)
-const canVoid = computed(() => canAny(['inventory.transfer.validate', 'inventory.*', 'business.*']))
+const canShip = computed(() => {
+    if (!transferData.value || !hasOutletAccess(transferData.value.from_outlet_id)) return false
+    return canAny(['inventory.transfer.update', 'inventory.transfer.ship', 'inventory.*', 'business.*'])
+})
+const canReceive = computed(() => {
+    if (!transferData.value || !hasOutletAccess(transferData.value.to_outlet_id)) return false
+    return canAny(['inventory.transfer.receive', 'inventory.*', 'business.*'])
+})
+const canVoid = computed(() => {
+    if (!transferData.value) return false
+    const hasPerm = canAny([
+        'inventory.transfer.delete',
+        'inventory.transfer.validate',
+        'inventory.*',
+        'business.*',
+    ])
+    if (!hasPerm) return false
+    if (transferData.value.status === 'completed') {
+        return (
+            hasOutletAccess(transferData.value.from_outlet_id) &&
+            hasOutletAccess(transferData.value.to_outlet_id)
+        )
+    }
+    return hasOutletAccess(transferData.value.from_outlet_id)
+})
 
 const isStepApproved = computed(() => {
     const s = transferData.value?.status

@@ -45,6 +45,14 @@
             <td class="label">Satuan</td>
             <td>: {{ $item->uom->name ?? '-' }}</td>
         </tr>
+        @if(!empty($canViewCost) && isset($balance))
+            <tr>
+                <td class="label">Harga Beli Terakhir</td>
+                <td>: {{ $balance->last_purchase_cost !== null ? 'Rp ' . number_format((float) $balance->last_purchase_cost, 0, ',', '.') : '-' }}</td>
+                <td class="label">HPP Saat Ini</td>
+                <td>: {{ (float) ($balance->average_cost ?? 0) > 0 ? 'Rp ' . number_format((float) $balance->average_cost, 0, ',', '.') : '-' }}</td>
+            </tr>
+        @endif
     </table>
 
     <table class="table-data">
@@ -55,6 +63,9 @@
                 <th>Jenis Mutasi</th>
                 <th class="text-right">Perubahan Qty</th>
                 <th class="text-right">Stok Akhir</th>
+                @if(!empty($canViewCost))
+                    <th class="text-right">Biaya / HPP</th>
+                @endif
                 <th>User / Catatan</th>
             </tr>
         </thead>
@@ -74,6 +85,11 @@
                         @endif
                     </td>
                     <td class="text-right">{{ number_format($movement->stock_after, 2) }}</td>
+                    @if(!empty($canViewCost))
+                        <td class="text-right">
+                            {{ (float) ($movement->unit_cost ?? 0) > 0 ? 'Rp ' . number_format((float) $movement->unit_cost, 0, ',', '.') : '-' }}
+                        </td>
+                    @endif
                     <td>
                         {{ $movement->creator->name ?? '-' }}
                         @if($movement->description)
@@ -85,7 +101,7 @@
             
             @if($movements->isEmpty())
             <tr>
-                <td colspan="6" class="text-center">Tidak ada mutasi dalam 30 hari terakhir.</td>
+                <td colspan="{{ !empty($canViewCost) ? 7 : 6 }}" class="text-center">Tidak ada mutasi dalam 30 hari terakhir.</td>
             </tr>
             @endif
         </tbody>

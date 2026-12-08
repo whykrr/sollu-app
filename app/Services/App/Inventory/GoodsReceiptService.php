@@ -134,8 +134,22 @@ class GoodsReceiptService
                     user: $receiver
                 );
 
-                // 4. Update riwayat harga beli terakhir pada supplier
+                // 3b. Simpan harga beli terakhir murni pada saldo outlet (per satuan dasar)
+                $receivedAt = $receipt->received_at ?? now();
+                InventoryBalance::query()
+                    ->where('business_id', $business->id)
+                    ->where('outlet_id', $outlet->id)
+                    ->where('inventory_item_id', $poItem->inventory_item_id)
+                    ->update([
+                        'last_purchase_cost' => $unitCost,
+                        'last_purchased_at' => $receivedAt,
+                    ]);
+
+                // 4. Update riwayat harga beli terakhir pada supplier (lengkap dengan UOM & konversi)
                 if ($po->supplier_id) {
+                    $purchaseUomId = $input['uom_id'] ?? $poItem->uom_id ?? $poItem->inventoryItem?->uom_id;
+                    $grossBasePrice = $conversionFactor > 0 ? ($unitPurchasePrice / $conversionFactor) : $unitPurchasePrice;
+
                     DB::table('supplier_inventory_items')->updateOrInsert(
                         [
                             'supplier_id' => $po->supplier_id,
@@ -143,6 +157,10 @@ class GoodsReceiptService
                         ],
                         [
                             'last_purchase_price' => $unitPurchasePrice,
+                            'last_purchase_uom_id' => $purchaseUomId,
+                            'last_conversion_factor' => $conversionFactor,
+                            'last_purchase_base_price' => $grossBasePrice,
+                            'last_purchased_at' => $receivedAt,
                         ]
                     );
                 }
@@ -247,6 +265,10 @@ class GoodsReceiptService
             $receipt->notes = trim(($receipt->notes ? $receipt->notes."\n" : '').'Dibatalkan oleh '.$voider->name.($reason ? ': '.$reason : ''));
             $receipt->save();
 
+            // 4b. Rekonsiliasi harga beli terakhir ke penerimaan completed sebelumnya (atau null)
+            $affectedItemIds = $receipt->items->pluck('inventory_item_id')->unique()->values()->all();
+            $this->reconcileLastPurchaseAfterVoid($business->id, $outlet->id, $po?->supplier_id, $affectedItemIds);
+
             // 5. Evaluasi ulang status PO
             if ($po) {
                 $po->refresh();
@@ -271,5 +293,107 @@ class GoodsReceiptService
 
             return $receipt;
         });
+    }
+
+    /**
+     * Rekonsiliasi kolom harga beli terakhir pada saldo outlet dan supplier setelah penerimaan di-void.
+     *
+     * @param  array<int, string>  $itemIds
+     */
+    protected function reconcileLastPurchaseAfterVoid(
+        string $businessId,
+        string $outletId,
+        ?string $supplierId,
+        array $itemIds
+    ): void {
+        if (empty($itemIds)) {
+            return;
+        }
+
+        // 1. Rekonsiliasi per outlet (inventory_balances)
+        $latestOutletRows = DB::table('goods_receipt_items as gri')
+            ->join('goods_receipts as gr', 'gri.goods_receipt_id', '=', 'gr.id')
+            ->where('gr.business_id', $businessId)
+            ->where('gr.outlet_id', $outletId)
+            ->where('gr.status', GoodsReceiptStatus::Completed->value)
+            ->whereIn('gri.inventory_item_id', $itemIds)
+            ->orderByDesc('gr.received_at')
+            ->orderByDesc('gr.created_at')
+            ->get([
+                'gri.inventory_item_id',
+                'gri.unit_cost',
+                'gr.received_at',
+            ])
+            ->unique('inventory_item_id')
+            ->keyBy('inventory_item_id');
+
+        foreach ($itemIds as $itemId) {
+            $latest = $latestOutletRows->get($itemId);
+            InventoryBalance::query()
+                ->where('business_id', $businessId)
+                ->where('outlet_id', $outletId)
+                ->where('inventory_item_id', $itemId)
+                ->update([
+                    'last_purchase_cost' => $latest ? (float) $latest->unit_cost : null,
+                    'last_purchased_at' => $latest?->received_at,
+                ]);
+        }
+
+        // 2. Rekonsiliasi per supplier (supplier_inventory_items)
+        if ($supplierId) {
+            $latestSupplierRows = DB::table('goods_receipt_items as gri')
+                ->join('goods_receipts as gr', 'gri.goods_receipt_id', '=', 'gr.id')
+                ->join('purchase_orders as po', 'gr.purchase_order_id', '=', 'po.id')
+                ->leftJoin('purchase_order_items as poi', 'gri.purchase_order_item_id', '=', 'poi.id')
+                ->where('gr.business_id', $businessId)
+                ->where('po.supplier_id', $supplierId)
+                ->where('gr.status', GoodsReceiptStatus::Completed->value)
+                ->whereIn('gri.inventory_item_id', $itemIds)
+                ->orderByDesc('gr.received_at')
+                ->orderByDesc('gr.created_at')
+                ->get([
+                    'gri.inventory_item_id',
+                    'gri.uom_id',
+                    'gri.conversion_factor',
+                    'gri.unit_cost',
+                    'gr.received_at',
+                    'poi.purchase_price as po_purchase_price',
+                ])
+                ->unique('inventory_item_id')
+                ->keyBy('inventory_item_id');
+
+            foreach ($itemIds as $itemId) {
+                $latest = $latestSupplierRows->get($itemId);
+                if ($latest) {
+                    $factor = (float) ($latest->conversion_factor ?: 1);
+                    $grossPrice = $latest->po_purchase_price !== null
+                        ? (float) $latest->po_purchase_price
+                        : ((float) $latest->unit_cost * $factor);
+                    $basePrice = $factor > 0 ? ($grossPrice / $factor) : $grossPrice;
+
+                    DB::table('supplier_inventory_items')
+                        ->where('supplier_id', $supplierId)
+                        ->where('inventory_item_id', $itemId)
+                        ->update([
+                            'last_purchase_price' => $grossPrice,
+                            'last_purchase_uom_id' => $latest->uom_id,
+                            'last_conversion_factor' => $factor,
+                            'last_purchase_base_price' => $basePrice,
+                            'last_purchased_at' => $latest->received_at,
+                        ]);
+                } else {
+                    DB::table('supplier_inventory_items')
+                        ->where('supplier_id', $supplierId)
+                        ->where('inventory_item_id', $itemId)
+                        ->update([
+                            'last_purchase_price' => null,
+                            'last_purchase_uom_id' => null,
+                            'last_conversion_factor' => null,
+                            'last_purchase_base_price' => null,
+                            'last_purchased_at' => null,
+                        ]);
+                }
+            }
+        }
     }
 }

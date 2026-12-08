@@ -26,6 +26,7 @@ use App\Models\User;
 use App\Services\App\Inventory\StockConversionService;
 use App\Services\App\Inventory\StockConversionTemplateService;
 use Database\Seeders\DatabaseSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
@@ -981,7 +982,7 @@ class StockConversionTest extends TestCase
         $this->assertEquals(0.0, (float) $pcsBalance->current_stock);
     }
 
-    public function test_show_draft_includes_template_item_ids_and_non_root_cannot_send_to_unassigned_outlet(): void
+    public function test_show_draft_includes_template_item_ids_and_one_outlet_user_cross_outlet_forces_with_receipt_and_guards(): void
     {
         $tplService = app(StockConversionTemplateService::class);
         $template = $tplService->create([
@@ -1016,7 +1017,7 @@ class StockConversionTest extends TestCase
             ->assertJsonPath('data.items.0.template.source_inventory_item_id', $this->aquaDus->id)
             ->assertJsonPath('data.items.0.template.target_inventory_item_id', $this->aquaPcs->id);
 
-        // Enable cross-outlet and restrict staff strictly to Gudang
+        // Enable cross-outlet (with global workflow_mode = direct) and restrict staff strictly to Gudang
         $this->business->update([
             'settings' => array_merge($this->business->settings ?? [], [
                 'inventory_conversion' => [
@@ -1030,13 +1031,33 @@ class StockConversionTest extends TestCase
 
         $this->staff->outlets()->sync([$this->gudang->id]);
 
-        $this->expectException(\DomainException::class);
-        $this->expectExceptionMessage('Anda tidak memiliki akses ke outlet yang dipilih.');
+        // 1. Web index exposes businessOutlets & searchItems allows target outlet catalog lookup
+        $this->actingAs($this->staff)
+            ->get(route('inventory.conversions.index'))
+            ->assertOk();
 
-        $this->service->create([
+        $this->actingAs($this->staff)
+            ->getJson(route('inventory.conversions.search-items', [
+                'outlet_id' => $this->cabang->id,
+                'role' => 'target',
+                'query' => 'AQ-PCS',
+            ]))
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+
+        // Search source at unassigned outlet must be forbidden
+        $this->actingAs($this->staff)
+            ->getJson(route('inventory.conversions.search-items', [
+                'outlet_id' => $this->cabang->id,
+                'role' => 'source',
+            ]))
+            ->assertForbidden();
+
+        // 2. 1-outlet staff creates cross-outlet conversion -> automatically forced to WITH_RECEIPT (WaitingReceipt)
+        $conversion = $this->service->create([
             'from_outlet_id' => $this->gudang->id,
             'to_outlet_id' => $this->cabang->id,
-            'is_draft' => true,
+            'is_draft' => false,
             'items' => [
                 [
                     'source_inventory_item_id' => $this->aquaDus->id,
@@ -1046,5 +1067,74 @@ class StockConversionTest extends TestCase
                 ],
             ],
         ], $this->staff);
+
+        $this->assertEquals(StockConversionMode::WITH_RECEIPT, $conversion->conversion_mode);
+        $this->assertEquals(StockConversionStatus::WaitingReceipt, $conversion->status);
+        $this->assertEquals(9.0, (float) InventoryBalance::where('outlet_id', $this->gudang->id)
+            ->where('inventory_item_id', $this->aquaDus->id)->value('current_stock'));
+        $this->assertNull(InventoryBalance::where('outlet_id', $this->cabang->id)
+            ->where('inventory_item_id', $this->aquaPcs->id)->first());
+
+        // 3. 1-outlet Gudang staff CANNOT receive at Cabang
+        $line = $conversion->items->first();
+        try {
+            $this->service->receive($conversion, [
+                'items' => [['id' => $line->id, 'qty_received' => 24]],
+            ], $this->staff);
+            $this->fail('Expected AuthorizationException when origin-only staff tries to receive at Cabang');
+        } catch (AuthorizationException $e) {
+            $this->assertStringContainsString('outlet tujuan', $e->getMessage());
+        }
+
+        // 4. Cabang staff receives -> Completed
+        $cabangReceiver = User::factory()->create([
+            'business_id' => $this->business->id,
+            'name' => 'Staff Cabang',
+            'is_root_user' => false,
+        ]);
+        $cabangReceiver->outlets()->sync([$this->cabang->id]);
+        setPermissionsTeamId($this->business->id);
+        $cabangReceiver->givePermissionTo([
+            PermissionEnum::INVENTORY_CONVERSION_VIEW->value,
+            PermissionEnum::INVENTORY_CONVERSION_RECEIVE->value,
+            PermissionEnum::INVENTORY_CONVERSION_DELETE->value,
+        ]);
+
+        $completed = $this->service->receive($conversion, [
+            'items' => [['id' => $line->id, 'qty_received' => 24]],
+        ], $cabangReceiver);
+        $this->assertEquals(StockConversionStatus::Completed, $completed->status);
+        $this->assertEquals(24.0, (float) InventoryBalance::where('outlet_id', $this->cabang->id)
+            ->where('inventory_item_id', $this->aquaPcs->id)->value('current_stock'));
+
+        // 5. Neither 1-outlet Gudang staff nor 1-outlet Cabang staff can void Completed cross-outlet alone
+        try {
+            $this->service->void($completed, $this->staff, 'Coba void sepihak');
+            $this->fail('Expected AuthorizationException when 1-outlet staff voids Completed cross-outlet');
+        } catch (AuthorizationException $e) {
+            $this->assertStringContainsString('outlet asal dan outlet tujuan', $e->getMessage());
+        }
+
+        // 6. Third outlet user not involved cannot view conversion
+        $thirdOutlet = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Cabang C',
+            'is_active' => true,
+        ]);
+        $thirdUser = User::factory()->create([
+            'business_id' => $this->business->id,
+            'name' => 'Staff Cabang C',
+            'is_root_user' => false,
+        ]);
+        $thirdUser->outlets()->sync([$thirdOutlet->id]);
+        $thirdUser->givePermissionTo([PermissionEnum::INVENTORY_CONVERSION_VIEW->value]);
+
+        $this->actingAs($thirdUser)
+            ->getJson(route('inventory.conversions.show', $completed->id))
+            ->assertForbidden();
+
+        // 7. Root Owner CAN void Completed cross-outlet
+        $voided = $this->service->void($completed, $this->owner, 'Void resmi oleh owner');
+        $this->assertEquals(StockConversionStatus::Voided, $voided->status);
     }
 }

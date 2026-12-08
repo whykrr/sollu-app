@@ -702,7 +702,7 @@ class PosStockConversionApiTest extends TestCase
         ])->assertOk();
     }
 
-    public function test_destination_outlets_and_cross_outlet_access_respect_actor_outlet_assignments(): void
+    public function test_destination_outlets_and_cross_outlet_access_allow_one_outlet_actor_with_forced_receipt(): void
     {
         $this->business->update([
             'settings' => array_merge($this->business->settings ?? [], [
@@ -726,21 +726,30 @@ class PosStockConversionApiTest extends TestCase
         // Restrict cashier strictly to Outlet Utama only (detach Cabang)
         $this->cashier->outlets()->sync([$this->outlet->id]);
 
-        // 1. Cashier with access only to Gudang sees NO destination outlets
-        $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/outlets?actor_id='.$this->cashier->id)
+        // 1. Cashier with access only to Outlet Utama sees ALL active sibling outlets (with has_access=false)
+        $outletsRes = $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/outlets?actor_id='.$this->cashier->id)
             ->assertOk()
-            ->assertJsonPath('data.allow_cross_outlet', false)
-            ->assertJsonCount(0, 'data.outlets');
+            ->assertJsonPath('data.allow_cross_outlet', true)
+            ->assertJsonCount(2, 'data.outlets');
 
-        // 2. Cashier is forbidden from searching items in unassigned Cabang
+        $outletsByName = collect($outletsRes->json('data.outlets'))->keyBy('name');
+        $this->assertFalse($outletsByName['Outlet Cabang']['has_access']);
+        $this->assertFalse($outletsByName['Cabang Rahasia']['has_access']);
+
+        // 2. Cashier CAN search target items in Cabang (with reference current_stock)
         $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/search-items?actor_id='.$this->cashier->id.'&outlet_id='.$this->cabang->id.'&role=target')
+            ->assertOk()
+            ->assertJsonPath('data.items.0.current_stock', 0);
+
+        // Cashier CANNOT search source items in unassigned Cabang
+        $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/search-items?actor_id='.$this->cashier->id.'&outlet_id='.$this->cabang->id.'&role=source')
             ->assertForbidden();
 
-        // 3. Cashier is rejected when trying to store cross-outlet conversion to unassigned Cabang
-        $this->postJson('http://api.sollu.test/v2/pos/stock-conversions', [
+        // 3. Cashier creates cross-outlet conversion while global mode=direct -> automatically forced to with_receipt (waiting_receipt)
+        $createRes = $this->postJson('http://api.sollu.test/v2/pos/stock-conversions', [
             'actor_id' => $this->cashier->id,
             'to_outlet_id' => $this->cabang->id,
-            'is_draft' => true,
+            'is_draft' => false,
             'items' => [
                 [
                     'source_inventory_item_id' => $this->aquaDus->id,
@@ -749,21 +758,50 @@ class PosStockConversionApiTest extends TestCase
                     'target_qty' => 24,
                 ],
             ],
-        ])->assertStatus(422);
+        ])->assertCreated()
+            ->assertJsonPath('data.conversion.conversion_mode', StockConversionMode::WITH_RECEIPT->value)
+            ->assertJsonPath('data.conversion.status', StockConversionStatus::WaitingReceipt->value);
 
-        // 4. Non-root supervisor assigned to Outlet Utama & Cabang sees ONLY Cabang (not Cabang Rahasia)
+        $convId = $createRes->json('data.conversion.id');
+        $lineId = $createRes->json('data.conversion.items.0.id');
+
+        // 4. Supervisor assigned to Outlet Utama & Cabang sees has_access=true for Cabang and has_access=false for Cabang Rahasia
         $this->supervisor->outlets()->sync([$this->outlet->id, $this->cabang->id]);
-        $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/outlets?actor_id='.$this->supervisor->id)
-            ->assertOk()
-            ->assertJsonPath('data.allow_cross_outlet', true)
-            ->assertJsonCount(1, 'data.outlets')
-            ->assertJsonPath('data.outlets.0.id', $this->cabang->id);
-
-        // 5. Root user sees ALL other active outlets (Cabang + Cabang Rahasia)
-        $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/outlets?actor_id='.$this->rootUser->id)
+        $spvOutlets = $this->getJson('http://api.sollu.test/v2/pos/stock-conversions/outlets?actor_id='.$this->supervisor->id)
             ->assertOk()
             ->assertJsonPath('data.allow_cross_outlet', true)
             ->assertJsonCount(2, 'data.outlets');
+        $spvByName = collect($spvOutlets->json('data.outlets'))->keyBy('name');
+        $this->assertTrue($spvByName['Outlet Cabang']['has_access']);
+        $this->assertFalse($spvByName['Cabang Rahasia']['has_access']);
+
+        // 5. Cabang supervisor receives conversion -> Completed
+        $this->actingAsCabangDevice();
+        $this->postJson("http://api.sollu.test/v2/pos/stock-conversions/{$convId}/receive", [
+            'actor_id' => $this->supervisor->id,
+            'items' => [['id' => $lineId, 'qty_received' => 24]],
+        ])->assertOk()
+            ->assertJsonPath('data.conversion.status', StockConversionStatus::Completed->value);
+
+        // 6. Origin supervisor restricted to Outlet Utama ONLY cannot void Completed cross-outlet without Root PIN override
+        $this->actingAsMainDevice();
+        $this->supervisor->outlets()->sync([$this->outlet->id]);
+        $this->postJson("http://api.sollu.test/v2/pos/stock-conversions/{$convId}/void", [
+            'actor_id' => $this->supervisor->id,
+            'reason' => 'Coba void sepihak',
+        ])->assertForbidden();
+
+        OutletSetting::updateOrCreate(
+            ['outlet_id' => $this->outlet->id, 'category' => 'pos', 'key' => 'enable_supervisor_pin'],
+            ['value' => 'true']
+        );
+        $this->postJson("http://api.sollu.test/v2/pos/stock-conversions/{$convId}/void", [
+            'actor_id' => $this->supervisor->id,
+            'reason' => 'Void terotorisasi Owner',
+            'supervisor_id' => $this->rootUser->id,
+            'supervisor_pin' => '999999',
+        ])->assertOk()
+            ->assertJsonPath('data.conversion.status', StockConversionStatus::Voided->value);
 
         $this->assertNotNull($unassignedOutlet->id);
     }

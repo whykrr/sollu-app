@@ -24,6 +24,7 @@ use App\Models\User;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockConversionService;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -120,10 +121,21 @@ class StockConversionController extends Controller
         ];
 
         $allowCrossOutletConversion = false;
+        $businessOutlets = [];
         if (! empty($conversionSettings['allow_cross_outlet'])) {
             $summary = SummaryUser::make($user)->cached();
             $activeOutletsCount = (int) ($summary['business']['active_outlets_count'] ?? ($business?->activeOutletsCount() ?? 0));
             $allowCrossOutletConversion = $activeOutletsCount > 1;
+
+            if ($allowCrossOutletConversion) {
+                $businessOutlets = Outlet::query()
+                    ->where('business_id', $businessId)
+                    ->where('is_active', true)
+                    ->orderBy('name')
+                    ->get(['id', 'name', 'is_stock_frozen'])
+                    ->values()
+                    ->all();
+            }
         }
 
         return inertia('Inventory/Conversion/Index', [
@@ -133,6 +145,7 @@ class StockConversionController extends Controller
             'requiresSupervision' => $requiresSupervision,
             'conversionSettings' => $conversionSettings,
             'allowCrossOutletConversion' => $allowCrossOutletConversion,
+            'businessOutlets' => $businessOutlets,
             'canViewHpp' => $business ? $business->canUserViewConversionHpp($user) : false,
         ]);
     }
@@ -153,6 +166,28 @@ class StockConversionController extends Controller
         $search = trim((string) ($request->input('query') ?? $request->input('search', '')));
         $limit = max(1, min(50, (int) $request->input('limit', 15)));
         $excludeId = $request->input('exclude_id');
+
+        if ($outletId !== '') {
+            $outletExists = Outlet::query()
+                ->where('business_id', $businessId)
+                ->where('is_active', true)
+                ->where('id', $outletId)
+                ->exists();
+
+            abort_if(! $outletExists, 403, 'Outlet tidak ditemukan atau tidak aktif.');
+
+            if (! $this->conversionService->userHasOutletAccess($user, $business, $outletId)) {
+                if ($role !== 'target') {
+                    abort(403, 'Anda tidak memiliki akses ke outlet asal yang dipilih.');
+                }
+
+                abort_if(
+                    ! $business?->isCrossOutletConversionEnabled(),
+                    403,
+                    'Konversi stok lintas outlet belum diaktifkan.'
+                );
+            }
+        }
 
         $query = DB::table('inventory_items')
             ->where('inventory_items.business_id', $businessId)
@@ -280,6 +315,7 @@ class StockConversionController extends Controller
         Gate::authorize(PermissionEnum::INVENTORY_CONVERSION_VIEW->value);
         $user = Auth::user();
         abort_if($conversion->business_id !== $user->business_id, 404);
+        abort_if(! $this->conversionService->canUserView($conversion, $user), 403, 'Anda tidak memiliki akses ke dokumen konversi stok ini.');
 
         $business = $this->resolveBusiness($user);
         $canViewHpp = $business?->canUserViewConversionHpp($user) ?? false;
@@ -321,6 +357,7 @@ class StockConversionController extends Controller
         return response()->json([
             'data' => $conversion,
             'can_view_hpp' => $canViewHpp,
+            'capabilities' => $this->conversionService->resolveActionCapabilities($conversion, $user),
         ]);
     }
 
@@ -355,6 +392,8 @@ class StockConversionController extends Controller
             $this->conversionService->delete($conversion, Auth::user());
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Draf konversi stok berhasil dihapus.');
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -384,6 +423,8 @@ class StockConversionController extends Controller
                 : 'Konversi stok berhasil disetujui dan diselesaikan.';
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, $message);
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -397,6 +438,8 @@ class StockConversionController extends Controller
             $this->conversionService->reject($conversion, $request->validated('notes'), $request->user());
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Pengajuan konversi stok berhasil ditolak.');
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -410,6 +453,8 @@ class StockConversionController extends Controller
             $this->conversionService->receive($conversion, $request->validated(), $request->user());
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Penerimaan barang hasil konversi berhasil dikonfirmasi.');
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -425,6 +470,8 @@ class StockConversionController extends Controller
             $this->conversionService->void($conversion, $request->user(), $reason);
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Konversi stok berhasil dibatalkan (void).');
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -435,6 +482,7 @@ class StockConversionController extends Controller
         Gate::authorize(PermissionEnum::INVENTORY_CONVERSION_VIEW->value);
         $user = Auth::user();
         abort_if($conversion->business_id !== $user->business_id, 404);
+        abort_if(! $this->conversionService->canUserView($conversion, $user), 403, 'Anda tidak memiliki akses untuk mengunduh dokumen konversi stok ini.');
 
         $business = $this->resolveBusiness($user);
         $canViewHpp = $business?->canUserViewConversionHpp($user) ?? false;

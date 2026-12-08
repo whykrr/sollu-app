@@ -216,6 +216,10 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    canViewCost: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 const headers = [
@@ -286,6 +290,7 @@ const openForm = async (mode = 'po', item = null) => {
             uoms: props.uoms,
             initialMode: mode,
             supervisionEnabled: props.supervisionEnabled,
+            canViewCost: props.canViewCost,
         },
     })
 }

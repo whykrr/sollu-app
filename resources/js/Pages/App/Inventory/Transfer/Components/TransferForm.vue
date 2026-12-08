@@ -43,26 +43,35 @@
                 </label>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <label
-                        class="relative flex flex-col p-2.5 border rounded-lg cursor-pointer transition-colors text-xs"
-                        :class="
-                            form.transfer_mode === 'direct'
-                                ? 'border-primary bg-primary/5 text-primary-dark font-medium'
-                                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                        "
+                        class="relative flex flex-col p-2.5 border rounded-lg transition-colors text-xs"
+                        :class="[
+                            isDirectModeDisabled
+                                ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-70'
+                                : form.transfer_mode === 'direct'
+                                  ? 'border-primary bg-primary/5 text-primary-dark font-medium cursor-pointer'
+                                  : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer',
+                        ]"
                     >
                         <div class="flex items-center gap-2 mb-1">
                             <input
                                 v-model="form.transfer_mode"
                                 type="radio"
                                 value="direct"
+                                :disabled="isDirectModeDisabled"
                                 class="text-primary focus:ring-primary h-3.5 w-3.5"
                             />
-                            <span class="font-bold text-xs text-slate-900"
+                            <span
+                                class="font-bold text-xs"
+                                :class="isDirectModeDisabled ? 'text-slate-400' : 'text-slate-900'"
                                 >Transfer Langsung (1-Langkah)</span
                             >
                         </div>
                         <p class="text-[11px] text-slate-500 pl-5.5 leading-relaxed">
-                            Stok langsung terpotong dari asal dan seketika masuk ke outlet tujuan.
+                            {{
+                                isDirectModeDisabled
+                                    ? 'Dinonaktifkan otomatis karena Anda tidak memiliki akses ke outlet tujuan.'
+                                    : 'Stok langsung terpotong dari asal dan seketika masuk ke outlet tujuan.'
+                            }}
                         </p>
                     </label>
 
@@ -166,13 +175,10 @@
                 </div>
 
                 <!-- Daftar Item Mutasi (Tabel Single-Line Horizontal Scroll) -->
-                <div
-                    v-else
-                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-                >
+                <DrawerTableContainer v-else aria-label="Daftar barang mutasi stok">
                     <table class="w-full text-xs text-left min-w-[820px] border-collapse">
                         <thead
-                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
@@ -264,7 +270,7 @@
                             </tr>
                         </tbody>
                     </table>
-                </div>
+                </DrawerTableContainer>
 
                 <!-- Ringkasan Total Mutasi -->
                 <div
@@ -356,6 +362,7 @@ import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
 
 const props = defineProps({
@@ -363,10 +370,14 @@ const props = defineProps({
         type: Object,
         default: null,
     },
+    businessOutlets: {
+        type: Array,
+        default: () => [],
+    },
 })
 
 const emit = defineEmits(['refresh'])
-const { outlets: userOutlets, selectedOutlet, business } = useAuth()
+const { outlets: userOutlets, selectedOutlet, business, isRoot } = useAuth()
 const isMounted = ref(false)
 const showItemPicker = ref(false)
 
@@ -395,13 +406,30 @@ const fromOutletOptions = computed(() =>
     }))
 )
 
-const toOutletOptions = computed(() =>
-    (userOutlets.value || [])
+const toOutletOptions = computed(() => {
+    const source = props.businessOutlets?.length > 0 ? props.businessOutlets : userOutlets.value || []
+    return source
         .filter(store => String(store.id) !== String(form.from_outlet_id))
         .map(store => ({
             label: store.name,
             value: String(store.id),
         }))
+})
+
+const hasDestinationAccess = computed(() => {
+    if (isRoot.value || !form.to_outlet_id) return true
+    return (userOutlets.value || []).some(store => String(store.id) === String(form.to_outlet_id))
+})
+
+const isDirectModeDisabled = computed(() => Boolean(form.to_outlet_id) && !hasDestinationAccess.value)
+
+watch(
+    () => form.to_outlet_id,
+    newVal => {
+        if (newVal && !hasDestinationAccess.value) {
+            form.transfer_mode = 'two_step'
+        }
+    }
 )
 
 const totalQtyTransfer = computed(() => {

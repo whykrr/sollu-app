@@ -17,6 +17,58 @@
                     <div class="h-7 bg-neutral-200 rounded w-1/3 mt-2"></div>
                 </div>
             </div>
+
+            <!-- Strip Informasi Valuasi & Biaya (Khusus Izin inventory.view_cost) -->
+            <div
+                v-if="effectiveCanViewCost"
+                class="mt-2.5 pt-2.5 border-t border-neutral-200/80 grid grid-cols-1 sm:grid-cols-3 gap-2"
+            >
+                <div class="p-2 rounded-lg border border-neutral-200/80 bg-neutral-50/70 min-w-0">
+                    <div class="text-[10px] font-medium text-neutral-400">
+                        Harga Beli Terakhir
+                    </div>
+                    <div class="font-bold text-xs text-neutral-900 mt-0.5 truncate">
+                        <template
+                            v-if="
+                                currentBalanceData?.last_purchase_cost !== null &&
+                                currentBalanceData?.last_purchase_cost !== undefined
+                            "
+                        >
+                            {{ formatCurrency(currentBalanceData.last_purchase_cost) }}
+                            <span class="font-normal text-neutral-500">/{{ uomLabel }}</span>
+                        </template>
+                        <span v-else class="font-normal text-neutral-400">
+                            Belum ada pembelian
+                        </span>
+                    </div>
+                    <div
+                        v-if="currentBalanceData?.last_purchased_at"
+                        class="text-[10px] text-neutral-400 mt-0.5 truncate"
+                    >
+                        Dibeli {{ formatDateID(currentBalanceData.last_purchased_at) }}
+                    </div>
+                </div>
+
+                <div class="p-2 rounded-lg border border-neutral-200/80 bg-neutral-50/70 min-w-0">
+                    <div class="text-[10px] font-medium text-neutral-400">
+                        HPP Saat Ini (Rata-rata)
+                    </div>
+                    <div class="font-bold text-xs text-neutral-900 mt-0.5 truncate">
+                        <template v-if="Number(currentBalanceData?.average_cost || 0) > 0">
+                            {{ formatCurrency(currentBalanceData.average_cost) }}
+                            <span class="font-normal text-neutral-500">/{{ uomLabel }}</span>
+                        </template>
+                        <span v-else class="font-normal text-neutral-400">-</span>
+                    </div>
+                </div>
+
+                <div class="p-2 rounded-lg border border-neutral-200/80 bg-neutral-50/70 min-w-0">
+                    <div class="text-[10px] font-medium text-neutral-400">Total Nilai Stok</div>
+                    <div class="font-bold text-xs text-emerald-700 mt-0.5 truncate">
+                        {{ formatCurrency(currentBalanceData?.total_value || 0) }}
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- Header Hero Card (Compact Split Layout) -->
@@ -208,6 +260,58 @@
                     </div>
                 </div>
             </div>
+
+            <!-- Strip Informasi Valuasi & Biaya (Khusus Izin inventory.view_cost) -->
+            <div
+                v-if="effectiveCanViewCost"
+                class="mt-2.5 pt-2.5 border-t border-neutral-200/80 grid grid-cols-1 sm:grid-cols-3 gap-2"
+            >
+                <div class="p-2 rounded-lg border border-neutral-200/80 bg-neutral-50/70 min-w-0">
+                    <div class="text-[10px] font-medium text-neutral-400">
+                        Harga Beli Terakhir
+                    </div>
+                    <div class="font-bold text-xs text-neutral-900 mt-0.5 truncate">
+                        <template
+                            v-if="
+                                currentBalanceData?.last_purchase_cost !== null &&
+                                currentBalanceData?.last_purchase_cost !== undefined
+                            "
+                        >
+                            {{ formatCurrency(currentBalanceData.last_purchase_cost) }}
+                            <span class="font-normal text-neutral-500">/{{ uomLabel }}</span>
+                        </template>
+                        <span v-else class="font-normal text-neutral-400">
+                            Belum ada pembelian
+                        </span>
+                    </div>
+                    <div
+                        v-if="currentBalanceData?.last_purchased_at"
+                        class="text-[10px] text-neutral-400 mt-0.5 truncate"
+                    >
+                        Dibeli {{ formatDateID(currentBalanceData.last_purchased_at) }}
+                    </div>
+                </div>
+
+                <div class="p-2 rounded-lg border border-neutral-200/80 bg-neutral-50/70 min-w-0">
+                    <div class="text-[10px] font-medium text-neutral-400">
+                        HPP Saat Ini (Rata-rata)
+                    </div>
+                    <div class="font-bold text-xs text-neutral-900 mt-0.5 truncate">
+                        <template v-if="Number(currentBalanceData?.average_cost || 0) > 0">
+                            {{ formatCurrency(currentBalanceData.average_cost) }}
+                            <span class="font-normal text-neutral-500">/{{ uomLabel }}</span>
+                        </template>
+                        <span v-else class="font-normal text-neutral-400">-</span>
+                    </div>
+                </div>
+
+                <div class="p-2 rounded-lg border border-neutral-200/80 bg-neutral-50/70 min-w-0">
+                    <div class="text-[10px] font-medium text-neutral-400">Total Nilai Stok</div>
+                    <div class="font-bold text-xs text-emerald-700 mt-0.5 truncate">
+                        {{ formatCurrency(currentBalanceData?.total_value || 0) }}
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- Tab Riwayat & Grafik -->
@@ -220,10 +324,20 @@
 <script setup>
 import { ref, computed, onMounted, markRaw } from 'vue'
 import { router } from '@inertiajs/vue3'
-import Tab from '@/Components/UI/Tab.vue'
 import axios from 'axios'
-import { useModalStore } from '@/store/notification'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import {
+    faHistory,
+    faChartLine,
+    faPencil,
+    faFilePdf,
+    faCheck,
+} from '@fortawesome/free-solid-svg-icons'
+import Tab from '@/Components/UI/Tab.vue'
+import { formatDateID } from '@/Composable/date'
+import { useAuth } from '@/Composable/useAuth'
+import { useEnum } from '@/Composable/useEnum'
+import { useModalStore } from '@/store/notification'
 
 // Modals
 import MinimumStockFormModal from './Modals/MinimumStockFormModal.vue'
@@ -232,19 +346,17 @@ import MinimumStockFormModal from './Modals/MinimumStockFormModal.vue'
 import MovementTab from '../Tabs/MovementTab.vue'
 import ChartTab from '../Tabs/ChartTab.vue'
 
-// Icons
-import {
-    faHistory,
-    faChartLine,
-    faPencil,
-    faFilePdf,
-    faCheck,
-} from '@fortawesome/free-solid-svg-icons'
+const { can } = useAuth()
+const { enums } = useEnum()
 
 const props = defineProps({
     item: {
         type: Object,
         default: () => ({}),
+    },
+    canViewCost: {
+        type: Boolean,
+        default: false,
     },
 })
 
@@ -255,6 +367,29 @@ const headerData = ref(null)
 const currentBalanceData = ref(null)
 const movementsData = ref([])
 const chartData = ref(null)
+const serverCanViewCost = ref(null)
+
+const effectiveCanViewCost = computed(() =>
+    serverCanViewCost.value !== null
+        ? serverCanViewCost.value
+        : props.canViewCost && can(enums.PermissionEnum?.INVENTORY_VIEW_COST)
+)
+
+const uomLabel = computed(
+    () =>
+        headerData.value?.uom?.code ||
+        headerData.value?.uom?.name ||
+        props.item?.uom ||
+        'unit'
+)
+
+const formatCurrency = value => {
+    return new Intl.NumberFormat('id-ID', {
+        style: 'currency',
+        currency: 'IDR',
+        maximumFractionDigits: 0,
+    }).format(value || 0)
+}
 
 onMounted(() => {
     if (props.item?.id) {
@@ -270,6 +405,9 @@ const fetchHeaderData = async () => {
         currentBalanceData.value = response.data.current_balance
         movementsData.value = response.data.movements
         chartData.value = response.data.chart
+        if (typeof response.data?.can_view_cost === 'boolean') {
+            serverCanViewCost.value = response.data.can_view_cost
+        }
     } catch (error) {
         console.error('Failed to load header data', error)
     } finally {
@@ -373,7 +511,11 @@ const tabPages = computed(() => {
             label: 'Riwayat',
             icon: faHistory,
             page: MovementTab,
-            props: { item: props.item, movements: movementsData.value },
+            props: {
+                item: props.item,
+                movements: movementsData.value,
+                canViewCost: effectiveCanViewCost.value,
+            },
         },
         {
             label: 'Grafik',

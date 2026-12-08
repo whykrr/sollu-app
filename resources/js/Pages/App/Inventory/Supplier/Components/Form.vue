@@ -96,7 +96,7 @@
                     <!-- Selected Items Badges -->
                     <div
                         v-else
-                        class="flex flex-wrap items-center gap-1.5 p-2 border border-slate-200 rounded-lg bg-slate-50/40 max-h-36 overflow-y-auto"
+                        class="flex flex-wrap items-center gap-1.5 p-2 border border-slate-200 rounded-lg bg-slate-50/40"
                     >
                         <div v-for="item in selectedItems" :key="item.id" class="filter-badge">
                             <span class="truncate max-w-[200px]">{{ item.name }}</span>

@@ -12,7 +12,7 @@
                         <div
                             class="flex flex-row items-center gap-2 cursor-pointer hover:text-neutral-900 transition-colors duration-150"
                         >
-                            <span>{{ head.label }}</span>
+                            <p class="whitespace-nowrap">{{ head.label }}</p>
                             <div
                                 v-if="head.sortable"
                                 class="inline-flex items-center text-xs ml-0.5"
@@ -39,7 +39,7 @@
                         <td
                             v-for="col in headers"
                             :key="col.field"
-                            :class="getResponsiveClass(col.show)"
+                            :class="[getResponsiveClass(col.show), { 'whitespace-nowrap': col.nowrap }]"
                         >
                             <slot v-if="col.slot" :name="col.slot" :row="row" :item="row" />
                             <template v-else-if="row[col.field]">{{ row[col.field] }}</template>
@@ -69,19 +69,10 @@
 </template>
 
 <script setup>
-import {
-    faEllipsis,
-    faEllipsisVertical,
-    faEye,
-    faSort,
-    faSortDown,
-    faSortUp,
-} from '@fortawesome/free-solid-svg-icons'
+import { faEllipsis, faSort, faSortDown, faSortUp } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { router } from '@inertiajs/vue3'
 import { ref, watch } from 'vue'
-import Card from '../UI/Card/Card.vue'
-import TextField from '../Form/TextField.vue'
 
 const props = defineProps({
     headers: {

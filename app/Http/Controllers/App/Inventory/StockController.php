@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\App\Inventory;
 
 use App\Constants\FlashDataVariable;
+use App\Enums\PermissionEnum;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
 use App\Jobs\Inventory\ExportStockJob;
@@ -14,6 +15,7 @@ use App\Models\Outlet;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -35,13 +37,25 @@ class StockController extends Controller
     ];
 
     /**
+     * Cost-sensitive sortable columns guarded by inventory.view_cost permission.
+     *
+     * @var array<string, string>
+     */
+    protected const COST_SORTABLE_COLUMNS = [
+        'last_purchase_cost' => 'inventory_balances.last_purchase_cost',
+        'average_cost' => 'inventory_balances.average_cost',
+    ];
+
+    /**
      * Display a listing of the resource.
      * Shows current stock position per item, per outlet.
      */
     public function index(Request $request)
     {
-        $businessId = Auth::user()->business_id;
-        $outletId = SelectedOutlet::resolveEffectiveOutletId($request->user(), $request->get('outlet_id') ?: $request->get('outlet'));
+        $user = $request->user();
+        $businessId = $user->business_id;
+        $canViewCost = $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+        $outletId = SelectedOutlet::resolveEffectiveOutletId($user, $request->get('outlet_id') ?: $request->get('outlet'));
 
         $activeTrackedBase = InventoryBalance::query()
             ->where('inventory_balances.business_id', $businessId)
@@ -51,28 +65,33 @@ class StockController extends Controller
             ->where('inventory_items.is_active', true)
             ->where('product_items.track_inventory', true);
 
-        // Summary Card
+        // Single-query KPI aggregation
+        $kpiSelect = 'COUNT(*) as total_rows, '.
+            'COALESCE(SUM(CASE WHEN inventory_balances.current_stock > 0 AND inventory_balances.current_stock <= inventory_balances.minimum_stock THEN 1 ELSE 0 END), 0) as stok_menipis, '.
+            'COALESCE(SUM(CASE WHEN inventory_balances.current_stock <= 0 THEN 1 ELSE 0 END), 0) as stok_habis';
+
+        if ($canViewCost) {
+            $kpiSelect .= ', COALESCE(SUM(inventory_balances.total_value), 0) as total_nilai_stok';
+        }
+
+        $kpiStats = (clone $activeTrackedBase)->selectRaw($kpiSelect)->first();
+
         $summary = [
             'total_item' => $outletId
-                ? (clone $activeTrackedBase)->count()
+                ? (int) ($kpiStats->total_rows ?? 0)
                 : InventoryItem::where('business_id', $businessId)
                     ->where('is_active', true)
                     ->whereHas('productItem', fn ($q) => $q->where('track_inventory', true))
                     ->count(),
-            'total_nilai_stok' => (int) (clone $activeTrackedBase)->sum('inventory_balances.total_value'),
-            'stok_menipis' => (clone $activeTrackedBase)
-                ->whereRaw('inventory_balances.current_stock > 0')
-                ->whereRaw('inventory_balances.current_stock <= inventory_balances.minimum_stock')
-                ->count(),
-            'stok_habis' => (clone $activeTrackedBase)
-                ->where('inventory_balances.current_stock', '<=', 0)
-                ->count(),
+            'total_nilai_stok' => $canViewCost ? (int) ($kpiStats->total_nilai_stok ?? 0) : null,
+            'stok_menipis' => (int) ($kpiStats->stok_menipis ?? 0),
+            'stok_habis' => (int) ($kpiStats->stok_habis ?? 0),
         ];
 
-        [$requestedSort, $sortColumn, $direction] = $this->resolveSort($request);
+        [$requestedSort, $sortColumn, $direction] = $this->resolveSort($request, $canViewCost);
         $perPage = max(1, min(100, (int) ($request->get('per_page') ?: $request->get('perpage', 20))));
 
-        $stocks = $this->buildStockQuery($businessId, $outletId, $request)
+        $stocks = $this->buildStockQuery($businessId, $outletId, $request, $canViewCost)
             ->selectRaw('inventory_balances.current_stock <= inventory_balances.minimum_stock as is_low_stock')
             ->orderBy($sortColumn, $direction)
             ->paginate($perPage)
@@ -92,6 +111,7 @@ class StockController extends Controller
             'stocks' => $stocks,
             'categories' => $categories,
             'summary' => $summary,
+            'canViewCost' => $canViewCost,
             'filters' => [
                 ...$request->only(['search', 'outlet_id', 'item_type', 'category_id', 'stock_status', 'is_active_only', 'in_stock_only']),
                 'sort' => $requestedSort,
@@ -105,36 +125,73 @@ class StockController extends Controller
      */
     public function show(Request $request, $id)
     {
-        $businessId = Auth::user()->business_id;
+        $user = $request->user();
+        $businessId = $user->business_id;
+        $canViewCost = $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+
+        $balanceColumns = [
+            'id',
+            'business_id',
+            'outlet_id',
+            'inventory_item_id',
+            'current_stock',
+            'minimum_stock',
+            'updated_at',
+        ];
+        if ($canViewCost) {
+            array_push($balanceColumns, 'average_cost', 'last_purchase_cost', 'last_purchased_at', 'total_value');
+        }
 
         $balance = InventoryBalance::where('business_id', $businessId)
             ->where('id', $id)
+            ->select($balanceColumns)
             ->firstOrFail();
 
         $item = InventoryItem::where('business_id', $businessId)
-            ->with(['uom', 'product.category'])
+            ->with(['uom:id,name,code', 'product.category:id,name'])
             ->findOrFail($balance->inventory_item_id);
+
+        $movementColumns = [
+            'id',
+            'business_id',
+            'outlet_id',
+            'inventory_item_id',
+            'movement_type',
+            'qty_change',
+            'stock_before',
+            'stock_after',
+            'description',
+            'reference_id',
+            'reference_type',
+            'created_by',
+            'created_at',
+        ];
+        if ($canViewCost) {
+            array_push($movementColumns, 'unit_cost', 'total_cost');
+        }
 
         // Movements for the specific outlet (latest 50)
         $movements = InventoryMovement::where('business_id', $businessId)
             ->where('inventory_item_id', $balance->inventory_item_id)
             ->where('outlet_id', $balance->outlet_id)
-            ->with(['outlet', 'creator', 'reference'])
+            ->select($movementColumns)
+            ->with(['outlet:id,name', 'creator:id,name', 'reference'])
             ->orderByDesc('created_at')
             ->take(50)
             ->get();
 
-        // Chart Data for the last 30 days
+        // Lightweight Chart Data for the last 30 days (skip Eloquent model hydration & $appends)
         $thirtyDaysAgo = now()->subDays(30);
-        $chartMovements = InventoryMovement::where('business_id', $businessId)
+        $chartMovements = DB::table('inventory_movements')
+            ->where('business_id', $businessId)
             ->where('inventory_item_id', $balance->inventory_item_id)
             ->where('outlet_id', $balance->outlet_id)
             ->where('created_at', '>=', $thirtyDaysAgo)
             ->orderBy('created_at')
-            ->get();
+            ->get(['qty_change', 'created_at']);
 
         $dailyData = $chartMovements->groupBy(function ($m) {
-            return $m->created_at->format('Y-m-d');
+            return Carbon::parse($m->created_at)->format('Y-m-d');
         })->map(function ($dayMovements) {
             return $dayMovements->sum('qty_change');
         });
@@ -151,6 +208,7 @@ class StockController extends Controller
             'item' => $item,
             'current_balance' => $balance,
             'movements' => $movements,
+            'can_view_cost' => $canViewCost,
             'chart' => [
                 'labels' => $labels,
                 'data' => $data,
@@ -230,9 +288,17 @@ class StockController extends Controller
 
     public function exportPdf(Request $request, $id)
     {
-        $businessId = Auth::user()->business_id;
+        $user = $request->user();
+        $businessId = $user->business_id;
+        $canViewCost = $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+
+        $balanceColumns = ['id', 'business_id', 'outlet_id', 'inventory_item_id', 'current_stock', 'minimum_stock'];
+        if ($canViewCost) {
+            array_push($balanceColumns, 'average_cost', 'last_purchase_cost', 'last_purchased_at', 'total_value');
+        }
 
         $balance = InventoryBalance::where('business_id', $businessId)
+            ->select($balanceColumns)
             ->findOrFail($id);
 
         $item = InventoryItem::where('business_id', $businessId)
@@ -241,20 +307,42 @@ class StockController extends Controller
 
         $outlet = Outlet::where('business_id', $businessId)->findOrFail($balance->outlet_id);
 
+        $movementColumns = [
+            'id',
+            'business_id',
+            'outlet_id',
+            'inventory_item_id',
+            'movement_type',
+            'qty_change',
+            'stock_before',
+            'stock_after',
+            'description',
+            'reference_id',
+            'reference_type',
+            'created_by',
+            'created_at',
+        ];
+        if ($canViewCost) {
+            array_push($movementColumns, 'unit_cost', 'total_cost');
+        }
+
         $thirtyDaysAgo = now()->subDays(30);
         $movements = InventoryMovement::where('business_id', $businessId)
             ->where('inventory_item_id', $balance->inventory_item_id)
             ->where('outlet_id', $balance->outlet_id)
             ->where('created_at', '>=', $thirtyDaysAgo)
-            ->with(['creator', 'reference'])
+            ->select($movementColumns)
+            ->with(['creator:id,name', 'reference'])
             ->orderByDesc('created_at')
             ->get();
 
         $pdf = Pdf::loadView('pdf.inventory.stock-movements', [
             'item' => $item,
+            'balance' => $balance,
             'outlet' => $outlet,
             'movements' => $movements,
-            'business' => Auth::user()->business,
+            'business' => $user->business,
+            'canViewCost' => $canViewCost,
         ])->setPaper('a4', 'portrait');
 
         return $pdf->download('Riwayat_Mutasi_'.$item->sku.'_'.now()->format('Ymd').'.pdf');
@@ -262,16 +350,19 @@ class StockController extends Controller
 
     public function exportCsv(Request $request)
     {
+        $user = $request->user();
+        $canViewCost = $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
         $filters = $request->all();
         $filters['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId(
-            $request->user(),
+            $user,
             $request->get('outlet_id') ?: $request->get('outlet')
         );
 
         ExportStockJob::dispatch(
-            Auth::user(),
-            Auth::user()->business_id,
-            $filters
+            $user,
+            $user->business_id,
+            $filters,
+            $canViewCost
         );
 
         return redirect()->back()->with('success', 'Ekspor daftar barang (CSV) sedang diproses di latar belakang. Notifikasi akan masuk jika sudah selesai.');
@@ -279,12 +370,14 @@ class StockController extends Controller
 
     public function exportPdfList(Request $request)
     {
-        $businessId = Auth::user()->business_id;
-        $outletId = SelectedOutlet::resolveEffectiveOutletId($request->user(), $request->get('outlet_id') ?: $request->get('outlet'));
+        $user = $request->user();
+        $businessId = $user->business_id;
+        $canViewCost = $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+        $outletId = SelectedOutlet::resolveEffectiveOutletId($user, $request->get('outlet_id') ?: $request->get('outlet'));
 
-        [, $sortColumn, $direction] = $this->resolveSort($request);
+        [, $sortColumn, $direction] = $this->resolveSort($request, $canViewCost);
 
-        $stocks = $this->buildStockQuery($businessId, $outletId, $request)
+        $stocks = $this->buildStockQuery($businessId, $outletId, $request, $canViewCost)
             ->orderBy($sortColumn, $direction)
             ->limit(1000)
             ->get();
@@ -293,8 +386,9 @@ class StockController extends Controller
 
         $pdf = Pdf::loadView('pdf.inventory.stock-list', [
             'stocks' => $stocks,
-            'business' => Auth::user()->business,
+            'business' => $user->business,
             'outlet' => $outlet,
+            'canViewCost' => $canViewCost,
         ])->setPaper('a4', 'portrait');
 
         return $pdf->download('Laporan_Barang_Inventori_'.now()->format('Ymd_His').'.pdf');
@@ -303,8 +397,31 @@ class StockController extends Controller
     /**
      * Build filtered inventory balance query shared by index and PDF list export.
      */
-    protected function buildStockQuery(string $businessId, ?string $outletId, Request $request): Builder
+    protected function buildStockQuery(string $businessId, ?string $outletId, Request $request, bool $canViewCost = false): Builder
     {
+        $columns = [
+            'inventory_balances.id',
+            'inventory_balances.outlet_id',
+            'inventory_balances.inventory_item_id',
+            'inventory_balances.current_stock',
+            'inventory_balances.minimum_stock',
+            DB::raw('COALESCE(inventory_items.name, product_items.name) as item_name'),
+            'product_items.item_type',
+            'product_items.sku',
+            'inventory_items.is_active',
+            'product_items.track_inventory',
+            'uoms.code as uom',
+            'outlets.name as outlet_name',
+            'product_categories.name as category_name',
+            'inventory_balances.updated_at',
+        ];
+
+        if ($canViewCost) {
+            $columns[] = 'inventory_balances.last_purchase_cost';
+            $columns[] = 'inventory_balances.last_purchased_at';
+            $columns[] = 'inventory_balances.average_cost';
+        }
+
         $stockQuery = InventoryBalance::query()
             ->where('inventory_balances.business_id', $businessId)
             ->join('inventory_items', 'inventory_balances.inventory_item_id', '=', 'inventory_items.id')
@@ -313,22 +430,7 @@ class StockController extends Controller
             ->leftJoin('products', 'product_items.product_id', '=', 'products.id')
             ->leftJoin('product_categories', 'products.product_category_id', '=', 'product_categories.id')
             ->join('outlets', 'inventory_balances.outlet_id', '=', 'outlets.id')
-            ->select([
-                'inventory_balances.id',
-                'inventory_balances.outlet_id',
-                'inventory_balances.inventory_item_id',
-                'inventory_balances.current_stock',
-                'inventory_balances.minimum_stock',
-                DB::raw('COALESCE(inventory_items.name, product_items.name) as item_name'),
-                'product_items.item_type',
-                'product_items.sku',
-                'inventory_items.is_active',
-                'product_items.track_inventory',
-                'uoms.code as uom',
-                'outlets.name as outlet_name',
-                'product_categories.name as category_name',
-                'inventory_balances.updated_at',
-            ]);
+            ->select($columns);
 
         if ($outletId) {
             $stockQuery->where('inventory_balances.outlet_id', $outletId);
@@ -378,11 +480,15 @@ class StockController extends Controller
      *
      * @return array{0: string, 1: string, 2: string}
      */
-    protected function resolveSort(Request $request): array
+    protected function resolveSort(Request $request, bool $canViewCost = false): array
     {
+        $allowedColumns = $canViewCost
+            ? array_merge(self::SORTABLE_COLUMNS, self::COST_SORTABLE_COLUMNS)
+            : self::SORTABLE_COLUMNS;
+
         $requestedSort = (string) $request->get('sort', 'item_name');
-        $sortColumn = self::SORTABLE_COLUMNS[$requestedSort] ?? 'product_items.name';
-        $normalizedSort = array_key_exists($requestedSort, self::SORTABLE_COLUMNS) ? $requestedSort : 'item_name';
+        $sortColumn = $allowedColumns[$requestedSort] ?? 'product_items.name';
+        $normalizedSort = array_key_exists($requestedSort, $allowedColumns) ? $requestedSort : 'item_name';
         $direction = in_array(strtolower((string) $request->get('direction', 'asc')), ['asc', 'desc'], true)
             ? strtolower((string) $request->get('direction', 'asc'))
             : 'asc';

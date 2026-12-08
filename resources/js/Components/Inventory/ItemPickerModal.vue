@@ -184,13 +184,35 @@
                         </div>
                     </div>
 
-                    <!-- Current Stock Display (unless hideStock is true) -->
-                    <div v-if="!hideStock" class="text-right shrink-0 pl-3">
-                        <div class="text-[10px] text-slate-400">Stok Saat Ini</div>
-                        <div class="font-bold text-xs text-slate-700">
-                            {{ formatStock(item.current_stock) }}
-                            <span class="text-[11px] font-normal text-slate-500">
-                                {{ item.uom?.name || item.uom_name || '' }}
+                    <!-- Current Stock & Last Purchase Display -->
+                    <div
+                        v-if="!hideStock || (showLastPurchasePrice && item.last_purchase_ref)"
+                        class="text-right shrink-0 pl-3 space-y-0.5"
+                    >
+                        <template v-if="!hideStock">
+                            <div class="text-[10px] text-slate-400">Stok Saat Ini</div>
+                            <div class="font-bold text-xs text-slate-700">
+                                {{ formatStock(item.current_stock) }}
+                                <span class="text-[11px] font-normal text-slate-500">
+                                    {{ item.uom?.name || item.uom_name || '' }}
+                                </span>
+                            </div>
+                        </template>
+                        <div
+                            v-if="showLastPurchasePrice && item.last_purchase_ref"
+                            class="text-[10px] text-emerald-700 font-medium"
+                        >
+                            Beli Terakhir:
+                            <span class="font-bold">{{
+                                formatCurrency(item.last_purchase_ref.price)
+                            }}</span>
+                            <span class="text-slate-400 font-normal">
+                                /{{
+                                    item.last_purchase_ref.uom_code ||
+                                    item.last_purchase_ref.uom_name ||
+                                    item.uom?.code ||
+                                    'unit'
+                                }}
                             </span>
                         </div>
                     </div>
@@ -347,6 +369,10 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    showLastPurchasePrice: {
+        type: Boolean,
+        default: false,
+    },
     itemType: {
         type: String,
         default: '',
@@ -388,6 +414,14 @@ const selectableVisibleItems = computed(() => {
 const formatStock = val => {
     const num = Number(val ?? 0)
     return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(num)
+}
+
+const formatCurrency = val => {
+    return new Intl.NumberFormat('id-ID', {
+        style: 'currency',
+        currency: 'IDR',
+        maximumFractionDigits: 0,
+    }).format(Number(val || 0))
 }
 
 // Fetch items from the search endpoint

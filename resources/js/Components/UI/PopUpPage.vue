@@ -57,7 +57,7 @@
 
             <!-- Modal Body -->
             <div
-                class="modal-body p-4 sm:p-5 flex-1 overflow-y-auto overscroll-y-contain floating-scroll"
+                class="modal-body p-4 sm:p-5 flex-1 min-h-0 overflow-y-auto overscroll-y-contain floating-scroll"
                 @input="markDirty"
                 @change="markDirty"
                 @submit="onFormSubmit"

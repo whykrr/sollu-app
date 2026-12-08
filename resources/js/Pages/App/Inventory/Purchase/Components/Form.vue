@@ -166,15 +166,13 @@
 
             <!-- Daftar Item (Tabel Single-Line Horizontal Scroll) -->
             <div v-else class="space-y-2">
-                <div
-                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-                >
+                <DrawerTableContainer aria-label="Daftar barang pembelian">
                     <table
                         class="w-full text-xs text-left border-collapse"
                         :class="purchaseMode === 'direct' ? 'min-w-[1180px]' : 'min-w-[1000px]'"
                     >
                         <thead
-                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
@@ -185,7 +183,7 @@
                                 <th class="px-2.5 py-2 min-w-[105px]">
                                     Qty <span class="text-danger">*</span>
                                 </th>
-                                <th class="px-2.5 py-2 min-w-[140px]">
+                                <th class="px-2.5 py-2 min-w-[175px]">
                                     Harga Satuan (Rp) <span class="text-danger">*</span>
                                 </th>
                                 <th class="px-2.5 py-2 min-w-[120px]">Diskon (Rp)</th>
@@ -242,6 +240,7 @@
                                         :searchable="true"
                                         :error="form.errors[`items.${index}.uom_id`]"
                                         required
+                                        @update:model-value="onUomChange(item)"
                                     />
                                 </td>
 
@@ -266,7 +265,47 @@
                                         step="any"
                                         :error="form.errors[`items.${index}.purchase_price`]"
                                         required
+                                        @update:model-value="onPriceManualInput(item)"
                                     />
+                                    <div
+                                        v-if="effectiveCanViewCost && getReferenceForCurrentUom(item)"
+                                        class="mt-1 text-[10px] leading-tight"
+                                    >
+                                        <div
+                                            v-if="getPriceDeviation(item)"
+                                            class="flex items-center justify-between gap-1 text-amber-600 font-medium"
+                                            :title="`Harga berbeda ${getPriceDeviation(item).label} dari pembelian terakhir (${formatCurrency(getReferenceForCurrentUom(item).price)})`"
+                                        >
+                                            <span>
+                                                ⚠ {{ getPriceDeviation(item).label }} vs terakhir
+                                            </span>
+                                            <button
+                                                type="button"
+                                                class="underline hover:text-amber-800 cursor-pointer shrink-0"
+                                                @click="applyReferencePrice(item)"
+                                            >
+                                                Pakai {{ formatCurrency(getReferenceForCurrentUom(item).price) }}
+                                            </button>
+                                        </div>
+                                        <button
+                                            v-else-if="isPriceDifferentFromRef(item)"
+                                            type="button"
+                                            class="text-main hover:underline font-medium cursor-pointer text-left"
+                                            title="Klik untuk mengisi ulang dengan harga beli terakhir"
+                                            @click="applyReferencePrice(item)"
+                                        >
+                                            Pakai terakhir:
+                                            {{ formatCurrency(getReferenceForCurrentUom(item).price) }}
+                                        </button>
+                                        <span v-else class="text-slate-400">
+                                            Terakhir ({{
+                                                getReferenceForCurrentUom(item).source === 'supplier'
+                                                    ? 'Supplier'
+                                                    : 'Outlet'
+                                            }}):
+                                            {{ formatCurrency(getReferenceForCurrentUom(item).price) }}
+                                        </span>
+                                    </div>
                                 </td>
 
                                 <td class="px-2 py-2">
@@ -346,7 +385,7 @@
                             </tr>
                         </tbody>
                     </table>
-                </div>
+                </DrawerTableContainer>
 
                 <!-- Peringatan Faktor Konversi Satuan -->
                 <div
@@ -393,6 +432,7 @@
         :supplier-id="form.supplier_id || undefined"
         :api-url="route('inventory.purchases.search-items')"
         :already-selected-ids="form.items.map(i => i.inventory_item_id)"
+        :show-last-purchase-price="effectiveCanViewCost"
         title="Pilih Barang Pembelian"
         @close="showItemPicker = false"
         @selected="onItemsSelected"
@@ -434,8 +474,9 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useForm } from '@inertiajs/vue3'
+import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faTrash, faExclamationTriangle, faPlus } from '@fortawesome/free-solid-svg-icons'
 import { useAuth } from '@/Composable/useAuth'
@@ -446,9 +487,10 @@ import TextField from '@/Components/Form/TextField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
 
-const { outlets: userOutlets, selectedOutlet, hasFeature } = useAuth()
+const { outlets: userOutlets, selectedOutlet, hasFeature, can } = useAuth()
 const { enums } = useEnum()
 
 const hasPOFeature = computed(() => {
@@ -476,11 +518,19 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    canViewCost: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 const isMounted = ref(false)
+const isReady = ref(false)
 const showItemPicker = ref(false)
 const purchaseMode = ref(!hasPOFeature.value ? 'direct' : props.initialMode || 'po')
+const effectiveCanViewCost = computed(
+    () => props.canViewCost && can(enums.PermissionEnum?.INVENTORY_VIEW_COST)
+)
 
 const primarySubmitLabel = computed(() => {
     if (purchaseMode.value === 'direct') {
@@ -548,8 +598,42 @@ const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 watch(
     () => form.outlet_id,
     (newVal, oldVal) => {
+        if (!isReady.value) return
         if (oldVal && newVal !== oldVal && !props.purchase) {
             form.items = []
+        }
+    }
+)
+
+// Watch supplier changes: refresh last purchase price references for current rows
+watch(
+    () => form.supplier_id,
+    async (newVal, oldVal) => {
+        if (!isReady.value || newVal === oldVal) return
+        if (!effectiveCanViewCost.value || !form.outlet_id || form.items.length === 0) return
+
+        try {
+            const response = await axios.get(route('inventory.purchases.last-prices'), {
+                params: {
+                    outlet_id: form.outlet_id,
+                    supplier_id: newVal || undefined,
+                    item_ids: form.items.map(i => i.inventory_item_id),
+                },
+            })
+
+            const prices = response.data?.prices || {}
+            form.items.forEach(row => {
+                const nextRef = prices[row.inventory_item_id] || null
+                row._last_purchase_ref = nextRef
+
+                if (nextRef && !row._price_manually_edited) {
+                    row.uom_id = nextRef.uom_id || row.base_uom_id
+                    row.conversion_factor = Number(nextRef.conversion_factor || 1)
+                    row.purchase_price = Number(nextRef.price || 0)
+                }
+            })
+        } catch (error) {
+            console.error('Failed to refresh supplier last purchase prices', error)
         }
     }
 )
@@ -590,22 +674,97 @@ const formatQuantity = value => {
     return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(Number(value || 0))
 }
 
+const getReferenceForCurrentUom = item => {
+    const refData = item._last_purchase_ref
+    if (!refData) return null
+
+    if (refData.uom_id && String(item.uom_id) === String(refData.uom_id)) {
+        return {
+            price: Number(refData.price || 0),
+            conversion_factor: Number(refData.conversion_factor || 1),
+            source: refData.source,
+        }
+    }
+
+    if (item.base_uom_id && String(item.uom_id) === String(item.base_uom_id)) {
+        return {
+            price: Number(refData.base_price ?? refData.price ?? 0),
+            conversion_factor: 1,
+            source: refData.source,
+        }
+    }
+
+    return null
+}
+
+const isPriceDifferentFromRef = item => {
+    const activeRef = getReferenceForCurrentUom(item)
+    if (!activeRef) return false
+    return Math.abs(Number(item.purchase_price || 0) - activeRef.price) > 0.01
+}
+
+const getPriceDeviation = item => {
+    const activeRef = getReferenceForCurrentUom(item)
+    if (!activeRef || activeRef.price <= 0) return null
+
+    const currentPrice = Number(item.purchase_price || 0)
+    if (currentPrice <= 0) return null
+
+    const diffRatio = (currentPrice - activeRef.price) / activeRef.price
+    if (Math.abs(diffRatio) <= 0.2) return null
+
+    const pct = Math.round(diffRatio * 100)
+    return {
+        ratio: diffRatio,
+        label: pct > 0 ? `+${pct}%` : `${pct}%`,
+    }
+}
+
+const applyReferencePrice = item => {
+    const activeRef = getReferenceForCurrentUom(item)
+    if (!activeRef) return
+    item.purchase_price = activeRef.price
+    item.conversion_factor = activeRef.conversion_factor
+    item._price_manually_edited = false
+}
+
+const onPriceManualInput = item => {
+    item._price_manually_edited = true
+}
+
+const onUomChange = item => {
+    const activeRef = getReferenceForCurrentUom(item)
+    if (activeRef) {
+        if (!item._price_manually_edited) {
+            item.purchase_price = activeRef.price
+        }
+        item.conversion_factor = activeRef.conversion_factor
+    } else if (item.base_uom_id && String(item.uom_id) === String(item.base_uom_id)) {
+        item.conversion_factor = 1
+    }
+}
+
 const onItemsSelected = newItems => {
     newItems.forEach(item => {
         const exists = form.items.find(i => String(i.inventory_item_id) === String(item.id))
         if (!exists) {
+            const refData = effectiveCanViewCost.value ? item.last_purchase_ref || null : null
+            const baseUomId = item.uom_id || item.uom?.id || (props.uoms[0]?.id ?? '')
+
             form.items.unshift({
                 inventory_item_id: item.id,
                 name: item.name,
                 sku: item.sku || '-',
-                base_uom_id: item.uom_id || item.uom?.id || '',
+                base_uom_id: baseUomId,
                 base_uom_name: item.uom?.name || '-',
-                uom_id: item.uom_id || item.uom?.id || (props.uoms[0]?.id ?? ''),
+                uom_id: refData?.uom_id || baseUomId,
                 qty_ordered: 1,
-                purchase_price: 0,
+                purchase_price: refData ? Number(refData.price || 0) : 0,
                 discount_amount: 0,
                 tax_amount: 0,
-                conversion_factor: 1,
+                conversion_factor: refData ? Number(refData.conversion_factor || 1) : 1,
+                _last_purchase_ref: refData,
+                _price_manually_edited: false,
             })
         }
     })
@@ -618,7 +777,8 @@ const removeItem = index => {
 // Inisialisasi Data jika Mode Edit
 watch(
     () => props.purchase,
-    data => {
+    async data => {
+        isReady.value = false
         form.reset()
 
         if (data) {
@@ -642,6 +802,10 @@ watch(
                     discount_amount: i.discount_amount || 0,
                     tax_amount: i.tax_amount || 0,
                     conversion_factor: i.conversion_factor || 1,
+                    _last_purchase_ref: effectiveCanViewCost.value
+                        ? i.last_purchase_ref || null
+                        : null,
+                    _price_manually_edited: true,
                 }))
             } else {
                 form.items = []
@@ -652,7 +816,9 @@ watch(
                 selectedOutlet.value?.id ||
                 (userOutlets.value?.length === 1 ? userOutlets.value[0].id : '')
         }
+        await nextTick()
         form.defaults()
+        isReady.value = true
     },
     { immediate: true }
 )

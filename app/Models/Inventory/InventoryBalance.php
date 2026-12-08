@@ -35,6 +35,8 @@ class InventoryBalance extends Model
         'minimum_stock',
         'average_cost',
         'last_cost',
+        'last_purchase_cost',
+        'last_purchased_at',
         'total_value',
     ];
 
@@ -50,6 +52,8 @@ class InventoryBalance extends Model
             'minimum_stock' => 'float',
             'average_cost' => 'float',
             'last_cost' => 'float',
+            'last_purchase_cost' => 'float',
+            'last_purchased_at' => 'datetime',
             'total_value' => 'float',
         ];
     }

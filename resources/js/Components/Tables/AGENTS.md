@@ -10,7 +10,8 @@ Saat menggunakan atau mengedit komponen di `resources/js/Components/Tables`, And
 
 ## 1. Wajib Menggunakan Komponen `<Table>` Bawaan Proyek
 
-- **Larangan Raw HTML Table:** DILARANG keras menuliskan tag `<table>` mentah secara manual di file page/view. Seluruh data tabular WAJIB ditampilkan melalui `@/Components/Tables/Table.vue`.
+- **Larangan Raw HTML Table pada Halaman Utama:** DILARANG keras menuliskan tag `<table>` mentah secara manual di file page/view `<MainPage>`. Seluruh data tabular halaman utama WAJIB ditampilkan melalui `@/Components/Tables/Table.vue`.
+- **Tabel di Dalam Side Drawer (`<PopUpPage>`):** Untuk input line-item maupun rincian read-only di dalam `<PopUpPage>`, bungkus `<table>` dengan `@/Components/Tables/DrawerTableContainer.vue` (`aria-label="..."`) tanpa `max-h-*` / `overflow-y-auto` agar scroll vertikal mengikuti container side drawer (lihat `.agents/rules/04-frontend-standards.md` Bagian 4).
 - **Struktur Props `<Table>`:**
     - `headers` (Array, required): Definisi kolom `[{ label: 'Nama', field: 'name', sortable: true, slot: 'custom_slot', show: 'md' }]`.
     - `data` (Array, required): Array data baris (biasanya `items.data`).

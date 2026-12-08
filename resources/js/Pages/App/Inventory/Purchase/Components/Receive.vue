@@ -85,12 +85,10 @@
             </div>
 
             <div v-else class="space-y-2">
-                <div
-                    class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-                >
+                <DrawerTableContainer aria-label="Daftar barang penerimaan pembelian">
                     <table class="w-full text-xs text-left min-w-[920px] border-collapse">
                         <thead
-                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
@@ -219,7 +217,7 @@
                             </tr>
                         </tbody>
                     </table>
-                </div>
+                </DrawerTableContainer>
 
                 <!-- Peringatan Faktor Konversi Jika Satuan Berbeda Tapi Nilai 1 -->
                 <div
@@ -272,6 +270,7 @@ import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import TextField from '@/Components/Form/TextField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 
 const props = defineProps({
     purchase: {

@@ -164,13 +164,10 @@
             }}
         </div>
 
-        <div
-            v-else
-            class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-        >
+        <DrawerTableContainer v-else aria-label="Daftar template rasio konversi">
             <table class="w-full text-xs text-left min-w-[680px] border-collapse">
                 <thead
-                    class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                    class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                 >
                     <tr>
                         <th class="px-2.5 py-2 min-w-[200px]">Barang Sumber</th>
@@ -246,7 +243,7 @@
                     </tr>
                 </tbody>
             </table>
-        </div>
+        </DrawerTableContainer>
     </div>
 </template>
 
@@ -260,6 +257,7 @@ import AsyncSelectField from '@/Components/Form/AsyncSelectField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import TextField from '@/Components/Form/TextField.vue'
 import Switch from '@/Components/Form/Switch.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { useModalStore } from '@/store/notification'
 import { useToastStore } from '@/store/toast'
 

@@ -14,9 +14,11 @@ use App\Http\Requests\App\Inventory\Transfer\StoreStockTransferRequest;
 use App\Http\Requests\App\Inventory\Transfer\UpdateStockTransferRequest;
 use App\Http\Requests\App\Inventory\Transfer\VoidStockTransferRequest;
 use App\Models\Inventory\StockTransfer;
+use App\Models\Outlet;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockTransferService;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -73,10 +75,19 @@ class StockTransferController extends Controller
             'direction' => $direction,
         ]);
 
+        $businessOutlets = Outlet::query()
+            ->where('business_id', $businessId)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'is_stock_frozen'])
+            ->values()
+            ->all();
+
         return inertia('Inventory/Transfer/Index', [
             'transfers' => $transfers,
             'filters' => $params,
             'params' => $params,
+            'businessOutlets' => $businessOutlets,
         ]);
     }
 
@@ -109,6 +120,8 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 $message
             );
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -117,6 +130,9 @@ class StockTransferController extends Controller
     public function show(StockTransfer $transfer)
     {
         Gate::authorize(PermissionEnum::INVENTORY_TRANSFER_VIEW->value);
+        $user = Auth::user();
+        abort_if($transfer->business_id !== $user->business_id, 404);
+        abort_if(! $this->stockTransferService->canUserView($transfer, $user), 403, 'Anda tidak memiliki akses untuk melihat dokumen transfer stok ini.');
 
         $transfer->load([
             'fromOutlet:id,name,is_stock_frozen',
@@ -137,6 +153,9 @@ class StockTransferController extends Controller
     public function exportPdf(StockTransfer $transfer)
     {
         Gate::authorize(PermissionEnum::INVENTORY_TRANSFER_VIEW->value);
+        $user = Auth::user();
+        abort_if($transfer->business_id !== $user->business_id, 404);
+        abort_if(! $this->stockTransferService->canUserView($transfer, $user), 403, 'Anda tidak memiliki akses untuk mengunduh dokumen transfer stok ini.');
 
         $transfer->load([
             'fromOutlet',
@@ -160,13 +179,17 @@ class StockTransferController extends Controller
 
     public function update(UpdateStockTransferRequest $request, StockTransfer $transfer)
     {
+        abort_if($transfer->business_id !== Auth::user()->business_id, 404);
+
         try {
-            $this->stockTransferService->updateTransfer($transfer, $request->validated());
+            $this->stockTransferService->updateTransfer($transfer, $request->validated(), $request->user());
 
             return redirect()->back()->with(
                 FlashDataVariable::SUCCESS->value,
                 'Mutasi stok berhasil diperbarui.'
             );
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -174,6 +197,7 @@ class StockTransferController extends Controller
 
     public function approve(StockTransfer $transfer, InventorySodService $sodService)
     {
+        abort_if($transfer->business_id !== Auth::user()->business_id, 404);
         $business = Auth::user()?->business;
 
         if ($sodService->isSupervisionEnabled($business)) {
@@ -193,6 +217,8 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Mutasi stok berhasil disetujui.'
             );
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -200,6 +226,7 @@ class StockTransferController extends Controller
 
     public function reject(Request $request, StockTransfer $transfer)
     {
+        abort_if($transfer->business_id !== Auth::user()->business_id, 404);
         $this->authorize(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value);
 
         $request->validate(['notes' => 'required|string']);
@@ -211,6 +238,8 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Mutasi stok berhasil ditolak.'
             );
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -218,6 +247,7 @@ class StockTransferController extends Controller
 
     public function ship(StockTransfer $transfer)
     {
+        abort_if($transfer->business_id !== Auth::user()->business_id, 404);
         $this->authorize(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value);
 
         try {
@@ -227,6 +257,8 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Barang mutasi berhasil ditandai dalam perjalanan.'
             );
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -234,6 +266,8 @@ class StockTransferController extends Controller
 
     public function receive(ProcessStockTransferRequest $request, StockTransfer $transfer)
     {
+        abort_if($transfer->business_id !== Auth::user()->business_id, 404);
+
         try {
             $this->stockTransferService->completeTransfer($transfer, $request->validated(), Auth::user());
 
@@ -241,6 +275,8 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Barang mutasi telah diterima dan stok telah disesuaikan.'
             );
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -248,6 +284,8 @@ class StockTransferController extends Controller
 
     public function void(VoidStockTransferRequest $request, StockTransfer $transfer)
     {
+        abort_if($transfer->business_id !== Auth::user()->business_id, 404);
+
         try {
             $this->stockTransferService->voidTransfer($transfer, $request->validated(), Auth::user());
 
@@ -255,6 +293,8 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Mutasi stok berhasil dibatalkan (void).'
             );
+        } catch (AuthorizationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }

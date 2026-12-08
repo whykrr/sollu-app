@@ -765,4 +765,85 @@ class StockTransferFeatureTest extends TestCase
         $response->assertOk();
         $this->assertEquals('application/pdf', $response->headers->get('content-type'));
     }
+
+    public function test_one_outlet_user_can_transfer_to_other_business_outlet_with_forced_two_step_and_custody_guards(): void
+    {
+        $senderOnly = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Staff Outlet A',
+            'email' => 'sender_a_'.uniqid().'@test.com',
+            'password' => bcrypt('password'),
+            'email_verified_at' => now(),
+            'is_root_user' => false,
+        ]);
+        $receiverOnly = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Staff Outlet B',
+            'email' => 'receiver_b_'.uniqid().'@test.com',
+            'password' => bcrypt('password'),
+            'email_verified_at' => now(),
+            'is_root_user' => false,
+        ]);
+
+        $senderOnly->outlets()->sync([$this->outletA->id]);
+        $receiverOnly->outlets()->sync([$this->outletB->id]);
+
+        setPermissionsTeamId($this->business->id);
+        $perms = [
+            PermissionEnum::INVENTORY_TRANSFER_VIEW->value,
+            PermissionEnum::INVENTORY_TRANSFER_CREATE->value,
+            PermissionEnum::INVENTORY_TRANSFER_RECEIVE->value,
+            PermissionEnum::INVENTORY_TRANSFER_DELETE->value,
+        ];
+        $senderOnly->givePermissionTo($perms);
+        $receiverOnly->givePermissionTo($perms);
+
+        // 1. Even if payload requests direct, 1-outlet sender is forced to two_step (InTransit)
+        $this->actingAs($senderOnly)
+            ->post(route('inventory.transfers.store'), [
+                'from_outlet_id' => $this->outletA->id,
+                'to_outlet_id' => $this->outletB->id,
+                'transfer_mode' => StockTransferMode::DIRECT->value,
+                'items' => [['inventory_item_id' => $this->inventoryItem->id, 'qty' => 5]],
+            ])
+            ->assertRedirect();
+
+        $transfer = StockTransfer::where('business_id', $this->business->id)->latest('created_at')->first();
+        $this->assertEquals(StockTransferMode::TWO_STEP, $transfer->transfer_mode);
+        $this->assertEquals(StockTransferStatus::InTransit, $transfer->status);
+
+        $item = $transfer->items()->first();
+
+        // 2. Sender without access to Outlet B cannot receive
+        $this->actingAs($senderOnly)
+            ->postJson(route('inventory.transfers.receive', $transfer->id), [
+                'items' => [['id' => $item->id, 'qty_received' => 5]],
+            ])
+            ->assertForbidden();
+
+        // 3. Receiver at Outlet B completes transfer
+        $this->actingAs($receiverOnly)
+            ->post(route('inventory.transfers.receive', $transfer->id), [
+                'items' => [['id' => $item->id, 'qty_received' => 5]],
+            ])
+            ->assertRedirect();
+
+        $this->assertEquals(StockTransferStatus::Completed, $transfer->fresh()->status);
+
+        // 4. Single-outlet user cannot void Completed cross-outlet transfer
+        $this->actingAs($senderOnly)
+            ->postJson(route('inventory.transfers.void', $transfer->id), [
+                'void_reason' => 'Coba void sepihak',
+            ])
+            ->assertForbidden();
+
+        // 5. Owner / user with both outlets can void Completed transfer
+        $this->actingAs($this->owner)
+            ->post(route('inventory.transfers.void', $transfer->id), [
+                'void_reason' => 'Void resmi oleh owner',
+            ])
+            ->assertRedirect();
+
+        $this->assertEquals(StockTransferStatus::Void, $transfer->fresh()->status);
+    }
 }

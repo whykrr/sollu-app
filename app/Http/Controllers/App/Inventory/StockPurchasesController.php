@@ -28,10 +28,13 @@ use App\Models\Uom;
 use App\Services\App\Inventory\GoodsReceiptService;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\PurchaseOrderService;
+use App\Services\App\Inventory\PurchasePriceReferenceService;
 use App\Services\App\Inventory\PurchaseReturnService;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class StockPurchasesController extends Controller
 {
@@ -72,15 +75,19 @@ class StockPurchasesController extends Controller
             'params' => $filters,
             'supervisionEnabled' => $sodService->isRuleEnabled($business, 'purchase_order_approval'),
             'receiveSodEnabled' => $sodService->isRuleEnabled($business, 'purchase_order_receive'),
+            'canViewCost' => $request->user()?->can(PermissionEnum::INVENTORY_VIEW_COST->value) ?? false,
         ]);
     }
 
     /**
      * Display the specified purchase order detail (On-Demand Loading for PopUp Drawer).
      */
-    public function show(Request $request, string $id)
+    public function show(Request $request, string $id, PurchasePriceReferenceService $priceReferenceService)
     {
-        abort_if(! $request->user()?->can(PermissionEnum::PURCHASE_VIEW->value), 403, AuthorizationMessage::CANT_ACCESS_PAGE);
+        $user = $request->user();
+        abort_if(! $user?->can(PermissionEnum::PURCHASE_VIEW->value), 403, AuthorizationMessage::CANT_ACCESS_PAGE);
+
+        $canViewCost = $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
 
         $purchase = PurchaseOrder::currentBusiness()
             ->with([
@@ -110,48 +117,139 @@ class StockPurchasesController extends Controller
             ])
             ->findOrFail($id);
 
+        if ($canViewCost && $purchase->items->isNotEmpty()) {
+            $refs = $priceReferenceService->getReferencesForItems(
+                $user->business_id,
+                $purchase->outlet_id,
+                $purchase->supplier_id,
+                $purchase->items->pluck('inventory_item_id')->all()
+            );
+
+            $purchase->items->each(function ($poItem) use ($refs) {
+                $poItem->setAttribute('last_purchase_ref', $refs[$poItem->inventory_item_id] ?? null);
+            });
+        }
+
+        $purchase->setAttribute('can_view_cost', $canViewCost);
+
         return response()->json($purchase);
     }
 
     /**
      * Search inventory items for purchase order with outlet and supplier awareness.
      */
-    public function searchItems(Request $request)
+    public function searchItems(Request $request, PurchasePriceReferenceService $priceReferenceService): JsonResponse
     {
+        $user = $request->user();
+        $businessId = $user->business_id;
+        $canViewCost = $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
         $search = $request->get('query') ?: $request->get('search');
-        $supplierId = $request->get('supplier_id');
-        $outletId = $request->get('outlet_id');
+        $supplierId = $request->get('supplier_id') ?: null;
+        $outletId = $request->get('outlet_id') ?: null;
+        $limit = max(1, min(100, (int) $request->input('limit', 50)));
 
-        $items = InventoryItem::query()
-            ->where('inventory_items.business_id', Auth::user()->business_id)
+        $query = InventoryItem::query()
+            ->where('inventory_items.business_id', $businessId)
             ->where('inventory_items.is_active', true)
             ->joinProductItem()
-            ->with(['uom:id,name,code', 'balances' => function ($q) use ($outletId) {
-                if ($outletId) {
-                    $q->where('outlet_id', $outletId);
-                }
-            }])
-            ->when($search, function ($query, $search) {
-                $query->where(function ($q) use ($search) {
-                    $q->whereLike('inventory_items.name', "%{$search}%")
+            ->with([
+                'uom:id,name,code',
+                'productItem:id,product_id,sku,barcode,item_type,track_inventory,uom_id',
+                'productItem.uom:id,name,code',
+            ]);
+
+        if ($outletId) {
+            $query->leftJoin('inventory_balances', function ($join) use ($businessId, $outletId) {
+                $join->on('inventory_balances.inventory_item_id', '=', 'inventory_items.id')
+                    ->where('inventory_balances.business_id', '=', $businessId)
+                    ->where('inventory_balances.outlet_id', '=', $outletId);
+            })->addSelect([
+                DB::raw('COALESCE(inventory_balances.current_stock, 0) as current_stock_value'),
+            ]);
+        }
+
+        $items = $query
+            ->when($search, function ($q, $search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->whereLike('inventory_items.name', "%{$search}%")
                         ->orWhereLike('product_items.sku', "%{$search}%")
                         ->orWhereLike('product_items.barcode', "%{$search}%");
                 });
             })
-            ->when($supplierId, function ($query, $supplierId) {
-                $query->withExists(['suppliers as is_supplied' => function ($q) use ($supplierId) {
-                    $q->where('suppliers.id', $supplierId);
+            ->when($supplierId, function ($q, $supplierId) {
+                $q->withExists(['suppliers as is_supplied' => function ($sub) use ($supplierId) {
+                    $sub->where('suppliers.id', $supplierId);
                 }]);
             })
-            ->limit(30)
-            ->get()
-            ->map(function ($item) use ($outletId) {
-                $item->current_stock = $outletId ? ($item->balances->first()?->current_stock ?? 0) : 0;
+            ->limit($limit)
+            ->get();
 
-                return $item;
-            });
+        $refs = $canViewCost && $items->isNotEmpty()
+            ? $priceReferenceService->getReferencesForItems(
+                $businessId,
+                $outletId,
+                $supplierId,
+                $items->pluck('id')->all()
+            )
+            : [];
+
+        $items = $items->map(function ($item) use ($outletId, $canViewCost, $refs) {
+            $item->current_stock = $outletId ? (float) ($item->current_stock_value ?? 0) : 0;
+            unset($item->current_stock_value);
+
+            if ($canViewCost) {
+                $item->setAttribute('last_purchase_ref', $refs[$item->id] ?? null);
+            }
+
+            return $item;
+        });
 
         return response()->json($items);
+    }
+
+    /**
+     * Batch fetch last purchase price references when supplier changes in Purchase Form.
+     */
+    public function lastPrices(Request $request, PurchasePriceReferenceService $priceReferenceService): JsonResponse
+    {
+        $user = $request->user();
+        abort_if(
+            ! (
+                $user?->can(PermissionEnum::PURCHASE_VIEW->value) ||
+                $user?->can(PermissionEnum::PURCHASE_CREATE->value) ||
+                $user?->can(PermissionEnum::PURCHASE_CREATE_DIRECT->value) ||
+                $user?->can(PermissionEnum::PURCHASE_UPDATE->value)
+            ),
+            403,
+            AuthorizationMessage::CANT_ACCESS_PAGE
+        );
+
+        $validated = $request->validate([
+            'outlet_id' => ['required', 'uuid'],
+            'supplier_id' => ['nullable', 'uuid'],
+            'item_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'item_ids.*' => ['required', 'uuid'],
+        ]);
+
+        $canViewCost = $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+        if (! $canViewCost) {
+            return response()->json([
+                'can_view_cost' => false,
+                'prices' => [],
+            ]);
+        }
+
+        $prices = $priceReferenceService->getReferencesForItems(
+            $user->business_id,
+            $validated['outlet_id'],
+            $validated['supplier_id'] ?? null,
+            $validated['item_ids']
+        );
+
+        return response()->json([
+            'can_view_cost' => true,
+            'prices' => $prices,
+        ]);
     }
 
     /**

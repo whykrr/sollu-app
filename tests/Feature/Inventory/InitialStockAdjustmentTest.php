@@ -8,6 +8,7 @@ use App\Enums\FeatureEnum;
 use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
+use App\Jobs\Inventory\ExportStockJob;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
@@ -277,5 +278,109 @@ class InitialStockAdjustmentTest extends TestCase
         $this->assertEquals(StockAdjustment::class, $movement->reference_type);
         $this->assertEquals($adjustment->id, $movement->reference_id);
         $this->assertEquals('Stok awal', $movement->description);
+    }
+
+    public function test_stock_index_detail_and_export_gate_cost_and_hpp_by_inventory_view_cost_permission(): void
+    {
+        $item = $this->createTrackedItem('Kopi Gayo', 'KG-001');
+
+        $balance = InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $item->id,
+            'current_stock' => 10,
+            'minimum_stock' => 2,
+            'average_cost' => 11000,
+            'last_purchase_cost' => 12000,
+            'last_purchased_at' => now(),
+            'total_value' => 110000,
+        ]);
+
+        InventoryMovement::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $item->id,
+            'movement_type' => InventoryMovementType::Purchase->value,
+            'qty_change' => 10,
+            'stock_before' => 0,
+            'stock_after' => 10,
+            'cost' => 12000,
+            'unit_cost' => 12000,
+            'total_cost' => 120000,
+            'balance_value_after' => 120000,
+            'created_by' => $this->user->id,
+            'created_at' => now(),
+        ]);
+
+        // 1. Staff WITHOUT inventory.view_cost
+        $staff = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Gudang Staff',
+            'email' => 'gudang_'.uniqid().'@test.test',
+            'password' => bcrypt('password'),
+            'is_root_user' => false,
+            'email_verified_at' => now(),
+        ]);
+        $staff->outlets()->attach($this->outlet->id);
+        setPermissionsTeamId($this->business->id);
+        Permission::findOrCreate(PermissionEnum::INVENTORY_VIEW->value, 'business');
+        $staff->givePermissionTo(PermissionEnum::INVENTORY_VIEW->value);
+
+        $staffIndex = $this->actingAs($staff, 'business')
+            ->get("http://{$this->appDomain}/inventories/items?sort=last_purchase_cost");
+        $staffIndex->assertOk();
+        $staffIndex->assertInertia(fn ($page) => $page
+            ->where('canViewCost', false)
+            ->where('summary.total_nilai_stok', null)
+            ->where('filters.sort', 'item_name')
+            ->has('stocks.data', 1)
+            ->missing('stocks.data.0.last_purchase_cost')
+            ->missing('stocks.data.0.average_cost')
+        );
+
+        $staffShow = $this->actingAs($staff, 'business')
+            ->getJson("http://{$this->appDomain}/inventories/items/{$balance->id}")
+            ->assertOk();
+        $staffShow->assertJsonPath('can_view_cost', false);
+        $staffShow->assertJsonMissingPath('current_balance.average_cost');
+        $staffShow->assertJsonMissingPath('current_balance.last_purchase_cost');
+        $staffShow->assertJsonMissingPath('current_balance.total_value');
+        $staffShow->assertJsonMissingPath('movements.0.unit_cost');
+
+        // 2. Root / User WITH inventory.view_cost
+        $ownerIndex = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/inventories/items?sort=last_purchase_cost");
+        $ownerIndex->assertOk();
+        $ownerIndex->assertInertia(fn ($page) => $page
+            ->where('canViewCost', true)
+            ->where('summary.total_nilai_stok', 110000)
+            ->where('filters.sort', 'last_purchase_cost')
+            ->where('stocks.data.0.last_purchase_cost', fn ($v) => (float) $v === 12000.0)
+            ->where('stocks.data.0.average_cost', fn ($v) => (float) $v === 11000.0)
+        );
+
+        $ownerShow = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/inventories/items/{$balance->id}")
+            ->assertOk();
+        $ownerShow->assertJsonPath('can_view_cost', true);
+        $ownerShow->assertJsonPath('current_balance.last_purchase_cost', 12000);
+        $ownerShow->assertJsonPath('current_balance.average_cost', 11000);
+        $ownerShow->assertJsonPath('current_balance.total_value', 110000);
+        $ownerShow->assertJsonPath('movements.0.unit_cost', 12000);
+
+        // 3. ExportStockJob headers & rows gating
+        $jobNoCost = new ExportStockJob($staff, $this->business->id, [], false);
+        $this->assertNotContains('Harga Beli Terakhir', $jobNoCost->getHeaders());
+        $rowNoCost = $jobNoCost->getQuery()->first();
+        $this->assertCount(10, $jobNoCost->mapRow($rowNoCost));
+
+        $jobWithCost = new ExportStockJob($this->user, $this->business->id, [], true);
+        $this->assertContains('Harga Beli Terakhir', $jobWithCost->getHeaders());
+        $this->assertContains('HPP (Rata-rata)', $jobWithCost->getHeaders());
+        $rowWithCost = $jobWithCost->getQuery()->first();
+        $mappedWithCost = $jobWithCost->mapRow($rowWithCost);
+        $this->assertCount(12, $mappedWithCost);
+        $this->assertEquals(12000.0, $mappedWithCost[10]);
+        $this->assertEquals(11000.0, $mappedWithCost[11]);
     }
 }

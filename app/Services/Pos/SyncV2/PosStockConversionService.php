@@ -115,6 +115,7 @@ class PosStockConversionService
         return [
             'conversions' => $conversions,
             'can_view_hpp' => $canViewHpp,
+            'actor_outlet_ids' => $this->resolveActorOutletIds($actor, (string) $outlet->business_id),
             'policy' => $this->buildPolicySnapshot($outlet, $business),
             'meta' => [
                 'current_page' => $paginator->currentPage(),
@@ -153,6 +154,8 @@ class PosStockConversionService
         return [
             'conversion' => $this->serializeConversion($conversion, $balancesByOutletItem, $canViewHpp),
             'can_view_hpp' => $canViewHpp,
+            'actor_outlet_ids' => $this->resolveActorOutletIds($actor, (string) $outlet->business_id),
+            'capabilities' => $actor ? $this->conversionService->resolveActionCapabilities($conversion, $actor) : null,
             'policy' => $this->buildPolicySnapshot($outlet, $business),
         ];
     }
@@ -184,27 +187,27 @@ class PosStockConversionService
             $targetOutletId = $outlet->id;
         }
 
+        $role = (string) ($filters['role'] ?? 'source');
+
         if ($targetOutletId !== $outlet->id) {
             if (! $business?->isCrossOutletConversionEnabled()) {
                 throw new AuthorizationException('Konversi stok lintas outlet tidak diaktifkan.');
             }
 
-            $targetQuery = ($actor !== null && ! $actor->is_root_user)
-                ? $actor->outlets()
-                    ->where('outlets.business_id', $outlet->business_id)
-                    ->where('outlets.is_active', true)
-                    ->where('outlets.id', $targetOutletId)
-                : Outlet::query()
-                    ->where('business_id', $outlet->business_id)
-                    ->where('is_active', true)
-                    ->where('id', $targetOutletId);
+            $targetExists = Outlet::query()
+                ->where('business_id', $outlet->business_id)
+                ->where('is_active', true)
+                ->where('id', $targetOutletId)
+                ->exists();
 
-            if (! $targetQuery->exists()) {
-                throw new AuthorizationException('Outlet tujuan tidak ditemukan, tidak aktif, atau Anda tidak memiliki akses ke outlet tersebut.');
+            if (! $targetExists) {
+                throw new AuthorizationException('Outlet tujuan tidak ditemukan atau tidak aktif.');
+            }
+
+            if ($role !== 'target' && $actor !== null && ! $this->conversionService->userHasOutletAccess($actor, $business, $targetOutletId)) {
+                throw new AuthorizationException('Anda tidak memiliki akses ke outlet tersebut.');
             }
         }
-
-        $role = (string) ($filters['role'] ?? 'source');
         $search = trim((string) ($filters['query'] ?? $filters['search'] ?? ''));
         $limit = max(1, min(50, (int) ($filters['limit'] ?? 20)));
         $excludeId = ! empty($filters['exclude_id']) ? (string) $filters['exclude_id'] : null;
@@ -341,24 +344,26 @@ class PosStockConversionService
             ];
         }
 
-        $outletsQuery = ($actor !== null && ! $actor->is_root_user)
-            ? $actor->outlets()
+        $actorOutletIds = null;
+        if ($actor !== null && ! $actor->is_root_user) {
+            $actorOutletIds = $actor->outlets()
                 ->where('outlets.business_id', $outlet->business_id)
                 ->where('outlets.is_active', true)
-                ->where('outlets.id', '!=', $outlet->id)
-                ->orderBy('outlets.name')
-            : Outlet::query()
-                ->where('business_id', $outlet->business_id)
-                ->where('is_active', true)
-                ->where('id', '!=', $outlet->id)
-                ->orderBy('name');
+                ->pluck('outlets.id')
+                ->all();
+        }
 
-        $outlets = $outletsQuery
+        $outlets = Outlet::query()
+            ->where('business_id', $outlet->business_id)
+            ->where('is_active', true)
+            ->where('id', '!=', $outlet->id)
+            ->orderBy('name')
             ->get(['outlets.id', 'outlets.name', 'outlets.is_stock_frozen'])
             ->map(fn (Outlet $o): array => [
                 'id' => $o->id,
                 'name' => $o->name,
                 'is_stock_frozen' => (bool) $o->is_stock_frozen,
+                'has_access' => $actorOutletIds === null || in_array($o->id, $actorOutletIds, true),
             ])
             ->values()
             ->all();
@@ -366,6 +371,7 @@ class PosStockConversionService
         return [
             'outlets' => $outlets,
             'allow_cross_outlet' => count($outlets) > 0,
+            'actor_outlet_ids' => $this->resolveActorOutletIds($actor, (string) $outlet->business_id),
         ];
     }
 
@@ -936,10 +942,6 @@ class PosStockConversionService
         ?string $supervisorId,
         ?string $supervisorPin,
     ): User {
-        if ($this->userHasAnyPermission($actor, $requiredPermissions)) {
-            return $actor;
-        }
-
         if ($supervisorId !== null && $supervisorId !== '') {
             return $this->validateSupervisorOverride(
                 device: $device,
@@ -950,7 +952,32 @@ class PosStockConversionService
             );
         }
 
+        if ($this->userHasAnyPermission($actor, $requiredPermissions)) {
+            return $actor;
+        }
+
         throw new AuthorizationException('Anda tidak memiliki izin untuk melakukan tindakan ini.');
+    }
+
+    /**
+     * @return array<int, string>|null
+     */
+    private function resolveActorOutletIds(?User $actor, string $businessId): ?array
+    {
+        if ($actor === null) {
+            return null;
+        }
+
+        if ($actor->is_root_user) {
+            return ['*'];
+        }
+
+        return $actor->outlets()
+            ->where('outlets.business_id', $businessId)
+            ->where('outlets.is_active', true)
+            ->pluck('outlets.id')
+            ->values()
+            ->all();
     }
 
     /**

@@ -31,6 +31,7 @@ use App\Services\App\Inventory\InventoryCostingService;
 use App\Services\App\Inventory\PurchaseReturnService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Permission;
@@ -909,5 +910,181 @@ class StockPurchasesControllerTest extends TestCase
             ->assertSessionHas(FlashDataVariable::SUCCESS->value);
 
         $this->assertEquals(PurchaseOrderStatus::Received, $po->fresh()->status);
+    }
+
+    public function test_goods_receipt_tracks_last_purchase_and_void_reconciles_history(): void
+    {
+        // GR 1: Box (factor 12) @ Rp 120.000 -> base cost = 10.000
+        $po1 = PurchaseOrder::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'supplier_id' => $this->supplier->id,
+            'po_number' => 'PO-HIST-01',
+            'order_date' => now()->subDays(2)->format('Y-m-d'),
+            'status' => PurchaseOrderStatus::Ordered,
+            'total_amount' => 120000,
+            'created_by' => $this->user->id,
+        ]);
+
+        $poItem1 = $po1->items()->create([
+            'inventory_item_id' => $this->item->id,
+            'uom_id' => $this->uomBox->id,
+            'qty_ordered' => 1,
+            'purchase_price' => 120000,
+            'subtotal' => 120000,
+            'conversion_factor' => 12.0,
+        ]);
+
+        app(GoodsReceiptService::class)->createReceipt($po1, [
+            'delivery_order_number' => 'SJ-HIST-01',
+            'received_at' => now()->subDays(2),
+            'items' => [
+                ['purchase_order_item_id' => $poItem1->id, 'qty_received' => 1, 'conversion_factor' => 12.0],
+            ],
+        ], $this->user);
+
+        // Non-purchase incoming stock (Adjustment) updates last_cost, NOT last_purchase_cost
+        app(InventoryCostingService::class)->recordIncomingStock(
+            business: $this->business,
+            outlet: $this->outlet,
+            item: $this->item,
+            qty: 2,
+            unitCost: 25000,
+            movementType: InventoryMovementType::AdjustmentIn,
+            user: $this->user
+        );
+
+        $balance = InventoryBalance::where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $this->item->id)
+            ->firstOrFail();
+
+        $this->assertEquals(25000.0, (float) $balance->last_cost);
+        $this->assertEquals(10000.0, (float) $balance->last_purchase_cost);
+        $this->assertNotNull($balance->last_purchased_at);
+
+        // GR 2: Pcs (factor 1) @ Rp 15.000
+        $po2 = PurchaseOrder::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'supplier_id' => $this->supplier->id,
+            'po_number' => 'PO-HIST-02',
+            'order_date' => now()->format('Y-m-d'),
+            'status' => PurchaseOrderStatus::Ordered,
+            'total_amount' => 15000,
+            'created_by' => $this->user->id,
+        ]);
+
+        $poItem2 = $po2->items()->create([
+            'inventory_item_id' => $this->item->id,
+            'uom_id' => $this->uomPcs->id,
+            'qty_ordered' => 1,
+            'purchase_price' => 15000,
+            'subtotal' => 15000,
+            'conversion_factor' => 1.0,
+        ]);
+
+        $receipt2 = app(GoodsReceiptService::class)->createReceipt($po2, [
+            'delivery_order_number' => 'SJ-HIST-02',
+            'received_at' => now(),
+            'items' => [
+                ['purchase_order_item_id' => $poItem2->id, 'qty_received' => 1, 'conversion_factor' => 1.0],
+            ],
+        ], $this->user);
+
+        $balance->refresh();
+        $this->assertEquals(15000.0, (float) $balance->last_purchase_cost);
+        $this->assertDatabaseHas('supplier_inventory_items', [
+            'supplier_id' => $this->supplier->id,
+            'inventory_item_id' => $this->item->id,
+            'last_purchase_price' => 15000,
+            'last_purchase_uom_id' => $this->uomPcs->id,
+            'last_conversion_factor' => 1,
+            'last_purchase_base_price' => 15000,
+        ]);
+
+        // Void GR 2 -> reconciles back to GR 1 (10.000 base / 120.000 Box)
+        app(GoodsReceiptService::class)->voidReceipt($receipt2, $this->user, 'Salah input harga');
+
+        $balance->refresh();
+        $this->assertEquals(10000.0, (float) $balance->last_purchase_cost);
+        $this->assertDatabaseHas('supplier_inventory_items', [
+            'supplier_id' => $this->supplier->id,
+            'inventory_item_id' => $this->item->id,
+            'last_purchase_price' => 120000,
+            'last_purchase_uom_id' => $this->uomBox->id,
+            'last_conversion_factor' => 12,
+            'last_purchase_base_price' => 10000,
+        ]);
+    }
+
+    public function test_search_items_and_last_prices_respect_inventory_view_cost_permission(): void
+    {
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $this->item->id,
+            'current_stock' => 10,
+            'average_cost' => 10000,
+            'last_purchase_cost' => 9500,
+            'last_purchased_at' => now(),
+            'total_value' => 100000,
+        ]);
+
+        DB::table('supplier_inventory_items')->insert([
+            'supplier_id' => $this->supplier->id,
+            'inventory_item_id' => $this->item->id,
+            'last_purchase_price' => 114000,
+            'last_purchase_uom_id' => $this->uomBox->id,
+            'last_conversion_factor' => 12,
+            'last_purchase_base_price' => 9500,
+            'last_purchased_at' => now(),
+        ]);
+
+        // 1. User WITHOUT inventory.view_cost cannot see last_purchase_ref
+        $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/inventories/purchases/search-items?outlet_id={$this->outlet->id}&supplier_id={$this->supplier->id}")
+            ->assertOk()
+            ->assertJsonMissingPath('0.last_purchase_ref');
+
+        $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/inventories/purchases/last-prices?outlet_id={$this->outlet->id}&supplier_id={$this->supplier->id}&item_ids[]={$this->item->id}")
+            ->assertOk()
+            ->assertJsonPath('can_view_cost', false)
+            ->assertJsonPath('prices', []);
+
+        // 2. User WITH inventory.view_cost -> supplier priority & outlet fallback work
+        $userWithCost = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Cost Viewer',
+            'email' => 'cost_viewer_'.uniqid().'@test.com',
+            'password' => bcrypt('password'),
+            'email_verified_at' => now(),
+        ]);
+        $userWithCost->outlets()->attach($this->outlet->id);
+        setPermissionsTeamId($this->business->id);
+        Permission::firstOrCreate(['name' => PermissionEnum::INVENTORY_VIEW_COST->value, 'guard_name' => 'business']);
+        $userWithCost->givePermissionTo([
+            PermissionEnum::PURCHASE_VIEW->value,
+            PermissionEnum::INVENTORY_VIEW_COST->value,
+        ]);
+
+        $searchRes = $this->actingAs($userWithCost, 'business')
+            ->getJson("http://{$this->appDomain}/inventories/purchases/search-items?outlet_id={$this->outlet->id}&supplier_id={$this->supplier->id}")
+            ->assertOk();
+
+        $searchRes->assertJsonPath('0.last_purchase_ref.price', 114000);
+        $searchRes->assertJsonPath('0.last_purchase_ref.uom_id', $this->uomBox->id);
+        $searchRes->assertJsonPath('0.last_purchase_ref.conversion_factor', 12);
+        $searchRes->assertJsonPath('0.last_purchase_ref.base_price', 9500);
+        $searchRes->assertJsonPath('0.last_purchase_ref.source', 'supplier');
+
+        // Without supplier_id -> falls back to outlet last_purchase_cost
+        $outletRes = $this->actingAs($userWithCost, 'business')
+            ->getJson("http://{$this->appDomain}/inventories/purchases/last-prices?outlet_id={$this->outlet->id}&item_ids[]={$this->item->id}")
+            ->assertOk();
+
+        $outletRes->assertJsonPath('can_view_cost', true);
+        $outletRes->assertJsonPath("prices.{$this->item->id}.price", 9500);
+        $outletRes->assertJsonPath("prices.{$this->item->id}.source", 'outlet');
     }
 }

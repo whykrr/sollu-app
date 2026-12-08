@@ -150,12 +150,10 @@
 
         <!-- TAB 1: RINCIAN BARANG -->
         <div v-if="activeTab === 'items'" class="space-y-2">
-            <div
-                class="border border-slate-200 rounded-lg overflow-x-auto max-h-96 overflow-y-auto floating-scroll"
-            >
+            <DrawerTableContainer aria-label="Rincian barang pembelian">
                 <table class="w-full text-xs text-left min-w-[780px] border-collapse">
                     <thead
-                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap sticky top-0 z-10"
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                     >
                         <tr>
                             <th class="px-2.5 py-2 w-10 text-center">#</th>
@@ -240,7 +238,7 @@
                         </tr>
                     </tbody>
                 </table>
-            </div>
+            </DrawerTableContainer>
 
             <!-- Total Keseluruhan (di luar container table) -->
             <div
@@ -262,7 +260,7 @@
                 Belum ada surat jalan penerimaan barang yang dicatat.
             </div>
 
-            <div v-else class="space-y-2 max-h-80 overflow-y-auto pr-1">
+            <div v-else class="space-y-2">
                 <div
                     v-for="receipt in purchase.goods_receipts"
                     :key="receipt.id"
@@ -373,7 +371,7 @@
                     </div>
 
                     <!-- Rincian Item yang Diterima pada SJ ini -->
-                    <div class="border border-slate-200 rounded-lg overflow-x-auto floating-scroll">
+                    <DrawerTableContainer aria-label="Rincian item surat jalan">
                         <table class="w-full text-xs text-left min-w-[520px] border-collapse">
                             <thead
                                 class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
@@ -419,7 +417,7 @@
                                 </tr>
                             </tbody>
                         </table>
-                    </div>
+                    </DrawerTableContainer>
                 </div>
             </div>
         </div>
@@ -433,7 +431,7 @@
                 Belum ada pengembalian (retur) barang ke pemasok.
             </div>
 
-            <div v-else class="space-y-2 max-h-80 overflow-y-auto pr-1">
+            <div v-else class="space-y-2">
                 <div
                     v-for="ret in purchase.purchase_returns"
                     :key="ret.id"
@@ -491,7 +489,7 @@
                     </div>
 
                     <!-- Item yang Diretur -->
-                    <div class="border border-slate-200 rounded-lg overflow-x-auto floating-scroll">
+                    <DrawerTableContainer aria-label="Rincian item retur pembelian">
                         <table class="w-full text-xs text-left min-w-[520px] border-collapse">
                             <thead
                                 class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
@@ -536,7 +534,7 @@
                                 </tr>
                             </tbody>
                         </table>
-                    </div>
+                    </DrawerTableContainer>
                 </div>
             </div>
         </div>
@@ -728,6 +726,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import ReasonPromptModal from '@/Components/Modals/ReasonPromptModal.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { formatDateID } from '@/Composable/date'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'

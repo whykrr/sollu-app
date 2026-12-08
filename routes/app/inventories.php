@@ -63,6 +63,7 @@ Route::prefix('inventories')->group(function () {
             // Purchases
             Route::middleware('plan.feature:'.FeatureEnum::PURCHASE_ORDER->value)->group(function () {
                 Route::get('purchases/search-items', [StockPurchasesController::class, 'searchItems'])->name('purchases.search-items');
+                Route::get('purchases/last-prices', [StockPurchasesController::class, 'lastPrices'])->name('purchases.last-prices');
                 Route::get('purchases/export-csv', [StockPurchasesController::class, 'exportCsv'])->name('purchases.export-csv');
                 Route::get('purchases', [StockPurchasesController::class, 'index'])->name('purchases.index');
                 Route::post('purchases', [StockPurchasesController::class, 'store'])->name('purchases.store');

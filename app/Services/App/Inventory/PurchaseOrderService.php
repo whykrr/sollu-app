@@ -92,6 +92,7 @@ class PurchaseOrderService
                     'discount_amount' => $discount,
                     'tax_amount' => $tax,
                     'subtotal' => $subtotal,
+                    'conversion_factor' => max(0.0001, (float) ($itemData['conversion_factor'] ?? 1)),
                 ]);
             }
 
@@ -164,6 +165,7 @@ class PurchaseOrderService
                         'discount_amount' => $discount,
                         'tax_amount' => $tax,
                         'subtotal' => $subtotal,
+                        'conversion_factor' => max(0.0001, (float) ($itemData['conversion_factor'] ?? 1)),
                     ]);
                 }
 
