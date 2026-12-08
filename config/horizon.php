@@ -203,7 +203,7 @@ return [
     'defaults' => [
         'supervisor-1' => [
             'connection' => 'redis',
-            'queue' => ['high', 'default', 'notifications', 'exports', 'imports'],
+            'queue' => ['high', 'default', 'notifications'],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'minProcesses' => 1,
@@ -215,6 +215,19 @@ return [
             'timeout' => 90,
             'nice' => 0,
         ],
+        'supervisor-imports' => [
+            'connection' => 'redis',
+            'queue' => ['imports', 'exports'],
+            'balance' => false,
+            'minProcesses' => 1,
+            'maxProcesses' => 1,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 256,
+            'tries' => 1,
+            'timeout' => 600,
+            'nice' => 5,
+        ],
     ],
 
     'environments' => [
@@ -225,7 +238,15 @@ return [
                 'maxProcesses' => 3, // Jangan lebih dari 3 pada RAM 1GB-2GB
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
-                'memory' => 64, // Restart worker jika memori > 64MB
+                'memory' => 128, // Restart worker jika memori > 128MB
+            ],
+            'supervisor-imports' => [
+                'balance' => false,
+                'minProcesses' => 1,
+                'maxProcesses' => 1, // Isolasi 1 worker khusus import/export agar aman di RAM 900m
+                'memory' => 256,
+                'tries' => 1,
+                'timeout' => 600,
             ],
         ],
 
@@ -233,6 +254,10 @@ return [
             'supervisor-1' => [
                 'minProcesses' => 1,
                 'maxProcesses' => 3,
+            ],
+            'supervisor-imports' => [
+                'minProcesses' => 1,
+                'maxProcesses' => 1,
             ],
         ],
     ],

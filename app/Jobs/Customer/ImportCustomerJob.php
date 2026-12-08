@@ -11,22 +11,30 @@ use Illuminate\Validation\Rule;
 
 class ImportCustomerJob extends AbstractExcelImportJob
 {
+    /**
+     * @var array<string, bool>
+     */
+    protected array $existingPhonesCache = [];
+
     public function getModuleName(): string
     {
         return 'Pelanggan';
+    }
+
+    protected function beforeImport(): void
+    {
+        $this->existingPhonesCache = Customer::where('business_id', $this->user->business_id)
+            ->whereNotNull('phone')
+            ->pluck('phone')
+            ->mapWithKeys(fn ($phone) => [(string) $phone => true])
+            ->all();
     }
 
     public function processRow(array $row): void
     {
         $validator = Validator::make($row, [
             'Nama Lengkap' => 'required|string|max:255',
-            'Nomor Telepon' => [
-                'required',
-                'string',
-                Rule::unique('customers', 'phone')->where(function ($query) {
-                    return $query->where('business_id', $this->user->business_id);
-                }),
-            ],
+            'Nomor Telepon' => 'required|string',
             'Email' => 'nullable|email|max:255',
             'Alamat' => 'nullable|string|max:500',
             'Tanggal Lahir' => 'nullable|date',
@@ -40,6 +48,10 @@ class ImportCustomerJob extends AbstractExcelImportJob
         }
 
         $validated = $validator->validated();
+
+        if (isset($this->existingPhonesCache[$validated['Nomor Telepon']])) {
+            throw new Exception("Nomor Telepon '{$validated['Nomor Telepon']}' sudah digunakan.");
+        }
 
         $gender = null;
         if (! empty($validated['Jenis Kelamin'])) {
@@ -63,5 +75,7 @@ class ImportCustomerJob extends AbstractExcelImportJob
             'is_active' => $isActive,
             'created_by' => $this->user->id,
         ]);
+
+        $this->existingPhonesCache[$validated['Nomor Telepon']] = true;
     }
 }

@@ -14,6 +14,9 @@ services:
       - "8080" # Laravel Reverb WebSocket diakses NPM via http://sollu-app:8080
     env_file:
       - .env
+    volumes:
+      - sollu-storage-private:/var/www/html/storage/app/private
+      - sollu-storage-public:/var/www/html/storage/app/public
     networks:
       - sollu-network
     logging:
@@ -46,6 +49,10 @@ services:
 
 volumes:
   sollu-redis-data:
+    driver: local
+  sollu-storage-private:
+    driver: local
+  sollu-storage-public:
     driver: local
 
 networks:

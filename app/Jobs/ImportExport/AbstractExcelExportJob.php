@@ -9,8 +9,10 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Facades\Excel;
@@ -18,6 +20,10 @@ use Maatwebsite\Excel\Facades\Excel;
 abstract class AbstractExcelExportJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public int $tries = 1;
+
+    public int $timeout = 600;
 
     protected string $userId;
 
@@ -27,6 +33,7 @@ abstract class AbstractExcelExportJob implements ShouldQueue
     {
         $this->user = $user;
         $this->userId = $user->id;
+        $this->onQueue('exports');
     }
 
     /**
@@ -56,6 +63,8 @@ abstract class AbstractExcelExportJob implements ShouldQueue
 
     public function handle(): void
     {
+        DB::disableQueryLog();
+
         $this->user = User::find($this->userId);
 
         if (! $this->user) {
@@ -77,13 +86,18 @@ abstract class AbstractExcelExportJob implements ShouldQueue
 
         // Create an export class on the fly
         $job = $this;
-        $export = new class($job) implements FromQuery, WithHeadings, WithMapping
+        $export = new class($job) implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping
         {
             private $job;
 
             public function __construct($job)
             {
                 $this->job = $job;
+            }
+
+            public function chunkSize(): int
+            {
+                return 500;
             }
 
             public function query()

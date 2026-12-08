@@ -286,4 +286,46 @@ class PosDeviceTransactionHistoryTest extends TestCase
             ->assertJsonPath('data.meta.total', 1)
             ->assertJsonPath('data.transactions.0.transaction_number', 'TRX/LEGACY/0001');
     }
+
+    public function test_it_filters_by_payment_method_id(): void
+    {
+        $qrisMethod = PaymentMethod::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'name' => 'QRIS Test',
+            'type' => 'qris',
+            'is_active' => true,
+        ]);
+
+        $txCash = $this->createSampleTx('TRX/PM/0001', null, $this->deviceA->id, now(), 'completed', 50000);
+        $txSplit = $this->createSampleTx('TRX/PM/0002', null, $this->deviceA->id, now(), 'completed', 80000);
+        TransactionPayment::create([
+            'transaction_id' => $txSplit->id,
+            'payment_method_id' => $qrisMethod->id,
+            'amount' => 30000,
+            'change_amount' => 0,
+            'payment_date' => now(),
+        ]);
+
+        Sanctum::actingAs($this->deviceA);
+        $headers = [
+            'X-DEVICE-UUID' => 'dev-a-uuid',
+            'X-HARDWARE-SIGNATURE' => 'dev-a-sig',
+        ];
+
+        $qrisResponse = $this->withHeaders($headers)
+            ->getJson("http://api.sollu.test/v2/pos/transactions?payment_method_id={$qrisMethod->id}");
+
+        $qrisResponse->assertOk()
+            ->assertJsonPath('data.meta.total', 1)
+            ->assertJsonPath('data.transactions.0.transaction_number', 'TRX/PM/0002');
+
+        $cashResponse = $this->withHeaders($headers)
+            ->getJson("http://api.sollu.test/v2/pos/transactions?payment_method_id={$this->cashMethod->id}");
+
+        $cashResponse->assertOk()
+            ->assertJsonPath('data.meta.total', 2);
+
+        $this->assertNotNull($txCash->id);
+    }
 }

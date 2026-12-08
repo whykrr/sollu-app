@@ -3,7 +3,6 @@
 namespace App\Jobs\Master;
 
 use App\Enums\FeatureEnum;
-use App\Exports\Master\AutoSizedArraySheet;
 use App\Jobs\ImportExport\AbstractExcelExportJob;
 use App\Models\Business;
 use App\Models\Master\Product;
@@ -13,7 +12,13 @@ use App\Notifications\ExcelExportCompleted;
 use App\Services\App\Master\ProductTransferLockService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
+use Maatwebsite\Excel\Concerns\WithHeadings;
+use Maatwebsite\Excel\Concerns\WithMapping;
+use Maatwebsite\Excel\Concerns\WithTitle;
 use Maatwebsite\Excel\Facades\Excel;
 use Throwable;
 
@@ -170,13 +175,148 @@ class ExportProductJob extends AbstractExcelExportJob
         return $headers;
     }
 
+    /**
+     * @return array<int, array<int, mixed>>
+     */
     public function mapRow($row): array
     {
-        return [];
+        /** @var Product $product */
+        $product = $row;
+        $business = $this->resolveBusiness();
+        $hasVariant = $business ? $business->hasFeature(FeatureEnum::PRODUCT_VARIANT) : true;
+        $hasMultiOutlet = $business ? $business->hasFeature(FeatureEnum::MULTI_OUTLET) : true;
+        $outlets = $this->resolveActiveOutlets();
+        $isServiceExport = $this->isServiceExport();
+
+        $firstItem = $product->productItems->first();
+        $basePrice = $product->prices->firstWhere('outlet_id', null)?->amount ?? 0;
+        $isShow = $product->is_show ? 'Ya' : 'Tidak';
+
+        if ($isServiceExport) {
+            $serviceRow = [
+                $product->code,
+                $firstItem?->barcode ?? '',
+                $product->name,
+                $product->category ? $product->category->name : '',
+                $product->description,
+                $basePrice,
+                $isShow,
+            ];
+
+            return [$this->appendOutletAvailabilityColumns($serviceRow, $product, $outlets, $hasMultiOutlet)];
+        }
+
+        $rows = [];
+        $uomName = $firstItem?->uom?->name ?? '';
+        $trackInventory = $product->track_inventory ? 'Ya' : 'Tidak';
+
+        $variantItems = $product->productItems->where('item_type', 'variant_sku');
+        $isVariantProduct = $hasVariant && $product->isBasic() && $product->has_variant && $variantItems->count() > 0;
+
+        $parentRow = [
+            $product->code,
+            $isVariantProduct ? '' : ($firstItem?->barcode ?? ''),
+            $product->name,
+            $product->category ? $product->category->name : '',
+            $product->description,
+        ];
+
+        if ($hasVariant) {
+            $parentRow[] = ''; // Varian 1 Nama
+            $parentRow[] = ''; // Varian 1 Opsi
+            $parentRow[] = ''; // Varian 2 Nama
+            $parentRow[] = ''; // Varian 2 Opsi
+        }
+
+        $parentRow[] = $basePrice;
+        $parentRow[] = $uomName;
+        $parentRow[] = $trackInventory;
+        $parentRow[] = $isVariantProduct ? '' : ($firstItem?->inventoryItem?->minimum_stock ?? '');
+
+        if ($hasMultiOutlet && $outlets->count() > 1) {
+            foreach ($outlets as $outlet) {
+                $parentRow[] = ''; // Stok Awal per outlet selalu kosong pada ekspor
+            }
+        } else {
+            $parentRow[] = ''; // Stok Awal selalu kosong pada ekspor
+        }
+
+        $parentRow[] = ''; // Harga Beli selalu kosong pada ekspor
+        $parentRow[] = $isShow;
+
+        $rows[] = $this->appendOutletAvailabilityColumns($parentRow, $product, $outlets, $hasMultiOutlet);
+
+        if ($isVariantProduct) {
+            $variantGroups = $product->variantGroups;
+
+            foreach ($variantItems as $variant) {
+                $v1Name = '';
+                $v1Opt = '';
+                $v2Name = '';
+                $v2Opt = '';
+
+                $opts = $variant->variantGroupOptions;
+                if ($opts->count() > 0) {
+                    $vg1 = $variantGroups->firstWhere('id', $opts[0]->variant_group_id);
+                    if ($vg1) {
+                        $v1Name = $vg1->name;
+                        $v1Opt = $opts[0]->name;
+                    }
+                }
+                if ($opts->count() > 1) {
+                    $vg2 = $variantGroups->firstWhere('id', $opts[1]->variant_group_id);
+                    if ($vg2) {
+                        $v2Name = $vg2->name;
+                        $v2Opt = $opts[1]->name;
+                    }
+                }
+
+                $childPrice = $product->prices->where('product_item_id', $variant->id)->whereNull('outlet_id')->first()?->amount ?? $basePrice;
+
+                $childRow = [
+                    $variant->sku,
+                    $variant->barcode ?? '',
+                    '', // Nama Produk Kosong
+                    '', // Kategori Kosong
+                    '', // Deskripsi Kosong
+                    $v1Name,
+                    $v1Opt,
+                    $v2Name,
+                    $v2Opt,
+                    $childPrice,
+                    '', // Satuan Kosong
+                    '', // Lacak Stok Kosong
+                    $variant->inventoryItem?->minimum_stock ?? '',
+                ];
+
+                if ($hasMultiOutlet && $outlets->count() > 1) {
+                    foreach ($outlets as $outlet) {
+                        $childRow[] = ''; // Stok Awal per outlet Kosong
+                    }
+                } else {
+                    $childRow[] = ''; // Stok Awal Kosong
+                }
+
+                $childRow[] = ''; // Harga Beli Kosong
+                $childRow[] = ''; // Status Tampil Kosong
+
+                if ($hasMultiOutlet && $outlets->count() > 1) {
+                    foreach ($outlets as $outlet) {
+                        $childRow[] = '';
+                    }
+                }
+
+                $rows[] = $childRow;
+            }
+        }
+
+        return $rows;
     }
 
     public function handle(): void
     {
+        DB::disableQueryLog();
+
         try {
             $this->user = User::find($this->userId);
 
@@ -195,149 +335,36 @@ class ExportProductJob extends AbstractExcelExportJob
             }
             $filePath = 'exports/'.$fileName;
 
-            $business = $this->resolveBusiness();
-            $hasVariant = $business ? $business->hasFeature(FeatureEnum::PRODUCT_VARIANT) : true;
-            $hasMultiOutlet = $business ? $business->hasFeature(FeatureEnum::MULTI_OUTLET) : true;
+            $job = $this;
+            $export = new class($job) implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, WithTitle
+            {
+                public function __construct(private ExportProductJob $job) {}
 
-            $outlets = $this->resolveActiveOutlets();
-            $headers = $this->getHeaders();
-
-            $rows = [$headers];
-
-            $isServiceExport = $this->isServiceExport();
-
-            $this->getQuery()->chunk(200, function ($products) use (&$rows, $outlets, $hasVariant, $hasMultiOutlet, $isServiceExport) {
-                foreach ($products as $product) {
-                    $firstItem = $product->productItems->first();
-                    $basePrice = $product->prices->firstWhere('outlet_id', null)?->amount ?? 0;
-                    $isShow = $product->is_show ? 'Ya' : 'Tidak';
-
-                    if ($isServiceExport) {
-                        $serviceRow = [
-                            $product->code,
-                            $firstItem?->barcode ?? '',
-                            $product->name,
-                            $product->category ? $product->category->name : '',
-                            $product->description,
-                            $basePrice,
-                            $isShow,
-                        ];
-
-                        $rows[] = $this->appendOutletAvailabilityColumns($serviceRow, $product, $outlets, $hasMultiOutlet);
-
-                        continue;
-                    }
-
-                    $uomName = $firstItem?->uom?->name ?? '';
-                    $trackInventory = $product->track_inventory ? 'Ya' : 'Tidak';
-
-                    $variantItems = $product->productItems->where('item_type', 'variant_sku');
-                    $isVariantProduct = $hasVariant && $product->isBasic() && $product->has_variant && $variantItems->count() > 0;
-
-                    // Parent Row
-                    $parentRow = [
-                        $product->code,
-                        $isVariantProduct ? '' : ($firstItem?->barcode ?? ''),
-                        $product->name,
-                        $product->category ? $product->category->name : '',
-                        $product->description,
-                    ];
-
-                    if ($hasVariant) {
-                        $parentRow[] = ''; // Varian 1 Nama
-                        $parentRow[] = ''; // Varian 1 Opsi
-                        $parentRow[] = ''; // Varian 2 Nama
-                        $parentRow[] = ''; // Varian 2 Opsi
-                    }
-
-                    $parentRow[] = $basePrice;
-                    $parentRow[] = $uomName;
-                    $parentRow[] = $trackInventory;
-                    $parentRow[] = $isVariantProduct ? '' : ($firstItem?->inventoryItem?->minimum_stock ?? '');
-
-                    if ($hasMultiOutlet && $outlets->count() > 1) {
-                        foreach ($outlets as $outlet) {
-                            $parentRow[] = ''; // Stok Awal per outlet selalu kosong pada ekspor
-                        }
-                    } else {
-                        $parentRow[] = ''; // Stok Awal selalu kosong pada ekspor
-                    }
-
-                    $parentRow[] = ''; // Harga Beli selalu kosong pada ekspor
-                    $parentRow[] = $isShow;
-
-                    $rows[] = $this->appendOutletAvailabilityColumns($parentRow, $product, $outlets, $hasMultiOutlet);
-
-                    if ($isVariantProduct) {
-                        $variantGroups = $product->variantGroups;
-
-                        foreach ($variantItems as $variant) {
-                            $v1Name = '';
-                            $v1Opt = '';
-                            $v2Name = '';
-                            $v2Opt = '';
-
-                            $opts = $variant->variantGroupOptions;
-                            if ($opts->count() > 0) {
-                                $vg1 = $variantGroups->firstWhere('id', $opts[0]->variant_group_id);
-                                if ($vg1) {
-                                    $v1Name = $vg1->name;
-                                    $v1Opt = $opts[0]->name;
-                                }
-                            }
-                            if ($opts->count() > 1) {
-                                $vg2 = $variantGroups->firstWhere('id', $opts[1]->variant_group_id);
-                                if ($vg2) {
-                                    $v2Name = $vg2->name;
-                                    $v2Opt = $opts[1]->name;
-                                }
-                            }
-
-                            $childPrice = $product->prices->where('product_item_id', $variant->id)->whereNull('outlet_id')->first()?->amount ?? $basePrice;
-
-                            $childRow = [
-                                $variant->sku,
-                                $variant->barcode ?? '',
-                                '', // Nama Produk Kosong
-                                '', // Kategori Kosong
-                                '', // Deskripsi Kosong
-                                $v1Name,
-                                $v1Opt,
-                                $v2Name,
-                                $v2Opt,
-                                $childPrice,
-                                '', // Satuan Kosong
-                                '', // Lacak Stok Kosong
-                                $variant->inventoryItem?->minimum_stock ?? '',
-                            ];
-
-                            if ($hasMultiOutlet && $outlets->count() > 1) {
-                                foreach ($outlets as $outlet) {
-                                    $childRow[] = ''; // Stok Awal per outlet Kosong
-                                }
-                            } else {
-                                $childRow[] = ''; // Stok Awal Kosong
-                            }
-
-                            $childRow[] = ''; // Harga Beli Kosong
-                            $childRow[] = ''; // Status Tampil Kosong
-
-                            if ($hasMultiOutlet && $outlets->count() > 1) {
-                                foreach ($outlets as $outlet) {
-                                    $childRow[] = '';
-                                }
-                            }
-
-                            $rows[] = $childRow;
-                        }
-                    }
+                public function query(): Builder
+                {
+                    return $this->job->getQuery();
                 }
-            });
 
-            $export = new AutoSizedArraySheet(
-                rows: $rows,
-                sheetTitle: $this->getModuleName()
-            );
+                public function chunkSize(): int
+                {
+                    return 200;
+                }
+
+                public function headings(): array
+                {
+                    return $this->job->getHeaders();
+                }
+
+                public function map($row): array
+                {
+                    return $this->job->mapRow($row);
+                }
+
+                public function title(): string
+                {
+                    return $this->job->getModuleName();
+                }
+            };
 
             Excel::store($export, $filePath, 'public', \Maatwebsite\Excel\Excel::XLSX);
             $url = route('exports.download', ['file' => $fileName]);

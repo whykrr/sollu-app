@@ -1,6 +1,12 @@
 # Monitoring Server & Container dengan Beszel (VPS 2 GB RAM / 2 vCPU)
 
-Stack monitoring dijalankan terpisah lewat `docker-compose.monitoring.yml` agar deployment aplikasi (`docker-compose.prod.yml` dengan `--remove-orphans`) tidak merestart atau memutus pemantauan server.
+Stack monitoring dijalankan terpisah lewat `docker-compose.monitoring.yml` dengan `name: sollu-monitoring` agar Compose project-nya terisolasi dari `docker-compose.prod.yml` meskipun berada di folder yang sama—sehingga deployment aplikasi (`--remove-orphans`) tidak merestart atau memutus pemantauan server.
+
+> [!NOTE]
+> Jika sebelumnya container `beszel` dan `beszel-agent` sudah berjalan di project lama (tanpa `name: sollu-monitoring`), jalankan sekali di VPS sebelum deploy berikutnya:
+> ```bash
+> docker rm -f beszel beszel-agent && docker compose -f docker-compose.monitoring.yml up -d
+> ```
 
 ## 1. Menjalankan Beszel di VPS
 

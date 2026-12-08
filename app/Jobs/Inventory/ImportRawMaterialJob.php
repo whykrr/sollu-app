@@ -14,6 +14,30 @@ class ImportRawMaterialJob extends AbstractExcelImportJob
 {
     protected $businessId;
 
+    /**
+     * @var array<string, string>
+     */
+    protected array $uomsCache = [];
+
+    /**
+     * @var array<string, string>
+     */
+    protected array $existingSkusCache = [];
+
+    /**
+     * @var array<string, string>
+     */
+    protected array $existingBarcodesCache = [];
+
+    /**
+     * @var array<string, InventoryItem>
+     */
+    protected array $existingItemsCache = [];
+
+    protected ?Business $businessCache = null;
+
+    protected ?RawMaterialService $rawMaterialService = null;
+
     public function __construct(User $user, string $filePath, $businessId)
     {
         parent::__construct($user, $filePath);
@@ -23,6 +47,53 @@ class ImportRawMaterialJob extends AbstractExcelImportJob
     public function getModuleName(): string
     {
         return 'Bahan Baku';
+    }
+
+    protected function beforeImport(): void
+    {
+        $this->rawMaterialService = app(RawMaterialService::class);
+        $this->businessCache = Business::findCached($this->businessId);
+
+        $this->uomsCache = [];
+        foreach (Uom::select(['id', 'name', 'code'])->get() as $uom) {
+            if (! empty($uom->name)) {
+                $this->uomsCache[mb_strtolower(trim($uom->name))] = $uom->id;
+            }
+            if (! empty($uom->code)) {
+                $this->uomsCache[mb_strtolower(trim($uom->code))] = $uom->id;
+            }
+        }
+
+        $this->existingSkusCache = [];
+        $this->existingBarcodesCache = [];
+        $this->existingItemsCache = [];
+
+        $existingItems = InventoryItem::where('inventory_items.business_id', $this->businessId)
+            ->joinProductItem()
+            ->select([
+                'inventory_items.*',
+                'product_items.sku as pi_sku',
+                'product_items.barcode as pi_barcode',
+                'product_items.item_type as pi_item_type',
+                'product_items.name as pi_name',
+            ])
+            ->get();
+
+        foreach ($existingItems as $existing) {
+            $itemName = (string) $existing->name;
+            if (! empty($existing->pi_sku)) {
+                $this->existingSkusCache[(string) $existing->pi_sku] = $itemName;
+            }
+            if (! empty($existing->pi_barcode)) {
+                $this->existingBarcodesCache[(string) $existing->pi_barcode] = $itemName;
+            }
+            if ($existing->pi_item_type === 'raw_material') {
+                $this->existingItemsCache[$itemName] = $existing;
+                if (! empty($existing->pi_name) && $existing->pi_name !== $itemName) {
+                    $this->existingItemsCache[(string) $existing->pi_name] = $existing;
+                }
+            }
+        }
     }
 
     public function processRow(array $row): void
@@ -36,13 +107,11 @@ class ImportRawMaterialJob extends AbstractExcelImportJob
         $uomId = null;
 
         if (! empty($uomName)) {
-            $uom = Uom::whereRaw('LOWER(name) = ?', [strtolower($uomName)])
-                ->first();
+            $uomId = $this->uomsCache[mb_strtolower($uomName)] ?? null;
 
-            if (! $uom) {
+            if (! $uomId) {
                 throw new Exception("Satuan (UOM) '{$uomName}' tidak ditemukan.");
             }
-            $uomId = $uom->id;
         } else {
             throw new Exception('Satuan (UOM) wajib diisi.');
         }
@@ -57,38 +126,16 @@ class ImportRawMaterialJob extends AbstractExcelImportJob
         $sku = trim($row['SKU'] ?? '');
         $barcode = trim($row['Barcode'] ?? '');
 
-        // Check uniqueness of SKU and Barcode manually to throw descriptive error
-        if (! empty($sku)) {
-            $exists = InventoryItem::where('inventory_items.business_id', $this->businessId)
-                ->joinProductItem()
-                ->where('product_items.sku', $sku)
-                ->where('inventory_items.name', '!=', $name)
-                ->exists();
-            if ($exists) {
-                throw new Exception("SKU '{$sku}' sudah digunakan.");
-            }
+        // Check uniqueness of SKU and Barcode via in-memory cache
+        if (! empty($sku) && isset($this->existingSkusCache[$sku]) && $this->existingSkusCache[$sku] !== $name) {
+            throw new Exception("SKU '{$sku}' sudah digunakan.");
         }
 
-        if (! empty($barcode)) {
-            $exists = InventoryItem::where('inventory_items.business_id', $this->businessId)
-                ->joinProductItem()
-                ->where('product_items.barcode', $barcode)
-                ->where('inventory_items.name', '!=', $name)
-                ->exists();
-            if ($exists) {
-                throw new Exception("Barcode '{$barcode}' sudah digunakan.");
-            }
+        if (! empty($barcode) && isset($this->existingBarcodesCache[$barcode]) && $this->existingBarcodesCache[$barcode] !== $name) {
+            throw new Exception("Barcode '{$barcode}' sudah digunakan.");
         }
 
-        $item = InventoryItem::where('inventory_items.business_id', $this->businessId)
-            ->joinProductItem()
-            ->where('product_items.item_type', 'raw_material')
-            ->where(function ($q) use ($name) {
-                $q->where('inventory_items.name', $name)
-                    ->orWhere('product_items.name', $name);
-            })
-            ->select('inventory_items.*')
-            ->first();
+        $item = $this->existingItemsCache[$name] ?? null;
 
         $data = [
             'name' => $name,
@@ -100,13 +147,22 @@ class ImportRawMaterialJob extends AbstractExcelImportJob
             'is_active' => $active,
         ];
 
-        $service = app(RawMaterialService::class);
-        $business = Business::find($this->businessId);
+        $service = $this->rawMaterialService ?? app(RawMaterialService::class);
+        $business = $this->businessCache ?? Business::find($this->businessId);
 
         if ($item) {
-            $service->updateRawMaterial($item, $data);
+            $updated = $service->updateRawMaterial($item, $data);
+            $this->existingItemsCache[$name] = $updated;
         } else {
-            $service->createRawMaterial($data, $business);
+            $created = $service->createRawMaterial($data, $business);
+            $this->existingItemsCache[$name] = $created;
+        }
+
+        if (! empty($sku)) {
+            $this->existingSkusCache[$sku] = $name;
+        }
+        if (! empty($barcode)) {
+            $this->existingBarcodesCache[$barcode] = $name;
         }
     }
 }

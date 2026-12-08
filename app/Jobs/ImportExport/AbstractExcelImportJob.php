@@ -10,16 +10,24 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\ToCollection;
+use Maatwebsite\Excel\Concerns\WithChunkReading;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 use Maatwebsite\Excel\Facades\Excel;
 use Maatwebsite\Excel\Imports\HeadingRowFormatter;
+use Throwable;
 
 abstract class AbstractExcelImportJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public int $tries = 1;
+
+    public int $timeout = 600;
 
     protected string $userId;
 
@@ -32,7 +40,13 @@ abstract class AbstractExcelImportJob implements ShouldQueue
         $this->user = $user;
         $this->userId = $user->id;
         $this->filePath = $filePath; // Path in 'local' disk
+        $this->onQueue('imports');
     }
+
+    /**
+     * Hook executed once before reading Excel chunks (ideal for in-memory preloading).
+     */
+    protected function beforeImport(): void {}
 
     /**
      * Get the name of the module for the notification.
@@ -47,6 +61,8 @@ abstract class AbstractExcelImportJob implements ShouldQueue
 
     public function handle(): void
     {
+        DB::disableQueryLog();
+
         if (! $this->user) {
             $this->user = User::find($this->userId);
         }
@@ -56,8 +72,12 @@ abstract class AbstractExcelImportJob implements ShouldQueue
         }
 
         if (! Storage::disk('local')->exists($this->filePath)) {
-            return; // File doesn't exist anymore
+            $this->notifyFatalFailure('File impor tidak ditemukan di penyimpanan.');
+
+            return;
         }
+
+        $this->beforeImport();
 
         // Configure heading row formatter to 'none' so column names stay untouched
         config(['excel.imports.heading_row.formatter' => 'none']);
@@ -65,7 +85,7 @@ abstract class AbstractExcelImportJob implements ShouldQueue
 
         $job = $this;
 
-        $importClass = new class($job) implements ToCollection, WithHeadingRow
+        $importClass = new class($job) implements ToCollection, WithChunkReading, WithHeadingRow
         {
             private $job;
 
@@ -76,6 +96,11 @@ abstract class AbstractExcelImportJob implements ShouldQueue
             public function __construct($job)
             {
                 $this->job = $job;
+            }
+
+            public function chunkSize(): int
+            {
+                return 250;
             }
 
             public function collection(Collection $rows)
@@ -99,7 +124,7 @@ abstract class AbstractExcelImportJob implements ShouldQueue
                     try {
                         $this->job->processRow($cleanRowData);
                         $this->successCount++;
-                    } catch (\Throwable $e) {
+                    } catch (Throwable $e) {
                         $cleanRowData['Error Message'] = $e->getMessage();
                         $this->failedRows[] = $cleanRowData;
                     }
@@ -155,6 +180,38 @@ abstract class AbstractExcelImportJob implements ShouldQueue
             $failedCount,
             $failedUrl,
             $expiresAt
+        ));
+    }
+
+    public function failed(Throwable $exception): void
+    {
+        Log::error('Excel import job failed', [
+            'job' => static::class,
+            'user_id' => $this->userId,
+            'file_path' => $this->filePath,
+            'error' => $exception->getMessage(),
+        ]);
+
+        if (is_string($this->filePath) && $this->filePath !== '' && Storage::disk('local')->exists($this->filePath)) {
+            Storage::disk('local')->delete($this->filePath);
+        }
+
+        $this->notifyFatalFailure($exception->getMessage());
+    }
+
+    protected function notifyFatalFailure(string $errorMessage): void
+    {
+        $user = $this->user ?? User::find($this->userId);
+
+        if (! $user) {
+            return;
+        }
+
+        $user->notify(new ExcelImportCompleted(
+            moduleName: $this->getModuleName(),
+            successCount: 0,
+            failedCount: 0,
+            errorMessage: $errorMessage,
         ));
     }
 }

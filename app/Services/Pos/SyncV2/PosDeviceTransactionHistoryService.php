@@ -72,6 +72,13 @@ class PosDeviceTransactionHistoryService
             $query->where('channel', (string) $filters['channel']);
         }
 
+        if (! empty($filters['payment_method_id'])) {
+            $paymentMethodId = (string) $filters['payment_method_id'];
+            $query->whereHas('payments', function (Builder $paymentQuery) use ($paymentMethodId): void {
+                $paymentQuery->where('payment_method_id', $paymentMethodId);
+            });
+        }
+
         $status = (string) ($filters['status'] ?? 'all');
         if ($status === 'void') {
             $query->where('status', TransactionStatus::Void->value);

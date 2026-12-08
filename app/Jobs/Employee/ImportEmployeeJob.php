@@ -16,17 +16,24 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\ToCollection;
+use Maatwebsite\Excel\Concerns\WithChunkReading;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 use Maatwebsite\Excel\Facades\Excel;
 use Maatwebsite\Excel\Imports\HeadingRowFormatter;
+use Throwable;
 
 class ImportEmployeeJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public int $tries = 1;
+
+    public int $timeout = 600;
 
     protected string $userId;
 
@@ -39,6 +46,7 @@ class ImportEmployeeJob implements ShouldQueue
         $this->user = $user;
         $this->userId = $user->id;
         $this->filePath = $filePath;
+        $this->onQueue('imports');
     }
 
     public function getModuleName(): string
@@ -48,6 +56,8 @@ class ImportEmployeeJob implements ShouldQueue
 
     public function handle(): void
     {
+        DB::disableQueryLog();
+
         if (! $this->user) {
             $this->user = User::find($this->userId);
         }
@@ -57,6 +67,8 @@ class ImportEmployeeJob implements ShouldQueue
         }
 
         if (! Storage::disk('local')->exists($this->filePath)) {
+            $this->notifyFatalFailure('File impor tidak ditemukan di penyimpanan.');
+
             return;
         }
 
@@ -68,21 +80,44 @@ class ImportEmployeeJob implements ShouldQueue
         $availableOutlets = Outlet::where('business_id', $businessId)->get();
         $rootUser = User::where('business_id', $businessId)->where('is_root_user', true)->first();
 
+        $existingUsers = User::withTrashed()
+            ->where('business_id', $businessId)
+            ->select(['email', 'phone'])
+            ->get();
+
+        $existingEmailsCache = [];
+        $existingPhonesCache = [];
+        foreach ($existingUsers as $existingUser) {
+            if (! empty($existingUser->email)) {
+                $existingEmailsCache[mb_strtolower((string) $existingUser->email)] = true;
+            }
+            if (! empty($existingUser->phone)) {
+                $existingPhonesCache[(string) $existingUser->phone] = true;
+            }
+        }
+
         $processedResults = [];
         $successCount = 0;
         $failedCount = 0;
 
-        $importClass = new class($this, $availableRoles, $availableOutlets, $rootUser, $processedResults, $successCount, $failedCount) implements ToCollection, WithHeadingRow
+        $importClass = new class($this, $availableRoles, $availableOutlets, $rootUser, $existingEmailsCache, $existingPhonesCache, $processedResults, $successCount, $failedCount) implements ToCollection, WithChunkReading, WithHeadingRow
         {
             public function __construct(
                 private ImportEmployeeJob $job,
                 private Collection $roles,
                 private Collection $outlets,
                 private ?User $rootUser,
+                private array &$existingEmailsCache,
+                private array &$existingPhonesCache,
                 public array &$results,
                 public int &$successCount,
                 public int &$failedCount
             ) {}
+
+            public function chunkSize(): int
+            {
+                return 250;
+            }
 
             public function collection(Collection $rows)
             {
@@ -145,13 +180,13 @@ class ImportEmployeeJob implements ShouldQueue
                             }
                         }
 
-                        // Check email uniqueness within current business
-                        if (User::withTrashed()->where('business_id', $businessId)->where('email', $email)->exists()) {
+                        // Check email & phone uniqueness via in-memory cache
+                        $normalizedEmail = mb_strtolower((string) $email);
+                        if (isset($this->existingEmailsCache[$normalizedEmail])) {
                             throw new Exception("Email '{$email}' sudah terdaftar pada bisnismu.");
                         }
 
-                        // Check phone uniqueness within current business if provided
-                        if (! empty($phone) && User::withTrashed()->where('business_id', $businessId)->where('phone', $phone)->exists()) {
+                        if (! empty($phone) && isset($this->existingPhonesCache[(string) $phone])) {
                             throw new Exception("Nomor telepon '{$phone}' sudah digunakan pada bisnismu.");
                         }
 
@@ -211,9 +246,14 @@ class ImportEmployeeJob implements ShouldQueue
                             }
 
                             DB::commit();
-                        } catch (\Throwable $ex) {
+                        } catch (Throwable $ex) {
                             DB::rollBack();
                             throw $ex;
+                        }
+
+                        $this->existingEmailsCache[$normalizedEmail] = true;
+                        if (! empty($phone)) {
+                            $this->existingPhonesCache[(string) $phone] = true;
                         }
 
                         $this->results[] = [
@@ -228,7 +268,7 @@ class ImportEmployeeJob implements ShouldQueue
                             'Keterangan' => 'Akun berhasil dibuat',
                         ];
                         $this->successCount++;
-                    } catch (\Throwable $e) {
+                    } catch (Throwable $e) {
                         $this->results[] = [
                             'Nama Lengkap' => $name ?? '-',
                             'Email' => $email ?? '-',
@@ -284,6 +324,37 @@ class ImportEmployeeJob implements ShouldQueue
             $resultUrl,
             now()->addDays(7),
             'Unduh Hasil Impor & Password'
+        ));
+    }
+
+    public function failed(Throwable $exception): void
+    {
+        Log::error('Excel employee import job failed', [
+            'user_id' => $this->userId,
+            'file_path' => $this->filePath,
+            'error' => $exception->getMessage(),
+        ]);
+
+        if ($this->filePath !== '' && Storage::disk('local')->exists($this->filePath)) {
+            Storage::disk('local')->delete($this->filePath);
+        }
+
+        $this->notifyFatalFailure($exception->getMessage());
+    }
+
+    protected function notifyFatalFailure(string $errorMessage): void
+    {
+        $user = $this->user ?? User::find($this->userId);
+
+        if (! $user) {
+            return;
+        }
+
+        $user->notify(new ExcelImportCompleted(
+            moduleName: $this->getModuleName(),
+            successCount: 0,
+            failedCount: 0,
+            errorMessage: $errorMessage,
         ));
     }
 }

@@ -1,3 +1,5 @@
+name: sollu-monitoring
+
 services:
   beszel:
     image: henrygd/beszel:latest

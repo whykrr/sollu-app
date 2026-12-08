@@ -17,7 +17,11 @@ use App\Services\App\Master\ProductService;
 use App\Services\App\Master\ProductTransferLockService;
 use Exception;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Collection as SupportCollection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Maatwebsite\Excel\Concerns\ToCollection;
+use Maatwebsite\Excel\Concerns\WithChunkReading;
 use Maatwebsite\Excel\Facades\Excel;
 use Throwable;
 
@@ -103,6 +107,8 @@ class ImportProductJob extends AbstractExcelImportJob
 
     public function handle(): void
     {
+        DB::disableQueryLog();
+
         try {
             if (! $this->user) {
                 $this->user = User::find($this->userId);
@@ -115,41 +121,12 @@ class ImportProductJob extends AbstractExcelImportJob
             $this->productService = app(ProductService::class);
 
             if (! Storage::disk('local')->exists($this->filePath)) {
+                $this->notifyFatalFailure('File impor tidak ditemukan di penyimpanan.');
+
                 return;
             }
 
             $fullPath = Storage::disk('local')->path($this->filePath);
-            $sheet = [];
-
-            // Memory-safe stream reading for CSV; fallback to Excel reader for XLSX/XLS
-            if (str_ends_with(strtolower($this->filePath), '.csv')) {
-                if (($handle = fopen($fullPath, 'r')) !== false) {
-                    while (($data = fgetcsv($handle)) !== false) {
-                        $sheet[] = $data;
-                    }
-                    fclose($handle);
-                }
-            } else {
-                $sheets = Excel::toArray(new class {}, $fullPath);
-                $sheet = $sheets[0] ?? [];
-            }
-
-            if (empty($sheet)) {
-                Storage::disk('local')->delete($this->filePath);
-
-                return;
-            }
-
-            $headers = array_map(function ($h) {
-                $clean = trim((string) $h);
-
-                return (string) preg_replace('/^\xEF\xBB\xBF/', '', $clean);
-            }, $sheet[0] ?? []);
-            $dataRows = array_slice($sheet, 1);
-
-            $normalizedHeaders = array_map(fn ($h) => mb_strtolower($h), $headers);
-            $this->hasPerOutletInitialStockColumns = collect($normalizedHeaders)
-                ->contains(fn ($h) => str_starts_with($h, 'stok awal:'));
 
             // Preload tenant SaaS features
             $this->businessCache = Business::findCached($this->businessId);
@@ -204,68 +181,81 @@ class ImportProductJob extends AbstractExcelImportJob
                 ->pluck('product_id', 'barcode')
                 ->all();
 
+            $headers = [];
             $successCount = 0;
             $failedRows = [];
-
             $currentParentData = null;
             $currentParentRows = [];
 
-            foreach ($dataRows as $row) {
-                if (empty(array_filter($row, fn ($val) => $val !== null && $val !== ''))) {
-                    continue;
+            // Memory-safe streaming for CSV; chunked reader for XLSX/XLS
+            if (str_ends_with(strtolower($this->filePath), '.csv')) {
+                if (($handle = fopen($fullPath, 'r')) !== false) {
+                    $isFirstRow = true;
+                    while (($row = fgetcsv($handle)) !== false) {
+                        if ($isFirstRow) {
+                            $headers = $this->normalizeHeaderRow($row);
+                            $this->detectInitialStockColumns($headers);
+                            $isFirstRow = false;
+
+                            continue;
+                        }
+
+                        $this->processRawImportRow($row, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
+                    }
+                    fclose($handle);
                 }
+            } else {
+                $job = $this;
+                $chunkImporter = new class($job, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows) implements ToCollection, WithChunkReading
+                {
+                    private bool $headersParsed = false;
 
-                $rowData = [];
-                foreach ($headers as $index => $headerName) {
-                    $rowData[$headerName] = isset($row[$index]) ? trim((string) $row[$index]) : null;
-                }
+                    public function __construct(
+                        private ImportProductJob $job,
+                        private array &$headers,
+                        private ?array &$currentParentData,
+                        private array &$currentParentRows,
+                        private int &$successCount,
+                        private array &$failedRows
+                    ) {}
 
-                $nama = trim($rowData['Nama Produk'] ?? $rowData['Nama Layanan'] ?? '');
+                    public function chunkSize(): int
+                    {
+                        return 250;
+                    }
 
-                if (! empty($nama)) {
-                    // Save previous parent
-                    if ($currentParentData) {
-                        try {
-                            $this->saveParentProduct($currentParentData);
-                            $successCount += count($currentParentRows);
-                        } catch (Exception $e) {
-                            foreach ($currentParentRows as $r) {
-                                $r['Error Message'] = $e->getMessage();
-                                $failedRows[] = $r;
+                    public function collection(SupportCollection $rows): void
+                    {
+                        foreach ($rows as $row) {
+                            $rowArray = $row->toArray();
+
+                            if (! $this->headersParsed) {
+                                $this->headers = $this->job->normalizeHeaderRow($rowArray);
+                                $this->job->detectInitialStockColumns($this->headers);
+                                $this->headersParsed = true;
+
+                                continue;
                             }
+
+                            $this->job->processRawImportRow(
+                                $rowArray,
+                                $this->headers,
+                                $this->currentParentData,
+                                $this->currentParentRows,
+                                $this->successCount,
+                                $this->failedRows
+                            );
                         }
                     }
+                };
 
-                    // Start new parent
-                    $currentParentRows = [$rowData];
-                    try {
-                        $currentParentData = $this->buildParentData($rowData);
-                    } catch (Exception $e) {
-                        $rowData['Error Message'] = $e->getMessage();
-                        $failedRows[] = $rowData;
-                        $currentParentData = null;
-                        $currentParentRows = [];
-                    }
-                } else {
-                    // Child row
-                    if ($currentParentData) {
-                        $currentParentRows[] = $rowData;
-                        try {
-                            $this->buildChildData($currentParentData, $rowData);
-                        } catch (Exception $e) {
-                            // Fail the whole parent if child fails
-                            foreach ($currentParentRows as $r) {
-                                $r['Error Message'] = 'Error Varian: '.$e->getMessage();
-                                $failedRows[] = $r;
-                            }
-                            $currentParentData = null;
-                            $currentParentRows = [];
-                        }
-                    } else {
-                        $rowData['Error Message'] = 'Baris varian ditemukan tanpa baris induk sebelumnya yang valid.';
-                        $failedRows[] = $rowData;
-                    }
-                }
+                Excel::import($chunkImporter, $fullPath);
+            }
+
+            if (empty($headers)) {
+                Storage::disk('local')->delete($this->filePath);
+
+                return;
             }
 
             // Save the last parent
@@ -314,9 +304,106 @@ class ImportProductJob extends AbstractExcelImportJob
         }
     }
 
+    /**
+     * @param  array<int, mixed>  $rawHeaders
+     * @return array<int, string>
+     */
+    public function normalizeHeaderRow(array $rawHeaders): array
+    {
+        return array_map(function ($h) {
+            $clean = trim((string) $h);
+
+            return (string) preg_replace('/^\xEF\xBB\xBF/', '', $clean);
+        }, $rawHeaders);
+    }
+
+    /**
+     * @param  array<int, string>  $headers
+     */
+    public function detectInitialStockColumns(array $headers): void
+    {
+        $normalizedHeaders = array_map(fn ($h) => mb_strtolower($h), $headers);
+        $this->hasPerOutletInitialStockColumns = collect($normalizedHeaders)
+            ->contains(fn ($h) => str_starts_with($h, 'stok awal:'));
+    }
+
+    /**
+     * @param  array<int, mixed>  $row
+     * @param  array<int, string>  $headers
+     * @param  array<string, mixed>|null  $currentParentData
+     * @param  array<int, array<string, mixed>>  $currentParentRows
+     * @param  array<int, array<string, mixed>>  $failedRows
+     */
+    public function processRawImportRow(
+        array $row,
+        array $headers,
+        ?array &$currentParentData,
+        array &$currentParentRows,
+        int &$successCount,
+        array &$failedRows
+    ): void {
+        if (empty(array_filter($row, fn ($val) => $val !== null && $val !== ''))) {
+            return;
+        }
+
+        $rowData = [];
+        foreach ($headers as $index => $headerName) {
+            $rowData[$headerName] = isset($row[$index]) ? trim((string) $row[$index]) : null;
+        }
+
+        $nama = trim($rowData['Nama Produk'] ?? $rowData['Nama Layanan'] ?? '');
+
+        if (! empty($nama)) {
+            // Save previous parent
+            if ($currentParentData) {
+                try {
+                    $this->saveParentProduct($currentParentData);
+                    $successCount += count($currentParentRows);
+                } catch (Exception $e) {
+                    foreach ($currentParentRows as $r) {
+                        $r['Error Message'] = $e->getMessage();
+                        $failedRows[] = $r;
+                    }
+                }
+            }
+
+            // Start new parent
+            $currentParentRows = [$rowData];
+            try {
+                $currentParentData = $this->buildParentData($rowData);
+            } catch (Exception $e) {
+                $rowData['Error Message'] = $e->getMessage();
+                $failedRows[] = $rowData;
+                $currentParentData = null;
+                $currentParentRows = [];
+            }
+
+            return;
+        }
+
+        // Child row
+        if ($currentParentData) {
+            $currentParentRows[] = $rowData;
+            try {
+                $this->buildChildData($currentParentData, $rowData);
+            } catch (Exception $e) {
+                foreach ($currentParentRows as $r) {
+                    $r['Error Message'] = 'Error Varian: '.$e->getMessage();
+                    $failedRows[] = $r;
+                }
+                $currentParentData = null;
+                $currentParentRows = [];
+            }
+        } else {
+            $rowData['Error Message'] = 'Baris varian ditemukan tanpa baris induk sebelumnya yang valid.';
+            $failedRows[] = $rowData;
+        }
+    }
+
     public function failed(Throwable $exception): void
     {
         app(ProductTransferLockService::class)->release($this->businessId);
+        parent::failed($exception);
     }
 
     protected function saveParentProduct(array $data): void
