@@ -95,6 +95,7 @@
                 <!-- Switch Visibilitas: Tampilkan di Faktur Penjualan dan Tampilkan di Kasir (Independen) -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     <div
+                        v-feature.hide="$enums.FeatureEnum.SALES_INVOICE"
                         class="flex items-center justify-between border border-slate-200 p-2.5 rounded-xl hover:bg-slate-50 transition"
                     >
                         <div class="pr-2">
@@ -247,7 +248,7 @@ import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import ProductImagesUploader from '@/Pages/App/Master/Product/Components/ProductImagesUploader.vue'
 import ProductDisclosureCard from '@/Pages/App/Master/Product/Components/ProductDisclosureCard.vue'
 
-defineEmits(['close'])
+const emit = defineEmits(['close', 'category-created'])
 
 const props = defineProps({
     editMode: { type: Boolean, default: false },
@@ -284,9 +285,9 @@ const hasAdvancedData = computed(() => {
     )
 })
 
-const getInitialBasePrice = () => {
-    if (props.service?.prices) {
-        const bp = props.service.prices.find(p => !p.outlet_id)
+const getInitialBasePrice = (service = props.service) => {
+    if (service?.prices) {
+        const bp = service.prices.find(p => !p.outlet_id)
         if (bp && bp.amount !== undefined && bp.amount !== null) {
             return String(bp.amount)
         }
@@ -294,60 +295,77 @@ const getInitialBasePrice = () => {
     return ''
 }
 
-const getInitialBarcode = () => {
-    return props.service?.barcode || props.service?.product_items?.[0]?.barcode || ''
+const getInitialBarcode = (service = props.service) => {
+    return service?.barcode || service?.product_items?.[0]?.barcode || ''
 }
 
 const form = useForm({
-    id: props.service?.id || null,
-    name: props.service?.name || '',
-    code: props.service?.code || '',
-    barcode: getInitialBarcode(),
-    product_category_id: props.service?.product_category_id || '',
-    description: props.service?.description || '',
+    id: null,
+    name: '',
+    code: '',
+    barcode: '',
+    product_category_id: '',
+    description: '',
     product_type: 'service',
-    is_show: props.service?.is_show ?? true,
-    sellable: props.service?.sellable ?? true,
-    base_price: getInitialBasePrice(),
+    is_show: true,
+    sellable: true,
+    base_price: '',
     outlet_prices: [],
     outlets: [],
-    images: props.service?.images || [],
+    images: [],
 })
 
 const customizeOutletPrices = ref(false)
 const outletPriceMap = ref({})
 const outletStatusMap = ref({})
 
-// Initialize Outlets & Prices
-props.outlets.forEach(o => {
-    outletPriceMap.value[o.id] = ''
-})
+const hydrateForm = (service = props.service) => {
+    form.id = service?.id || null
+    form.name = service?.name || ''
+    form.code = service?.code || ''
+    form.barcode = getInitialBarcode(service)
+    form.product_category_id = service?.product_category_id || ''
+    form.description = service?.description || ''
+    form.product_type = 'service'
+    form.is_show = service?.is_show ?? true
+    form.sellable = service?.sellable ?? true
+    form.base_price = getInitialBasePrice(service)
+    form.outlet_prices = []
+    form.outlets = []
+    form.images = Array.isArray(service?.images) ? service.images.map(img => ({ ...img })) : []
 
-if (isEdit.value && props.service) {
-    if (props.service.prices) {
-        const customPrices = props.service.prices.filter(p => p.outlet_id)
-        if (customPrices.length > 0 && !isPricingLocked.value) {
-            customizeOutletPrices.value = true
-            isPricingOpen.value = true
-            customPrices.forEach(p => {
-                outletPriceMap.value[p.outlet_id] = String(p.amount)
+    customizeOutletPrices.value = false
+    isPricingOpen.value = false
+    outletPriceMap.value = {}
+    outletStatusMap.value = {}
+
+    props.outlets.forEach(o => {
+        outletPriceMap.value[o.id] = ''
+    })
+
+    if (isEdit.value && service) {
+        if (service.prices) {
+            const customPrices = service.prices.filter(p => p.outlet_id)
+            if (customPrices.length > 0 && !isPricingLocked.value) {
+                customizeOutletPrices.value = true
+                isPricingOpen.value = true
+                customPrices.forEach(p => {
+                    outletPriceMap.value[p.outlet_id] = String(p.amount)
+                })
+            }
+        }
+
+        if (service.outlets && service.outlets.length > 0) {
+            props.outlets.forEach(o => {
+                const pivot = service.outlets.find(item => item.id === o.id)
+                outletStatusMap.value[o.id] = pivot ? Boolean(pivot.pivot?.is_enabled ?? true) : false
+            })
+        } else {
+            props.outlets.forEach(o => {
+                outletStatusMap.value[o.id] = true
             })
         }
-    }
-
-    if (props.service.outlets && props.service.outlets.length > 0) {
-        props.outlets.forEach(o => {
-            const pivot = props.service.outlets.find(item => item.id === o.id)
-            outletStatusMap.value[o.id] = pivot ? Boolean(pivot.pivot?.is_enabled ?? true) : false
-        })
-    } else {
-        props.outlets.forEach(o => {
-            outletStatusMap.value[o.id] = true
-        })
-    }
-} else {
-    // Create Mode
-    if (selectedOutlet.value) {
+    } else if (selectedOutlet.value) {
         props.outlets.forEach(o => {
             outletStatusMap.value[o.id] = o.id === selectedOutlet.value.id
         })
@@ -358,8 +376,20 @@ if (isEdit.value && props.service) {
     }
 }
 
-// Clean baseline snapshot after all initial data is hydrated
-form.defaults()
+const initialOutletPriceMap = ref('{}')
+const initialOutletStatusMap = ref('{}')
+const initialCustomizeOutlet = ref(false)
+
+const syncCleanSnapshot = () => {
+    form.defaults({ ...form.data() })
+    form.isDirty = false
+    initialOutletPriceMap.value = JSON.stringify(outletPriceMap.value)
+    initialOutletStatusMap.value = JSON.stringify(outletStatusMap.value)
+    initialCustomizeOutlet.value = customizeOutletPrices.value
+}
+
+hydrateForm(props.service)
+syncCleanSnapshot()
 
 // Auto-enable customizeOutletPrices when user enters a custom price if feature is not locked
 watch(
@@ -382,16 +412,12 @@ const activeOutletsCount = computed(() => {
     return props.outlets.filter(o => outletStatusMap.value[o.id]).length
 })
 
-const initialOutletPriceMap = JSON.stringify(outletPriceMap.value)
-const initialOutletStatusMap = JSON.stringify(outletStatusMap.value)
-const initialCustomizeOutlet = customizeOutletPrices.value
-
 const isServicePricingDirty = computed(() => {
     if (!isReady.value) return false
     return (
-        customizeOutletPrices.value !== initialCustomizeOutlet ||
-        JSON.stringify(outletPriceMap.value) !== initialOutletPriceMap ||
-        JSON.stringify(outletStatusMap.value) !== initialOutletStatusMap
+        customizeOutletPrices.value !== initialCustomizeOutlet.value ||
+        JSON.stringify(outletPriceMap.value) !== initialOutletPriceMap.value ||
+        JSON.stringify(outletStatusMap.value) !== initialOutletStatusMap.value
     )
 })
 
@@ -427,6 +453,7 @@ const { isCreating: isCreatingCategory, createItem: createCategory } = useQuickC
             }
             form.product_category_id = created.id
             form.clearErrors('product_category_id')
+            emit('category-created', created)
         }
     },
 })
@@ -571,8 +598,22 @@ watch(
     }
 )
 
-onMounted(() => {
+watch(
+    () => [props.service, props.editMode, props.outlets],
+    async () => {
+        isReady.value = false
+        hydrateForm(props.service)
+        await nextTick()
+        syncCleanSnapshot()
+        isReady.value = true
+    },
+    { deep: true }
+)
+
+onMounted(async () => {
     isMounted.value = true
+    await nextTick()
+    syncCleanSnapshot()
     isReady.value = true
 
     if (props.targetStepId) {

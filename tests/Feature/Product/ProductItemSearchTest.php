@@ -11,6 +11,8 @@ use App\Enums\ProductTypeEnum;
 use App\Enums\SubscriptionStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
+use App\Models\Inventory\InventoryBalance;
+use App\Models\Inventory\InventoryItem;
 use App\Models\Master\Product;
 use App\Models\Master\ProductCategory;
 use App\Models\Master\ProductItem;
@@ -59,7 +61,7 @@ class ProductItemSearchTest extends TestCase
                 'sort_order' => 1,
                 'is_visible' => true,
                 'features' => [
-                    FeatureEnum::TRANSACTION_INVOICE->value,
+                    FeatureEnum::SALES_INVOICE->value,
                     FeatureEnum::PRODUCT_CATALOG->value,
                 ],
             ]
@@ -75,7 +77,7 @@ class ProductItemSearchTest extends TestCase
             'business_type_id' => $type->id,
             'settings' => [
                 'active_features' => [
-                    FeatureEnum::TRANSACTION_INVOICE->value,
+                    FeatureEnum::SALES_INVOICE->value,
                     FeatureEnum::PRODUCT_CATALOG->value,
                 ],
             ],
@@ -333,5 +335,72 @@ class ProductItemSearchTest extends TestCase
         $this->assertNotEmpty($response->json());
         $this->assertEquals('Barang Non Stok Murni', $response->json('0.name'));
         $this->assertEquals(20000, $response->json('0.price'));
+    }
+
+    public function test_search_items_supports_code_sku_returns_stock_and_respects_limit(): void
+    {
+        $product = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Gula Pasir 1kg',
+            'code' => 'GLP-001',
+            'product_type' => ProductTypeEnum::BASIC,
+            'track_inventory' => true,
+            'is_show' => true,
+            'sellable' => true,
+        ]);
+
+        $variant = ProductItem::create([
+            'product_id' => $product->id,
+            'business_id' => $this->business->id,
+            'uom_id' => $this->uom->id,
+            'name' => 'Gula Pasir 1kg',
+            'sku' => 'SKU-GULA-25',
+            'item_type' => 'variant_sku',
+            'track_inventory' => true,
+            'is_show' => true,
+            'sellable' => true,
+            'is_active' => true,
+        ]);
+
+        $variant->prices()->create([
+            'product_id' => $product->id,
+            'outlet_id' => $this->outlet->id,
+            'amount' => 17500,
+        ]);
+
+        $invItem = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $variant->id,
+            'uom_id' => $this->uom->id,
+            'name' => 'Gula Pasir 1kg',
+            'is_active' => true,
+        ]);
+
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $invItem->id,
+            'current_stock' => 25.0,
+            'average_cost' => 14000,
+            'total_value' => 350000,
+        ]);
+
+        $resBySku = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/api/internal/products/items?search=SKU-GULA-25&outlet_id={$this->outlet->id}&check_promo=0&with_stock=1&limit=15");
+
+        $resBySku->assertOk();
+        $this->assertCount(1, $resBySku->json());
+        $this->assertEquals('SKU-GULA-25', $resBySku->json('0.sku'));
+        $this->assertEquals('GLP-001', $resBySku->json('0.code'));
+        $this->assertTrue($resBySku->json('0.track_inventory'));
+        $this->assertEquals(25.0, (float) $resBySku->json('0.available_stock'));
+        $this->assertEquals($invItem->id, $resBySku->json('0.inventory_item_id'));
+
+        $resByCode = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/api/internal/products/items?search=GLP-001&outlet_id={$this->outlet->id}&check_promo=0&with_stock=1&limit=15");
+
+        $resByCode->assertOk();
+        $this->assertCount(1, $resByCode->json());
+        $this->assertEquals(25.0, (float) $resByCode->json('0.available_stock'));
     }
 }

@@ -53,14 +53,42 @@ enum PermissionEnum: string
     case TRANSACTION_REPRINT = 'transaction.reprint';
     case TRANSACTION_OPEN_SHIFT = 'transaction.open_shift';
     case TRANSACTION_CLOSE_SHIFT = 'transaction.close_shift';
-    case TRANSACTION_ISSUE_INVOICE = 'transaction.issue_invoice';
-    case TRANSACTION_RECORD_PAYMENT = 'transaction.record_payment';
-    case TRANSACTION_EDIT_DUE_DATE = 'transaction.edit_due_date';
     case TRANSACTION_OVERRIDE_PRICE = 'transaction.override_price';
     case TRANSACTION_VALIDATION_SUPERVISION = 'transaction.validation_supervision';
     case TRANSACTION_OPEN_DRAWER = 'transaction.open_drawer';
     case TRANSACTION_VOID = 'transaction.void';
     case TRANSACTION_REFUND = 'transaction.refund';
+
+    /*
+    |--------------------------------------------------------------------------
+    | Sales Invoice (Faktur Penjualan)
+    |--------------------------------------------------------------------------
+    */
+
+    case SALES_INVOICE_VIEW = 'sales_invoice.view';
+    case SALES_INVOICE_CREATE = 'sales_invoice.create';
+    case SALES_INVOICE_UPDATE = 'sales_invoice.update';
+    case SALES_INVOICE_DELETE = 'sales_invoice.delete';
+    case SALES_INVOICE_ISSUE = 'sales_invoice.issue';
+    case SALES_INVOICE_RECORD_PAYMENT = 'sales_invoice.record_payment';
+    case SALES_INVOICE_EDIT_DUE_DATE = 'sales_invoice.edit_due_date';
+    case SALES_INVOICE_OVERRIDE_PRICE = 'sales_invoice.override_price';
+    case SALES_INVOICE_APPROVE = 'sales_invoice.approve';
+    case SALES_INVOICE_VOID = 'sales_invoice.void';
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cash Flow (Kas & Arus Kas)
+    |--------------------------------------------------------------------------
+    */
+
+    case CASH_FLOW_VIEW = 'cash_flow.view';
+    case CASH_FLOW_CREATE = 'cash_flow.create';
+    case CASH_FLOW_UPDATE = 'cash_flow.update';
+    case CASH_FLOW_DELETE = 'cash_flow.delete';
+    case CASH_FLOW_APPROVE = 'cash_flow.approve';
+    case CASH_FLOW_VOID = 'cash_flow.void';
+    case CASH_FLOW_CATEGORY_MANAGE = 'cash_flow.category.manage';
 
     /*
     |--------------------------------------------------------------------------
@@ -230,14 +258,32 @@ enum PermissionEnum: string
             self::TRANSACTION_REPRINT => 'Akses Cetak Ulang Transaksi',
             self::TRANSACTION_OPEN_SHIFT => 'Akses Buka Shift',
             self::TRANSACTION_CLOSE_SHIFT => 'Akses Tutup Shift',
-            self::TRANSACTION_ISSUE_INVOICE => 'Akses Menerbitkan Invoice',
-            self::TRANSACTION_RECORD_PAYMENT => 'Akses Mencatat Pelunasan',
-            self::TRANSACTION_EDIT_DUE_DATE => 'Akses Mengubah Jatuh Tempo',
             self::TRANSACTION_OVERRIDE_PRICE => 'Akses Override Harga/Diskon',
             self::TRANSACTION_VALIDATION_SUPERVISION => 'Akses Otorisasi Supervisor Kasir',
             self::TRANSACTION_OPEN_DRAWER => 'Akses Buka Laci Kasir Manual',
             self::TRANSACTION_VOID => 'Akses Void Transaksi',
             self::TRANSACTION_REFUND => 'Akses Refund Transaksi',
+
+            // Sales Invoice
+            self::SALES_INVOICE_VIEW => 'Akses Melihat Faktur Penjualan',
+            self::SALES_INVOICE_CREATE => 'Akses Membuat Faktur Penjualan',
+            self::SALES_INVOICE_UPDATE => 'Akses Mengubah Draf Faktur',
+            self::SALES_INVOICE_DELETE => 'Akses Menghapus Draf Faktur',
+            self::SALES_INVOICE_ISSUE => 'Akses Menerbitkan Faktur',
+            self::SALES_INVOICE_RECORD_PAYMENT => 'Akses Mencatat Pembayaran Faktur',
+            self::SALES_INVOICE_EDIT_DUE_DATE => 'Akses Mengubah Jatuh Tempo Faktur',
+            self::SALES_INVOICE_OVERRIDE_PRICE => 'Akses Override Harga/Diskon Faktur',
+            self::SALES_INVOICE_APPROVE => 'Akses Persetujuan Faktur Penjualan',
+            self::SALES_INVOICE_VOID => 'Akses Membatalkan (Void) Faktur',
+
+            // Cash Flow
+            self::CASH_FLOW_VIEW => 'Akses Melihat Kas & Arus Kas',
+            self::CASH_FLOW_CREATE => 'Akses Mencatat Kas Masuk/Keluar',
+            self::CASH_FLOW_UPDATE => 'Akses Mengubah Draf/Pengajuan Kas',
+            self::CASH_FLOW_DELETE => 'Akses Menghapus Draf Kas',
+            self::CASH_FLOW_APPROVE => 'Akses Persetujuan Kas & Arus Kas',
+            self::CASH_FLOW_VOID => 'Akses Membatalkan (Void) Transaksi Kas',
+            self::CASH_FLOW_CATEGORY_MANAGE => 'Akses Mengelola Kategori Kas',
 
             // Product
             self::PRODUCT_VIEW => 'Akses Melihat Produk',
@@ -340,7 +386,7 @@ enum PermissionEnum: string
             self::REPORT_EXPORT => 'Akses Export Laporan',
 
             // Setting
-            self::SETTING_SALES => 'Akses Pengaturan Penjualan',
+            self::SETTING_SALES => 'Akses Pengaturan Transaksi',
             self::SETTING_TAX => 'Akses Pengaturan Pajak',
             self::SETTING_RECEIPT => 'Akses Pengaturan Struk',
             self::SETTING_PAYMENT => 'Akses Pengaturan Pembayaran',
@@ -359,14 +405,28 @@ enum PermissionEnum: string
             self::TRANSACTION_REPRINT,
             self::TRANSACTION_OPEN_SHIFT,
             self::TRANSACTION_CLOSE_SHIFT,
-            self::TRANSACTION_ISSUE_INVOICE,
-            self::TRANSACTION_RECORD_PAYMENT,
-            self::TRANSACTION_EDIT_DUE_DATE,
             self::TRANSACTION_OVERRIDE_PRICE,
             self::TRANSACTION_VALIDATION_SUPERVISION,
             self::TRANSACTION_OPEN_DRAWER,
             self::TRANSACTION_VOID,
-            self::TRANSACTION_REFUND => 'pos_and_transactions',
+            self::TRANSACTION_REFUND,
+            self::SALES_INVOICE_VIEW,
+            self::SALES_INVOICE_CREATE,
+            self::SALES_INVOICE_UPDATE,
+            self::SALES_INVOICE_DELETE,
+            self::SALES_INVOICE_ISSUE,
+            self::SALES_INVOICE_RECORD_PAYMENT,
+            self::SALES_INVOICE_EDIT_DUE_DATE,
+            self::SALES_INVOICE_OVERRIDE_PRICE,
+            self::SALES_INVOICE_APPROVE,
+            self::SALES_INVOICE_VOID,
+            self::CASH_FLOW_VIEW,
+            self::CASH_FLOW_CREATE,
+            self::CASH_FLOW_UPDATE,
+            self::CASH_FLOW_DELETE,
+            self::CASH_FLOW_APPROVE,
+            self::CASH_FLOW_VOID,
+            self::CASH_FLOW_CATEGORY_MANAGE => 'pos_and_transactions',
 
             self::PRODUCT_VIEW,
             self::PRODUCT_CREATE,
@@ -471,7 +531,7 @@ enum PermissionEnum: string
     public function groupLabel(): string
     {
         return match ($this->group()) {
-            'pos_and_transactions' => 'Penjualan & Kasir',
+            'pos_and_transactions' => 'Transaksi & Kasir',
             'products_and_menu' => 'Produk & Menu',
             'inventory_and_supply' => 'Inventori & Rantai Pasok',
             'promotions_and_crm' => 'Promosi & Pelanggan',

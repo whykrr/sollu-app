@@ -57,8 +57,8 @@ class SupplierController extends Controller
 
         $items = InventoryItem::query()
             ->where('inventory_items.business_id', Auth::user()->business_id)
-            ->where('inventory_items.is_active', true)
             ->joinProductItem()
+            ->activeTrackedJoined()
             ->when($search, function ($query, $search) {
                 $query->where(function ($q) use ($search) {
                     $q->whereLike('inventory_items.name', "%{$search}%")

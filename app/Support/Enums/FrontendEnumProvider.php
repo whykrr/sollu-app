@@ -6,6 +6,9 @@ use App\Enums\AdjustmentReason;
 use App\Enums\AdjustmentStatus;
 use App\Enums\AuditModuleEnum;
 use App\Enums\BusinessStatus;
+use App\Enums\CashFlowSourceEnum;
+use App\Enums\CashFlowStatusEnum;
+use App\Enums\CashFlowTypeEnum;
 use App\Enums\CustomerGender;
 use App\Enums\DatePresetEnum;
 use App\Enums\DeviceTypeEnum;
@@ -34,10 +37,14 @@ use App\Enums\RetainedCashPolicyEnum;
 use App\Enums\RoleEnum;
 use App\Enums\RoleTemplateEnum;
 use App\Enums\SalesChannelEnum;
+use App\Enums\SalesInvoiceTaxModeEnum;
 use App\Enums\ShiftCashLogType;
 use App\Enums\ShiftStatus;
+use App\Enums\StockConversionAllocationMethod;
+use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
+use App\Enums\StockConversionType;
 use App\Enums\StockOpnameStatus;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
@@ -67,6 +74,9 @@ class FrontendEnumProvider
         AdjustmentStatus::class,
         AuditModuleEnum::class,
         BusinessStatus::class,
+        CashFlowSourceEnum::class,
+        CashFlowStatusEnum::class,
+        CashFlowTypeEnum::class,
         CustomerGender::class,
         DatePresetEnum::class,
         DeviceTypeEnum::class,
@@ -93,10 +103,14 @@ class FrontendEnumProvider
         RoleEnum::class,
         RoleTemplateEnum::class,
         SalesChannelEnum::class,
+        SalesInvoiceTaxModeEnum::class,
         ShiftStatus::class,
         ShiftCashLogType::class,
+        StockConversionAllocationMethod::class,
+        StockConversionLineRole::class,
         StockConversionMode::class,
         StockConversionStatus::class,
+        StockConversionType::class,
         StockOpnameStatus::class,
         StockTransferMode::class,
         StockTransferStatus::class,

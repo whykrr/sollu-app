@@ -21,7 +21,7 @@ class StockConversionTemplateController extends Controller
     {
         $result = $this->service->listTemplatesForDevice(
             device: $request->user(),
-            filters: $request->only(['actor_id', 'search', 'query', 'is_active', 'filter_by_outlet', 'to_outlet_id', 'limit']),
+            filters: $request->only(['actor_id', 'search', 'query', 'is_active', 'template_type', 'filter_by_outlet', 'to_outlet_id', 'limit']),
         );
 
         return $this->successResponse($result, 'Daftar template konversi stok berhasil diambil.');

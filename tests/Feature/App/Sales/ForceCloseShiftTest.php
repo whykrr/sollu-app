@@ -217,7 +217,7 @@ class ForceCloseShiftTest extends TestCase
         // Expected cash: 100.000 + 75.000 + 20.000 - 5.000 = 190.000
         // Total sales: 75.000 + 40.000 = 115.000
         $showJson = $this->actingAs($this->supervisor, 'business')
-            ->getJson("http://{$this->appDomain}/sales/shifts/{$shift->id}");
+            ->getJson("http://{$this->appDomain}/transactions/shifts/{$shift->id}");
 
         $showJson->assertOk()
             ->assertJsonPath('data.outlet_device.id', $this->device->id)
@@ -225,7 +225,7 @@ class ForceCloseShiftTest extends TestCase
             ->assertJsonPath('data.live_summary.total_sales', 115000);
 
         $response = $this->actingAs($this->supervisor, 'business')
-            ->post("http://{$this->appDomain}/sales/shifts/{$shift->id}/force-close", [
+            ->post("http://{$this->appDomain}/transactions/shifts/{$shift->id}/force-close", [
                 'closing_cash' => 185000,
                 'retained_cash' => 50000,
                 'deposited_cash' => 135000,
@@ -265,7 +265,7 @@ class ForceCloseShiftTest extends TestCase
         ]);
 
         $this->actingAs($this->cashier, 'business')
-            ->post("http://{$this->appDomain}/sales/shifts/{$shift->id}/force-close", [
+            ->post("http://{$this->appDomain}/transactions/shifts/{$shift->id}/force-close", [
                 'closing_cash' => 100000,
                 'closing_note' => 'Mencoba tutup paksa tanpa izin',
             ])
@@ -304,7 +304,7 @@ class ForceCloseShiftTest extends TestCase
         ]);
 
         $this->actingAs($this->supervisor, 'business')
-            ->post("http://{$this->appDomain}/sales/shifts/{$otherShift->id}/force-close", [
+            ->post("http://{$this->appDomain}/transactions/shifts/{$otherShift->id}/force-close", [
                 'closing_cash' => 50000,
                 'closing_note' => 'Cross tenant attempt',
             ])

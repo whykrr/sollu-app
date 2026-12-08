@@ -32,7 +32,6 @@ use App\Models\Sales\Transaction;
 use App\Models\User;
 use App\Services\App\Inventory\InventoryCostingService;
 use App\Services\App\Transaction\Drivers\PosChannelDriver;
-use App\Services\App\Transaction\Drivers\WholesaleChannelDriver;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -55,7 +54,6 @@ class TransactionService
     {
         return match ($channel) {
             SalesChannelEnum::POS => app(PosChannelDriver::class),
-            SalesChannelEnum::Wholesale => app(WholesaleChannelDriver::class),
             default => app(PosChannelDriver::class),
         };
     }

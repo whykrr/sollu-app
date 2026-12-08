@@ -325,7 +325,7 @@ watch(
 )
 
 const savePosSettings = () => {
-    posForm.put(route('settings.sales.update'), {
+    posForm.put(route('settings.transactions.update'), {
         preserveScroll: true,
     })
 }

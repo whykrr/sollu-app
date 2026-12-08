@@ -96,8 +96,8 @@ class ServiceProductController extends Controller
         $this->authorize(PermissionEnum::PRODUCT_VIEW->value);
 
         return response()->json([
-            'categories' => ProductCategory::currentBusiness()->select('id', 'name')->get(),
-            'outlets' => Outlet::currentBusiness()->active()->select('id', 'name')->get(),
+            'categories' => ProductCategory::currentBusiness()->select('id', 'name')->orderBy('name')->get(),
+            'outlets' => Outlet::currentBusiness()->active()->select('id', 'name')->orderBy('name')->get(),
         ]);
     }
 

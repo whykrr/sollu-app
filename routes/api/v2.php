@@ -44,6 +44,7 @@ Route::prefix('pos')->name('pos.')->middleware(['auth:sanctum', 'pos.device'])->
         Route::get('/', [StockConversionController::class, 'index'])->name('index');
         Route::get('/outlets', [StockConversionController::class, 'outlets'])->name('outlets');
         Route::get('/search-items', [StockConversionController::class, 'searchItems'])->name('search-items');
+        Route::get('/resolve-factors', [StockConversionController::class, 'resolveFactors'])->name('resolve-factors');
         Route::post('/', [StockConversionController::class, 'store'])->name('store');
         Route::get('/{id}', [StockConversionController::class, 'show'])->name('show');
         Route::put('/{id}', [StockConversionController::class, 'update'])->name('update');

@@ -628,7 +628,7 @@ class PosSyncPushService
             throw new InvalidArgumentException('Konversi stok lintas outlet tidak dapat disinkronkan melalui antrean offline.');
         }
 
-        $existing = StockConversion::with('items')
+        $existing = StockConversion::with(['items', 'lines'])
             ->where('from_outlet_id', $device->outlet_id)
             ->where('id', $conversionId)
             ->first();
@@ -636,6 +636,7 @@ class PosSyncPushService
         if ($existing) {
             $itemIds = $existing->items
                 ->flatMap(fn ($i) => [$i->source_inventory_item_id, $i->target_inventory_item_id])
+                ->merge($existing->lines->pluck('inventory_item_id'))
                 ->filter()
                 ->unique()
                 ->values()
@@ -656,15 +657,23 @@ class PosSyncPushService
             'id' => $conversionId,
             'actor_id' => $actorId,
             'to_outlet_id' => $device->outlet_id,
+            'conversion_type' => $payload['conversion_type'] ?? 'one_to_one',
+            'allocation_method' => $payload['allocation_method'] ?? null,
+            'template_id' => $payload['template_id'] ?? null,
+            'save_as_template' => (bool) ($payload['save_as_template'] ?? false),
+            'template_name' => $payload['template_name'] ?? null,
             'occurred_at' => $payload['occurred_at'] ?? $occurredAt->toIso8601String(),
             'notes' => $payload['notes'] ?? null,
             'is_draft' => (bool) ($payload['is_draft'] ?? false),
             'items' => $payload['items'] ?? [],
+            'sources' => $payload['sources'] ?? [],
+            'targets' => $payload['targets'] ?? [],
         ]);
 
         $conv = $res['conversion'];
         $itemIds = collect($conv['items'] ?? [])
             ->flatMap(fn ($i) => [$i['source_inventory_item_id'] ?? null, $i['target_inventory_item_id'] ?? null])
+            ->merge(collect($conv['lines'] ?? [])->pluck('inventory_item_id'))
             ->filter()
             ->unique()
             ->values()
@@ -699,14 +708,22 @@ class PosSyncPushService
         $res = $this->posStockConversionService->updateForDevice($device, $conversionId, [
             'actor_id' => $actorId,
             'to_outlet_id' => $device->outlet_id,
+            'conversion_type' => $payload['conversion_type'] ?? 'one_to_one',
+            'allocation_method' => $payload['allocation_method'] ?? null,
+            'template_id' => $payload['template_id'] ?? null,
+            'save_as_template' => (bool) ($payload['save_as_template'] ?? false),
+            'template_name' => $payload['template_name'] ?? null,
             'notes' => $payload['notes'] ?? null,
             'is_draft' => (bool) ($payload['is_draft'] ?? false),
             'items' => $payload['items'] ?? [],
+            'sources' => $payload['sources'] ?? [],
+            'targets' => $payload['targets'] ?? [],
         ]);
 
         $conv = $res['conversion'];
         $itemIds = collect($conv['items'] ?? [])
             ->flatMap(fn ($i) => [$i['source_inventory_item_id'] ?? null, $i['target_inventory_item_id'] ?? null])
+            ->merge(collect($conv['lines'] ?? [])->pluck('inventory_item_id'))
             ->filter()
             ->unique()
             ->values()

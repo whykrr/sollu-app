@@ -88,6 +88,7 @@
                 <!-- Switch Visibilitas Faktur Penjualan & Kasir (Independen) -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     <div
+                        v-feature.hide="$enums.FeatureEnum.SALES_INVOICE"
                         class="flex items-center justify-between border border-slate-200 p-2.5 rounded-xl hover:bg-slate-50 transition"
                     >
                         <div class="pr-2">

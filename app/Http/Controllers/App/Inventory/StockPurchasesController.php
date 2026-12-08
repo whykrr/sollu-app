@@ -150,8 +150,8 @@ class StockPurchasesController extends Controller
 
         $query = InventoryItem::query()
             ->where('inventory_items.business_id', $businessId)
-            ->where('inventory_items.is_active', true)
             ->joinProductItem()
+            ->activeTrackedJoined()
             ->with([
                 'uom:id,name,code',
                 'productItem:id,product_id,sku,barcode,item_type,track_inventory,uom_id',

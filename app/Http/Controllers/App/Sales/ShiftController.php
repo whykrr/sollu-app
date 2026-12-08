@@ -45,7 +45,7 @@ class ShiftController extends Controller
             ->paginate($request->validated('perpage', 15))
             ->appends($request->query());
 
-        return Inertia::render('Sales/Shifts/Index', [
+        return Inertia::render('Transactions/Shifts/Index', [
             'shifts' => $shifts,
             'filters' => $filters,
         ]);
@@ -82,7 +82,7 @@ class ShiftController extends Controller
             return new ShiftResource($shift);
         }
 
-        return Inertia::render('Sales/Shifts/Show', [
+        return Inertia::render('Transactions/Shifts/Show', [
             'shift' => $shift,
             'liveSummary' => $liveSummary,
         ]);

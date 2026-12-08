@@ -44,7 +44,28 @@ class PaymentMethodService
 
     public function getForInternalApi(string $businessId, ?string $outletId = null): Collection
     {
-        $query = PaymentMethod::where('business_id', $businessId);
+        $query = PaymentMethod::query()
+            ->select([
+                'id',
+                'business_id',
+                'name',
+                'type',
+                'provider',
+                'account_number',
+                'account_name',
+                'reference_policy',
+                'open_cash_drawer',
+                'instructions',
+                'qr_image_path',
+                'is_system',
+                'is_active',
+            ])
+            ->where('business_id', $businessId)
+            ->with([
+                'outletPaymentMethods' => fn ($q) => $q
+                    ->select(['id', 'payment_method_id', 'outlet_id', 'is_enabled'])
+                    ->when($outletId, fn ($sq) => $sq->where('outlet_id', $outletId)),
+            ]);
 
         if (! empty($outletId)) {
             $query->activeForOutlet($outletId);

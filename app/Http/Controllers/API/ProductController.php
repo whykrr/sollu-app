@@ -9,6 +9,7 @@ use App\Models\Inventory\InventoryItem;
 use App\Models\Master\Product;
 use App\Models\Promotion\Promotion;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ProductController extends Controller
 {
@@ -89,10 +90,11 @@ class ProductController extends Controller
      */
     public function searchItems(Request $request)
     {
-        $search = $request->get('search') ?: $request->get('query');
+        $search = trim((string) ($request->get('search') ?: $request->get('query') ?: ''));
         $checkPromo = $request->boolean('check_promo', true);
+        $includeStock = $request->boolean('with_stock', true);
         $outletId = $request->get('outlet_id');
-        $limit = min((int) $request->get('limit', 50), 100);
+        $limit = min(max(1, (int) $request->get('limit', 15)), 50);
         $businessId = $request->user()->business_id;
 
         $isWholesale = $request->boolean('sellable') || $request->get('channel') === 'wholesale';
@@ -106,6 +108,8 @@ class ProductController extends Controller
                 'code',
                 'product_type',
                 'has_variant',
+                'track_inventory',
+                'has_recipe',
                 'is_show',
                 'sellable',
             ])
@@ -128,7 +132,7 @@ class ProductController extends Controller
                         });
                 });
             })
-            ->when($search, function ($query, $search) {
+            ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->whereLike('products.name', "%{$search}%")
                         ->orWhereLike('products.code', "%{$search}%")
@@ -150,7 +154,7 @@ class ProductController extends Controller
                         });
                     }
                 },
-                'productItems' => function ($q) use ($outletId, $isWholesale) {
+                'productItems' => function ($q) use ($isWholesale) {
                     $q->select([
                         'id',
                         'product_id',
@@ -160,6 +164,7 @@ class ProductController extends Controller
                         'sku',
                         'barcode',
                         'variant_combination',
+                        'track_inventory',
                         'is_active',
                         'sellable',
                         'is_show',
@@ -169,25 +174,50 @@ class ProductController extends Controller
                         ->when(! $isWholesale, fn ($sq) => $sq->where('is_show', true))
                         ->with([
                             'uom:id,name',
-                            'prices' => function ($pq) use ($outletId) {
-                                $pq->select(['id', 'product_id', 'product_item_id', 'outlet_id', 'amount']);
-                                if ($outletId) {
-                                    $pq->where(function ($sub) use ($outletId) {
-                                        $sub->where('outlet_id', $outletId)->orWhereNull('outlet_id');
-                                    });
-                                }
-                            },
                         ]);
                 },
             ])
+            ->orderBy('name')
             ->take($limit)
             ->get();
 
+        $productIds = $products->pluck('id')->all();
+        $productItemIds = $products->flatMap(fn ($p) => $p->productItems->pluck('id'))->all();
+
+        // Single flat O(1) batch query for outlet stock balances (bypasses InventoryItem Eloquent overhead)
+        $stockByProductItemId = collect();
+        $stockByProductId = collect();
+        if ($includeStock && $outletId && $products->isNotEmpty()) {
+            $stockRows = DB::table('inventory_items as ii')
+                ->join('product_items as pi', 'pi.id', '=', 'ii.product_item_id')
+                ->leftJoin('inventory_balances as ib', function ($join) use ($outletId) {
+                    $join->on('ib.inventory_item_id', '=', 'ii.id')
+                        ->where('ib.outlet_id', '=', $outletId);
+                })
+                ->where('ii.business_id', $businessId)
+                ->where('ii.is_active', true)
+                ->where(function ($q) use ($productItemIds, $productIds) {
+                    if (! empty($productItemIds)) {
+                        $q->orWhereIn('ii.product_item_id', $productItemIds);
+                    }
+                    if (! empty($productIds)) {
+                        $q->orWhereIn('pi.product_id', $productIds);
+                    }
+                })
+                ->select([
+                    'ii.id as inventory_item_id',
+                    'ii.product_item_id',
+                    'pi.product_id',
+                    DB::raw('COALESCE(ib.current_stock, 0) as current_stock'),
+                ])
+                ->get();
+
+            $stockByProductItemId = $stockRows->keyBy('product_item_id');
+            $stockByProductId = $stockRows->keyBy('product_id');
+        }
+
         $activePromos = collect();
         if ($checkPromo && $products->isNotEmpty()) {
-            $productIds = $products->pluck('id')->all();
-            $productItemIds = $products->flatMap(fn ($p) => $p->productItems->pluck('id'))->all();
-
             $activePromos = Promotion::currentBusiness($businessId)
                 ->active()
                 ->when($outletId, function ($q, $outletId) {
@@ -210,30 +240,45 @@ class ProductController extends Controller
         }
 
         $results = collect();
+        $searchLower = $search !== '' ? mb_strtolower($search) : '';
 
         foreach ($products as $product) {
             $productType = is_object($product->product_type) ? $product->product_type->value : (string) $product->product_type;
             $categoryName = $product->category?->name;
 
             if ($product->productItems->isNotEmpty()) {
-                foreach ($product->productItems as $item) {
+                $itemsToMap = $product->productItems;
+                if ($searchLower !== '') {
+                    $productMatches = str_contains(mb_strtolower((string) $product->name), $searchLower)
+                        || str_contains(mb_strtolower((string) $product->code), $searchLower);
+
+                    if (! $productMatches) {
+                        $filtered = $itemsToMap->filter(function ($item) use ($searchLower) {
+                            return str_contains(mb_strtolower((string) $item->name), $searchLower)
+                                || str_contains(mb_strtolower((string) $item->sku), $searchLower)
+                                || str_contains(mb_strtolower((string) $item->barcode), $searchLower)
+                                || str_contains(mb_strtolower((string) $item->variant_combination), $searchLower);
+                        });
+                        if ($filtered->isNotEmpty()) {
+                            $itemsToMap = $filtered;
+                        }
+                    }
+                }
+
+                foreach ($itemsToMap as $item) {
                     $price = 0;
-                    if ($item->relationLoaded('prices')) {
-                        $outletPrice = $outletId ? $item->prices->firstWhere('outlet_id', $outletId) : null;
-                        $generalPrice = $item->prices->firstWhere('outlet_id', null);
+                    if ($product->relationLoaded('prices')) {
+                        $itemPrices = $product->prices->where('product_item_id', $item->id);
+                        $outletPrice = $outletId ? $itemPrices->firstWhere('outlet_id', $outletId) : null;
+                        $generalPrice = $itemPrices->firstWhere('outlet_id', null);
                         $price = $outletPrice?->amount ?? $generalPrice?->amount ?? 0;
-                    }
 
-                    if ($price == 0 && $product->relationLoaded('prices')) {
-                        $outletPrice = $outletId ? $product->prices->where('product_item_id', $item->id)->firstWhere('outlet_id', $outletId) : null;
-                        $generalPrice = $product->prices->where('product_item_id', $item->id)->firstWhere('outlet_id', null);
-                        $price = $outletPrice?->amount ?? $generalPrice?->amount ?? 0;
-                    }
-
-                    if ($price == 0 && $product->relationLoaded('prices')) {
-                        $outletPrice = $outletId ? $product->prices->whereNull('product_item_id')->firstWhere('outlet_id', $outletId) : null;
-                        $generalPrice = $product->prices->whereNull('product_item_id')->firstWhere('outlet_id', null);
-                        $price = $outletPrice?->amount ?? $generalPrice?->amount ?? 0;
+                        if ($price == 0) {
+                            $productLevelPrices = $product->prices->whereNull('product_item_id');
+                            $outletPrice = $outletId ? $productLevelPrices->firstWhere('outlet_id', $outletId) : null;
+                            $generalPrice = $productLevelPrices->firstWhere('outlet_id', null);
+                            $price = $outletPrice?->amount ?? $generalPrice?->amount ?? 0;
+                        }
                     }
 
                     $matchingPromos = [];
@@ -257,10 +302,14 @@ class ProductController extends Controller
                         ])->values()->toArray();
                     }
 
+                    $tracksInventory = (bool) ($product->track_inventory && ($item->track_inventory ?? true) && ! $product->has_recipe && ! in_array($productType, ['service', 'bundle'], true));
+                    $stockRow = $stockByProductItemId->get($item->id);
+
                     $results->push([
                         'id' => $item->id,
                         'product_id' => $product->id,
                         'product_item_id' => $item->id,
+                        'inventory_item_id' => $stockRow?->inventory_item_id ?? null,
                         'name' => $item->name ?: $product->name,
                         'product_name' => $product->name,
                         'code' => $product->code ?? '-',
@@ -270,6 +319,8 @@ class ProductController extends Controller
                         'price' => floatval($price),
                         'product_type' => $productType,
                         'category_name' => $categoryName,
+                        'track_inventory' => $tracksInventory,
+                        'available_stock' => $tracksInventory && $outletId ? floatval($stockRow?->current_stock ?? 0) : null,
                         'active_promos' => $matchingPromos,
                     ]);
                 }
@@ -295,10 +346,14 @@ class ProductController extends Controller
                     ])->values()->toArray();
                 }
 
+                $tracksInventory = (bool) ($product->track_inventory && ! $product->has_recipe && ! in_array($productType, ['service', 'bundle'], true));
+                $stockRow = $stockByProductId->get($product->id);
+
                 $results->push([
                     'id' => $product->id,
                     'product_id' => $product->id,
                     'product_item_id' => null,
+                    'inventory_item_id' => $stockRow?->inventory_item_id ?? null,
                     'name' => $product->name,
                     'product_name' => $product->name,
                     'code' => $product->code ?? '-',
@@ -308,6 +363,8 @@ class ProductController extends Controller
                     'price' => floatval($price),
                     'product_type' => $productType,
                     'category_name' => $categoryName,
+                    'track_inventory' => $tracksInventory,
+                    'available_stock' => $tracksInventory && $outletId ? floatval($stockRow?->current_stock ?? 0) : null,
                     'active_promos' => $matchingPromos,
                 ]);
             }

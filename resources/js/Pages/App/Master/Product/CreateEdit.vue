@@ -68,7 +68,7 @@ import ProductPricingMatrixSection from './Components/ProductPricingMatrixSectio
 import ProductRecipeSection from './Components/ProductRecipeSection.vue'
 import ProductModifierSection from './Components/ProductModifierSection.vue'
 
-defineEmits(['close'])
+const emit = defineEmits(['close', 'category-created'])
 
 const props = defineProps({
     editMode: { type: Boolean, default: false },
@@ -637,6 +637,7 @@ const addCategory = category => {
             String(a.name || '').localeCompare(String(b.name || ''))
         )
     }
+    emit('category-created', category)
 }
 
 provide('productForm', form)

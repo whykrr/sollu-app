@@ -13,14 +13,14 @@ class FeatureSeeder extends Seeder
     public function run(): void
     {
         $features = [
-            // Penjualan & Kasir
+            // Transaksi & Kasir
             [
                 'code' => 'pos',
                 'name' => 'Aplikasi Kasir (POS)',
                 'description' => 'Akses penuh ke antarmuka transaksi penjualan kasir (POS) berbasis web dan perangkat tablet.',
                 'module' => 'pos',
                 'group' => 'pos_and_transactions',
-                'group_label' => 'Penjualan & Kasir',
+                'group_label' => 'Transaksi & Kasir',
                 'sort_order' => 10,
             ],
             [
@@ -29,7 +29,7 @@ class FeatureSeeder extends Seeder
                 'description' => 'Buka dan tutup shift kasir, tracking selisih kas fisik di laci (cash drawer), dan rekapitulasi shift kasir.',
                 'module' => 'pos',
                 'group' => 'pos_and_transactions',
-                'group_label' => 'Penjualan & Kasir',
+                'group_label' => 'Transaksi & Kasir',
                 'sort_order' => 20,
             ],
             [
@@ -38,7 +38,7 @@ class FeatureSeeder extends Seeder
                 'description' => 'Pencatatan kas masuk, kas keluar, modal awal, dan rekonsiliasi uang fisik di laci kasir.',
                 'module' => 'pos',
                 'group' => 'pos_and_transactions',
-                'group_label' => 'Penjualan & Kasir',
+                'group_label' => 'Transaksi & Kasir',
                 'sort_order' => 25,
             ],
             [
@@ -47,25 +47,25 @@ class FeatureSeeder extends Seeder
                 'description' => 'Membagi satu tagihan transaksi menggunakan kombinasi berbagai metode pembayaran berbeda.',
                 'module' => 'pos',
                 'group' => 'pos_and_transactions',
-                'group_label' => 'Penjualan & Kasir',
+                'group_label' => 'Transaksi & Kasir',
                 'sort_order' => 30,
             ],
             [
-                'code' => 'transaction_invoice',
-                'name' => 'Invoice, Piutang, Void & Refund',
-                'description' => 'Penerbitan invoice tagihan tempo, penagihan piutang, otorisasi void transaksi, dan refund pengembalian dana.',
-                'module' => 'pos',
+                'code' => 'sales_invoice',
+                'name' => 'Faktur Penjualan & Piutang',
+                'description' => 'Penerbitan faktur penjualan bertermin, pencatatan cicilan/DP & piutang pelanggan, cetak faktur/kwitansi/surat jalan, dan persetujuan supervisi.',
+                'module' => 'transactions',
                 'group' => 'pos_and_transactions',
-                'group_label' => 'Penjualan & Kasir',
+                'group_label' => 'Transaksi & Kasir',
                 'sort_order' => 40,
             ],
             [
-                'code' => 'invoice_debt',
-                'name' => 'Faktur & Piutang Wholesale',
-                'description' => 'Penerbitan faktur tagihan tempo B2B, penagihan piutang pelanggan, dan antrean persetujuan supervisi.',
-                'module' => 'sales',
+                'code' => 'cash_flow',
+                'name' => 'Kas & Arus Kas Operasional',
+                'description' => 'Pencatatan pemasukan dan pengeluaran kas di luar penjualan berbasis kategori, lampiran bukti, voucher PDF, dan sinkronisasi shift kasir.',
+                'module' => 'transactions',
                 'group' => 'pos_and_transactions',
-                'group_label' => 'Penjualan & Kasir',
+                'group_label' => 'Transaksi & Kasir',
                 'sort_order' => 45,
             ],
 

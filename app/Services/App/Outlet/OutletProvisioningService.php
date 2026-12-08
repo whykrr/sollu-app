@@ -203,37 +203,51 @@ class OutletProvisioningService
     }
 
     /**
-     * Provision default sales & B2B transaction settings.
+     * Provision default POS, Sales Invoice, and Cash Flow settings for an outlet.
      */
     public function provisionSalesSettings(Outlet $outlet): void
     {
         $defaultTnc = "1. Pembayaran dilakukan sesuai tanggal jatuh tempo yang tertera pada faktur.\n2. Pembayaran via transfer ditujukan ke rekening resmi yang tertera.\n3. Barang yang sudah diterima dalam kondisi baik tidak dapat dikembalikan tanpa persetujuan tertulis.";
 
-        $salesDefaults = [
-            'allow_negative_stock' => true,
-            'allow_negative_stock_b2b' => false,
-            'allow_custom_price' => true,
-            'allow_custom_price_b2b' => true,
-            'sales_channels' => ['direct', 'wholesale', 'e_commerce', 'social_media'],
-            'sales_channels_b2b' => ['direct', 'wholesale', 'e_commerce', 'social_media'],
-            'default_due_days_invoice' => 14,
-            'default_due_days_b2b' => 14,
-            'default_terms_and_conditions_invoice' => $defaultTnc,
-            'default_terms_and_conditions_b2b' => $defaultTnc,
-            'transaction_invoice_prefix' => 'INV',
-            'b2b_invoice_prefix' => 'INV',
+        $defaults = [
+            ['category' => 'sales', 'key' => 'allow_negative_stock', 'value' => true],
+            ['category' => 'sales_invoice', 'key' => 'invoice_prefix', 'value' => 'INV'],
+            ['category' => 'sales_invoice', 'key' => 'invoice_number_format', 'value' => '{PREFIX}/{YYYY}/{MM}/{OUTLET}/{SEQ:4}'],
+            ['category' => 'sales_invoice', 'key' => 'invoice_reset_period', 'value' => 'monthly'],
+            ['category' => 'sales_invoice', 'key' => 'default_due_days', 'value' => 14],
+            ['category' => 'sales_invoice', 'key' => 'require_customer', 'value' => true],
+            ['category' => 'sales_invoice', 'key' => 'allow_negative_stock', 'value' => false],
+            ['category' => 'sales_invoice', 'key' => 'allow_custom_price', 'value' => true],
+            ['category' => 'sales_invoice', 'key' => 'allow_below_cogs_with_approval', 'value' => true],
+            ['category' => 'sales_invoice', 'key' => 'default_tax_mode', 'value' => 'exclusive'],
+            ['category' => 'sales_invoice', 'key' => 'auto_apply_outlet_tax', 'value' => true],
+            ['category' => 'sales_invoice', 'key' => 'require_approval', 'value' => false],
+            ['category' => 'sales_invoice', 'key' => 'approval_threshold_amount', 'value' => 0],
+            ['category' => 'sales_invoice', 'key' => 'default_terms_and_conditions', 'value' => $defaultTnc],
+            ['category' => 'sales_invoice', 'key' => 'default_bank_info', 'value' => ''],
+            ['category' => 'sales_invoice', 'key' => 'show_signature_block', 'value' => true],
+            ['category' => 'sales_invoice', 'key' => 'enable_delivery_note', 'value' => true],
+            ['category' => 'cash_flow', 'key' => 'cash_flow_prefix', 'value' => 'KAS'],
+            ['category' => 'cash_flow', 'key' => 'cash_flow_number_format', 'value' => '{PREFIX}/{YYYY}/{MM}/{OUTLET}/{SEQ:4}'],
+            ['category' => 'cash_flow', 'key' => 'sync_shift_cash_logs', 'value' => true],
+            ['category' => 'cash_flow', 'key' => 'sync_shift_deposits', 'value' => false],
+            ['category' => 'cash_flow', 'key' => 'allow_link_to_active_shift', 'value' => true],
+            ['category' => 'cash_flow', 'key' => 'require_attachment', 'value' => false],
+            ['category' => 'cash_flow', 'key' => 'attachment_threshold_amount', 'value' => 0],
+            ['category' => 'cash_flow', 'key' => 'require_approval', 'value' => false],
+            ['category' => 'cash_flow', 'key' => 'approval_threshold_amount', 'value' => 0],
         ];
 
-        foreach ($salesDefaults as $key => $defaultValue) {
+        foreach ($defaults as $item) {
             OutletSetting::firstOrCreate(
                 [
                     'outlet_id' => $outlet->id,
-                    'category' => 'sales',
-                    'key' => $key,
+                    'category' => $item['category'],
+                    'key' => $item['key'],
                 ],
                 [
                     'id' => (string) Str::uuid(),
-                    'value' => $defaultValue,
+                    'value' => $item['value'],
                 ]
             );
         }

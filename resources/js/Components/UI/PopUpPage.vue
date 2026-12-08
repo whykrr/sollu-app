@@ -66,6 +66,7 @@
                 <component
                     :is="component"
                     v-if="component"
+                    :key="componentKey"
                     v-bind="componentProps"
                     v-on="componentEvents || {}"
                     @close="handleChildClose"
@@ -109,6 +110,10 @@ const props = defineProps({
     // Dynamic Vue Component to render inside body
     component: {
         type: [Object, Function],
+        default: null,
+    },
+    componentKey: {
+        type: [Number, String],
         default: null,
     },
     // Props passed directly to dynamic component

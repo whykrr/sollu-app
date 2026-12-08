@@ -7,10 +7,12 @@ use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PurchaseOrderStatus;
 use App\Models\Inventory\InventoryBalance;
+use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\User;
 use App\Services\App\Master\ActivityLogService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class PurchaseOrderService
 {
@@ -72,6 +74,7 @@ class PurchaseOrderService
 
             $totalAmount = 0;
             $items = $data['items'] ?? [];
+            $this->assertTrackableItems($items, $creator->business_id);
 
             $po = PurchaseOrder::create($data);
 
@@ -145,6 +148,7 @@ class PurchaseOrderService
             $po->update($data);
 
             if (isset($data['items'])) {
+                $this->assertTrackableItems($data['items'], $po->business_id ?? $updater->business_id);
                 $po->items()->delete();
                 $totalAmount = 0;
 
@@ -432,5 +436,41 @@ class PurchaseOrderService
 
             return $po;
         });
+    }
+
+    /**
+     * Validate that all purchase order items belong to the business and have active stock tracking.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     */
+    protected function assertTrackableItems(array $items, string $businessId): void
+    {
+        $itemIds = collect($items)
+            ->pluck('inventory_item_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($itemIds)) {
+            return;
+        }
+
+        $inventoryItems = InventoryItem::query()
+            ->where('business_id', $businessId)
+            ->whereIn('id', $itemIds)
+            ->with('productItem')
+            ->get()
+            ->keyBy('id');
+
+        foreach ($itemIds as $itemId) {
+            $item = $inventoryItems->get($itemId);
+            if (! $item || ! $item->isTrackable()) {
+                $itemName = $item?->name ?? 'Barang';
+                throw ValidationException::withMessages([
+                    'items' => "Barang \"{$itemName}\" tidak dapat dibeli karena pelacakan stoknya sedang tidak aktif.",
+                ]);
+            }
+        }
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models\Sales;
 
 use App\Enums\PaymentTermEnum;
+use App\Enums\SalesInvoiceTaxModeEnum;
 use App\Enums\TransactionStatus;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -30,25 +31,47 @@ class TransactionInvoice extends Model
             'invoice_date' => 'date',
             'due_date' => 'date',
             'payment_term' => PaymentTermEnum::class,
+            'tax_mode' => SalesInvoiceTaxModeEnum::class,
+            'tax_rate' => 'float',
+            'other_fee' => 'float',
             'status' => TransactionStatus::class,
+            'requires_approval' => 'boolean',
             'sent_at' => 'datetime',
+            'issued_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'rejected_at' => 'datetime',
+            'voided_at' => 'datetime',
             'transaction_date' => 'datetime',
         ];
     }
 
-    /**
-     * @return BelongsTo<Transaction, $this>
-     */
     public function transaction(): BelongsTo
     {
         return $this->belongsTo(Transaction::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function issuer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'issued_by');
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function rejector(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'rejected_by');
+    }
+
+    public function voider(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'voided_by');
     }
 }

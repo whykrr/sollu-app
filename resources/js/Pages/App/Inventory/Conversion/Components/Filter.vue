@@ -17,11 +17,19 @@
             />
 
             <FilterDropdown
+                v-model="filterForm.conversion_kind"
+                label="Tipe Konversi"
+                :options="conversionKindOptions"
+                all-option-label="Semua Tipe"
+                @change="updateQuery"
+            />
+
+            <FilterDropdown
                 v-if="allowCrossOutlet"
                 v-model="filterForm.scope"
-                label="Tipe"
+                label="Lokasi"
                 :options="scopeOptions"
-                all-option-label="Semua Tipe"
+                all-option-label="Semua Lokasi"
                 @change="updateQuery"
             />
 
@@ -100,6 +108,7 @@ const outletOptions = computed(() =>
 )
 
 const statusOptions = computed(() => getOptions('StockConversionStatus'))
+const conversionKindOptions = computed(() => getOptions('StockConversionType'))
 
 const scopeOptions = [
     { value: 'intra', label: 'Dalam Outlet' },
@@ -139,6 +148,7 @@ const filterForm = reactive({
     date_from: props.filters?.date_from || '',
     date_to: props.filters?.date_to || '',
     status: props.filters?.status || '',
+    conversion_kind: props.filters?.conversion_kind || '',
     scope: props.filters?.scope || '',
     outlet_id: props.filters?.outlet_id ? String(props.filters.outlet_id) : '',
     search: props.filters?.search || '',
@@ -158,6 +168,7 @@ const updateQuery = () => {
         date_from: filterForm.date_from || undefined,
         date_to: filterForm.date_to || undefined,
         status: filterForm.status || undefined,
+        conversion_kind: filterForm.conversion_kind || undefined,
         scope: filterForm.scope || undefined,
         outlet_id: filterForm.outlet_id !== '' ? filterForm.outlet_id : undefined,
         search: filterForm.search || undefined,

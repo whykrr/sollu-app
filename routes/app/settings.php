@@ -128,10 +128,17 @@ Route::prefix('settings')
                 });
         });
 
+        Route::prefix('transactions')
+            ->name('transactions.')
+            ->group(function () {
+                Route::get('/', [SalesSettingController::class, 'index'])->name('index');
+                Route::put('/', [SalesSettingController::class, 'update'])->name('update');
+            });
+
         Route::prefix('sales')
             ->name('sales.')
             ->group(function () {
-                Route::get('/', [SalesSettingController::class, 'index'])->name('index');
+                Route::get('/', fn (Request $request) => redirect()->route('settings.transactions.index', $request->query()))->name('index');
                 Route::put('/', [SalesSettingController::class, 'update'])->name('update');
             });
 
@@ -151,7 +158,7 @@ Route::prefix('settings')
         Route::prefix('receipt')
             ->name('receipt.')
             ->group(function () {
-                Route::get('/', fn (Request $request) => redirect()->route('settings.sales.index', array_merge(['tab' => 'receipt'], $request->query())))->name('index');
+                Route::get('/', fn (Request $request) => redirect()->route('settings.transactions.index', array_merge(['tab' => 'receipt'], $request->query())))->name('index');
                 Route::put('/', [ReceiptSettingController::class, 'update'])->name('update');
             });
 
@@ -169,7 +176,7 @@ Route::prefix('settings')
         Route::prefix('taxes')
             ->name('taxes.')
             ->group(function () {
-                Route::get('/', fn (Request $request) => redirect()->route('settings.sales.index', array_merge(['tab' => 'tax'], $request->query())))->name('index');
+                Route::get('/', fn (Request $request) => redirect()->route('settings.transactions.index', array_merge(['tab' => 'tax'], $request->query())))->name('index');
                 Route::put('/', [TaxSettingController::class, 'update'])->name('update');
             });
 

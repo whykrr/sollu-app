@@ -6,14 +6,20 @@ namespace App\Services\Pos\SyncV2;
 
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
+use App\Enums\StockConversionAllocationMethod;
+use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
+use App\Enums\StockConversionType;
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\StockConversion;
 use App\Models\Inventory\StockConversionItem;
+use App\Models\Inventory\StockConversionLine;
 use App\Models\Inventory\StockConversionTemplate;
+use App\Models\Inventory\StockConversionTemplateLine;
+use App\Models\Master\ProductPrice;
 use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Models\OutletSetting;
@@ -69,6 +75,7 @@ class PosStockConversionService
         $filterData = [
             'search' => $filters['search'] ?? null,
             'status' => $filters['status'] ?? null,
+            'conversion_kind' => $filters['conversion_kind'] ?? null,
             'conversion_mode' => $filters['conversion_mode'] ?? null,
             'conversion_type' => $filters['conversion_type'] ?? 'all',
             'outlet_id' => $outlet->id,
@@ -84,9 +91,13 @@ class PosStockConversionService
                 'stock_conversions.from_outlet_id',
                 'stock_conversions.to_outlet_id',
                 'stock_conversions.conversion_number',
+                'stock_conversions.conversion_type',
                 'stock_conversions.conversion_mode',
+                'stock_conversions.allocation_method',
+                'stock_conversions.template_id',
                 'stock_conversions.status',
                 'stock_conversions.requires_approval',
+                'stock_conversions.yield_percentage',
                 'stock_conversions.notes',
                 'stock_conversions.created_by',
                 'stock_conversions.approved_by',
@@ -99,7 +110,7 @@ class PosStockConversionService
                 'stock_conversions.created_at',
                 'stock_conversions.updated_at',
             ])
-            ->withCount('items')
+            ->withCount(['items', 'lines'])
             ->filters($filterData)
             ->sortable($sort, $direction)
             ->paginate($perPage, ['*'], 'page', $page);
@@ -270,6 +281,8 @@ class PosStockConversionService
 
         $selectColumns = [
             'inventory_items.id',
+            'inventory_items.product_item_id',
+            'product_items.product_id',
             DB::raw('COALESCE(inventory_items.name, product_items.name) as name'),
             'product_items.sku',
             'products.code as product_code',
@@ -284,18 +297,42 @@ class PosStockConversionService
             $selectColumns[] = 'inventory_balances.last_cost';
         }
 
-        $items = $query
+        $rows = $query
             ->select($selectColumns)
             ->orderBy('name')
             ->limit($limit)
-            ->get()
-            ->map(function ($row) use ($canViewHpp): array {
+            ->get();
+
+        $pricesByProduct = collect();
+        if ($rows->isNotEmpty()) {
+            $productIds = $rows->pluck('product_id')->filter()->unique()->values();
+            if ($productIds->isNotEmpty()) {
+                $pricesByProduct = ProductPrice::query()
+                    ->whereIn('product_id', $productIds)
+                    ->where(function ($q) use ($targetOutletId) {
+                        $q->where('outlet_id', $targetOutletId)->orWhereNull('outlet_id');
+                    })
+                    ->get(['product_id', 'product_item_id', 'outlet_id', 'amount'])
+                    ->groupBy('product_id');
+            }
+        }
+
+        $items = $rows
+            ->map(function ($row) use ($canViewHpp, $pricesByProduct, $targetOutletId): array {
                 $code = filled($row->sku) ? $row->sku : ($row->product_code ?: null);
                 $avgCost = null;
                 if ($canViewHpp) {
                     $avg = (float) ($row->average_cost ?? 0);
                     $avgCost = $avg > 0 ? $avg : (float) ($row->last_cost ?? 0);
                 }
+
+                $productPrices = $row->product_id ? $pricesByProduct->get($row->product_id, collect()) : collect();
+                $itemPrices = $productPrices->where('product_item_id', $row->product_item_id);
+                $basePrices = $productPrices->whereNull('product_item_id');
+                $winningPrice = $itemPrices->firstWhere('outlet_id', $targetOutletId)
+                    ?? $itemPrices->firstWhere('outlet_id', null)
+                    ?? $basePrices->firstWhere('outlet_id', $targetOutletId)
+                    ?? $basePrices->firstWhere('outlet_id', null);
 
                 return [
                     'inventory_item_id' => $row->id,
@@ -306,6 +343,7 @@ class PosStockConversionService
                     'item_type' => $row->item_type,
                     'uom' => $row->uom,
                     'current_stock' => (float) ($row->current_stock ?? 0),
+                    'selling_price' => (float) ($winningPrice?->amount ?? 0.0),
                     'average_cost' => $avgCost,
                 ];
             })
@@ -315,6 +353,38 @@ class PosStockConversionService
         return [
             'items' => $items,
             'can_view_hpp' => $canViewHpp,
+        ];
+    }
+
+    /**
+     * Resolve 1:1 conversion factors for One-to-Many target items from existing 1:1 templates.
+     *
+     * @param  array<int, string>  $targetIds
+     * @return array<string, mixed>
+     */
+    public function resolveConversionFactorsForDevice(
+        OutletDevice $device,
+        string $sourceId,
+        array $targetIds,
+        ?string $actorId = null
+    ): array {
+        $outlet = $device->outlet;
+        $business = $this->resolveBusiness($outlet);
+        $this->assertFeatureEnabled($business);
+
+        if ($actorId !== null && $actorId !== '') {
+            $actor = $this->resolveActor($device, $actorId);
+            if (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_CONVERSION_VIEW->value])) {
+                throw new AuthorizationException('Anda tidak memiliki izin untuk melihat faktor konversi.');
+            }
+        }
+
+        return [
+            'factors' => $this->templateService->resolveConversionFactorsForSource(
+                businessId: (string) $outlet->business_id,
+                sourceId: $sourceId,
+                targetIds: $targetIds,
+            ),
         ];
     }
 
@@ -396,9 +466,16 @@ class PosStockConversionService
         $payload = [
             'from_outlet_id' => $outlet->id,
             'to_outlet_id' => $toOutletId,
+            'conversion_type' => $data['conversion_type'] ?? StockConversionType::ONE_TO_ONE->value,
+            'allocation_method' => $data['allocation_method'] ?? null,
+            'template_id' => $data['template_id'] ?? null,
+            'save_as_template' => (bool) ($data['save_as_template'] ?? false),
+            'template_name' => $data['template_name'] ?? null,
             'notes' => $data['notes'] ?? null,
             'is_draft' => (bool) ($data['is_draft'] ?? false),
-            'items' => $data['items'],
+            'items' => $data['items'] ?? [],
+            'sources' => $data['sources'] ?? [],
+            'targets' => $data['targets'] ?? [],
         ];
 
         $explicitId = isset($data['id']) && is_string($data['id']) ? $data['id'] : null;
@@ -444,9 +521,16 @@ class PosStockConversionService
         $payload = [
             'from_outlet_id' => $outlet->id,
             'to_outlet_id' => $toOutletId,
+            'conversion_type' => $data['conversion_type'] ?? StockConversionType::ONE_TO_ONE->value,
+            'allocation_method' => $data['allocation_method'] ?? null,
+            'template_id' => $data['template_id'] ?? null,
+            'save_as_template' => (bool) ($data['save_as_template'] ?? false),
+            'template_name' => $data['template_name'] ?? null,
             'notes' => $data['notes'] ?? null,
             'is_draft' => (bool) ($data['is_draft'] ?? false),
-            'items' => $data['items'],
+            'items' => $data['items'] ?? [],
+            'sources' => $data['sources'] ?? [],
+            'targets' => $data['targets'] ?? [],
         ];
 
         try {
@@ -678,22 +762,40 @@ class PosStockConversionService
             ->filters([
                 'search' => $filters['search'] ?? $filters['query'] ?? null,
                 'is_active' => $filters['is_active'] ?? null,
+                'template_type' => $filters['template_type'] ?? null,
             ]);
 
         if ($applyOutletFilter) {
             $query->where(function (Builder $outer) use ($fromOutletId, $toOutletId) {
-                $outer->where(function (Builder $forward) use ($fromOutletId, $toOutletId) {
-                    $this->applyFlatOutletCatalogExists($forward, 'stock_conversion_templates.source_inventory_item_id', $fromOutletId, true);
-                    $this->applyFlatOutletCatalogExists($forward, 'stock_conversion_templates.target_inventory_item_id', $toOutletId, false);
-                })->orWhere(function (Builder $reverse) use ($fromOutletId, $toOutletId) {
-                    $reverse->where('stock_conversion_templates.is_bidirectional', true);
-                    $this->applyFlatOutletCatalogExists($reverse, 'stock_conversion_templates.target_inventory_item_id', $fromOutletId, true);
-                    $this->applyFlatOutletCatalogExists($reverse, 'stock_conversion_templates.source_inventory_item_id', $toOutletId, false);
+                $outer->where(function (Builder $oneToOne) use ($fromOutletId, $toOutletId) {
+                    $oneToOne->where('stock_conversion_templates.template_type', StockConversionType::ONE_TO_ONE->value)
+                        ->where(function (Builder $pair) use ($fromOutletId, $toOutletId) {
+                            $pair->where(function (Builder $forward) use ($fromOutletId, $toOutletId) {
+                                $this->applyFlatOutletCatalogExists($forward, 'stock_conversion_templates.source_inventory_item_id', $fromOutletId, true);
+                                $this->applyFlatOutletCatalogExists($forward, 'stock_conversion_templates.target_inventory_item_id', $toOutletId, false);
+                            })->orWhere(function (Builder $reverse) use ($fromOutletId, $toOutletId) {
+                                $reverse->where('stock_conversion_templates.is_bidirectional', true);
+                                $this->applyFlatOutletCatalogExists($reverse, 'stock_conversion_templates.target_inventory_item_id', $fromOutletId, true);
+                                $this->applyFlatOutletCatalogExists($reverse, 'stock_conversion_templates.source_inventory_item_id', $toOutletId, false);
+                            });
+                        });
+                })->orWhere(function (Builder $multi) use ($fromOutletId, $toOutletId) {
+                    $multi->whereIn('stock_conversion_templates.template_type', [
+                        StockConversionType::MANY_TO_ONE->value,
+                        StockConversionType::ONE_TO_MANY->value,
+                    ])
+                        ->whereNotExists(function ($badSrc) use ($fromOutletId) {
+                            $this->applyIncompatibleTemplateLineExists($badSrc, StockConversionLineRole::SOURCE->value, $fromOutletId, true);
+                        })
+                        ->whereNotExists(function ($badTgt) use ($toOutletId) {
+                            $this->applyIncompatibleTemplateLineExists($badTgt, StockConversionLineRole::TARGET->value, $toOutletId, false);
+                        });
                 });
             });
         }
 
         $templates = $query
+            ->with('lines')
             ->orderByDesc('created_at')
             ->limit($limit)
             ->get();
@@ -737,6 +839,7 @@ class PosStockConversionService
         }
 
         $canViewHpp = $business?->canUserViewConversionHpp($actor) ?? false;
+        $template->load('lines');
         $collection = collect([$template]);
         $itemsMap = $this->preloadTemplateItems($collection);
         $serialized = $this->serializeTemplates($collection, $itemsMap, (string) $outlet->business_id, $outlet->id, $outlet->id, $canViewHpp);
@@ -773,6 +876,7 @@ class PosStockConversionService
         }
 
         $canViewHpp = $business?->canUserViewConversionHpp($actor) ?? false;
+        $updated->load('lines');
         $collection = collect([$updated]);
         $itemsMap = $this->preloadTemplateItems($collection);
         $serialized = $this->serializeTemplates($collection, $itemsMap, (string) $outlet->business_id, $outlet->id, $outlet->id, $canViewHpp);
@@ -1075,14 +1179,40 @@ class PosStockConversionService
             : collect();
 
         $conversionIds = $conversions->pluck('id')->values();
-        $itemsQuery = StockConversionItem::query()->whereIn('stock_conversion_id', $conversionIds);
-        if ($withTemplates) {
-            $itemsQuery->with('template:id,name,source_qty,target_qty,is_bidirectional');
+        $hasOneToOne = $conversions->contains(function (StockConversion $c) {
+            $type = $c->conversion_type instanceof StockConversionType
+                ? $c->conversion_type->value
+                : (string) ($c->conversion_type ?? StockConversionType::ONE_TO_ONE->value);
+
+            return $type === StockConversionType::ONE_TO_ONE->value;
+        });
+        $hasMultiType = $conversions->contains(function (StockConversion $c) {
+            $type = $c->conversion_type instanceof StockConversionType
+                ? $c->conversion_type->value
+                : (string) ($c->conversion_type ?? StockConversionType::ONE_TO_ONE->value);
+
+            return $type !== StockConversionType::ONE_TO_ONE->value;
+        });
+
+        $allLineItems = collect();
+        if ($hasOneToOne) {
+            $itemsQuery = StockConversionItem::query()->whereIn('stock_conversion_id', $conversionIds);
+            if ($withTemplates) {
+                $itemsQuery->with('template:id,name,source_qty,target_qty,is_bidirectional');
+            }
+            $allLineItems = $itemsQuery->get();
         }
-        $allLineItems = $itemsQuery->get();
+
+        $allMultiLines = $hasMultiType
+            ? StockConversionLine::query()
+                ->whereIn('stock_conversion_id', $conversionIds)
+                ->orderBy('sort_order')
+                ->get()
+            : collect();
 
         $allItemIds = $allLineItems
             ->flatMap(fn (StockConversionItem $i) => [$i->source_inventory_item_id, $i->target_inventory_item_id])
+            ->merge($allMultiLines->pluck('inventory_item_id'))
             ->filter()
             ->unique()
             ->values();
@@ -1102,8 +1232,9 @@ class PosStockConversionService
             : collect();
 
         $lineItemsByConversion = $allLineItems->groupBy('stock_conversion_id');
+        $multiLinesByConversion = $allMultiLines->groupBy('stock_conversion_id');
 
-        $conversions->each(function (StockConversion $conversion) use ($outletsMap, $usersMap, $lineItemsByConversion, $inventoryItemsMap) {
+        $conversions->each(function (StockConversion $conversion) use ($outletsMap, $usersMap, $lineItemsByConversion, $multiLinesByConversion, $inventoryItemsMap) {
             $conversion->setRelation('fromOutlet', $outletsMap->get($conversion->from_outlet_id));
             $conversion->setRelation('toOutlet', $outletsMap->get($conversion->to_outlet_id));
             $conversion->setRelation('creator', $conversion->created_by ? $usersMap->get($conversion->created_by) : null);
@@ -1111,12 +1242,18 @@ class PosStockConversionService
             $conversion->setRelation('receiver', $conversion->received_by ? $usersMap->get($conversion->received_by) : null);
             $conversion->setRelation('voidedBy', $conversion->voided_by ? $usersMap->get($conversion->voided_by) : null);
 
-            $lines = $lineItemsByConversion->get($conversion->id, collect());
-            $lines->each(function (StockConversionItem $line) use ($inventoryItemsMap) {
+            $items = $lineItemsByConversion->get($conversion->id, collect());
+            $items->each(function (StockConversionItem $line) use ($inventoryItemsMap) {
                 $line->setRelation('sourceInventoryItem', $inventoryItemsMap->get($line->source_inventory_item_id));
                 $line->setRelation('targetInventoryItem', $inventoryItemsMap->get($line->target_inventory_item_id));
             });
-            $conversion->setRelation('items', $lines);
+            $conversion->setRelation('items', $items);
+
+            $lines = $multiLinesByConversion->get($conversion->id, collect());
+            $lines->each(function (StockConversionLine $line) use ($inventoryItemsMap) {
+                $line->setRelation('inventoryItem', $inventoryItemsMap->get($line->inventory_item_id));
+            });
+            $conversion->setRelation('lines', $lines);
         });
 
         if ($allItemIds->isEmpty() || $outletIds->isEmpty()) {
@@ -1146,6 +1283,12 @@ class PosStockConversionService
         $modeVal = $conversion->conversion_mode instanceof StockConversionMode
             ? $conversion->conversion_mode->value
             : (string) $conversion->conversion_mode;
+        $typeVal = $conversion->conversion_type instanceof StockConversionType
+            ? $conversion->conversion_type->value
+            : (string) ($conversion->conversion_type ?? StockConversionType::ONE_TO_ONE->value);
+        $allocVal = $conversion->allocation_method instanceof StockConversionAllocationMethod
+            ? $conversion->allocation_method->value
+            : ($conversion->allocation_method !== null ? (string) $conversion->allocation_method : null);
 
         $items = [];
         if ($conversion->relationLoaded('items')) {
@@ -1200,6 +1343,58 @@ class PosStockConversionService
             }
         }
 
+        $lines = [];
+        if ($conversion->relationLoaded('lines')) {
+            foreach ($conversion->lines as $line) {
+                $roleVal = $line->role instanceof StockConversionLineRole
+                    ? $line->role->value
+                    : (string) $line->role;
+                $invItem = $line->inventoryItem;
+                $outletId = $roleVal === StockConversionLineRole::SOURCE->value
+                    ? $conversion->from_outlet_id
+                    : $conversion->to_outlet_id;
+                $bal = $balancesByOutletItem->get($outletId.':'.$line->inventory_item_id);
+                $code = $this->resolveItemCode($invItem);
+
+                $currentCost = null;
+                if ($canViewHpp && $bal) {
+                    $avg = (float) ($bal->average_cost ?? 0);
+                    $currentCost = $avg > 0 ? $avg : (float) ($bal->last_cost ?? 0);
+                }
+
+                $lines[] = [
+                    'id' => $line->id,
+                    'stock_conversion_id' => $line->stock_conversion_id,
+                    'role' => $roleVal,
+                    'sort_order' => (int) $line->sort_order,
+                    'inventory_item_id' => $line->inventory_item_id,
+                    'name' => $invItem?->name ?? '-',
+                    'code' => $code,
+                    'sku' => $code,
+                    'barcode' => $invItem?->productItem?->barcode ?: null,
+                    'uom' => $this->resolveItemUom($invItem),
+                    'qty' => (float) $line->qty,
+                    'conversion_factor' => $line->conversion_factor !== null ? (float) $line->conversion_factor : null,
+                    'reference_price' => $line->reference_price !== null ? (float) $line->reference_price : null,
+                    'cost_allocation_ratio' => $line->cost_allocation_ratio !== null ? (float) $line->cost_allocation_ratio : null,
+                    'current_stock' => (float) ($bal?->current_stock ?? 0),
+                    'current_cost' => $currentCost,
+                    'unit_cost' => $canViewHpp && $line->unit_cost !== null ? (float) $line->unit_cost : null,
+                    'total_cost' => $canViewHpp && $line->total_cost !== null ? (float) $line->total_cost : null,
+                    'stock_before' => $line->stock_before !== null ? (float) $line->stock_before : null,
+                    'stock_after' => $line->stock_after !== null ? (float) $line->stock_after : null,
+                    'qty_received' => (float) $line->qty_received,
+                    'qty_difference' => (float) $line->qty_difference,
+                    'difference_reason' => $line->difference_reason,
+                    'notes' => $line->notes,
+                ];
+            }
+        }
+
+        $itemsCount = $typeVal === StockConversionType::ONE_TO_ONE->value
+            ? (int) ($conversion->items_count ?? count($items))
+            : (int) ($conversion->lines_count ?? count($lines));
+
         return [
             'id' => $conversion->id,
             'from_outlet_id' => $conversion->from_outlet_id,
@@ -1208,9 +1403,13 @@ class PosStockConversionService
             'to_outlet_name' => $conversion->toOutlet?->name,
             'is_cross_outlet' => $conversion->from_outlet_id !== $conversion->to_outlet_id,
             'conversion_number' => $conversion->conversion_number,
+            'conversion_type' => $typeVal,
             'conversion_mode' => $modeVal,
+            'allocation_method' => $allocVal,
+            'template_id' => $conversion->template_id,
             'status' => $statusVal,
             'requires_approval' => (bool) $conversion->requires_approval,
+            'yield_percentage' => $conversion->yield_percentage !== null ? (float) $conversion->yield_percentage : null,
             'notes' => $conversion->notes,
             'created_by' => $conversion->created_by,
             'creator_name' => $conversion->creator?->name,
@@ -1224,11 +1423,12 @@ class PosStockConversionService
             'voided_by_name' => $conversion->voidedBy?->name,
             'voided_at' => $conversion->voided_at?->toIso8601String(),
             'void_reason' => $conversion->void_reason,
-            'items_count' => (int) ($conversion->items_count ?? count($items)),
+            'items_count' => $itemsCount,
             'can_view_hpp' => $canViewHpp,
             'created_at' => $conversion->created_at?->toIso8601String(),
             'updated_at' => $conversion->updated_at?->toIso8601String(),
             'items' => $items,
+            'lines' => $lines,
         ];
     }
 
@@ -1250,9 +1450,23 @@ class PosStockConversionService
         $itemIds = collect();
         if ($conversion->from_outlet_id === $deviceOutletId) {
             $itemIds = $itemIds->merge($conversion->items->pluck('source_inventory_item_id'));
+            if ($conversion->relationLoaded('lines')) {
+                $itemIds = $itemIds->merge(
+                    $conversion->lines
+                        ->where('role', StockConversionLineRole::SOURCE)
+                        ->pluck('inventory_item_id')
+                );
+            }
         }
         if ($conversion->to_outlet_id === $deviceOutletId) {
             $itemIds = $itemIds->merge($conversion->items->pluck('target_inventory_item_id'));
+            if ($conversion->relationLoaded('lines')) {
+                $itemIds = $itemIds->merge(
+                    $conversion->lines
+                        ->where('role', StockConversionLineRole::TARGET)
+                        ->pluck('inventory_item_id')
+                );
+            }
         }
 
         $ids = $itemIds->filter()->unique()->values()->all();
@@ -1307,6 +1521,41 @@ class PosStockConversionService
         });
     }
 
+    private function applyIncompatibleTemplateLineExists($sub, string $role, string $outletId, bool $allowPositiveBalance): void
+    {
+        $sub->select(DB::raw(1))
+            ->from('stock_conversion_template_lines as sctl')
+            ->join('inventory_items as ii', 'sctl.inventory_item_id', '=', 'ii.id')
+            ->join('product_items as pi', 'ii.product_item_id', '=', 'pi.id')
+            ->whereColumn('sctl.stock_conversion_template_id', 'stock_conversion_templates.id')
+            ->where('sctl.role', $role)
+            ->where(function ($incompatible) use ($outletId, $allowPositiveBalance) {
+                $incompatible->where('ii.is_active', false)
+                    ->orWhere('pi.track_inventory', false)
+                    ->orWhereNotNull('pi.deleted_at')
+                    ->orWhere(function ($noCatalog) use ($outletId, $allowPositiveBalance) {
+                        $noCatalog->where('pi.item_type', '!=', 'raw_material')
+                            ->whereNotExists(function ($op) use ($outletId) {
+                                $op->select(DB::raw(1))
+                                    ->from('outlet_product')
+                                    ->whereColumn('outlet_product.product_id', 'pi.product_id')
+                                    ->where('outlet_product.outlet_id', $outletId)
+                                    ->where('outlet_product.is_enabled', true);
+                            });
+
+                        if ($allowPositiveBalance) {
+                            $noCatalog->whereNotExists(function ($bal) use ($outletId) {
+                                $bal->select(DB::raw(1))
+                                    ->from('inventory_balances')
+                                    ->whereColumn('inventory_balances.inventory_item_id', 'ii.id')
+                                    ->where('inventory_balances.outlet_id', $outletId)
+                                    ->where('inventory_balances.current_stock', '>', 0);
+                            });
+                        }
+                    });
+            });
+    }
+
     /**
      * @param  Collection<int, StockConversionTemplate>  $templates
      * @return Collection<string, InventoryItem>
@@ -1314,7 +1563,16 @@ class PosStockConversionService
     private function preloadTemplateItems(Collection $templates): Collection
     {
         $allItemIds = $templates
-            ->flatMap(fn (StockConversionTemplate $tpl) => [$tpl->source_inventory_item_id, $tpl->target_inventory_item_id])
+            ->flatMap(function (StockConversionTemplate $tpl) {
+                $ids = [$tpl->source_inventory_item_id, $tpl->target_inventory_item_id];
+                if ($tpl->relationLoaded('lines')) {
+                    foreach ($tpl->lines as $line) {
+                        $ids[] = $line->inventory_item_id;
+                    }
+                }
+
+                return $ids;
+            })
             ->filter()
             ->unique()
             ->values();
@@ -1336,8 +1594,14 @@ class PosStockConversionService
             ->keyBy('id');
 
         $templates->each(function (StockConversionTemplate $tpl) use ($itemsMap) {
-            $tpl->setRelation('sourceInventoryItem', $itemsMap->get($tpl->source_inventory_item_id));
-            $tpl->setRelation('targetInventoryItem', $itemsMap->get($tpl->target_inventory_item_id));
+            $tpl->setRelation('sourceInventoryItem', $tpl->source_inventory_item_id ? $itemsMap->get($tpl->source_inventory_item_id) : null);
+            $tpl->setRelation('targetInventoryItem', $tpl->target_inventory_item_id ? $itemsMap->get($tpl->target_inventory_item_id) : null);
+
+            if ($tpl->relationLoaded('lines')) {
+                $tpl->lines->each(function (StockConversionTemplateLine $line) use ($itemsMap) {
+                    $line->setRelation('inventoryItem', $itemsMap->get($line->inventory_item_id));
+                });
+            }
         });
 
         return $itemsMap;
@@ -1387,6 +1651,16 @@ class PosStockConversionService
                 ->mapWithKeys(fn ($row) => [$row->outlet_id.':'.$row->product_id => true])
             : collect();
 
+        $pricesByProduct = ($toOutletId !== '' && $productIds->isNotEmpty())
+            ? ProductPrice::query()
+                ->whereIn('product_id', $productIds)
+                ->where(function ($q) use ($toOutletId) {
+                    $q->where('outlet_id', $toOutletId)->orWhereNull('outlet_id');
+                })
+                ->get(['product_id', 'product_item_id', 'outlet_id', 'amount'])
+                ->groupBy('product_id')
+            : collect();
+
         $isValidAt = function (?InventoryItem $item, string $outletId, bool $allowBalance) use ($enabledByOutletProduct, $balancesByOutletItem): bool {
             if (! $item || ! $item->productItem) {
                 return false;
@@ -1407,25 +1681,35 @@ class PosStockConversionService
             $fromOutletId,
             $toOutletId,
             $balancesByOutletItem,
+            $pricesByProduct,
             $isValidAt,
             $canViewHpp
         ): array {
+            $typeVal = $tpl->template_type instanceof StockConversionType
+                ? $tpl->template_type->value
+                : (string) ($tpl->template_type ?? StockConversionType::ONE_TO_ONE->value);
+            $allocVal = $tpl->allocation_method instanceof StockConversionAllocationMethod
+                ? $tpl->allocation_method->value
+                : ($tpl->allocation_method !== null ? (string) $tpl->allocation_method : null);
+
             $src = $tpl->sourceInventoryItem;
             $tgt = $tpl->targetInventoryItem;
 
-            $forwardValid = $isValidAt($src, $fromOutletId, true) && $isValidAt($tgt, $toOutletId, false);
             $suggestedReversed = false;
-            if (! $forwardValid && $tpl->is_bidirectional) {
-                $reverseValid = $isValidAt($tgt, $fromOutletId, true) && $isValidAt($src, $toOutletId, false);
-                if ($reverseValid) {
-                    $suggestedReversed = true;
+            if ($typeVal === StockConversionType::ONE_TO_ONE->value) {
+                $forwardValid = $isValidAt($src, $fromOutletId, true) && $isValidAt($tgt, $toOutletId, false);
+                if (! $forwardValid && $tpl->is_bidirectional) {
+                    $reverseValid = $isValidAt($tgt, $fromOutletId, true) && $isValidAt($src, $toOutletId, false);
+                    if ($reverseValid) {
+                        $suggestedReversed = true;
+                    }
                 }
             }
 
-            $srcBal = $balancesByOutletItem->get($fromOutletId.':'.$tpl->source_inventory_item_id);
-            $tgtAtFromBal = $balancesByOutletItem->get($fromOutletId.':'.$tpl->target_inventory_item_id);
-            $tgtAtToBal = $balancesByOutletItem->get($toOutletId.':'.$tpl->target_inventory_item_id);
-            $srcAtToBal = $balancesByOutletItem->get($toOutletId.':'.$tpl->source_inventory_item_id);
+            $srcBal = $tpl->source_inventory_item_id ? $balancesByOutletItem->get($fromOutletId.':'.$tpl->source_inventory_item_id) : null;
+            $tgtAtFromBal = $tpl->target_inventory_item_id ? $balancesByOutletItem->get($fromOutletId.':'.$tpl->target_inventory_item_id) : null;
+            $tgtAtToBal = $tpl->target_inventory_item_id ? $balancesByOutletItem->get($toOutletId.':'.$tpl->target_inventory_item_id) : null;
+            $srcAtToBal = $tpl->source_inventory_item_id ? $balancesByOutletItem->get($toOutletId.':'.$tpl->source_inventory_item_id) : null;
 
             $srcAvg = null;
             $tgtAvg = null;
@@ -1436,9 +1720,58 @@ class PosStockConversionService
                 $tgtAvg = $t > 0 ? $t : (float) ($tgtAtFromBal?->last_cost ?? 0);
             }
 
+            $serializedLines = [];
+            if ($tpl->relationLoaded('lines')) {
+                foreach ($tpl->lines as $line) {
+                    $roleVal = $line->role instanceof StockConversionLineRole
+                        ? $line->role->value
+                        : (string) $line->role;
+                    $invItem = $line->inventoryItem;
+                    $outletId = $roleVal === StockConversionLineRole::SOURCE->value ? $fromOutletId : $toOutletId;
+                    $bal = $outletId !== '' ? $balancesByOutletItem->get($outletId.':'.$line->inventory_item_id) : null;
+
+                    $lineAvg = null;
+                    if ($canViewHpp && $bal) {
+                        $a = (float) ($bal->average_cost ?? 0);
+                        $lineAvg = $a > 0 ? $a : (float) ($bal->last_cost ?? 0);
+                    }
+
+                    $sellingPrice = 0.0;
+                    if ($roleVal === StockConversionLineRole::TARGET->value && $toOutletId !== '' && $invItem?->productItem) {
+                        $pi = $invItem->productItem;
+                        $productPrices = $pi->product_id ? $pricesByProduct->get($pi->product_id, collect()) : collect();
+                        $itemPrices = $productPrices->where('product_item_id', $pi->id);
+                        $basePrices = $productPrices->whereNull('product_item_id');
+                        $winning = $itemPrices->firstWhere('outlet_id', $toOutletId)
+                            ?? $itemPrices->firstWhere('outlet_id', null)
+                            ?? $basePrices->firstWhere('outlet_id', $toOutletId)
+                            ?? $basePrices->firstWhere('outlet_id', null);
+                        $sellingPrice = (float) ($winning?->amount ?? 0.0);
+                    }
+
+                    $serializedLines[] = [
+                        'id' => $line->id,
+                        'role' => $roleVal,
+                        'sort_order' => (int) $line->sort_order,
+                        'inventory_item_id' => $line->inventory_item_id,
+                        'name' => $invItem?->name ?? '-',
+                        'code' => $this->resolveItemCode($invItem),
+                        'barcode' => $invItem?->productItem?->barcode ?: null,
+                        'uom' => $this->resolveItemUom($invItem),
+                        'qty' => (float) $line->qty,
+                        'conversion_factor' => $line->conversion_factor !== null ? (float) $line->conversion_factor : null,
+                        'current_stock' => (float) ($bal?->current_stock ?? 0),
+                        'average_cost' => $lineAvg,
+                        'selling_price' => $sellingPrice,
+                    ];
+                }
+            }
+
             return [
                 'id' => $tpl->id,
                 'name' => $tpl->name,
+                'template_type' => $typeVal,
+                'allocation_method' => $allocVal,
                 'source_inventory_item_id' => $tpl->source_inventory_item_id,
                 'source_name' => $src?->name ?? '-',
                 'source_code' => $this->resolveItemCode($src),
@@ -1455,11 +1788,12 @@ class PosStockConversionService
                 'target_current_stock' => (float) ($tgtAtToBal?->current_stock ?? 0),
                 'target_at_from_stock' => (float) ($tgtAtFromBal?->current_stock ?? 0),
                 'target_average_cost' => $tgtAvg,
-                'source_qty' => (float) $tpl->source_qty,
-                'target_qty' => (float) $tpl->target_qty,
+                'source_qty' => $tpl->source_qty !== null ? (float) $tpl->source_qty : 1.0,
+                'target_qty' => $tpl->target_qty !== null ? (float) $tpl->target_qty : 0.0,
                 'is_bidirectional' => (bool) $tpl->is_bidirectional,
                 'suggested_reversed' => $suggestedReversed,
                 'is_active' => (bool) $tpl->is_active,
+                'lines' => $serializedLines,
             ];
         })->values()->all();
     }

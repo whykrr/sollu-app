@@ -41,7 +41,7 @@ class WholesaleProductCatalogFilterTest extends TestCase
                 'name' => 'Retail',
                 'sort_order' => 1,
                 'is_visible' => true,
-                'features' => [FeatureEnum::POS->value, FeatureEnum::INVOICE_DEBT->value],
+                'features' => [FeatureEnum::POS->value, FeatureEnum::SALES_INVOICE->value],
             ]
         );
 

@@ -99,15 +99,43 @@
                 </span>
             </template>
             <template #scope="{ row }">
-                <span
-                    class="badge text-[11px]"
-                    :class="row.is_cross_outlet ? 'badge-purple' : 'badge-gray'"
-                >
-                    {{ row.is_cross_outlet ? 'Lintas Outlet' : 'Dalam Outlet' }}
-                </span>
+                <div class="flex flex-wrap items-center gap-1">
+                    <span
+                        class="badge text-[11px]"
+                        :class="
+                            getColor(
+                                'StockConversionType',
+                                row.conversion_type || 'one_to_one'
+                            ) || 'badge-gray'
+                        "
+                    >
+                        {{ formatTypeBadge(row.conversion_type) }}
+                    </span>
+                    <span
+                        v-if="allowCrossOutletConversion"
+                        class="badge text-[11px]"
+                        :class="row.is_cross_outlet ? 'badge-purple' : 'badge-gray'"
+                    >
+                        {{ row.is_cross_outlet ? 'Lintas Outlet' : 'Dalam Outlet' }}
+                    </span>
+                    <span
+                        v-if="row.yield_percentage !== null && Number(row.yield_percentage) > 100.5"
+                        class="badge badge-warning text-[10px]"
+                        :title="`Hasil melebihi estimasi (${row.yield_percentage}%)`"
+                    >
+                        +{{ (Number(row.yield_percentage) - 100).toFixed(1) }}%
+                    </span>
+                </div>
             </template>
             <template #items_count="{ row }">
-                <span>{{ row.items_count ?? 0 }} Item</span>
+                <span>
+                    {{
+                        (row.conversion_type && row.conversion_type !== 'one_to_one'
+                            ? row.lines_count
+                            : row.items_count) ?? 0
+                    }}
+                    Item
+                </span>
             </template>
             <template #status="{ row }">
                 <span
@@ -264,6 +292,12 @@ const headers = computed(() => [
     { label: 'Status', field: 'status', slot: 'status', sortable: true },
     { label: 'Pembuat', field: 'creator', slot: 'creator', sortable: false, show: 'lg' },
 ])
+
+const formatTypeBadge = type => {
+    if (type === 'many_to_one') return 'Banyak → 1'
+    if (type === 'one_to_many') return '1 → Banyak'
+    return '1 : 1'
+}
 
 const setTab = type => {
     router.get(

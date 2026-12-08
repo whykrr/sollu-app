@@ -41,7 +41,7 @@
                     </thead>
                     <tbody class="divide-y divide-slate-100 bg-white">
                         <tr
-                            v-for="(item, index) in form.items"
+                            v-for="(item, index) in activeRows"
                             :key="item.id"
                             class="align-top hover:bg-slate-50/60"
                         >
@@ -53,7 +53,7 @@
                                     {{ item._name }}
                                 </div>
                                 <div class="text-[11px] text-slate-400">
-                                    Dari: {{ item._source_name }} ({{ item._source_qty }})
+                                    {{ item._subtitle }}
                                 </div>
                             </td>
                             <td class="px-2.5 py-2.5 text-right font-semibold text-slate-700">
@@ -66,7 +66,11 @@
                                     size="sm"
                                     :min="0"
                                     :max="item._target_qty"
-                                    :error="form.errors[`items.${index}.qty_received`]"
+                                    :error="
+                                        form.errors[
+                                            `${isMultiLine ? 'lines' : 'items'}.${index}.qty_received`
+                                        ]
+                                    "
                                     required
                                 />
                             </td>
@@ -86,7 +90,11 @@
                                     size="sm"
                                     placeholder="Isi jika ada selisih..."
                                     :disabled="diffFor(item) <= 0"
-                                    :error="form.errors[`items.${index}.difference_reason`]"
+                                    :error="
+                                        form.errors[
+                                            `${isMultiLine ? 'lines' : 'items'}.${index}.difference_reason`
+                                        ]
+                                    "
                                 />
                             </td>
                         </tr>
@@ -123,7 +131,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
@@ -151,12 +159,23 @@ const conversion = ref(null)
 
 const form = useForm({
     items: [],
+    lines: [],
 })
+
+const isMultiLine = computed(
+    () =>
+        Boolean(conversion.value?.conversion_type) &&
+        conversion.value.conversion_type !== 'one_to_one'
+)
+
+const activeRows = computed(() => (isMultiLine.value ? form.lines : form.items))
 
 const diffFor = item => Math.max(0, Number(item._target_qty || 0) - Number(item.qty_received || 0))
 
 const submit = () => {
-    form.post(route('inventory.conversions.receive', props.conversionId), {
+    form.transform(data =>
+        isMultiLine.value ? { lines: data.lines } : { items: data.items }
+    ).post(route('inventory.conversions.receive', props.conversionId), {
         preserveScroll: true,
         preserveState: true,
         onSuccess: () => {
@@ -174,16 +193,28 @@ onMounted(async () => {
     try {
         const res = await axios.get(route('inventory.conversions.show', props.conversionId))
         conversion.value = res.data?.data || null
-        form.items = (conversion.value?.items || []).map(i => ({
-            id: i.id,
-            qty_received: Number(i.target_qty),
-            difference_reason: '',
-            _name: i.target_inventory_item?.name || '-',
-            _uom: i.target_inventory_item?.uom?.code || 'Pcs',
-            _source_name: i.source_inventory_item?.name || '-',
-            _source_qty: i.source_qty_formatted,
-            _target_qty: Number(i.target_qty),
-        }))
+        if (isMultiLine.value) {
+            const targetLines = (conversion.value?.lines || []).filter(l => l.role === 'target')
+            form.lines = targetLines.map(l => ({
+                id: l.id,
+                qty_received: Number(l.qty),
+                difference_reason: '',
+                _name: l.inventory_item?.name || '-',
+                _uom: l.inventory_item?.uom?.code || 'Pcs',
+                _subtitle: `Kode: ${l.inventory_item?.sku || l.inventory_item?.product_item?.product?.code || '-'}`,
+                _target_qty: Number(l.qty),
+            }))
+        } else {
+            form.items = (conversion.value?.items || []).map(i => ({
+                id: i.id,
+                qty_received: Number(i.target_qty),
+                difference_reason: '',
+                _name: i.target_inventory_item?.name || '-',
+                _uom: i.target_inventory_item?.uom?.code || 'Pcs',
+                _subtitle: `Dari: ${i.source_inventory_item?.name || '-'} (${i.source_qty_formatted})`,
+                _target_qty: Number(i.target_qty),
+            }))
+        }
     } finally {
         isLoading.value = false
     }

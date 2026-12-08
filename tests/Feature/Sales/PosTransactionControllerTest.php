@@ -62,13 +62,13 @@ class PosTransactionControllerTest extends TestCase
                 'name' => 'Retail',
                 'sort_order' => 1,
                 'is_visible' => true,
-                'features' => [FeatureEnum::POS->value, FeatureEnum::INVOICE_DEBT->value],
+                'features' => [FeatureEnum::POS->value, FeatureEnum::SALES_INVOICE->value],
             ]
         );
         $type->update([
             'features' => array_values(array_unique(array_merge($type->features ?? [], [
                 FeatureEnum::POS->value,
-                FeatureEnum::INVOICE_DEBT->value,
+                FeatureEnum::SALES_INVOICE->value,
             ]))),
         ]);
         BusinessType::clearCache();
@@ -84,7 +84,7 @@ class PosTransactionControllerTest extends TestCase
             'settings' => [
                 'active_features' => [
                     FeatureEnum::POS->value,
-                    FeatureEnum::INVOICE_DEBT->value,
+                    FeatureEnum::SALES_INVOICE->value,
                 ],
             ],
         ]);
@@ -126,7 +126,11 @@ class PosTransactionControllerTest extends TestCase
             'name' => PermissionEnum::TRANSACTION_VIEW->value,
             'guard_name' => 'business',
         ]);
-        $this->user->givePermissionTo($permission);
+        $invoicePerm = Permission::firstOrCreate([
+            'name' => PermissionEnum::SALES_INVOICE_VIEW->value,
+            'guard_name' => 'business',
+        ]);
+        $this->user->givePermissionTo([$permission, $invoicePerm]);
 
         $this->customer = Customer::create([
             'business_id' => $this->business->id,
@@ -178,11 +182,11 @@ class PosTransactionControllerTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/sales/pos");
+            ->get("http://{$this->appDomain}/transactions/pos");
 
         $response->assertOk();
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('Sales/Pos/Index')
+            ->component('Transactions/Pos/Index')
             ->has('transactions.data', 1)
             ->where('transactions.data.0.transaction_number', 'TRX/POS/0001')
             ->has('filters')
@@ -226,24 +230,24 @@ class PosTransactionControllerTest extends TestCase
         ]);
 
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/sales/pos?type=dine_in")
+            ->getJson("http://{$this->appDomain}/transactions/pos?type=dine_in")
             ->assertOk()
             ->assertJsonPath('total', 1)
             ->assertJsonPath('data.0.transaction_number', 'TRX/POS/DINE01');
 
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/sales/pos?status=void")
+            ->getJson("http://{$this->appDomain}/transactions/pos?status=void")
             ->assertOk()
             ->assertJsonPath('total', 1)
             ->assertJsonPath('data.0.transaction_number', 'TRX/POS/VOID01');
 
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/sales/pos?search=Andi")
+            ->getJson("http://{$this->appDomain}/transactions/pos?search=Andi")
             ->assertOk()
             ->assertJsonPath('total', 2);
 
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/sales/pos?search=Budi")
+            ->getJson("http://{$this->appDomain}/transactions/pos?search=Budi")
             ->assertOk()
             ->assertJsonPath('total', 1)
             ->assertJsonPath('data.0.transaction_number', 'TRX/POS/DINE01');
@@ -284,19 +288,19 @@ class PosTransactionControllerTest extends TestCase
 
         // Valid POS detail
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/sales/pos/{$posTransaction->id}")
+            ->getJson("http://{$this->appDomain}/transactions/pos/{$posTransaction->id}")
             ->assertOk()
             ->assertJsonPath('data.id', $posTransaction->id)
             ->assertJsonPath('data.shift.shift_number', 'SHF/202612/0001');
 
-        // Wholesale transaction cannot be accessed via /sales/pos/{id}
+        // Wholesale transaction cannot be accessed via /transactions/pos/{id}
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/sales/pos/{$wholesaleTransaction->id}")
+            ->getJson("http://{$this->appDomain}/transactions/pos/{$wholesaleTransaction->id}")
             ->assertNotFound();
 
-        // POS transaction cannot be accessed via /sales/invoices/{id}
+        // POS transaction cannot be accessed via /transactions/invoices/{id}
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/sales/invoices/{$posTransaction->id}")
+            ->getJson("http://{$this->appDomain}/transactions/invoices/{$posTransaction->id}")
             ->assertNotFound();
 
         // Tenant isolation
@@ -329,18 +333,18 @@ class PosTransactionControllerTest extends TestCase
         ]);
 
         $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/sales/pos/{$otherPosTx->id}")
+            ->getJson("http://{$this->appDomain}/transactions/pos/{$otherPosTx->id}")
             ->assertForbidden();
     }
 
-    public function test_legacy_transactions_urls_return_404(): void
+    public function test_legacy_sales_urls_return_404(): void
     {
         $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/transactions/sales")
+            ->get("http://{$this->appDomain}/sales/pos")
             ->assertNotFound();
 
         $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/transactions/shifts")
+            ->get("http://{$this->appDomain}/sales/shifts")
             ->assertNotFound();
     }
 }

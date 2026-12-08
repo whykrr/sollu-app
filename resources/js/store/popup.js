@@ -3,8 +3,10 @@ import { defineStore } from 'pinia'
 
 export const usePopUpStore = defineStore('popup', {
     state: () => ({
+        nextInstanceKey: 1,
         activePopUp: {
             isVisible: false,
+            instanceKey: 0,
             title: '',
             subTitle: null,
             size: 'md',
@@ -27,8 +29,10 @@ export const usePopUpStore = defineStore('popup', {
          * @param {Function} [options.onClose] - Callback when side-panel is closed
          */
         open(options = {}) {
+            this.nextInstanceKey += 1
             this.activePopUp = {
                 isVisible: true,
+                instanceKey: this.nextInstanceKey,
                 title: options.title || '',
                 subTitle: options.subTitle || null,
                 size: options.size || 'md',

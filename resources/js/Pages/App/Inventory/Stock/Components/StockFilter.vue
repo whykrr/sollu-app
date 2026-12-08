@@ -42,10 +42,10 @@
                 @change="updateQuery"
             />
 
-            <!-- Quick Segmented Filter (Semua / Stok > 0) -->
+            <!-- Segmented Filter Status Pelacakan Stok -->
             <FilterSegmented
-                v-model="filterForm.in_stock_only"
-                :options="inStockOptions"
+                v-model="filterForm.tracking_status"
+                :options="trackingStatusOptions"
                 @change="updateQuery"
             />
         </template>
@@ -121,9 +121,9 @@ const stockStatusOptions = [
     { value: 'habis', label: 'Habis' },
 ]
 
-const inStockOptions = [
-    { value: '', label: 'Semua Item' },
-    { value: '1', label: 'Stok > 0' },
+const trackingStatusOptions = [
+    { value: '', label: 'Aktif' },
+    { value: 'untracked', label: 'Tidak Dilacak' },
 ]
 
 const filterForm = reactive({
@@ -132,8 +132,7 @@ const filterForm = reactive({
     item_type: props.filters?.item_type ?? '',
     category_id: props.filters?.category_id ? String(props.filters.category_id) : '',
     stock_status: props.filters?.stock_status ?? '',
-    is_active_only: props.filters?.is_active_only ? String(props.filters.is_active_only) : '',
-    in_stock_only: props.filters?.in_stock_only ? String(props.filters.in_stock_only) : '',
+    tracking_status: props.filters?.tracking_status === 'untracked' ? 'untracked' : '',
 })
 
 // Watch search with debounce
@@ -152,8 +151,7 @@ const updateQuery = () => {
         item_type: filterForm.item_type !== '' ? filterForm.item_type : undefined,
         category_id: filterForm.category_id !== '' ? filterForm.category_id : undefined,
         stock_status: filterForm.stock_status !== '' ? filterForm.stock_status : undefined,
-        is_active_only: filterForm.is_active_only === '1' ? '1' : undefined,
-        in_stock_only: filterForm.in_stock_only === '1' ? '1' : undefined,
+        tracking_status: filterForm.tracking_status === 'untracked' ? 'untracked' : undefined,
         page: 1,
     }
 
@@ -170,8 +168,7 @@ const exportCsv = () => {
         item_type: filterForm.item_type !== '' ? filterForm.item_type : undefined,
         category_id: filterForm.category_id !== '' ? filterForm.category_id : undefined,
         stock_status: filterForm.stock_status !== '' ? filterForm.stock_status : undefined,
-        is_active_only: filterForm.is_active_only === '1' ? '1' : undefined,
-        in_stock_only: filterForm.in_stock_only === '1' ? '1' : undefined,
+        tracking_status: filterForm.tracking_status === 'untracked' ? 'untracked' : undefined,
     }
 
     router.get(route('inventories.items.export-csv'), query, {
@@ -187,8 +184,7 @@ const exportPdf = () => {
     if (filterForm.item_type !== '') params.append('item_type', filterForm.item_type)
     if (filterForm.category_id !== '') params.append('category_id', filterForm.category_id)
     if (filterForm.stock_status !== '') params.append('stock_status', filterForm.stock_status)
-    if (filterForm.is_active_only === '1') params.append('is_active_only', '1')
-    if (filterForm.in_stock_only === '1') params.append('in_stock_only', '1')
+    if (filterForm.tracking_status === 'untracked') params.append('tracking_status', 'untracked')
 
     window.open(route('inventories.items.export-pdf-list') + '?' + params.toString(), '_blank')
 }

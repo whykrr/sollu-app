@@ -88,8 +88,19 @@ class ExportStockJob extends AbstractExcelExportJob
             }
         }
 
-        if (! empty($this->filters['is_active_only'])) {
-            $stockQuery->where('inventory_items.is_active', true);
+        $trackingStatus = (string) ($this->filters['tracking_status'] ?? '');
+        $stockQuery->whereNull('product_items.deleted_at');
+
+        if ($trackingStatus === 'untracked') {
+            $stockQuery->where(function ($q) {
+                $q->where('inventory_items.is_active', false)
+                    ->orWhere('product_items.track_inventory', false)
+                    ->orWhere('product_items.is_active', false);
+            });
+        } else {
+            $stockQuery->where('inventory_items.is_active', true)
+                ->where('product_items.track_inventory', true)
+                ->where('product_items.is_active', true);
         }
 
         if (! empty($this->filters['in_stock_only'])) {

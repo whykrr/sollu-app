@@ -79,7 +79,7 @@
         </Table>
 
         <!-- Grid View (Cards) -->
-        <DataGrid v-else :data="services.data" @row-click="openEdit">
+        <DataGrid v-else :data="services.data">
             <template #default="{ row }">
                 <ServiceCard
                     :service="row"
@@ -106,7 +106,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { router } from '@inertiajs/vue3'
 import MainPage from '@/Components/UI/MainPage.vue'
 import Table from '@/Components/Tables/Table.vue'
@@ -123,6 +123,7 @@ import ImportCsvModal from '@/Components/Modals/ImportCsvModal.vue'
 import { useModalStore } from '@/store/notification.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useProductTransferLock } from '@/Composable/useProductTransferLock'
+import { useMasterFormOptionsCache } from '@/Composable/useMasterFormOptionsCache'
 
 const VIEW_MODE_KEY = 'sollu_service_view_mode'
 
@@ -254,7 +255,33 @@ const archiveService = id => {
     })
 }
 
+const {
+    options: cachedFormOptions,
+    isLoaded: isFormOptionsLoaded,
+    loadOptions: loadFormOptions,
+    syncCategories,
+    appendCategory,
+} = useMasterFormOptionsCache()
+
+watch(
+    () => props.categories,
+    newCategories => {
+        if (Array.isArray(newCategories) && newCategories.length > 0 && isFormOptionsLoaded.value) {
+            cachedFormOptions.value = {
+                ...cachedFormOptions.value,
+                categories: newCategories
+                    .map(c => ({ id: c.id ?? c.value, name: c.name ?? c.label }))
+                    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))),
+            }
+        }
+    }
+)
+
+const fetchServiceFormOptions = signal =>
+    loadFormOptions(route('master.services.formOptions'), { signal })
+
 const openCreate = (targetStepId = 'basic') => {
+    syncCategories(props.categories)
     popUpStore.open({
         title: 'Tambah Layanan',
         size: 'xl',
@@ -262,11 +289,19 @@ const openCreate = (targetStepId = 'basic') => {
         props: {
             editMode: false,
             targetStepId: typeof targetStepId === 'string' ? targetStepId : 'basic',
+            categories: cachedFormOptions.value.categories || [],
+            outlets: cachedFormOptions.value.outlets || [],
+            optionsLoaded: isFormOptionsLoaded.value,
+            loadOptions: fetchServiceFormOptions,
+        },
+        events: {
+            'category-created': appendCategory,
         },
     })
 }
 
 const openEdit = (row, targetStepId = 'basic') => {
+    syncCategories(props.categories)
     popUpStore.open({
         title: `${row.name}`,
         subTitle: row.code ? `#${row.code}` : undefined,
@@ -276,6 +311,13 @@ const openEdit = (row, targetStepId = 'basic') => {
             editMode: true,
             service: row,
             targetStepId: typeof targetStepId === 'string' ? targetStepId : 'basic',
+            categories: cachedFormOptions.value.categories || [],
+            outlets: cachedFormOptions.value.outlets || [],
+            optionsLoaded: isFormOptionsLoaded.value,
+            loadOptions: fetchServiceFormOptions,
+        },
+        events: {
+            'category-created': appendCategory,
         },
     })
 }

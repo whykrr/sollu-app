@@ -4,13 +4,18 @@ namespace App\Services\App\Inventory;
 
 use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
+use App\Enums\StockConversionAllocationMethod;
+use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
+use App\Enums\StockConversionType;
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\StockConversion;
 use App\Models\Inventory\StockConversionItem;
+use App\Models\Inventory\StockConversionLine;
+use App\Models\Master\ProductPrice;
 use App\Models\Outlet;
 use App\Models\User;
 use App\Services\App\Master\ActivityLogService;
@@ -50,7 +55,26 @@ class StockConversionService
                 user: $user,
             );
 
-            $this->assertValidLineItems($business, $fromOutlet, $toOutlet, $data['items']);
+            $conversionType = StockConversionType::tryFrom((string) ($data['conversion_type'] ?? StockConversionType::ONE_TO_ONE->value))
+                ?? StockConversionType::ONE_TO_ONE;
+            $allocationMethod = $conversionType === StockConversionType::ONE_TO_MANY
+                ? (StockConversionAllocationMethod::tryFrom((string) ($data['allocation_method'] ?? StockConversionAllocationMethod::CONVERSION_FACTOR->value))
+                    ?? StockConversionAllocationMethod::CONVERSION_FACTOR)
+                : null;
+
+            if ($conversionType === StockConversionType::ONE_TO_ONE) {
+                $this->assertValidLineItems($business, $fromOutlet, $toOutlet, $data['items'] ?? []);
+            } else {
+                $this->assertValidMultiTypeLines(
+                    business: $business,
+                    fromOutlet: $fromOutlet,
+                    toOutlet: $toOutlet,
+                    conversionType: $conversionType,
+                    allocationMethod: $allocationMethod,
+                    sources: $data['sources'] ?? [],
+                    targets: $data['targets'] ?? [],
+                );
+            }
 
             $conversionMode = $this->resolveEffectiveConversionMode($business, $fromOutlet, $toOutlet, $user);
             $saveAsDraft = (bool) ($data['is_draft'] ?? false);
@@ -76,14 +100,36 @@ class StockConversionService
 
             $timestamp = $occurredAt ?? now();
 
+            $templateId = $data['template_id'] ?? null;
+            if ($conversionType !== StockConversionType::ONE_TO_ONE && ! $templateId && ! empty($data['save_as_template'])) {
+                $createdTemplate = $this->templateService->createMultiTypeFromConversion(
+                    businessId: $business->id,
+                    type: $conversionType,
+                    allocationMethod: $allocationMethod,
+                    sources: $data['sources'] ?? [],
+                    targets: $data['targets'] ?? [],
+                    templateName: $data['template_name'] ?? null,
+                    user: $user,
+                );
+                $templateId = $createdTemplate?->id;
+            }
+
+            $yieldPercentage = $conversionType === StockConversionType::ONE_TO_MANY
+                ? $this->computePreviewYieldPercentage($allocationMethod, $data['sources'] ?? [], $data['targets'] ?? [])
+                : null;
+
             $conversion = new StockConversion([
                 'business_id' => $business->id,
                 'from_outlet_id' => $fromOutlet->id,
                 'to_outlet_id' => $toOutlet->id,
                 'conversion_number' => $this->generateConversionNumber($business->id, $timestamp),
+                'conversion_type' => $conversionType,
                 'conversion_mode' => $conversionMode,
+                'allocation_method' => $allocationMethod,
+                'template_id' => $templateId,
                 'status' => $initialStatus,
                 'requires_approval' => $requiresSupervision,
+                'yield_percentage' => $yieldPercentage,
                 'notes' => filled($data['notes'] ?? null) ? $data['notes'] : null,
                 'created_by' => $user->id,
                 'approved_by' => in_array($initialStatus, [StockConversionStatus::Completed, StockConversionStatus::WaitingReceipt], true) ? $user->id : null,
@@ -101,7 +147,11 @@ class StockConversionService
             }
             $conversion->save();
 
-            $this->syncItems($conversion, $data['items'], $user);
+            if ($conversionType === StockConversionType::ONE_TO_ONE) {
+                $this->syncItems($conversion, $data['items'], $user);
+            } else {
+                $this->syncLines($conversion, $data['sources'] ?? [], $data['targets'] ?? []);
+            }
 
             if ($initialStatus === StockConversionStatus::Completed) {
                 $this->applyDirectConversion($conversion, $user);
@@ -123,7 +173,7 @@ class StockConversionService
                 ]);
             }
 
-            return $conversion->fresh(['fromOutlet', 'toOutlet', 'items']);
+            return $conversion->fresh(['fromOutlet', 'toOutlet', 'items', 'lines']);
         });
     }
 
@@ -154,7 +204,29 @@ class StockConversionService
                 user: $user,
             );
 
-            $this->assertValidLineItems($business, $fromOutlet, $toOutlet, $data['items']);
+            $currentType = $conversion->conversion_type instanceof StockConversionType
+                ? $conversion->conversion_type
+                : (StockConversionType::tryFrom((string) ($conversion->conversion_type ?? 'one_to_one')) ?? StockConversionType::ONE_TO_ONE);
+            $conversionType = StockConversionType::tryFrom((string) ($data['conversion_type'] ?? $currentType->value))
+                ?? $currentType;
+            $allocationMethod = $conversionType === StockConversionType::ONE_TO_MANY
+                ? (StockConversionAllocationMethod::tryFrom((string) ($data['allocation_method'] ?? $conversion->allocation_method?->value ?? StockConversionAllocationMethod::CONVERSION_FACTOR->value))
+                    ?? StockConversionAllocationMethod::CONVERSION_FACTOR)
+                : null;
+
+            if ($conversionType === StockConversionType::ONE_TO_ONE) {
+                $this->assertValidLineItems($business, $fromOutlet, $toOutlet, $data['items'] ?? []);
+            } else {
+                $this->assertValidMultiTypeLines(
+                    business: $business,
+                    fromOutlet: $fromOutlet,
+                    toOutlet: $toOutlet,
+                    conversionType: $conversionType,
+                    allocationMethod: $allocationMethod,
+                    sources: $data['sources'] ?? [],
+                    targets: $data['targets'] ?? [],
+                );
+            }
 
             $conversionMode = $this->resolveEffectiveConversionMode($business, $fromOutlet, $toOutlet, $user);
             $saveAsDraft = (bool) ($data['is_draft'] ?? true);
@@ -178,12 +250,34 @@ class StockConversionService
                 $this->stockFreezeService->assertNotFrozen($fromOutlet);
             }
 
+            $templateId = array_key_exists('template_id', $data) ? $data['template_id'] : $conversion->template_id;
+            if ($conversionType !== StockConversionType::ONE_TO_ONE && ! $templateId && ! empty($data['save_as_template'])) {
+                $createdTemplate = $this->templateService->createMultiTypeFromConversion(
+                    businessId: $business->id,
+                    type: $conversionType,
+                    allocationMethod: $allocationMethod,
+                    sources: $data['sources'] ?? [],
+                    targets: $data['targets'] ?? [],
+                    templateName: $data['template_name'] ?? null,
+                    user: $user,
+                );
+                $templateId = $createdTemplate?->id;
+            }
+
+            $yieldPercentage = $conversionType === StockConversionType::ONE_TO_MANY
+                ? $this->computePreviewYieldPercentage($allocationMethod, $data['sources'] ?? [], $data['targets'] ?? [])
+                : null;
+
             $conversion->update([
                 'from_outlet_id' => $fromOutlet->id,
                 'to_outlet_id' => $toOutlet->id,
+                'conversion_type' => $conversionType,
                 'conversion_mode' => $conversionMode,
+                'allocation_method' => $allocationMethod,
+                'template_id' => $conversionType === StockConversionType::ONE_TO_ONE ? null : $templateId,
                 'status' => $nextStatus,
                 'requires_approval' => $requiresSupervision,
+                'yield_percentage' => $yieldPercentage,
                 'notes' => filled($data['notes'] ?? null) ? $data['notes'] : null,
                 'approved_by' => in_array($nextStatus, [StockConversionStatus::Completed, StockConversionStatus::WaitingReceipt], true) ? $user->id : null,
                 'approved_at' => in_array($nextStatus, [StockConversionStatus::Completed, StockConversionStatus::WaitingReceipt], true) ? now() : null,
@@ -191,7 +285,13 @@ class StockConversionService
                 'received_at' => $nextStatus === StockConversionStatus::Completed ? now() : null,
             ]);
 
-            $this->syncItems($conversion, $data['items'], $user, replace: true);
+            if ($conversionType === StockConversionType::ONE_TO_ONE) {
+                $conversion->lines()->delete();
+                $this->syncItems($conversion, $data['items'] ?? [], $user, replace: true);
+            } else {
+                $conversion->items()->delete();
+                $this->syncLines($conversion, $data['sources'] ?? [], $data['targets'] ?? [], replace: true);
+            }
 
             if ($nextStatus === StockConversionStatus::Completed) {
                 $this->applyDirectConversion($conversion, $user);
@@ -205,7 +305,7 @@ class StockConversionService
                 $this->activityLogService->log($conversion, 'updated', $user);
             }
 
-            return $conversion->fresh(['fromOutlet', 'toOutlet', 'items']);
+            return $conversion->fresh(['fromOutlet', 'toOutlet', 'items', 'lines']);
         });
     }
 
@@ -229,6 +329,7 @@ class StockConversionService
         DB::transaction(function () use ($conversion, $user) {
             $this->activityLogService->log($conversion, 'deleted', $user);
             $conversion->items()->delete();
+            $conversion->lines()->delete();
             $conversion->delete();
         });
     }
@@ -255,7 +356,7 @@ class StockConversionService
         $this->inventorySodService->assertCanApproveConversion($conversion, $approver);
 
         return DB::transaction(function () use ($conversion, $approver, $business) {
-            $conversion->load(['fromOutlet', 'toOutlet', 'items.sourceInventoryItem', 'items.targetInventoryItem']);
+            $conversion->load(['fromOutlet', 'toOutlet', 'items.sourceInventoryItem', 'items.targetInventoryItem', 'lines.inventoryItem']);
 
             $this->stockFreezeService->assertNotFrozen($conversion->fromOutlet);
 
@@ -363,7 +464,7 @@ class StockConversionService
         $this->inventorySodService->assertCanReceiveConversion($conversion, $receiver);
 
         return DB::transaction(function () use ($conversion, $receivedData, $receiver) {
-            $conversion->load(['business', 'fromOutlet', 'toOutlet', 'items.sourceInventoryItem', 'items.targetInventoryItem']);
+            $conversion->load(['business', 'fromOutlet', 'toOutlet', 'items.sourceInventoryItem', 'items.targetInventoryItem', 'lines.inventoryItem']);
 
             $business = $conversion->business ?? $conversion->toOutlet?->business ?? $receiver->business;
             $fromOutlet = $conversion->fromOutlet;
@@ -374,48 +475,99 @@ class StockConversionService
                 $this->stockFreezeService->assertNotFrozen($toOutlet);
             }
 
-            $itemsMap = collect($receivedData['items'] ?? [])->keyBy('id');
-            $targetItemIds = $conversion->items->pluck('target_inventory_item_id')->unique()->values();
-            $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
+            if ($this->resolveConversionType($conversion) === StockConversionType::ONE_TO_ONE) {
+                $itemsMap = collect($receivedData['items'] ?? [])->keyBy('id');
+                $targetItemIds = $conversion->items->pluck('target_inventory_item_id')->unique()->values();
+                $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
 
-            foreach ($conversion->items as $item) {
-                $input = $itemsMap->get($item->id);
-                $targetQty = (float) $item->target_qty;
-                $qtyReceived = $input !== null ? (float) $input['qty_received'] : $targetQty;
-                $qtyReceived = max(0, min($qtyReceived, $targetQty));
-                $qtyDifference = max(0, $targetQty - $qtyReceived);
-                $diffReason = ($qtyDifference > 0 && $input) ? ($input['difference_reason'] ?? null) : null;
+                foreach ($conversion->items as $item) {
+                    $input = $itemsMap->get($item->id);
+                    $targetQty = (float) $item->target_qty;
+                    $qtyReceived = $input !== null ? (float) $input['qty_received'] : $targetQty;
+                    $qtyReceived = max(0, min($qtyReceived, $targetQty));
+                    $qtyDifference = max(0, $targetQty - $qtyReceived);
+                    $diffReason = ($qtyDifference > 0 && $input) ? ($input['difference_reason'] ?? null) : null;
 
-                $preloadedTarget = $targetBalances->get($item->target_inventory_item_id);
-                $targetStockBefore = (float) ($preloadedTarget?->current_stock ?? 0);
+                    $preloadedTarget = $targetBalances->get($item->target_inventory_item_id);
+                    $targetStockBefore = (float) ($preloadedTarget?->current_stock ?? 0);
 
-                $targetUnitCost = (float) ($item->target_unit_cost ?? 0);
+                    $targetUnitCost = (float) ($item->target_unit_cost ?? 0);
 
-                if ($qtyReceived > 0) {
-                    $movement = $this->costingService->recordIncomingStock(
-                        business: $business,
-                        outlet: $toOutlet,
-                        item: $item->targetInventoryItem,
-                        qty: $qtyReceived,
-                        unitCost: $targetUnitCost,
-                        movementType: InventoryMovementType::ConversionIn,
-                        reference: $conversion,
-                        description: $this->buildIncomingDescription($conversion, $item->sourceInventoryItem?->name),
-                        user: $receiver,
-                        preloadedBalance: $preloadedTarget
-                    );
-                    $targetStockAfter = (float) $movement->stock_after;
-                } else {
-                    $targetStockAfter = $targetStockBefore;
+                    if ($qtyReceived > 0) {
+                        $movement = $this->costingService->recordIncomingStock(
+                            business: $business,
+                            outlet: $toOutlet,
+                            item: $item->targetInventoryItem,
+                            qty: $qtyReceived,
+                            unitCost: $targetUnitCost,
+                            movementType: InventoryMovementType::ConversionIn,
+                            reference: $conversion,
+                            description: $this->buildIncomingDescription($conversion, $item->sourceInventoryItem?->name),
+                            user: $receiver,
+                            preloadedBalance: $preloadedTarget
+                        );
+                        $targetStockAfter = (float) $movement->stock_after;
+                    } else {
+                        $targetStockAfter = $targetStockBefore;
+                    }
+
+                    $item->update([
+                        'qty_received' => $qtyReceived,
+                        'qty_difference' => $qtyDifference,
+                        'difference_reason' => $diffReason,
+                        'target_stock_before' => $targetStockBefore,
+                        'target_stock_after' => $targetStockAfter,
+                    ]);
                 }
+            } else {
+                $linesMap = collect($receivedData['lines'] ?? [])->keyBy('id');
+                $targetLines = $conversion->lines->where('role', StockConversionLineRole::TARGET)->values();
+                $sourceNames = $conversion->lines
+                    ->where('role', StockConversionLineRole::SOURCE)
+                    ->map(fn (StockConversionLine $l) => $l->inventoryItem?->name)
+                    ->filter()
+                    ->implode(', ');
+                $targetItemIds = $targetLines->pluck('inventory_item_id')->unique()->values();
+                $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
 
-                $item->update([
-                    'qty_received' => $qtyReceived,
-                    'qty_difference' => $qtyDifference,
-                    'difference_reason' => $diffReason,
-                    'target_stock_before' => $targetStockBefore,
-                    'target_stock_after' => $targetStockAfter,
-                ]);
+                foreach ($targetLines as $line) {
+                    $input = $linesMap->get($line->id);
+                    $targetQty = (float) $line->qty;
+                    $qtyReceived = $input !== null ? (float) $input['qty_received'] : $targetQty;
+                    $qtyReceived = max(0, min($qtyReceived, $targetQty));
+                    $qtyDifference = max(0, $targetQty - $qtyReceived);
+                    $diffReason = ($qtyDifference > 0 && $input) ? ($input['difference_reason'] ?? null) : null;
+
+                    $preloadedTarget = $targetBalances->get($line->inventory_item_id);
+                    $targetStockBefore = (float) ($preloadedTarget?->current_stock ?? 0);
+                    $targetUnitCost = (float) ($line->unit_cost ?? 0);
+
+                    if ($qtyReceived > 0) {
+                        $movement = $this->costingService->recordIncomingStock(
+                            business: $business,
+                            outlet: $toOutlet,
+                            item: $line->inventoryItem,
+                            qty: $qtyReceived,
+                            unitCost: $targetUnitCost,
+                            movementType: InventoryMovementType::ConversionIn,
+                            reference: $conversion,
+                            description: $this->buildIncomingDescription($conversion, $sourceNames ?: null),
+                            user: $receiver,
+                            preloadedBalance: $preloadedTarget
+                        );
+                        $targetStockAfter = (float) $movement->stock_after;
+                    } else {
+                        $targetStockAfter = $targetStockBefore;
+                    }
+
+                    $line->update([
+                        'qty_received' => $qtyReceived,
+                        'qty_difference' => $qtyDifference,
+                        'difference_reason' => $diffReason,
+                        'stock_before' => $targetStockBefore,
+                        'stock_after' => $targetStockAfter,
+                    ]);
+                }
             }
 
             $conversion->update([
@@ -428,7 +580,7 @@ class StockConversionService
                 'message' => 'Barang hasil konversi stok telah diterima',
             ]);
 
-            return $conversion->fresh(['fromOutlet', 'toOutlet', 'items']);
+            return $conversion->fresh(['fromOutlet', 'toOutlet', 'items', 'lines']);
         });
     }
 
@@ -468,35 +620,63 @@ class StockConversionService
                 'items.sourceInventoryItem.productItem.uom:id,name,code',
                 'items.targetInventoryItem.uom:id,name,code',
                 'items.targetInventoryItem.productItem.uom:id,name,code',
+                'lines.inventoryItem.uom:id,name,code',
+                'lines.inventoryItem.productItem.uom:id,name,code',
             ]);
 
             $business = $conversion->business ?? $conversion->fromOutlet?->business ?? $user->business;
             $fromOutlet = $conversion->fromOutlet;
             $toOutlet = $conversion->toOutlet;
             $reasonSuffix = $reason ? ' - Alasan: '.$reason : '';
+            $isOneToOne = $this->resolveConversionType($conversion) === StockConversionType::ONE_TO_ONE;
 
             // WaitingReceipt: source already deducted, target not yet received -> return source stock
             if ($conversion->status === StockConversionStatus::WaitingReceipt) {
                 $this->stockFreezeService->assertNotFrozen($fromOutlet);
-                $sourceItemIds = $conversion->items->pluck('source_inventory_item_id')->unique()->values();
-                $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
 
-                foreach ($conversion->items as $item) {
-                    $sourceQty = (float) $item->source_qty;
-                    if ($sourceQty > 0) {
-                        $sourceUnitCost = (float) ($item->source_unit_cost ?? 0);
-                        $this->costingService->recordIncomingStock(
-                            business: $business,
-                            outlet: $fromOutlet,
-                            item: $item->sourceInventoryItem,
-                            qty: $sourceQty,
-                            unitCost: $sourceUnitCost,
-                            movementType: InventoryMovementType::ConversionIn,
-                            reference: $conversion,
-                            description: 'Void Konversi Stok '.$conversion->conversion_number.$reasonSuffix,
-                            user: $user,
-                            preloadedBalance: $sourceBalances->get($item->source_inventory_item_id)
-                        );
+                if ($isOneToOne) {
+                    $sourceItemIds = $conversion->items->pluck('source_inventory_item_id')->unique()->values();
+                    $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
+
+                    foreach ($conversion->items as $item) {
+                        $sourceQty = (float) $item->source_qty;
+                        if ($sourceQty > 0) {
+                            $sourceUnitCost = (float) ($item->source_unit_cost ?? 0);
+                            $this->costingService->recordIncomingStock(
+                                business: $business,
+                                outlet: $fromOutlet,
+                                item: $item->sourceInventoryItem,
+                                qty: $sourceQty,
+                                unitCost: $sourceUnitCost,
+                                movementType: InventoryMovementType::ConversionIn,
+                                reference: $conversion,
+                                description: 'Void Konversi Stok '.$conversion->conversion_number.$reasonSuffix,
+                                user: $user,
+                                preloadedBalance: $sourceBalances->get($item->source_inventory_item_id)
+                            );
+                        }
+                    }
+                } else {
+                    $sourceLines = $conversion->lines->where('role', StockConversionLineRole::SOURCE);
+                    $sourceItemIds = $sourceLines->pluck('inventory_item_id')->unique()->values();
+                    $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
+
+                    foreach ($sourceLines as $line) {
+                        $sourceQty = (float) $line->qty;
+                        if ($sourceQty > 0) {
+                            $this->costingService->recordIncomingStock(
+                                business: $business,
+                                outlet: $fromOutlet,
+                                item: $line->inventoryItem,
+                                qty: $sourceQty,
+                                unitCost: (float) ($line->unit_cost ?? 0),
+                                movementType: InventoryMovementType::ConversionIn,
+                                reference: $conversion,
+                                description: 'Void Konversi Stok '.$conversion->conversion_number.$reasonSuffix,
+                                user: $user,
+                                preloadedBalance: $sourceBalances->get($line->inventory_item_id)
+                            );
+                        }
                     }
                 }
             }
@@ -508,69 +688,139 @@ class StockConversionService
                     $this->stockFreezeService->assertNotFrozen($toOutlet);
                 }
 
-                $sourceItemIds = $conversion->items->pluck('source_inventory_item_id')->unique()->values();
-                $targetItemIds = $conversion->items->pluck('target_inventory_item_id')->unique()->values();
+                if ($isOneToOne) {
+                    $sourceItemIds = $conversion->items->pluck('source_inventory_item_id')->unique()->values();
+                    $targetItemIds = $conversion->items->pluck('target_inventory_item_id')->unique()->values();
 
-                if ($toOutlet->id === $fromOutlet->id) {
-                    $allIds = $sourceItemIds->merge($targetItemIds)->unique()->values();
-                    $sourceBalances = $this->preloadBalances($fromOutlet, $allIds);
-                    $targetBalances = $sourceBalances;
-                } else {
-                    $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
-                    $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
-                }
+                    if ($toOutlet->id === $fromOutlet->id) {
+                        $allIds = $sourceItemIds->merge($targetItemIds)->unique()->values();
+                        $sourceBalances = $this->preloadBalances($fromOutlet, $allIds);
+                        $targetBalances = $sourceBalances;
+                    } else {
+                        $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
+                        $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
+                    }
 
-                if (! $toOutlet->isNegativeStockAllowed()) {
-                    $cumulativeReversalQty = [];
+                    if (! $toOutlet->isNegativeStockAllowed()) {
+                        $cumulativeReversalQty = [];
 
-                    foreach ($conversion->items as $item) {
-                        $qtyReceived = (float) $item->qty_received;
-                        if ($qtyReceived > 0) {
-                            $targetId = $item->target_inventory_item_id;
-                            $cumulativeReversalQty[$targetId] = ($cumulativeReversalQty[$targetId] ?? 0.0) + $qtyReceived;
-                            $currentStock = (float) ($targetBalances->get($targetId)?->current_stock ?? 0);
+                        foreach ($conversion->items as $item) {
+                            $qtyReceived = (float) $item->qty_received;
+                            if ($qtyReceived > 0) {
+                                $targetId = $item->target_inventory_item_id;
+                                $cumulativeReversalQty[$targetId] = ($cumulativeReversalQty[$targetId] ?? 0.0) + $qtyReceived;
+                                $currentStock = (float) ($targetBalances->get($targetId)?->current_stock ?? 0);
 
-                            if ($currentStock < $cumulativeReversalQty[$targetId] - 0.0001) {
-                                $name = $item->targetInventoryItem?->name ?? 'Barang';
-                                $unitName = $item->targetInventoryItem?->uom?->name ?? 'unit';
-                                throw new \DomainException("Konversi stok tidak dapat dibatalkan karena stok fisik {$name} di {$toOutlet->name} saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$cumulativeReversalQty[$targetId]} {$unitName} (sebagian barang telah terjual).");
+                                if ($currentStock < $cumulativeReversalQty[$targetId] - 0.0001) {
+                                    $name = $item->targetInventoryItem?->name ?? 'Barang';
+                                    $unitName = $item->targetInventoryItem?->uom?->name ?? 'unit';
+                                    throw new \DomainException("Konversi stok tidak dapat dibatalkan karena stok fisik {$name} di {$toOutlet->name} saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$cumulativeReversalQty[$targetId]} {$unitName} (sebagian barang telah terjual).");
+                                }
                             }
                         }
                     }
-                }
 
-                foreach ($conversion->items as $item) {
-                    $qtyReceived = (float) $item->qty_received;
-                    $sourceQty = (float) $item->source_qty;
+                    foreach ($conversion->items as $item) {
+                        $qtyReceived = (float) $item->qty_received;
+                        $sourceQty = (float) $item->source_qty;
 
-                    if ($qtyReceived > 0) {
-                        $this->costingService->recordOutgoingStock(
-                            business: $business,
-                            outlet: $toOutlet,
-                            item: $item->targetInventoryItem,
-                            qty: $qtyReceived,
-                            movementType: InventoryMovementType::ConversionOut,
-                            reference: $conversion,
-                            description: 'Void Konversi Masuk '.$conversion->conversion_number.$reasonSuffix,
-                            user: $user,
-                            preloadedBalance: $targetBalances->get($item->target_inventory_item_id)
-                        );
+                        if ($qtyReceived > 0) {
+                            $this->costingService->recordOutgoingStock(
+                                business: $business,
+                                outlet: $toOutlet,
+                                item: $item->targetInventoryItem,
+                                qty: $qtyReceived,
+                                movementType: InventoryMovementType::ConversionOut,
+                                reference: $conversion,
+                                description: 'Void Konversi Masuk '.$conversion->conversion_number.$reasonSuffix,
+                                user: $user,
+                                preloadedBalance: $targetBalances->get($item->target_inventory_item_id)
+                            );
+                        }
+
+                        if ($sourceQty > 0) {
+                            $sourceUnitCost = (float) ($item->source_unit_cost ?? 0);
+                            $this->costingService->recordIncomingStock(
+                                business: $business,
+                                outlet: $fromOutlet,
+                                item: $item->sourceInventoryItem,
+                                qty: $sourceQty,
+                                unitCost: $sourceUnitCost,
+                                movementType: InventoryMovementType::ConversionIn,
+                                reference: $conversion,
+                                description: 'Void Konversi Keluar '.$conversion->conversion_number.$reasonSuffix,
+                                user: $user,
+                                preloadedBalance: $sourceBalances->get($item->source_inventory_item_id)
+                            );
+                        }
+                    }
+                } else {
+                    $sourceLines = $conversion->lines->where('role', StockConversionLineRole::SOURCE);
+                    $targetLines = $conversion->lines->where('role', StockConversionLineRole::TARGET);
+                    $sourceItemIds = $sourceLines->pluck('inventory_item_id')->unique()->values();
+                    $targetItemIds = $targetLines->pluck('inventory_item_id')->unique()->values();
+
+                    if ($toOutlet->id === $fromOutlet->id) {
+                        $allIds = $sourceItemIds->merge($targetItemIds)->unique()->values();
+                        $sourceBalances = $this->preloadBalances($fromOutlet, $allIds);
+                        $targetBalances = $sourceBalances;
+                    } else {
+                        $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
+                        $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
                     }
 
-                    if ($sourceQty > 0) {
-                        $sourceUnitCost = (float) ($item->source_unit_cost ?? 0);
-                        $this->costingService->recordIncomingStock(
-                            business: $business,
-                            outlet: $fromOutlet,
-                            item: $item->sourceInventoryItem,
-                            qty: $sourceQty,
-                            unitCost: $sourceUnitCost,
-                            movementType: InventoryMovementType::ConversionIn,
-                            reference: $conversion,
-                            description: 'Void Konversi Keluar '.$conversion->conversion_number.$reasonSuffix,
-                            user: $user,
-                            preloadedBalance: $sourceBalances->get($item->source_inventory_item_id)
-                        );
+                    if (! $toOutlet->isNegativeStockAllowed()) {
+                        $cumulativeReversalQty = [];
+
+                        foreach ($targetLines as $line) {
+                            $qtyReceived = (float) $line->qty_received;
+                            if ($qtyReceived > 0) {
+                                $targetId = $line->inventory_item_id;
+                                $cumulativeReversalQty[$targetId] = ($cumulativeReversalQty[$targetId] ?? 0.0) + $qtyReceived;
+                                $currentStock = (float) ($targetBalances->get($targetId)?->current_stock ?? 0);
+
+                                if ($currentStock < $cumulativeReversalQty[$targetId] - 0.0001) {
+                                    $name = $line->inventoryItem?->name ?? 'Barang';
+                                    $unitName = $line->inventoryItem?->uom?->name ?? 'unit';
+                                    throw new \DomainException("Konversi stok tidak dapat dibatalkan karena stok fisik {$name} di {$toOutlet->name} saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$cumulativeReversalQty[$targetId]} {$unitName} (sebagian barang telah terjual).");
+                                }
+                            }
+                        }
+                    }
+
+                    foreach ($targetLines as $line) {
+                        $qtyReceived = (float) $line->qty_received;
+                        if ($qtyReceived > 0) {
+                            $this->costingService->recordOutgoingStock(
+                                business: $business,
+                                outlet: $toOutlet,
+                                item: $line->inventoryItem,
+                                qty: $qtyReceived,
+                                movementType: InventoryMovementType::ConversionOut,
+                                reference: $conversion,
+                                description: 'Void Konversi Masuk '.$conversion->conversion_number.$reasonSuffix,
+                                user: $user,
+                                preloadedBalance: $targetBalances->get($line->inventory_item_id)
+                            );
+                        }
+                    }
+
+                    foreach ($sourceLines as $line) {
+                        $sourceQty = (float) $line->qty;
+                        if ($sourceQty > 0) {
+                            $this->costingService->recordIncomingStock(
+                                business: $business,
+                                outlet: $fromOutlet,
+                                item: $line->inventoryItem,
+                                qty: $sourceQty,
+                                unitCost: (float) ($line->unit_cost ?? 0),
+                                movementType: InventoryMovementType::ConversionIn,
+                                reference: $conversion,
+                                description: 'Void Konversi Keluar '.$conversion->conversion_number.$reasonSuffix,
+                                user: $user,
+                                preloadedBalance: $sourceBalances->get($line->inventory_item_id)
+                            );
+                        }
                     }
                 }
             }
@@ -596,13 +846,99 @@ class StockConversionService
      */
     protected function applyDirectConversion(StockConversion $conversion, User $actor): void
     {
-        $conversion->load(['business', 'fromOutlet', 'toOutlet', 'items.sourceInventoryItem', 'items.targetInventoryItem']);
+        $conversionType = $this->resolveConversionType($conversion);
+
+        if ($conversionType === StockConversionType::ONE_TO_ONE) {
+            $conversion->load(['business', 'fromOutlet', 'toOutlet', 'items.sourceInventoryItem', 'items.targetInventoryItem']);
+            $business = $conversion->business ?? $conversion->fromOutlet?->business ?? $actor->business;
+            $fromOutlet = $conversion->fromOutlet;
+            $toOutlet = $conversion->toOutlet;
+
+            $sourceItemIds = $conversion->items->pluck('source_inventory_item_id')->unique()->values();
+            $targetItemIds = $conversion->items->pluck('target_inventory_item_id')->unique()->values();
+
+            if ($fromOutlet->id === $toOutlet->id) {
+                $allIds = $sourceItemIds->merge($targetItemIds)->unique()->values();
+                $sourceBalances = $this->preloadBalances($fromOutlet, $allIds);
+                $targetBalances = $sourceBalances;
+            } else {
+                $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
+                $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
+            }
+
+            foreach ($conversion->items as $item) {
+                $sourceQty = (float) $item->source_qty;
+                $targetQty = (float) $item->target_qty;
+
+                $preloadedSource = $sourceBalances->get($item->source_inventory_item_id);
+                $this->assertSourceStockSufficientFromBalance($fromOutlet, $item->sourceInventoryItem, $sourceQty, $preloadedSource);
+
+                $outResult = $this->costingService->recordOutgoingStock(
+                    business: $business,
+                    outlet: $fromOutlet,
+                    item: $item->sourceInventoryItem,
+                    qty: $sourceQty,
+                    movementType: InventoryMovementType::ConversionOut,
+                    reference: $conversion,
+                    description: $this->buildOutgoingDescription($conversion, $item->targetInventoryItem?->name),
+                    user: $actor,
+                    preloadedBalance: $preloadedSource
+                );
+
+                $sourceUnitCost = (float) $outResult['unit_cogs'];
+                $totalSourceCost = (float) $outResult['total_cogs'];
+                $targetUnitCost = $targetQty > 0 ? ($totalSourceCost / $targetQty) : 0.0;
+
+                $preloadedTarget = $targetBalances->get($item->target_inventory_item_id);
+                $inMovement = $this->costingService->recordIncomingStock(
+                    business: $business,
+                    outlet: $toOutlet,
+                    item: $item->targetInventoryItem,
+                    qty: $targetQty,
+                    unitCost: $targetUnitCost,
+                    movementType: InventoryMovementType::ConversionIn,
+                    reference: $conversion,
+                    description: $this->buildIncomingDescription($conversion, $item->sourceInventoryItem?->name),
+                    user: $actor,
+                    preloadedBalance: $preloadedTarget
+                );
+
+                if ($preloadedTarget === null && $fromOutlet->id === $toOutlet->id && $sourceItemIds->contains($item->target_inventory_item_id)) {
+                    $createdBalance = InventoryBalance::query()
+                        ->where('outlet_id', $toOutlet->id)
+                        ->where('inventory_item_id', $item->target_inventory_item_id)
+                        ->first();
+                    if ($createdBalance) {
+                        $targetBalances->put($item->target_inventory_item_id, $createdBalance);
+                    }
+                }
+
+                $item->update([
+                    'qty_received' => $targetQty,
+                    'qty_difference' => 0,
+                    'source_unit_cost' => $sourceUnitCost,
+                    'total_source_cost' => $totalSourceCost,
+                    'target_unit_cost' => $targetUnitCost,
+                    'source_stock_before' => (float) $outResult['movement']->stock_before,
+                    'source_stock_after' => (float) $outResult['movement']->stock_after,
+                    'target_stock_before' => (float) $inMovement->stock_before,
+                    'target_stock_after' => (float) $inMovement->stock_after,
+                ]);
+            }
+
+            return;
+        }
+
+        $conversion->load(['business', 'fromOutlet', 'toOutlet', 'lines.inventoryItem.productItem']);
         $business = $conversion->business ?? $conversion->fromOutlet?->business ?? $actor->business;
         $fromOutlet = $conversion->fromOutlet;
         $toOutlet = $conversion->toOutlet;
 
-        $sourceItemIds = $conversion->items->pluck('source_inventory_item_id')->unique()->values();
-        $targetItemIds = $conversion->items->pluck('target_inventory_item_id')->unique()->values();
+        $sourceLines = $conversion->lines->where('role', StockConversionLineRole::SOURCE)->values();
+        $targetLines = $conversion->lines->where('role', StockConversionLineRole::TARGET)->values();
+
+        $sourceItemIds = $sourceLines->pluck('inventory_item_id')->unique()->values();
+        $targetItemIds = $targetLines->pluck('inventory_item_id')->unique()->values();
 
         if ($fromOutlet->id === $toOutlet->id) {
             $allIds = $sourceItemIds->merge($targetItemIds)->unique()->values();
@@ -613,63 +949,107 @@ class StockConversionService
             $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
         }
 
-        foreach ($conversion->items as $item) {
-            $sourceQty = (float) $item->source_qty;
-            $targetQty = (float) $item->target_qty;
+        $targetNames = $targetLines->map(fn (StockConversionLine $l) => $l->inventoryItem?->name)->filter()->implode(', ');
+        $sourceNames = $sourceLines->map(fn (StockConversionLine $l) => $l->inventoryItem?->name)->filter()->implode(', ');
 
-            $preloadedSource = $sourceBalances->get($item->source_inventory_item_id);
-            $this->assertSourceStockSufficientFromBalance($fromOutlet, $item->sourceInventoryItem, $sourceQty, $preloadedSource);
+        $totalSourceCost = 0.0;
+        foreach ($sourceLines as $sourceLine) {
+            $sourceQty = (float) $sourceLine->qty;
+            $preloadedSource = $sourceBalances->get($sourceLine->inventory_item_id);
+            $this->assertSourceStockSufficientFromBalance($fromOutlet, $sourceLine->inventoryItem, $sourceQty, $preloadedSource);
 
             $outResult = $this->costingService->recordOutgoingStock(
                 business: $business,
                 outlet: $fromOutlet,
-                item: $item->sourceInventoryItem,
+                item: $sourceLine->inventoryItem,
                 qty: $sourceQty,
                 movementType: InventoryMovementType::ConversionOut,
                 reference: $conversion,
-                description: $this->buildOutgoingDescription($conversion, $item->targetInventoryItem?->name),
+                description: $this->buildOutgoingDescription($conversion, $targetNames ?: null),
                 user: $actor,
                 preloadedBalance: $preloadedSource
             );
 
-            $sourceUnitCost = (float) $outResult['unit_cogs'];
-            $totalSourceCost = (float) $outResult['total_cogs'];
-            $targetUnitCost = $targetQty > 0 ? ($totalSourceCost / $targetQty) : 0.0;
+            $lineTotalCost = (float) $outResult['total_cogs'];
+            $totalSourceCost += $lineTotalCost;
 
-            $preloadedTarget = $targetBalances->get($item->target_inventory_item_id);
+            $sourceLine->update([
+                'unit_cost' => (float) $outResult['unit_cogs'],
+                'total_cost' => $lineTotalCost,
+                'stock_before' => (float) $outResult['movement']->stock_before,
+                'stock_after' => (float) $outResult['movement']->stock_after,
+            ]);
+        }
+
+        if ($conversionType === StockConversionType::MANY_TO_ONE) {
+            /** @var StockConversionLine $targetLine */
+            $targetLine = $targetLines->first();
+            $targetQty = (float) $targetLine->qty;
+            $targetUnitCost = $targetQty > 0 ? ($totalSourceCost / $targetQty) : 0.0;
+            $preloadedTarget = $targetBalances->get($targetLine->inventory_item_id);
+
             $inMovement = $this->costingService->recordIncomingStock(
                 business: $business,
                 outlet: $toOutlet,
-                item: $item->targetInventoryItem,
+                item: $targetLine->inventoryItem,
                 qty: $targetQty,
                 unitCost: $targetUnitCost,
                 movementType: InventoryMovementType::ConversionIn,
                 reference: $conversion,
-                description: $this->buildIncomingDescription($conversion, $item->sourceInventoryItem?->name),
+                description: $this->buildIncomingDescription($conversion, $sourceNames ?: null),
                 user: $actor,
                 preloadedBalance: $preloadedTarget
             );
 
-            if ($preloadedTarget === null && $fromOutlet->id === $toOutlet->id && $sourceItemIds->contains($item->target_inventory_item_id)) {
-                $createdBalance = InventoryBalance::query()
-                    ->where('outlet_id', $toOutlet->id)
-                    ->where('inventory_item_id', $item->target_inventory_item_id)
-                    ->first();
-                if ($createdBalance) {
-                    $targetBalances->put($item->target_inventory_item_id, $createdBalance);
-                }
-            }
-
-            $item->update([
+            $targetLine->update([
+                'cost_allocation_ratio' => 1.0,
+                'unit_cost' => $targetUnitCost,
+                'total_cost' => $totalSourceCost,
                 'qty_received' => $targetQty,
                 'qty_difference' => 0,
-                'source_unit_cost' => $sourceUnitCost,
-                'total_source_cost' => $totalSourceCost,
-                'target_unit_cost' => $targetUnitCost,
-                'source_stock_before' => (float) $outResult['movement']->stock_before,
-                'source_stock_after' => (float) $outResult['movement']->stock_after,
-                'target_stock_before' => (float) $inMovement->stock_before,
-                'target_stock_after' => (float) $inMovement->stock_after,
+                'stock_before' => (float) $inMovement->stock_before,
+                'stock_after' => (float) $inMovement->stock_after,
+            ]);
+
+            return;
+        }
+
+        // ONE_TO_MANY: allocate totalSourceCost across target lines using PSAK 14 weights
+        /** @var StockConversionLine $singleSource */
+        $singleSource = $sourceLines->first();
+        $allocResult = $this->computeOneToManyAllocations($conversion, $singleSource, $targetLines, $toOutlet, $totalSourceCost);
+
+        if ($allocResult['yield_percentage'] !== null) {
+            $conversion->update(['yield_percentage' => $allocResult['yield_percentage']]);
+        }
+
+        foreach ($targetLines as $targetLine) {
+            $alloc = $allocResult['allocations'][$targetLine->id];
+            $targetQty = (float) $targetLine->qty;
+            $preloadedTarget = $targetBalances->get($targetLine->inventory_item_id);
+
+            $inMovement = $this->costingService->recordIncomingStock(
+                business: $business,
+                outlet: $toOutlet,
+                item: $targetLine->inventoryItem,
+                qty: $targetQty,
+                unitCost: $alloc['unit_cost'],
+                movementType: InventoryMovementType::ConversionIn,
+                reference: $conversion,
+                description: $this->buildIncomingDescription($conversion, $singleSource->inventoryItem?->name),
+                user: $actor,
+                preloadedBalance: $preloadedTarget
+            );
+
+            $targetLine->update([
+                'reference_price' => $alloc['reference_price'],
+                'cost_allocation_ratio' => $alloc['ratio'],
+                'unit_cost' => $alloc['unit_cost'],
+                'total_cost' => $alloc['total_cost'],
+                'qty_received' => $targetQty,
+                'qty_difference' => 0,
+                'stock_before' => (float) $inMovement->stock_before,
+                'stock_after' => (float) $inMovement->stock_after,
             ]);
         }
     }
@@ -679,45 +1059,175 @@ class StockConversionService
      */
     protected function applySourceDeduction(StockConversion $conversion, User $actor): void
     {
-        $conversion->load(['business', 'fromOutlet', 'toOutlet', 'items.sourceInventoryItem', 'items.targetInventoryItem']);
+        $conversionType = $this->resolveConversionType($conversion);
+
+        if ($conversionType === StockConversionType::ONE_TO_ONE) {
+            $conversion->load(['business', 'fromOutlet', 'toOutlet', 'items.sourceInventoryItem', 'items.targetInventoryItem']);
+            $business = $conversion->business ?? $conversion->fromOutlet?->business ?? $actor->business;
+            $fromOutlet = $conversion->fromOutlet;
+
+            $sourceItemIds = $conversion->items->pluck('source_inventory_item_id')->unique()->values();
+            $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
+
+            foreach ($conversion->items as $item) {
+                $sourceQty = (float) $item->source_qty;
+                $targetQty = (float) $item->target_qty;
+
+                $preloadedSource = $sourceBalances->get($item->source_inventory_item_id);
+                $this->assertSourceStockSufficientFromBalance($fromOutlet, $item->sourceInventoryItem, $sourceQty, $preloadedSource);
+
+                $outResult = $this->costingService->recordOutgoingStock(
+                    business: $business,
+                    outlet: $fromOutlet,
+                    item: $item->sourceInventoryItem,
+                    qty: $sourceQty,
+                    movementType: InventoryMovementType::ConversionOut,
+                    reference: $conversion,
+                    description: $this->buildOutgoingDescription($conversion, $item->targetInventoryItem?->name),
+                    user: $actor,
+                    preloadedBalance: $preloadedSource
+                );
+
+                $sourceUnitCost = (float) $outResult['unit_cogs'];
+                $totalSourceCost = (float) $outResult['total_cogs'];
+                $targetUnitCost = $targetQty > 0 ? ($totalSourceCost / $targetQty) : 0.0;
+
+                $item->update([
+                    'qty_received' => 0,
+                    'qty_difference' => 0,
+                    'source_unit_cost' => $sourceUnitCost,
+                    'total_source_cost' => $totalSourceCost,
+                    'target_unit_cost' => $targetUnitCost,
+                    'source_stock_before' => (float) $outResult['movement']->stock_before,
+                    'source_stock_after' => (float) $outResult['movement']->stock_after,
+                ]);
+            }
+
+            return;
+        }
+
+        $conversion->load(['business', 'fromOutlet', 'toOutlet', 'lines.inventoryItem.productItem']);
         $business = $conversion->business ?? $conversion->fromOutlet?->business ?? $actor->business;
         $fromOutlet = $conversion->fromOutlet;
+        $toOutlet = $conversion->toOutlet;
 
-        $sourceItemIds = $conversion->items->pluck('source_inventory_item_id')->unique()->values();
+        $sourceLines = $conversion->lines->where('role', StockConversionLineRole::SOURCE)->values();
+        $targetLines = $conversion->lines->where('role', StockConversionLineRole::TARGET)->values();
+        $sourceItemIds = $sourceLines->pluck('inventory_item_id')->unique()->values();
         $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
+        $targetNames = $targetLines->map(fn (StockConversionLine $l) => $l->inventoryItem?->name)->filter()->implode(', ');
 
-        foreach ($conversion->items as $item) {
-            $sourceQty = (float) $item->source_qty;
-            $targetQty = (float) $item->target_qty;
-
-            $preloadedSource = $sourceBalances->get($item->source_inventory_item_id);
-            $this->assertSourceStockSufficientFromBalance($fromOutlet, $item->sourceInventoryItem, $sourceQty, $preloadedSource);
+        $totalSourceCost = 0.0;
+        foreach ($sourceLines as $sourceLine) {
+            $sourceQty = (float) $sourceLine->qty;
+            $preloadedSource = $sourceBalances->get($sourceLine->inventory_item_id);
+            $this->assertSourceStockSufficientFromBalance($fromOutlet, $sourceLine->inventoryItem, $sourceQty, $preloadedSource);
 
             $outResult = $this->costingService->recordOutgoingStock(
                 business: $business,
                 outlet: $fromOutlet,
-                item: $item->sourceInventoryItem,
+                item: $sourceLine->inventoryItem,
                 qty: $sourceQty,
                 movementType: InventoryMovementType::ConversionOut,
                 reference: $conversion,
-                description: $this->buildOutgoingDescription($conversion, $item->targetInventoryItem?->name),
+                description: $this->buildOutgoingDescription($conversion, $targetNames ?: null),
                 user: $actor,
                 preloadedBalance: $preloadedSource
             );
 
-            $sourceUnitCost = (float) $outResult['unit_cogs'];
-            $totalSourceCost = (float) $outResult['total_cogs'];
+            $lineTotalCost = (float) $outResult['total_cogs'];
+            $totalSourceCost += $lineTotalCost;
+
+            $sourceLine->update([
+                'unit_cost' => (float) $outResult['unit_cogs'],
+                'total_cost' => $lineTotalCost,
+                'stock_before' => (float) $outResult['movement']->stock_before,
+                'stock_after' => (float) $outResult['movement']->stock_after,
+            ]);
+        }
+
+        if ($conversionType === StockConversionType::MANY_TO_ONE) {
+            /** @var StockConversionLine $targetLine */
+            $targetLine = $targetLines->first();
+            $targetQty = (float) $targetLine->qty;
             $targetUnitCost = $targetQty > 0 ? ($totalSourceCost / $targetQty) : 0.0;
 
-            $item->update([
+            $targetLine->update([
+                'cost_allocation_ratio' => 1.0,
+                'unit_cost' => $targetUnitCost,
+                'total_cost' => $totalSourceCost,
                 'qty_received' => 0,
                 'qty_difference' => 0,
-                'source_unit_cost' => $sourceUnitCost,
-                'total_source_cost' => $totalSourceCost,
-                'target_unit_cost' => $targetUnitCost,
-                'source_stock_before' => (float) $outResult['movement']->stock_before,
-                'source_stock_after' => (float) $outResult['movement']->stock_after,
             ]);
+
+            return;
+        }
+
+        /** @var StockConversionLine $singleSource */
+        $singleSource = $sourceLines->first();
+        $allocResult = $this->computeOneToManyAllocations($conversion, $singleSource, $targetLines, $toOutlet, $totalSourceCost);
+
+        if ($allocResult['yield_percentage'] !== null) {
+            $conversion->update(['yield_percentage' => $allocResult['yield_percentage']]);
+        }
+
+        foreach ($targetLines as $targetLine) {
+            $alloc = $allocResult['allocations'][$targetLine->id];
+            $targetLine->update([
+                'reference_price' => $alloc['reference_price'],
+                'cost_allocation_ratio' => $alloc['ratio'],
+                'unit_cost' => $alloc['unit_cost'],
+                'total_cost' => $alloc['total_cost'],
+                'qty_received' => 0,
+                'qty_difference' => 0,
+            ]);
+        }
+    }
+
+    protected function syncLines(StockConversion $conversion, array $sources, array $targets, bool $replace = false): void
+    {
+        if ($replace) {
+            $conversion->lines()->delete();
+        }
+
+        $rows = [];
+        $order = 0;
+
+        foreach ($sources as $line) {
+            $rows[] = [
+                'id' => (string) Str::uuid(),
+                'stock_conversion_id' => $conversion->id,
+                'role' => StockConversionLineRole::SOURCE->value,
+                'sort_order' => $order++,
+                'inventory_item_id' => $line['inventory_item_id'],
+                'qty' => (float) $line['qty'],
+                'conversion_factor' => null,
+                'qty_received' => 0,
+                'qty_difference' => 0,
+                'notes' => filled($line['notes'] ?? null) ? $line['notes'] : null,
+            ];
+        }
+
+        $order = 0;
+        foreach ($targets as $line) {
+            $rows[] = [
+                'id' => (string) Str::uuid(),
+                'stock_conversion_id' => $conversion->id,
+                'role' => StockConversionLineRole::TARGET->value,
+                'sort_order' => $order++,
+                'inventory_item_id' => $line['inventory_item_id'],
+                'qty' => (float) $line['qty'],
+                'conversion_factor' => isset($line['conversion_factor']) && (float) $line['conversion_factor'] > 0
+                    ? (float) $line['conversion_factor']
+                    : null,
+                'qty_received' => 0,
+                'qty_difference' => 0,
+                'notes' => filled($line['notes'] ?? null) ? $line['notes'] : null,
+            ];
+        }
+
+        if ($rows !== []) {
+            StockConversionLine::insert($rows);
         }
     }
 
@@ -1002,6 +1512,298 @@ class StockConversionService
                 }
             }
         }
+    }
+
+    /**
+     * Validate multi-type (Many-to-One / One-to-Many) source & target lines.
+     */
+    protected function assertValidMultiTypeLines(
+        Business $business,
+        Outlet $fromOutlet,
+        Outlet $toOutlet,
+        StockConversionType $conversionType,
+        ?StockConversionAllocationMethod $allocationMethod,
+        array $sources,
+        array $targets,
+    ): void {
+        if ($conversionType === StockConversionType::MANY_TO_ONE) {
+            if (count($sources) < 2 || count($targets) !== 1) {
+                throw new \InvalidArgumentException('Konversi Banyak-ke-1 membutuhkan minimal 2 barang sumber dan tepat 1 barang tujuan.');
+            }
+        } elseif ($conversionType === StockConversionType::ONE_TO_MANY) {
+            if (count($sources) !== 1 || count($targets) < 2) {
+                throw new \InvalidArgumentException('Konversi 1-ke-Banyak membutuhkan tepat 1 barang sumber dan minimal 2 barang tujuan.');
+            }
+        }
+
+        $sourceIds = array_map(fn (array $row) => (string) ($row['inventory_item_id'] ?? ''), $sources);
+        $targetIds = array_map(fn (array $row) => (string) ($row['inventory_item_id'] ?? ''), $targets);
+
+        if (count($sourceIds) !== count(array_unique($sourceIds))) {
+            throw new \InvalidArgumentException('Barang sumber tidak boleh duplikat dalam satu dokumen.');
+        }
+        if (count($targetIds) !== count(array_unique($targetIds))) {
+            throw new \InvalidArgumentException('Barang tujuan tidak boleh duplikat dalam satu dokumen.');
+        }
+        if (array_intersect($sourceIds, $targetIds) !== []) {
+            throw new \InvalidArgumentException('Barang sumber dan barang tujuan tidak boleh sama.');
+        }
+
+        foreach ($sources as $row) {
+            if ((float) ($row['qty'] ?? 0) <= 0) {
+                throw new \InvalidArgumentException('Kuantitas barang sumber harus lebih besar dari 0.');
+            }
+        }
+
+        foreach ($targets as $row) {
+            if ((float) ($row['qty'] ?? 0) <= 0) {
+                throw new \InvalidArgumentException('Kuantitas barang tujuan harus lebih besar dari 0.');
+            }
+            if ($conversionType === StockConversionType::ONE_TO_MANY
+                && $allocationMethod === StockConversionAllocationMethod::CONVERSION_FACTOR
+                && (float) ($row['conversion_factor'] ?? 0) <= 0) {
+                throw new \InvalidArgumentException('Faktor rasio (1 : X) wajib diisi dan lebih besar dari 0 untuk setiap barang tujuan.');
+            }
+        }
+
+        $allItemIds = collect(array_merge($sourceIds, $targetIds))->unique()->values();
+        $inventoryItems = InventoryItem::query()
+            ->select(['id', 'business_id', 'product_item_id', 'uom_id', 'name'])
+            ->where('business_id', $business->id)
+            ->whereIn('id', $allItemIds)
+            ->with('productItem:id,product_id,item_type,track_inventory')
+            ->get()
+            ->keyBy('id');
+
+        if ($inventoryItems->count() < $allItemIds->count()) {
+            throw new \InvalidArgumentException('Ada barang sumber atau barang tujuan yang tidak valid untuk bisnismu.');
+        }
+
+        $targetProductIds = collect($targetIds)
+            ->map(fn (string $id) => $inventoryItems->get($id)?->productItem?->product_id)
+            ->filter()
+            ->unique()
+            ->values();
+
+        $enabledTargetProductIds = $targetProductIds->isNotEmpty()
+            ? DB::table('outlet_product')
+                ->where('outlet_id', $toOutlet->id)
+                ->whereIn('product_id', $targetProductIds)
+                ->where('is_enabled', true)
+                ->pluck('product_id')
+                ->flip()
+            : collect();
+
+        foreach ($targetIds as $targetId) {
+            $targetItem = $inventoryItems->get($targetId);
+            $targetProductItem = $targetItem?->productItem;
+            $isRawMaterial = $targetProductItem && $targetProductItem->item_type === 'raw_material';
+
+            if (! $isRawMaterial) {
+                $targetProductId = $targetProductItem?->product_id;
+                if (! $targetProductId || ! $enabledTargetProductIds->has($targetProductId)) {
+                    throw new \DomainException("Barang tujuan '{$targetItem->name}' belum diaktifkan pada katalog outlet {$toOutlet->name}.");
+                }
+            }
+        }
+    }
+
+    protected function resolveConversionType(StockConversion $conversion): StockConversionType
+    {
+        if ($conversion->conversion_type instanceof StockConversionType) {
+            return $conversion->conversion_type;
+        }
+
+        return StockConversionType::tryFrom((string) ($conversion->conversion_type ?? StockConversionType::ONE_TO_ONE->value))
+            ?? StockConversionType::ONE_TO_ONE;
+    }
+
+    protected function computePreviewYieldPercentage(
+        ?StockConversionAllocationMethod $allocationMethod,
+        array $sources,
+        array $targets,
+    ): ?float {
+        if ($allocationMethod !== StockConversionAllocationMethod::CONVERSION_FACTOR) {
+            return null;
+        }
+
+        $sourceQty = (float) ($sources[0]['qty'] ?? 0);
+        if ($sourceQty <= 0) {
+            return null;
+        }
+
+        $totalEquivalent = 0.0;
+        foreach ($targets as $target) {
+            $qty = (float) ($target['qty'] ?? 0);
+            $factor = (float) ($target['conversion_factor'] ?? 0);
+            if ($qty > 0 && $factor > 0) {
+                $totalEquivalent += ($qty / $factor);
+            }
+        }
+
+        return round(($totalEquivalent / $sourceQty) * 100, 2);
+    }
+
+    /**
+     * Compute PSAK 14 cost allocation across One-to-Many target lines with exact residual absorption.
+     *
+     * @param  Collection<int, StockConversionLine>  $targetLines
+     * @return array{yield_percentage: ?float, allocations: array<string, array{ratio: float, total_cost: float, unit_cost: float, reference_price: ?float}>}
+     */
+    protected function computeOneToManyAllocations(
+        StockConversion $conversion,
+        StockConversionLine $sourceLine,
+        Collection $targetLines,
+        Outlet $toOutlet,
+        float $totalSourceCost,
+    ): array {
+        $method = $conversion->allocation_method instanceof StockConversionAllocationMethod
+            ? $conversion->allocation_method
+            : (StockConversionAllocationMethod::tryFrom((string) ($conversion->allocation_method ?? '')) ?? StockConversionAllocationMethod::CONVERSION_FACTOR);
+
+        $weights = [];
+        $referencePrices = [];
+        $yieldPercentage = null;
+
+        if ($method === StockConversionAllocationMethod::CONVERSION_FACTOR) {
+            $totalEquivalent = 0.0;
+            foreach ($targetLines as $line) {
+                $qty = (float) $line->qty;
+                $factor = (float) ($line->conversion_factor ?? 0);
+                $eq = ($qty > 0 && $factor > 0) ? ($qty / $factor) : $qty;
+                $weights[$line->id] = $eq;
+                $referencePrices[$line->id] = null;
+                $totalEquivalent += $eq;
+            }
+
+            if ((float) $sourceLine->qty > 0) {
+                $yieldPercentage = round(($totalEquivalent / (float) $sourceLine->qty) * 100, 2);
+            }
+        } else {
+            $pricesByItemId = $this->resolveOutletSellingPricesForLines($targetLines, $toOutlet->id);
+            $totalSalesValue = 0.0;
+
+            foreach ($targetLines as $line) {
+                $price = (float) ($pricesByItemId[$line->inventory_item_id] ?? 0.0);
+                $referencePrices[$line->id] = $price > 0 ? $price : null;
+                $salesVal = (float) $line->qty * $price;
+                $weights[$line->id] = $salesVal;
+                $totalSalesValue += $salesVal;
+            }
+
+            // Fallback to proportional qty when all targets have no selling price (e.g. raw materials)
+            if ($totalSalesValue <= 0) {
+                foreach ($targetLines as $line) {
+                    $weights[$line->id] = (float) $line->qty;
+                }
+            }
+        }
+
+        $totalWeight = array_sum($weights);
+        if ($totalWeight <= 0) {
+            $count = max(1, $targetLines->count());
+            foreach ($targetLines as $line) {
+                $weights[$line->id] = 1.0;
+            }
+            $totalWeight = (float) $count;
+        }
+
+        // Largest-weight line absorbs rounding residual so sum(target total_cost) === totalSourceCost
+        $maxLineId = $targetLines->first()->id;
+        $maxWeight = -1.0;
+        foreach ($weights as $lineId => $weight) {
+            if ($weight > $maxWeight) {
+                $maxWeight = $weight;
+                $maxLineId = $lineId;
+            }
+        }
+
+        $allocations = [];
+        $allocatedSum = 0.0;
+
+        foreach ($targetLines as $line) {
+            if ($line->id === $maxLineId) {
+                continue;
+            }
+            $ratio = $weights[$line->id] / $totalWeight;
+            $cost = round($totalSourceCost * $ratio, 4);
+            $allocatedSum += $cost;
+            $qty = (float) $line->qty;
+            $allocations[$line->id] = [
+                'ratio' => round($ratio, 6),
+                'total_cost' => $cost,
+                'unit_cost' => $qty > 0 ? ($cost / $qty) : 0.0,
+                'reference_price' => $referencePrices[$line->id],
+            ];
+        }
+
+        $maxLine = $targetLines->firstWhere('id', $maxLineId);
+        $maxRatio = $weights[$maxLineId] / $totalWeight;
+        $maxCost = max(0.0, round($totalSourceCost - $allocatedSum, 4));
+        $maxQty = (float) $maxLine->qty;
+
+        $allocations[$maxLineId] = [
+            'ratio' => round($maxRatio, 6),
+            'total_cost' => $maxCost,
+            'unit_cost' => $maxQty > 0 ? ($maxCost / $maxQty) : 0.0,
+            'reference_price' => $referencePrices[$maxLineId],
+        ];
+
+        return [
+            'yield_percentage' => $yieldPercentage,
+            'allocations' => $allocations,
+        ];
+    }
+
+    /**
+     * Resolve effective selling prices in a single batch query for PSAK 14 sales_value allocation.
+     *
+     * @param  Collection<int, StockConversionLine>  $targetLines
+     * @return array<string, float>
+     */
+    protected function resolveOutletSellingPricesForLines(Collection $targetLines, string $outletId): array
+    {
+        $productIds = $targetLines
+            ->map(fn (StockConversionLine $line) => $line->inventoryItem?->productItem?->product_id)
+            ->filter()
+            ->unique()
+            ->values();
+
+        if ($productIds->isEmpty()) {
+            return [];
+        }
+
+        $prices = ProductPrice::query()
+            ->whereIn('product_id', $productIds)
+            ->where(function ($q) use ($outletId) {
+                $q->where('outlet_id', $outletId)->orWhereNull('outlet_id');
+            })
+            ->get(['product_id', 'product_item_id', 'outlet_id', 'amount']);
+
+        $byProduct = $prices->groupBy('product_id');
+        $resolved = [];
+
+        foreach ($targetLines as $line) {
+            $productItem = $line->inventoryItem?->productItem;
+            if (! $productItem || ! $productItem->product_id) {
+                $resolved[$line->inventory_item_id] = 0.0;
+
+                continue;
+            }
+
+            $productPrices = $byProduct->get($productItem->product_id, collect());
+            $itemPrices = $productPrices->where('product_item_id', $productItem->id);
+            $basePrices = $productPrices->whereNull('product_item_id');
+
+            $winning = $itemPrices->firstWhere('outlet_id', $outletId)
+                ?? $itemPrices->firstWhere('outlet_id', null)
+                ?? $basePrices->firstWhere('outlet_id', $outletId)
+                ?? $basePrices->firstWhere('outlet_id', null);
+
+            $resolved[$line->inventory_item_id] = (float) ($winning?->amount ?? 0.0);
+        }
+
+        return $resolved;
     }
 
     /**

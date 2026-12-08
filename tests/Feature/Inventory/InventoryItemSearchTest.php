@@ -549,4 +549,41 @@ class InventoryItemSearchTest extends TestCase
         $this->assertNotEmpty($response->json());
         $this->assertEquals(42, $response->json('0.current_stock'));
     }
+
+    public function test_untracked_items_are_excluded_from_purchase_supplier_and_internal_search(): void
+    {
+        // Disable tracking on product_item while keeping inventory_items.is_active = true
+        // to ensure strict product_items.track_inventory enforcement.
+        $this->prodSugar->update(['track_inventory' => false]);
+
+        $supplier = Supplier::create([
+            'business_id' => $this->business->id,
+            'name' => 'Search Guard Supplier',
+            'is_active' => true,
+        ]);
+
+        // 1. Purchase search-items
+        $purchaseRes = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/inventories/purchases/search-items?search=SKU-SUGAR")
+            ->assertOk();
+        $this->assertEmpty($purchaseRes->json());
+
+        // 2. Supplier search-items
+        $supplierRes = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/inventories/suppliers/search-items?supplier_id={$supplier->id}&search=SKU-SUGAR")
+            ->assertOk();
+        $this->assertEmpty($supplierRes->json());
+
+        // 3. Internal search (Adjustment / Transfer)
+        $internalRes = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/api/internal/inventory-items/search?query=SKU-SUGAR")
+            ->assertOk();
+        $this->assertEmpty($internalRes->json('data'));
+
+        // 4. Internal partial (Stock Opname)
+        $partialRes = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/api/internal/inventory-items/partial?search=SKU-SUGAR")
+            ->assertOk();
+        $this->assertEmpty($partialRes->json('data'));
+    }
 }

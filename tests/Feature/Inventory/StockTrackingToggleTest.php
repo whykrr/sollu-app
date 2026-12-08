@@ -21,6 +21,8 @@ use App\Models\Uom;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia;
+use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
 class StockTrackingToggleTest extends TestCase
@@ -205,5 +207,75 @@ class StockTrackingToggleTest extends TestCase
             ]);
 
         $jsonResponse->assertForbidden();
+    }
+
+    public function test_stock_index_hides_untracked_items_by_default_and_shows_them_under_untracked_filter(): void
+    {
+        config(['inertia.testing.page_paths' => [
+            resource_path('js/Pages'),
+            resource_path('js/Pages/App'),
+        ]]);
+
+        setPermissionsTeamId($this->business->id);
+        Permission::findOrCreate(PermissionEnum::INVENTORY_VIEW->value, 'business');
+        $this->user->givePermissionTo(PermissionEnum::INVENTORY_VIEW->value);
+
+        // Create a second active & tracked item
+        $trackedProduct = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Matcha Powder',
+            'product_type' => 'basic',
+            'track_inventory' => true,
+            'has_variants' => false,
+            'is_active' => true,
+        ]);
+
+        $trackedProductItem = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $trackedProduct->id,
+            'name' => 'Matcha Powder',
+            'sku' => 'SKU-MATCHA-001',
+            'item_type' => 'variant_sku',
+            'track_inventory' => true,
+            'price' => 20000,
+            'is_active' => true,
+        ]);
+
+        $trackedInventoryItem = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $trackedProductItem->id,
+            'name' => 'Matcha Powder',
+            'uom_id' => $this->uom->id,
+            'is_active' => true,
+        ]);
+
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $trackedInventoryItem->id,
+            'current_stock' => 10,
+        ]);
+
+        // 1. Default view (Aktif): only Matcha Powder should appear; Kopi Arabika (untracked) must NOT appear
+        $defaultRes = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/inventories/items");
+
+        $defaultRes->assertOk();
+        $defaultRes->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Inventory/Stock/Index')
+            ->has('stocks.data', 1)
+            ->where('stocks.data.0.inventory_item_id', $trackedInventoryItem->id)
+        );
+
+        // 2. Untracked filter (?tracking_status=untracked): only Kopi Arabika appears
+        $untrackedRes = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/inventories/items?tracking_status=untracked");
+
+        $untrackedRes->assertOk();
+        $untrackedRes->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Inventory/Stock/Index')
+            ->has('stocks.data', 1)
+            ->where('stocks.data.0.inventory_item_id', $this->inventoryItem->id)
+        );
     }
 }

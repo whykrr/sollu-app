@@ -114,7 +114,7 @@ class PosTransactionController extends Controller
             return Response::json($transactions);
         }
 
-        return Inertia::render('Sales/Pos/Index', [
+        return Inertia::render('Transactions/Pos/Index', [
             'transactions' => $transactions,
             'filters' => $filters,
             'params' => $filters,

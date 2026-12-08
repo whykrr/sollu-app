@@ -56,6 +56,25 @@ class StockConversionController extends Controller
         return $this->successResponse($result, 'Daftar barang berhasil diambil.');
     }
 
+    public function resolveFactors(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'actor_id' => ['nullable', 'uuid'],
+            'source_inventory_item_id' => ['required', 'uuid'],
+            'target_inventory_item_ids' => ['required', 'array', 'min:1'],
+            'target_inventory_item_ids.*' => ['required', 'uuid'],
+        ]);
+
+        $result = $this->service->resolveConversionFactorsForDevice(
+            device: $request->user(),
+            sourceId: (string) $validated['source_inventory_item_id'],
+            targetIds: $validated['target_inventory_item_ids'],
+            actorId: isset($validated['actor_id']) ? (string) $validated['actor_id'] : null,
+        );
+
+        return $this->successResponse($result, 'Faktor rasio konversi berhasil diambil.');
+    }
+
     public function show(Request $request, string $id): JsonResponse
     {
         $actorId = $request->query('actor_id');

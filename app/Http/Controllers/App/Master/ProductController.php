@@ -29,6 +29,7 @@ use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -100,6 +101,36 @@ class ProductController extends Controller
     {
         $this->authorize(PermissionEnum::PRODUCT_VIEW->value);
 
+        $rawMaterialItems = ProductItem::currentBusiness()
+            ->where('item_type', 'raw_material')
+            ->where('is_active', true)
+            ->select(['id', 'name', 'uom_id'])
+            ->with('uom:id,name')
+            ->orderBy('name')
+            ->get();
+
+        $avgCostsByProductItem = collect();
+        if ($rawMaterialItems->isNotEmpty()) {
+            $avgCostsByProductItem = DB::table('inventory_balances')
+                ->join('inventory_items', 'inventory_items.id', '=', 'inventory_balances.inventory_item_id')
+                ->where('inventory_balances.business_id', auth()->user()->business_id)
+                ->whereIn('inventory_items.product_item_id', $rawMaterialItems->pluck('id')->all())
+                ->groupBy('inventory_items.product_item_id')
+                ->select('inventory_items.product_item_id', DB::raw('AVG(inventory_balances.average_cost) as avg_cost'))
+                ->pluck('avg_cost', 'product_item_id');
+        }
+
+        $rawMaterials = $rawMaterialItems->map(fn (ProductItem $item) => [
+            'id' => $item->id,
+            'name' => $item->name,
+            'uom_id' => $item->uom_id,
+            'uom' => $item->relationLoaded('uom') && $item->uom ? [
+                'id' => $item->uom->id,
+                'name' => $item->uom->name,
+            ] : null,
+            'avg_cost' => (float) ($avgCostsByProductItem->get($item->id) ?? 0),
+        ])->values();
+
         return response()->json([
             'categories' => ProductCategory::currentBusiness()->select('id', 'name')->orderBy('name')->get(),
             'outlets' => Outlet::currentBusiness()->active()->select('id', 'name')->orderBy('name')->get(),
@@ -110,18 +141,7 @@ class ProductController extends Controller
             'inventoryItems' => [],
             'baseProducts' => [],
             'uoms' => Uom::where('status', 'active')->orderBy('name')->select('id', 'name', 'code')->get(),
-            'rawMaterials' => ProductItem::currentBusiness()
-                ->where('item_type', 'raw_material')
-                ->where('is_active', true)
-                ->select(['id', 'product_id', 'business_id', 'name', 'uom_id'])
-                ->with([
-                    'uom:id,name',
-                    'inventoryItem' => function ($q) {
-                        $q->select(['id', 'product_item_id', 'business_id'])
-                            ->with('balances:id,inventory_item_id,outlet_id,average_cost');
-                    },
-                ])
-                ->get(),
+            'rawMaterials' => $rawMaterials,
         ]);
     }
 
@@ -159,7 +179,9 @@ class ProductController extends Controller
                     'is_active',
                 ])->with([
                     'uom:id,name',
-                    'inventoryItem:id,product_item_id,business_id,minimum_stock',
+                    'inventoryItem' => fn ($invQ) => $invQ
+                        ->without('productItem')
+                        ->select(['id', 'product_item_id', 'business_id', 'minimum_stock']),
                 ]);
             },
             'images:id,product_id,product_item_id,image_url,sort_order',

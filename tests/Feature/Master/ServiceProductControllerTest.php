@@ -24,6 +24,7 @@ use App\Services\App\Master\ProductTransferLockService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -939,5 +940,51 @@ class ServiceProductControllerTest extends TestCase
 
         $lockService->release($this->business->id);
         $this->assertNull($lockService->getActiveJob($this->business->id));
+    }
+
+    public function test_show_endpoint_returns_service_details_with_bounded_queries(): void
+    {
+        $category = ProductCategory::create([
+            'business_id' => $this->business->id,
+            'name' => 'Perawatan Rambut',
+        ]);
+        $outlet = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Salon Cabang A',
+            'is_active' => true,
+        ]);
+
+        $service = Product::create([
+            'business_id' => $this->business->id,
+            'product_category_id' => $category->id,
+            'product_type' => ProductTypeEnum::SERVICE->value,
+            'name' => 'Potong & Cuci',
+            'code' => 'SRV-SHW-01',
+            'is_show' => true,
+            'sellable' => true,
+        ]);
+        $service->prices()->create(['amount' => 65000]);
+        $service->outlets()->attach($outlet->id, ['is_enabled' => true, 'is_available' => true]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $response = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/master/services/{$service->id}");
+
+        $queries = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.id', $service->id)
+            ->assertJsonPath('data.name', 'Potong & Cuci')
+            ->assertJsonPath('data.category.name', 'Perawatan Rambut')
+            ->assertJsonPath('data.prices.0.amount', 65000)
+            ->assertJsonPath('data.outlets.0.id', $outlet->id);
+
+        $movementSelects = $queries->filter(
+            fn ($sql) => str_contains($sql, 'from "inventory_movements"')
+        );
+        $this->assertCount(0, $movementSelects);
     }
 }

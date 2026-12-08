@@ -127,7 +127,7 @@ class TransactionController extends Controller
             ], 422);
         }
 
-        if (! in_array($transaction->status, [TransactionStatus::Completed, TransactionStatus::Paid], true)
+        if ($transaction->status !== TransactionStatus::Completed
             && ! in_array($transaction->status?->value, ['completed', 'paid'], true)) {
             return response()->json([
                 'status' => 'error',
@@ -158,6 +158,7 @@ class TransactionController extends Controller
             ], 422);
         }
 
+        $supervisor = null;
         $causer = null;
         if (! empty($supervisorId)) {
             $supervisor = User::where('id', $supervisorId)
@@ -221,7 +222,9 @@ class TransactionController extends Controller
             $transaction,
             $causer,
             $data['reason'],
-            $data['notes'] ?? null
+            $data['notes'] ?? null,
+            $supervisor,
+            $supervisorPin
         );
 
         return response()->json([

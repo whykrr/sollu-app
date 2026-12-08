@@ -19,10 +19,13 @@ use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\StockConversion;
+use App\Models\Inventory\StockConversionLine;
+use App\Models\Master\ProductPrice;
 use App\Models\Outlet;
 use App\Models\User;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockConversionService;
+use App\Services\App\Inventory\StockConversionTemplateService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
@@ -36,7 +39,8 @@ use Illuminate\Validation\ValidationException;
 class StockConversionController extends Controller
 {
     public function __construct(
-        protected StockConversionService $conversionService
+        protected StockConversionService $conversionService,
+        protected StockConversionTemplateService $templateService
     ) {}
 
     public function index(IndexStockConversionRequest $request, InventorySodService $sodService)
@@ -55,7 +59,7 @@ class StockConversionController extends Controller
         );
 
         $filterData = array_merge(
-            $request->only(['search', 'status', 'conversion_mode', 'scope', 'conversion_type', 'outlet_id']),
+            $request->only(['search', 'status', 'conversion_kind', 'conversion_mode', 'scope', 'conversion_type', 'outlet_id']),
             [
                 'preset' => $dateRange['preset'],
                 'date_from' => $dateRange['start_date'],
@@ -75,16 +79,19 @@ class StockConversionController extends Controller
                 'stock_conversions.from_outlet_id',
                 'stock_conversions.to_outlet_id',
                 'stock_conversions.conversion_number',
+                'stock_conversions.conversion_type',
                 'stock_conversions.conversion_mode',
+                'stock_conversions.allocation_method',
                 'stock_conversions.status',
                 'stock_conversions.requires_approval',
+                'stock_conversions.yield_percentage',
                 'stock_conversions.created_by',
                 'stock_conversions.created_at',
                 'from_outlets.name as _from_outlet_name',
                 'to_outlets.name as _to_outlet_name',
                 'creators.name as _creator_name',
             ])
-            ->withCount('items')
+            ->withCount(['items', 'lines'])
             ->filters($filterData)
             ->sortable($sort, $direction)
             ->paginate($request->input('per_page', 20))
@@ -249,6 +256,8 @@ class StockConversionController extends Controller
 
         $selectColumns = [
             'inventory_items.id',
+            'inventory_items.product_item_id',
+            'product_items.product_id',
             DB::raw('COALESCE(inventory_items.name, product_items.name) as name'),
             'product_items.sku',
             'products.code as product_code',
@@ -271,11 +280,34 @@ class StockConversionController extends Controller
             ->limit($limit)
             ->get();
 
-        $items->transform(function ($item) use ($outletId, $canViewHpp) {
+        $pricesByProduct = collect();
+        if ($outletId !== '' && $items->isNotEmpty()) {
+            $productIds = $items->pluck('product_id')->filter()->unique()->values();
+            if ($productIds->isNotEmpty()) {
+                $pricesByProduct = ProductPrice::query()
+                    ->whereIn('product_id', $productIds)
+                    ->where(function ($q) use ($outletId) {
+                        $q->where('outlet_id', $outletId)->orWhereNull('outlet_id');
+                    })
+                    ->get(['product_id', 'product_item_id', 'outlet_id', 'amount'])
+                    ->groupBy('product_id');
+            }
+        }
+
+        $items->transform(function ($item) use ($outletId, $canViewHpp, $pricesByProduct) {
             $item->code = filled($item->sku) ? $item->sku : ($item->product_code ?: null);
 
             if ($outletId !== '') {
                 $item->current_stock = (float) ($item->current_stock ?? 0);
+
+                $productPrices = $item->product_id ? $pricesByProduct->get($item->product_id, collect()) : collect();
+                $itemPrices = $productPrices->where('product_item_id', $item->product_item_id);
+                $basePrices = $productPrices->whereNull('product_item_id');
+                $winningPrice = $itemPrices->firstWhere('outlet_id', $outletId)
+                    ?? $itemPrices->firstWhere('outlet_id', null)
+                    ?? $basePrices->firstWhere('outlet_id', $outletId)
+                    ?? $basePrices->firstWhere('outlet_id', null);
+                $item->selling_price = (float) ($winningPrice?->amount ?? 0.0);
 
                 if ($canViewHpp) {
                     $avg = (float) ($item->average_cost ?? 0);
@@ -284,10 +316,34 @@ class StockConversionController extends Controller
                 }
             }
 
+            unset($item->product_item_id, $item->product_id);
+
             return $item;
         });
 
         return response()->json(['data' => $items]);
+    }
+
+    /**
+     * Batch-resolve 1:1 conversion factors for One-to-Many target items from existing 1:1 templates.
+     */
+    public function resolveFactors(Request $request): JsonResponse
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_CONVERSION_VIEW->value);
+
+        $validated = $request->validate([
+            'source_inventory_item_id' => ['required', 'uuid'],
+            'target_inventory_item_ids' => ['required', 'array', 'min:1'],
+            'target_inventory_item_ids.*' => ['required', 'uuid'],
+        ]);
+
+        $factors = $this->templateService->resolveConversionFactorsForSource(
+            businessId: Auth::user()->business_id,
+            sourceId: $validated['source_inventory_item_id'],
+            targetIds: $validated['target_inventory_item_ids'],
+        );
+
+        return response()->json(['data' => $factors]);
     }
 
     public function store(StoreStockConversionRequest $request): RedirectResponse
@@ -325,6 +381,7 @@ class StockConversionController extends Controller
         // Hydrate live source & target stock in a single batched InventoryBalance query
         $allItemIds = $conversion->items
             ->flatMap(fn ($item) => [$item->source_inventory_item_id, $item->target_inventory_item_id])
+            ->merge($conversion->lines->pluck('inventory_item_id'))
             ->unique()
             ->values();
 
@@ -351,6 +408,21 @@ class StockConversionController extends Controller
                 $item->setAttribute('current_source_cost', $avg > 0 ? $avg : (float) ($srcBal?->last_cost ?? 0));
             } else {
                 $item->makeHidden(['source_unit_cost', 'total_source_cost', 'target_unit_cost']);
+            }
+        });
+
+        $conversion->lines->each(function (StockConversionLine $line) use ($balancesByOutletItem, $conversion, $canViewHpp) {
+            $roleValue = $line->role instanceof \BackedEnum ? $line->role->value : (string) $line->role;
+            $outletId = $roleValue === 'source' ? $conversion->from_outlet_id : $conversion->to_outlet_id;
+            $bal = $balancesByOutletItem->get($outletId.':'.$line->inventory_item_id);
+
+            $line->setAttribute('current_stock', (float) ($bal?->current_stock ?? 0));
+
+            if ($canViewHpp) {
+                $avg = (float) ($bal?->average_cost ?? 0);
+                $line->setAttribute('current_cost', $avg > 0 ? $avg : (float) ($bal?->last_cost ?? 0));
+            } else {
+                $line->makeHidden(['unit_cost', 'total_cost']);
             }
         });
 
@@ -540,10 +612,14 @@ class StockConversionController extends Controller
         $conversion->setRelation('receiver', $conversion->received_by ? $users->get($conversion->received_by) : null);
         $conversion->setRelation('voidedBy', $conversion->voided_by ? $users->get($conversion->voided_by) : null);
 
-        $conversion->load($withTemplates ? ['items.template:id,name,source_inventory_item_id,target_inventory_item_id,source_qty,target_qty,is_bidirectional'] : ['items']);
+        $relations = $withTemplates
+            ? ['items.template:id,name,source_inventory_item_id,target_inventory_item_id,source_qty,target_qty,is_bidirectional', 'lines', 'template:id,name,template_type,allocation_method']
+            : ['items', 'lines', 'template:id,name,template_type,allocation_method'];
+        $conversion->load($relations);
 
         $allItemIds = $conversion->items
             ->flatMap(fn ($item) => [$item->source_inventory_item_id, $item->target_inventory_item_id])
+            ->merge($conversion->lines->pluck('inventory_item_id'))
             ->unique()
             ->values();
 
@@ -566,6 +642,10 @@ class StockConversionController extends Controller
         $conversion->items->each(function ($item) use ($inventoryItems) {
             $item->setRelation('sourceInventoryItem', $inventoryItems->get($item->source_inventory_item_id));
             $item->setRelation('targetInventoryItem', $inventoryItems->get($item->target_inventory_item_id));
+        });
+
+        $conversion->lines->each(function (StockConversionLine $line) use ($inventoryItems) {
+            $line->setRelation('inventoryItem', $inventoryItems->get($line->inventory_item_id));
         });
     }
 }

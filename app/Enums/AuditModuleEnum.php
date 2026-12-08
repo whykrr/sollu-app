@@ -15,7 +15,7 @@ enum AuditModuleEnum: string
     public function label(): string
     {
         return match ($this) {
-            self::POS => 'Penjualan & Kasir',
+            self::POS => 'Transaksi & Kasir',
             self::PRODUCTS => 'Produk & Menu',
             self::INVENTORY => 'Inventori & Rantai Pasok',
             self::PROMOTIONS => 'Promosi & Pelanggan',

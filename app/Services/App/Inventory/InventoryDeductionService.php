@@ -18,12 +18,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
     public function deductFromTransaction(Transaction $transaction): void
     {
         DB::transaction(function () use ($transaction) {
-            $transaction->loadMissing([
-                'items.inventoryItem',
-                'items.product.inventoryItems',
-                'items.product.activeRecipe.items.productItem.inventoryItem',
-                'outlet.business',
-            ]);
+            $this->loadTransactionInventoryContext($transaction);
 
             $outlet = $transaction->outlet;
             $business = $outlet?->business ?? Business::find($transaction->business_id ?? auth()->user()?->business_id);
@@ -167,7 +162,9 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                 $unitCogs = $itemQty > 0 ? ($itemTotalCogs / $itemQty) : 0.0;
                 $item->unit_cogs = $unitCogs;
                 $item->cogs_amount = $itemTotalCogs;
-                $item->save();
+                if ($item->isDirty(['unit_cogs', 'cogs_amount'])) {
+                    $item->save();
+                }
             }
         });
     }
@@ -175,12 +172,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
     public function restoreFromTransaction(Transaction $transaction): void
     {
         DB::transaction(function () use ($transaction) {
-            $transaction->loadMissing([
-                'items.inventoryItem',
-                'items.product.inventoryItems',
-                'items.product.activeRecipe.items.productItem.inventoryItem',
-                'outlet.business',
-            ]);
+            $this->loadTransactionInventoryContext($transaction);
 
             $outlet = $transaction->outlet;
             $business = $outlet?->business ?? Business::find($transaction->business_id ?? auth()->user()?->business_id);
@@ -321,5 +313,38 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                 }
             }
         });
+    }
+
+    private function loadTransactionInventoryContext(Transaction $transaction): void
+    {
+        $transaction->loadMissing([
+            'items.product:id,business_id,product_type,track_inventory,has_recipe,has_variant',
+            'outlet.business',
+        ]);
+
+        $itemsWithInvId = $transaction->items->filter(fn ($item) => ! empty($item->inventory_item_id));
+        if ($itemsWithInvId->isNotEmpty()) {
+            $itemsWithInvId->loadMissing('inventoryItem');
+        }
+
+        $productsWithRecipe = $transaction->items
+            ->pluck('product')
+            ->filter(fn ($product) => $product && $product->has_recipe)
+            ->unique('id')
+            ->values();
+
+        if ($productsWithRecipe->isNotEmpty()) {
+            $productsWithRecipe->loadMissing('activeRecipe.items.productItem.inventoryItem');
+        }
+
+        $productsNeedingFallback = $transaction->items
+            ->filter(fn ($item) => empty($item->inventory_item_id) && $item->product && $item->product->track_inventory && ! $item->product->has_recipe)
+            ->pluck('product')
+            ->unique('id')
+            ->values();
+
+        if ($productsNeedingFallback->isNotEmpty()) {
+            $productsNeedingFallback->loadMissing('inventoryItems');
+        }
     }
 }

@@ -6,6 +6,7 @@ namespace App\Http\Requests\API\V2\POS\StockConversion;
 
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
+use App\Enums\StockConversionType;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -22,6 +23,7 @@ class ListPosStockConversionsRequest extends FormRequest
             'actor_id' => ['nullable', 'uuid'],
             'search' => ['nullable', 'string', 'max:120'],
             'status' => ['nullable', 'string', Rule::in(array_column(StockConversionStatus::cases(), 'value'))],
+            'conversion_kind' => ['nullable', 'string', Rule::in(array_column(StockConversionType::cases(), 'value'))],
             'conversion_mode' => ['nullable', 'string', Rule::in(array_column(StockConversionMode::cases(), 'value'))],
             'conversion_type' => ['nullable', 'string', Rule::in(['all', 'intra', 'outgoing', 'incoming'])],
             'date_from' => ['nullable', 'date'],

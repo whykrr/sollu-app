@@ -11,7 +11,9 @@ use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Settings\UpdateSalesSettingRequest;
 use App\Models\Outlet;
+use App\Services\App\CashFlow\CashFlowSettingResolver;
 use App\Services\App\Outlet\ManageOutletSettingService;
+use App\Services\App\SalesInvoice\SalesInvoiceSettingResolver;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,7 +23,9 @@ use Inertia\Response;
 class SalesSettingController extends Controller
 {
     public function __construct(
-        protected ManageOutletSettingService $settingService
+        protected ManageOutletSettingService $settingService,
+        protected SalesInvoiceSettingResolver $invoiceSettingResolver,
+        protected CashFlowSettingResolver $cashFlowSettingResolver,
     ) {}
 
     public function index(Request $request): Response
@@ -45,13 +49,6 @@ class SalesSettingController extends Controller
 
         $targetOutlet = $outlets->firstWhere('id', $selectedOutletId) ?? $outlets->first();
 
-        $salesSettings = [
-            'allow_negative_stock_b2b' => false,
-            'allow_custom_price_b2b' => true,
-            'default_due_days_b2b' => 14,
-            'b2b_invoice_prefix' => 'INV',
-        ];
-
         $posSettings = [
             'enable_supervisor_pin' => false,
             'allow_negative_stock' => true,
@@ -70,13 +67,19 @@ class SalesSettingController extends Controller
         ];
 
         $receiptSetting = null;
+        $salesInvoiceSettings = [];
+        $cashFlowSettings = [];
 
         if ($targetOutlet) {
-            $settings = $targetOutlet->settings()
-                ->whereIn('category', ['sales', 'pos', 'financial', 'receipt'])
+            $allSettings = $targetOutlet->settings()
+                ->whereIn('category', ['sales', 'pos', 'financial', 'receipt', 'sales_invoice', 'cash_flow'])
                 ->get();
 
-            foreach ($settings as $setting) {
+            $targetOutlet->setRelation('settings', $allSettings);
+            $salesInvoiceSettings = $this->invoiceSettingResolver->resolve($targetOutlet);
+            $cashFlowSettings = $this->cashFlowSettingResolver->resolve($targetOutlet);
+
+            foreach ($allSettings as $setting) {
                 if ($setting->category === 'pos') {
                     if ($setting->key === 'enable_supervisor_pin') {
                         $posSettings['enable_supervisor_pin'] = filter_var($setting->value, FILTER_VALIDATE_BOOLEAN);
@@ -95,12 +98,6 @@ class SalesSettingController extends Controller
                 } elseif ($setting->category === 'sales') {
                     if ($setting->key === 'allow_negative_stock') {
                         $posSettings['allow_negative_stock'] = filter_var($setting->value, FILTER_VALIDATE_BOOLEAN);
-                    } elseif ($setting->key === 'allow_negative_stock_b2b' || $setting->key === 'allow_custom_price_b2b') {
-                        $salesSettings[$setting->key] = filter_var($setting->value, FILTER_VALIDATE_BOOLEAN);
-                    } elseif ($setting->key === 'default_due_days_b2b') {
-                        $salesSettings[$setting->key] = (int) $setting->value;
-                    } elseif ($setting->key === 'b2b_invoice_prefix') {
-                        $salesSettings[$setting->key] = (string) ($setting->value ?? 'INV');
                     }
                 } elseif ($setting->category === 'financial') {
                     if ($setting->key === 'tax') {
@@ -124,7 +121,7 @@ class SalesSettingController extends Controller
 
         $requestedTab = $request->query('tab');
         $initialTab = 'pos';
-        if ($requestedTab && in_array($requestedTab, ['pos', 'tax', 'receipt', 'b2b'], true)) {
+        if ($requestedTab && in_array($requestedTab, ['pos', 'tax', 'receipt', 'invoices', 'cash_flow'], true)) {
             $initialTab = $requestedTab;
         } elseif (! $user->can(PermissionEnum::SETTING_SALES->value)) {
             if ($user->can(PermissionEnum::SETTING_TAX->value)) {
@@ -137,7 +134,8 @@ class SalesSettingController extends Controller
         return Inertia::render('Settings/Sales/Index', [
             'outlets' => $outlets,
             'selectedOutlet' => $targetOutlet,
-            'salesSettings' => $salesSettings,
+            'salesInvoiceSettings' => $salesInvoiceSettings,
+            'cashFlowSettings' => $cashFlowSettings,
             'posSettings' => $posSettings,
             'taxSettings' => $taxSettings,
             'receiptSetting' => $receiptSetting,
@@ -151,99 +149,93 @@ class SalesSettingController extends Controller
         $validated = $request->validated();
         $outletId = $validated['outlet_id'];
 
-        $outlet = Outlet::where('business_id', $request->user()->business_id)
+        $outlet = Outlet::with('business')
+            ->where('business_id', $request->user()->business_id)
             ->findOrFail($outletId);
 
         $settingsArray = [];
 
-        // Save POS settings if present
+        // 1. POS settings
         if (array_key_exists('enable_supervisor_pin', $validated)) {
             $isSupervisorPin = (bool) $validated['enable_supervisor_pin'];
             if ($isSupervisorPin && ! $outlet->business?->hasFeature(FeatureEnum::DOUBLE_AUTHORIZATION)) {
                 abort(403, 'Fitur PIN Supervisor memerlukan paket langganan yang mendukung Otorisasi Ganda.');
             }
-            $settingsArray[] = [
-                'category' => 'pos',
-                'key' => 'enable_supervisor_pin',
-                'value' => $isSupervisorPin,
-            ];
+            $settingsArray[] = ['category' => 'pos', 'key' => 'enable_supervisor_pin', 'value' => $isSupervisorPin];
         }
 
         if (array_key_exists('allow_negative_stock', $validated)) {
-            $settingsArray[] = [
-                'category' => 'sales',
-                'key' => 'allow_negative_stock',
-                'value' => (bool) $validated['allow_negative_stock'],
-            ];
+            $settingsArray[] = ['category' => 'sales', 'key' => 'allow_negative_stock', 'value' => (bool) $validated['allow_negative_stock']];
         }
 
         if (array_key_exists('pos_order_types', $validated)) {
-            $settingsArray[] = [
-                'category' => 'pos',
-                'key' => 'pos_order_types',
-                'value' => array_values($validated['pos_order_types']),
-            ];
+            $settingsArray[] = ['category' => 'pos', 'key' => 'pos_order_types', 'value' => array_values($validated['pos_order_types'])];
         }
 
         if (array_key_exists('retained_cash_policy', $validated)) {
-            $settingsArray[] = [
-                'category' => 'pos',
-                'key' => 'retained_cash_policy',
-                'value' => $validated['retained_cash_policy'],
-            ];
+            $settingsArray[] = ['category' => 'pos', 'key' => 'retained_cash_policy', 'value' => $validated['retained_cash_policy']];
         }
 
         if (array_key_exists('default_retained_cash_amount', $validated)) {
-            $settingsArray[] = [
-                'category' => 'pos',
-                'key' => 'default_retained_cash_amount',
-                'value' => max(0.0, (float) $validated['default_retained_cash_amount']),
-            ];
+            $settingsArray[] = ['category' => 'pos', 'key' => 'default_retained_cash_amount', 'value' => max(0.0, (float) $validated['default_retained_cash_amount'])];
         }
 
         if (array_key_exists('blind_close_shift', $validated)) {
-            $settingsArray[] = [
-                'category' => 'pos',
-                'key' => 'blind_close_shift',
-                'value' => (bool) $validated['blind_close_shift'],
-            ];
+            $settingsArray[] = ['category' => 'pos', 'key' => 'blind_close_shift', 'value' => (bool) $validated['blind_close_shift']];
         }
 
-        // Save B2B Invoice settings if present
-        if (array_key_exists('allow_negative_stock_b2b', $validated)) {
-            $settingsArray[] = [
-                'category' => 'sales',
-                'key' => 'allow_negative_stock_b2b',
-                'value' => (bool) $validated['allow_negative_stock_b2b'],
-            ];
+        // 2. Sales Invoice settings (Feature Gated: SALES_INVOICE)
+        if (isset($validated['sales_invoice']) && is_array($validated['sales_invoice'])) {
+            if (! $outlet->business?->hasFeature(FeatureEnum::SALES_INVOICE)) {
+                abort(403, 'Fitur Faktur Penjualan tidak aktif pada paket atau personalisasi fitur bisnis ini.');
+            }
+
+            foreach ($validated['sales_invoice'] as $key => $val) {
+                if ($key === 'invoice_prefix') {
+                    $val = strtoupper(trim((string) ($val ?: 'INV')));
+                } elseif (in_array($key, ['require_customer', 'allow_negative_stock', 'allow_custom_price', 'allow_below_cogs_with_approval', 'auto_apply_outlet_tax', 'require_approval', 'show_signature_block', 'enable_delivery_note'], true)) {
+                    $val = (bool) $val;
+                } elseif ($key === 'default_due_days') {
+                    $val = max(0, (int) $val);
+                } elseif ($key === 'approval_threshold_amount') {
+                    $val = max(0.0, (float) $val);
+                }
+
+                $settingsArray[] = [
+                    'category' => 'sales_invoice',
+                    'key' => $key,
+                    'value' => $val,
+                ];
+            }
         }
 
-        if (array_key_exists('allow_custom_price_b2b', $validated)) {
-            $settingsArray[] = [
-                'category' => 'sales',
-                'key' => 'allow_custom_price_b2b',
-                'value' => (bool) $validated['allow_custom_price_b2b'],
-            ];
-        }
+        // 3. Cash Flow settings (Feature Gated: CASH_FLOW)
+        if (isset($validated['cash_flow']) && is_array($validated['cash_flow'])) {
+            if (! $outlet->business?->hasFeature(FeatureEnum::CASH_FLOW)) {
+                abort(403, 'Fitur Kas & Arus Kas tidak aktif pada paket atau personalisasi fitur bisnis ini.');
+            }
 
-        if (array_key_exists('default_due_days_b2b', $validated)) {
-            $settingsArray[] = [
-                'category' => 'sales',
-                'key' => 'default_due_days_b2b',
-                'value' => (int) $validated['default_due_days_b2b'],
-            ];
-        }
+            foreach ($validated['cash_flow'] as $key => $val) {
+                if ($key === 'cash_flow_prefix') {
+                    $val = strtoupper(trim((string) ($val ?: 'KAS')));
+                } elseif (in_array($key, ['sync_shift_cash_logs', 'sync_shift_deposits', 'allow_link_to_active_shift', 'require_attachment', 'require_approval'], true)) {
+                    $val = (bool) $val;
+                } elseif (in_array($key, ['attachment_threshold_amount', 'approval_threshold_amount'], true)) {
+                    $val = max(0.0, (float) $val);
+                }
 
-        if (array_key_exists('b2b_invoice_prefix', $validated)) {
-            $settingsArray[] = [
-                'category' => 'sales',
-                'key' => 'b2b_invoice_prefix',
-                'value' => strtoupper(trim($validated['b2b_invoice_prefix'] ?? 'INV')),
-            ];
+                $settingsArray[] = [
+                    'category' => 'cash_flow',
+                    'key' => $key,
+                    'value' => $val,
+                ];
+            }
         }
 
         if (! empty($settingsArray)) {
             $this->settingService->upsertSettings($outlet, $settingsArray, $request->user());
+            SalesInvoiceSettingResolver::clearCache($outlet->id);
+            CashFlowSettingResolver::clearCache($outlet->id);
         }
 
         return redirect()->back()->with(

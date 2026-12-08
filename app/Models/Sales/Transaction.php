@@ -14,6 +14,7 @@ use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Models\User;
 use App\Trait\SortableModel;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -344,11 +345,11 @@ class Transaction extends Model
             )
             ->when(
                 $filters['start_date'] ?? null,
-                fn (Builder $q, $startDate) => $q->whereDate('transaction_date', '>=', $startDate)
+                fn (Builder $q, $startDate) => $q->where('transaction_date', '>=', Carbon::parse($startDate)->startOfDay())
             )
             ->when(
                 $filters['end_date'] ?? null,
-                fn (Builder $q, $endDate) => $q->whereDate('transaction_date', '<=', $endDate)
+                fn (Builder $q, $endDate) => $q->where('transaction_date', '<=', Carbon::parse($endDate)->endOfDay())
             );
     }
 }

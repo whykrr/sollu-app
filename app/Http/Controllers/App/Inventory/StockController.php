@@ -63,7 +63,9 @@ class StockController extends Controller
             ->join('inventory_items', 'inventory_balances.inventory_item_id', '=', 'inventory_items.id')
             ->join('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
             ->where('inventory_items.is_active', true)
-            ->where('product_items.track_inventory', true);
+            ->where('product_items.track_inventory', true)
+            ->where('product_items.is_active', true)
+            ->whereNull('product_items.deleted_at');
 
         // Single-query KPI aggregation
         $kpiSelect = 'COUNT(*) as total_rows, '.
@@ -81,7 +83,7 @@ class StockController extends Controller
                 ? (int) ($kpiStats->total_rows ?? 0)
                 : InventoryItem::where('business_id', $businessId)
                     ->where('is_active', true)
-                    ->whereHas('productItem', fn ($q) => $q->where('track_inventory', true))
+                    ->whereHas('productItem', fn ($q) => $q->where('track_inventory', true)->where('is_active', true))
                     ->count(),
             'total_nilai_stok' => $canViewCost ? (int) ($kpiStats->total_nilai_stok ?? 0) : null,
             'stok_menipis' => (int) ($kpiStats->stok_menipis ?? 0),
@@ -113,7 +115,7 @@ class StockController extends Controller
             'summary' => $summary,
             'canViewCost' => $canViewCost,
             'filters' => [
-                ...$request->only(['search', 'outlet_id', 'item_type', 'category_id', 'stock_status', 'is_active_only', 'in_stock_only']),
+                ...$request->only(['search', 'outlet_id', 'item_type', 'category_id', 'stock_status', 'tracking_status']),
                 'sort' => $requestedSort,
                 'direction' => $direction,
             ],
@@ -464,8 +466,19 @@ class StockController extends Controller
             }
         }
 
-        if ($request->boolean('is_active_only')) {
-            $stockQuery->where('inventory_items.is_active', true);
+        $trackingStatus = (string) $request->get('tracking_status', '');
+        $stockQuery->whereNull('product_items.deleted_at');
+
+        if ($trackingStatus === 'untracked') {
+            $stockQuery->where(function (Builder $q) {
+                $q->where('inventory_items.is_active', false)
+                    ->orWhere('product_items.track_inventory', false)
+                    ->orWhere('product_items.is_active', false);
+            });
+        } else {
+            $stockQuery->where('inventory_items.is_active', true)
+                ->where('product_items.track_inventory', true)
+                ->where('product_items.is_active', true);
         }
 
         if ($request->boolean('in_stock_only')) {

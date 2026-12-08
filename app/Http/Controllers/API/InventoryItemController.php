@@ -44,7 +44,12 @@ class InventoryItemController extends Controller
         }
 
         if ($request->has('track_inventory')) {
-            $query->where('product_items.track_inventory', $request->boolean('track_inventory'));
+            $trackInventory = $request->boolean('track_inventory');
+            $query->where('product_items.track_inventory', $trackInventory)
+                ->where('product_items.is_active', true)
+                ->whereNull('product_items.deleted_at');
+        } else {
+            $query->activeTrackedJoined();
         }
 
         $items = $query
@@ -82,8 +87,8 @@ class InventoryItemController extends Controller
 
         $query = InventoryItem::query()
             ->where('inventory_items.business_id', $businessId)
-            ->where('inventory_items.is_active', true)
             ->joinProductItem()
+            ->activeTrackedJoined()
             ->with(['uom', 'balances' => function ($q) use ($request) {
                 if ($request->query('outlet_id')) {
                     $q->where('outlet_id', $request->query('outlet_id'));

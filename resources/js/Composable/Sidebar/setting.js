@@ -87,11 +87,11 @@ export const getSettingSidebars = (enums = { FeatureEnum: {} }) => [
     },
     {
         type: 'item',
-        url: route('settings.sales.index'),
+        url: route('settings.transactions.index'),
         icon: faCashRegister,
-        label: 'Transaksi & Kasir',
+        label: 'Pengaturan Transaksi',
         permissions: ['setting.sales', 'transaction.view', 'setting.tax', 'setting.receipt'],
-        activeRoute: ['settings.sales', 'settings.taxes', 'settings.receipt'],
+        activeRoute: ['settings.transactions', 'settings.sales', 'settings.taxes', 'settings.receipt'],
     },
     {
         type: 'item',

@@ -6,11 +6,14 @@ use App\Constants\AuthorizationMessage;
 use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\FeatureEnum;
+use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
 use App\Models\Business;
 use App\Models\BusinessType;
+use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
+use App\Models\Inventory\InventoryMovement;
 use App\Models\Master\ModifierGroup;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
@@ -1431,5 +1434,154 @@ class ProductControllerTest extends TestCase
             fn ($sql) => str_contains($sql, 'from "inventory_movements"')
         );
         $this->assertCount(1, $movementSelects);
+    }
+
+    public function test_show_endpoint_aggregates_many_inventory_movements_in_single_bounded_query(): void
+    {
+        $uom = Uom::where('status', 'active')->firstOrFail();
+        $outletLocked = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Outlet Terkunci',
+            'is_active' => true,
+        ]);
+        $outletEditable = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Outlet Masih Bisa Edit',
+            'is_active' => true,
+        ]);
+
+        $createResponse = $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/master/products", [
+                'name' => 'Produk Multi Movement',
+                'code' => 'MLT-MOV-01',
+                'product_type' => 'basic',
+                'base_price' => 20000,
+                'track_inventory' => true,
+                'uom_id' => $uom->id,
+                'initial_stocks' => [
+                    ['outlet_id' => $outletLocked->id, 'qty' => 10, 'purchase_price' => 8000],
+                    ['outlet_id' => $outletEditable->id, 'qty' => 5, 'purchase_price' => 9000],
+                ],
+            ]);
+        $createResponse->assertSessionHasNoErrors();
+
+        $product = Product::where('code', 'MLT-MOV-01')->firstOrFail();
+        $invItem = $product->productItems()->firstOrFail()->inventoryItem()->firstOrFail();
+
+        for ($i = 0; $i < 15; $i++) {
+            InventoryMovement::create([
+                'business_id' => $this->business->id,
+                'outlet_id' => $outletLocked->id,
+                'inventory_item_id' => $invItem->id,
+                'movement_type' => InventoryMovementType::Sale,
+                'qty_change' => -1,
+                'stock_before' => 10 - $i,
+                'stock_after' => 9 - $i,
+                'cost' => 8000,
+                'unit_cost' => 8000,
+                'total_cost' => 8000,
+                'balance_value_after' => (9 - $i) * 8000,
+                'created_at' => now(),
+            ]);
+        }
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $response = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/master/products/{$product->id}");
+
+        $queries = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+
+        $response->assertStatus(200);
+
+        $movementSelects = $queries->filter(
+            fn ($sql) => str_contains($sql, 'from "inventory_movements"')
+        );
+        $this->assertCount(1, $movementSelects);
+
+        $productItemSelects = $queries->filter(
+            fn ($sql) => str_contains($sql, 'from "product_items"')
+        );
+        $this->assertCount(1, $productItemSelects);
+
+        $stocksByOutlet = $response->json('data.product_items.0.initial_stocks_by_outlet');
+        $this->assertFalse($stocksByOutlet[$outletLocked->id]['can_edit_initial_stock']);
+        $this->assertTrue($stocksByOutlet[$outletEditable->id]['can_edit_initial_stock']);
+        $this->assertEquals(5.0, $stocksByOutlet[$outletEditable->id]['initial_stock']);
+        $this->assertEquals(9000.0, $stocksByOutlet[$outletEditable->id]['purchase_price']);
+    }
+
+    public function test_form_options_loads_raw_materials_with_bounded_queries_and_no_uom_n_plus_one(): void
+    {
+        $uom = Uom::where('status', 'active')->firstOrFail();
+        $outlet1 = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Outlet RM 1',
+            'is_active' => true,
+        ]);
+        $outlet2 = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Outlet RM 2',
+            'is_active' => true,
+        ]);
+
+        for ($i = 1; $i <= 5; $i++) {
+            $rawItem = ProductItem::create([
+                'business_id' => $this->business->id,
+                'name' => "Bahan Baku {$i}",
+                'item_type' => 'raw_material',
+                'uom_id' => $uom->id,
+                'is_active' => true,
+            ]);
+
+            $invItem = InventoryItem::create([
+                'business_id' => $this->business->id,
+                'product_item_id' => $rawItem->id,
+                'name' => $rawItem->name,
+                'uom_id' => $uom->id,
+                'is_active' => true,
+            ]);
+
+            InventoryBalance::create([
+                'business_id' => $this->business->id,
+                'outlet_id' => $outlet1->id,
+                'inventory_item_id' => $invItem->id,
+                'current_stock' => 10,
+                'average_cost' => 1000 * $i,
+            ]);
+            InventoryBalance::create([
+                'business_id' => $this->business->id,
+                'outlet_id' => $outlet2->id,
+                'inventory_item_id' => $invItem->id,
+                'current_stock' => 10,
+                'average_cost' => 3000 * $i,
+            ]);
+        }
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $response = $this->actingAs($this->user, 'business')
+            ->getJson("http://{$this->appDomain}/master/products/form-options");
+
+        $queries = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+
+        $response->assertStatus(200);
+        $rawMaterials = collect($response->json('rawMaterials'));
+        $this->assertCount(5, $rawMaterials);
+
+        $firstRm = $rawMaterials->firstWhere('name', 'Bahan Baku 1');
+        $this->assertNotNull($firstRm);
+        $this->assertEquals(2000.0, $firstRm['avg_cost']);
+        $this->assertEquals($uom->name, $firstRm['uom']['name']);
+
+        $uomQueries = $queries->filter(fn ($sql) => str_contains($sql, 'from "uoms"'));
+        $this->assertLessThanOrEqual(2, $uomQueries->count());
+
+        $balanceQueries = $queries->filter(fn ($sql) => str_contains($sql, 'from "inventory_balances"'));
+        $this->assertCount(1, $balanceQueries);
     }
 }

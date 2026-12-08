@@ -144,6 +144,7 @@ Route::prefix('inventories')->group(function () {
             Route::middleware('plan.feature:'.FeatureEnum::STOCK_CONVERSIONS->value)->group(function () {
                 Route::get('conversions', [StockConversionController::class, 'index'])->name('conversions.index');
                 Route::get('conversions/search-items', [StockConversionController::class, 'searchItems'])->name('conversions.search-items');
+                Route::get('conversions/resolve-factors', [StockConversionController::class, 'resolveFactors'])->name('conversions.resolve-factors');
 
                 Route::get('conversions/templates', [StockConversionTemplateController::class, 'index'])->name('conversions.templates.index');
                 Route::post('conversions/templates', [StockConversionTemplateController::class, 'store'])->name('conversions.templates.store');

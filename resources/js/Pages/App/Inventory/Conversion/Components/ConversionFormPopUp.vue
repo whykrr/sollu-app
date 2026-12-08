@@ -6,7 +6,7 @@
         </div>
 
         <form v-else class="space-y-3" @submit.prevent="submit(false)">
-            <!-- Info Alur Aktif (Terkunci mengikuti Pengaturan Inventori) -->
+            <!-- Info Alur Aktif -->
             <div
                 class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
             >
@@ -30,7 +30,36 @@
                 </span>
             </div>
 
-            <!-- Pilihan Arah Outlet (hanya jika Lintas Outlet diaktifkan & outlet bisnis > 1) -->
+            <!-- Pemilih Tipe Konversi (1:1, Banyak-ke-1, 1-ke-Banyak) -->
+            <div class="space-y-1.5">
+                <label class="block text-xs font-semibold text-slate-700">Tipe Konversi</label>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                        v-for="opt in conversionTypeOptions"
+                        :key="opt.value"
+                        type="button"
+                        class="text-left p-2.5 border rounded-lg outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out cursor-pointer text-xs"
+                        :class="
+                            form.conversion_type === opt.value
+                                ? 'border-main bg-main/5 text-slate-900'
+                                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                        "
+                        @click="setConversionType(opt.value)"
+                    >
+                        <div class="flex items-center justify-between gap-1">
+                            <span class="font-bold">{{ opt.title }}</span>
+                            <span
+                                class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600"
+                            >
+                                {{ opt.badge }}
+                            </span>
+                        </div>
+                        <p class="text-[11px] text-slate-500 mt-0.5">{{ opt.desc }}</p>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Pilihan Arah Outlet -->
             <div
                 v-if="allowCrossOutletConversion && destinationOutletCandidates.length > 1"
                 class="space-y-2"
@@ -49,7 +78,7 @@
                     >
                         <div class="font-bold">Dalam Outlet yang Sama</div>
                         <p class="text-[11px] text-slate-500 mt-0.5">
-                            Pecah atau gabung stok langsung di satu outlet/gudang.
+                            Pecah, rakit, atau gabung stok langsung di satu outlet/gudang.
                         </p>
                     </button>
 
@@ -65,7 +94,7 @@
                     >
                         <div class="font-bold">Lintas Outlet (Ke Cabang Lain)</div>
                         <p class="text-[11px] text-slate-500 mt-0.5">
-                            Potong kemasan besar di asal, masukkan barang eceran di outlet tujuan.
+                            Potong stok sumber di outlet asal, masukkan barang hasil di cabang tujuan.
                         </p>
                     </button>
                 </div>
@@ -116,27 +145,36 @@
                 />
             </DisclosureSection>
 
-            <!-- Daftar Baris Konversi -->
-            <div class="border-t border-slate-200 pt-3 space-y-2">
+            <div
+                v-if="!canAddRow"
+                class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50"
+            >
+                Pilih outlet asal{{ isCrossOutlet ? ' dan outlet tujuan' : '' }} terlebih dahulu
+                untuk mulai memilih barang.
+            </div>
+
+            <!-- ================================================================== -->
+            <!-- MODE 1: ONE-TO-ONE (EXISTING BATCH TABLE)                          -->
+            <!-- ================================================================== -->
+            <div
+                v-else-if="form.conversion_type === 'one_to_one'"
+                class="border-t border-slate-200 pt-3 space-y-2"
+            >
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                        <h3 class="text-sm font-bold text-slate-800">Daftar Barang Konversi</h3>
+                        <h3 class="text-sm font-bold text-slate-800">Daftar Barang Konversi (1:1)</h3>
                         <p class="text-xs text-slate-500">
-                            Pilih template rasio atau cari pasangan barang sumber dan barang tujuan
-                            berdasarkan nama, kode, atau barcode.
+                            Pilih template rasio atau cari pasangan barang sumber dan barang tujuan.
                         </p>
                     </div>
-                    <div class="flex items-center gap-1.5">
-                        <button
-                            type="button"
-                            class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                            :disabled="!canAddRow"
-                            @click="addRow()"
-                        >
-                            <FontAwesomeIcon :icon="faPlus" />
-                            <span>Tambah Baris</span>
-                        </button>
-                    </div>
+                    <button
+                        type="button"
+                        class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                        @click="addRow()"
+                    >
+                        <FontAwesomeIcon :icon="faPlus" />
+                        <span>Tambah Baris</span>
+                    </button>
                 </div>
 
                 <div v-if="form.errors.items" class="text-danger text-xs">
@@ -144,15 +182,7 @@
                 </div>
 
                 <div
-                    v-if="!canAddRow"
-                    class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50"
-                >
-                    Pilih outlet asal{{ isCrossOutlet ? ' dan outlet tujuan' : '' }} terlebih dahulu
-                    untuk mulai memilih barang.
-                </div>
-
-                <div
-                    v-else-if="form.items.length === 0"
+                    v-if="form.items.length === 0"
                     class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50 space-y-2"
                 >
                     <p>Belum ada baris konversi nih. Yuk, tambah baris pertamamu!</p>
@@ -166,8 +196,7 @@
                     </button>
                 </div>
 
-                <!-- Single-Line Horizontally-Scrollable Table (Rule 04) -->
-                <DrawerTableContainer v-else aria-label="Daftar baris konversi stok">
+                <DrawerTableContainer v-else aria-label="Daftar baris konversi stok 1-ke-1">
                     <table
                         class="w-full text-xs text-left border-collapse"
                         :class="canViewHpp ? 'min-w-[1080px]' : 'min-w-[920px]'"
@@ -226,6 +255,7 @@
                                                 "
                                                 :api-params="{
                                                     is_active: true,
+                                                    template_type: 'one_to_one',
                                                     from_outlet_id: form.from_outlet_id,
                                                     to_outlet_id: effectiveToOutletId,
                                                 }"
@@ -499,7 +529,6 @@
                     </table>
                 </DrawerTableContainer>
 
-                <!-- Ringkasan Nilai HPP di luar container table -->
                 <div
                     v-if="canViewHpp && form.items.length > 0"
                     class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
@@ -510,6 +539,734 @@
                     <span class="font-bold text-slate-800">
                         {{ formatCurrency(grandTotalCost) }}
                     </span>
+                </div>
+            </div>
+
+            <!-- ================================================================== -->
+            <!-- MODE 2: MANY-TO-ONE (PERAKITAN / BUNDLING N -> 1)                  -->
+            <!-- ================================================================== -->
+            <div
+                v-else-if="form.conversion_type === 'many_to_one'"
+                class="border-t border-slate-200 pt-3 space-y-3"
+            >
+                <!-- Template Banyak-ke-1 & Pengali Batch -->
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                    <div class="md:col-span-8">
+                        <AsyncSelectField
+                            id="multi_tpl_many_to_one"
+                            v-model="form.template_id"
+                            :selected-label="multiTemplateMeta?.name || ''"
+                            label="Template Perakitan (Opsional)"
+                            size="sm"
+                            placeholder="Pilih preset Banyak-ke-1..."
+                            search-placeholder="Cari template atau barang..."
+                            :api-url="route('inventory.conversions.templates.index')"
+                            :api-params="{
+                                is_active: true,
+                                template_type: 'many_to_one',
+                                from_outlet_id: form.from_outlet_id,
+                                to_outlet_id: effectiveToOutletId,
+                            }"
+                            :limit="15"
+                            :min-dropdown-width="340"
+                            option-value="id"
+                            :option-label="tpl => tpl.name || 'Preset Perakitan'"
+                            clearable
+                            @select="applyMultiTemplate"
+                            @clear="clearMultiTemplate"
+                        />
+                    </div>
+                    <div
+                        v-if="form.template_id"
+                        class="md:col-span-4 flex items-center gap-2 pb-1 text-xs text-slate-700"
+                    >
+                        <Switch v-model="batchMultiplierEnabled" size="sm" />
+                        <span>Pengali Batch Otomatis</span>
+                    </div>
+                </div>
+
+                <!-- Seksi 1: Daftar Barang Sumber (Bahan/Komponen) -->
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-bold text-slate-800">
+                                1. Barang Sumber (Bahan / Komponen)
+                            </h3>
+                            <p class="text-xs text-slate-500">
+                                Minimal 2 SKU komponen yang akan digabung atau dirakit.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                            @click="addMultiLine('sources')"
+                        >
+                            <FontAwesomeIcon :icon="faPlus" />
+                            <span>Tambah Sumber</span>
+                        </button>
+                    </div>
+
+                    <div v-if="form.errors.sources" class="text-danger text-xs">
+                        {{ form.errors.sources }}
+                    </div>
+
+                    <DrawerTableContainer aria-label="Daftar barang sumber perakitan">
+                        <table
+                            class="w-full text-xs text-left border-collapse"
+                            :class="canViewHpp ? 'min-w-[660px]' : 'min-w-[460px]'"
+                        >
+                            <thead
+                                class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                            >
+                                <tr>
+                                    <th class="px-2.5 py-2 w-10 text-center">#</th>
+                                    <th class="px-2.5 py-2 min-w-[240px]">
+                                        Barang Sumber <span class="text-danger">*</span>
+                                    </th>
+                                    <th class="px-2.5 py-2 min-w-[120px]">
+                                        Qty Keluar <span class="text-danger">*</span>
+                                    </th>
+                                    <th
+                                        v-if="canViewHpp"
+                                        class="px-2.5 py-2 min-w-[140px] text-right"
+                                    >
+                                        Subtotal HPP
+                                    </th>
+                                    <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 bg-white">
+                                <tr
+                                    v-for="(line, idx) in form.sources"
+                                    :key="line._key"
+                                    class="align-top hover:bg-slate-50/60"
+                                >
+                                    <td
+                                        class="px-2.5 py-2.5 text-center font-semibold text-slate-400"
+                                    >
+                                        {{ idx + 1 }}
+                                    </td>
+                                    <td class="px-2 py-2">
+                                        <AsyncSelectField
+                                            :id="'m2o_src_' + line._key"
+                                            v-model="line.inventory_item_id"
+                                            :selected-label="line._meta?.name || ''"
+                                            size="sm"
+                                            placeholder="Pilih barang sumber..."
+                                            search-placeholder="Cari nama, kode, atau barcode..."
+                                            :api-url="route('inventory.conversions.search-items')"
+                                            :api-params="{
+                                                outlet_id: form.from_outlet_id,
+                                                role: 'source',
+                                                exclude_id: form.targets[0]?.inventory_item_id || '',
+                                            }"
+                                            :limit="15"
+                                            :min-dropdown-width="320"
+                                            option-value="id"
+                                            option-label="name"
+                                            :clearable="false"
+                                            :error="
+                                                form.errors[`sources.${idx}.inventory_item_id`]
+                                            "
+                                            required
+                                            @select="item => (line._meta = item)"
+                                        >
+                                            <template #option="{ item }">
+                                                <div class="space-y-0.5">
+                                                    <div
+                                                        class="flex items-center justify-between gap-2"
+                                                    >
+                                                        <span
+                                                            class="font-medium text-slate-800 truncate"
+                                                        >
+                                                            {{ item.name }}
+                                                        </span>
+                                                        <span
+                                                            class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0"
+                                                        >
+                                                            Stok: {{ item.current_stock ?? 0 }}
+                                                            {{ item.uom || 'Pcs' }}
+                                                        </span>
+                                                    </div>
+                                                    <div class="text-[10px] text-slate-400 truncate">
+                                                        Kode: {{ getItemCode(item) }}
+                                                    </div>
+                                                </div>
+                                            </template>
+                                        </AsyncSelectField>
+                                        <div
+                                            v-if="line._meta"
+                                            class="text-[11px] text-slate-500 mt-0.5 whitespace-nowrap"
+                                        >
+                                            Stok:
+                                            <span class="font-semibold text-slate-700">
+                                                {{ line._meta.current_stock ?? 0 }}
+                                                {{ getItemUom(line._meta) }}
+                                            </span>
+                                            <template v-if="canViewHpp">
+                                                • HPP:
+                                                {{ formatCurrency(line._meta.average_cost) }}
+                                            </template>
+                                        </div>
+                                    </td>
+                                    <td class="px-2 py-2">
+                                        <NumberField
+                                            :id="'m2o_src_qty_' + line._key"
+                                            v-model="line.qty"
+                                            size="sm"
+                                            :min="0.0001"
+                                            :error="form.errors[`sources.${idx}.qty`]"
+                                            required
+                                        />
+                                    </td>
+                                    <td
+                                        v-if="canViewHpp"
+                                        class="px-2.5 py-2.5 text-right whitespace-nowrap font-semibold text-slate-800"
+                                    >
+                                        {{
+                                            formatCurrency(
+                                                Number(line.qty || 0) *
+                                                    Number(line._meta?.average_cost || 0)
+                                            )
+                                        }}
+                                    </td>
+                                    <td class="px-2 py-2 text-center">
+                                        <button
+                                            type="button"
+                                            class="btn btn-flat btn-sm h-[30px] text-slate-400 hover:text-danger cursor-pointer"
+                                            :disabled="form.sources.length <= 2"
+                                            title="Hapus sumber"
+                                            @click="form.sources.splice(idx, 1)"
+                                        >
+                                            <FontAwesomeIcon :icon="faTrash" />
+                                        </button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </DrawerTableContainer>
+                </div>
+
+                <!-- Divider Arah -->
+                <div class="flex items-center gap-2 text-xs text-slate-500">
+                    <div class="flex-1 border-t border-slate-200"></div>
+                    <span
+                        class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold"
+                    >
+                        ↓ Dirakit / Digabung Menjadi
+                    </span>
+                    <div class="flex-1 border-t border-slate-200"></div>
+                </div>
+
+                <!-- Seksi 2: Barang Tujuan (1 SKU Hasil) -->
+                <div
+                    v-if="form.targets[0]"
+                    class="rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2"
+                >
+                    <h3 class="text-sm font-bold text-slate-800">2. Barang Tujuan (1 SKU Hasil)</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-start">
+                        <div class="md:col-span-6">
+                            <AsyncSelectField
+                                id="m2o_target_single"
+                                v-model="form.targets[0].inventory_item_id"
+                                :selected-label="form.targets[0]._meta?.name || ''"
+                                label="Barang Tujuan"
+                                size="sm"
+                                placeholder="Pilih barang hasil..."
+                                search-placeholder="Cari nama, kode, atau barcode..."
+                                :api-url="route('inventory.conversions.search-items')"
+                                :api-params="{
+                                    outlet_id: effectiveToOutletId,
+                                    role: 'target',
+                                }"
+                                :limit="15"
+                                :min-dropdown-width="320"
+                                option-value="id"
+                                option-label="name"
+                                :clearable="false"
+                                :error="form.errors['targets.0.inventory_item_id']"
+                                required
+                                @select="item => (form.targets[0]._meta = item)"
+                            >
+                                <template #option="{ item }">
+                                    <div class="space-y-0.5">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="font-medium text-slate-800 truncate">
+                                                {{ item.name }}
+                                            </span>
+                                            <span
+                                                class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0"
+                                            >
+                                                Stok: {{ item.current_stock ?? 0 }}
+                                                {{ item.uom || 'Pcs' }}
+                                            </span>
+                                        </div>
+                                        <div class="text-[10px] text-slate-400 truncate">
+                                            Kode: {{ getItemCode(item) }}
+                                        </div>
+                                    </div>
+                                </template>
+                            </AsyncSelectField>
+                            <div
+                                v-if="form.targets[0]._meta"
+                                class="text-[11px] text-slate-500 mt-0.5"
+                            >
+                                Stok Tujuan:
+                                <span class="font-semibold text-slate-700">
+                                    {{ form.targets[0]._meta.current_stock ?? 0 }}
+                                    {{ getItemUom(form.targets[0]._meta) }}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="md:col-span-3">
+                            <NumberField
+                                id="m2o_target_qty"
+                                v-model="form.targets[0].qty"
+                                label="Qty Hasil"
+                                size="sm"
+                                :min="0.0001"
+                                :error="form.errors['targets.0.qty']"
+                                required
+                                @update:model-value="onManyToOneTargetQtyChange"
+                            />
+                        </div>
+
+                        <div v-if="canViewHpp" class="md:col-span-3 text-right pt-1">
+                            <p class="text-[11px] text-slate-500">Estimasi HPP / Unit</p>
+                            <p class="text-sm font-bold text-slate-800">
+                                {{ formatCurrency(manyToOneTargetUnitCost) }}
+                            </p>
+                            <p class="text-[11px] text-slate-400">
+                                Total: {{ formatCurrency(manyToOneTotalSourceCost) }}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Simpan sebagai Preset -->
+                <div
+                    v-if="!form.template_id"
+                    class="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                >
+                    <label class="inline-flex items-center gap-2 cursor-pointer font-medium">
+                        <Switch v-model="form.save_as_template" size="sm" />
+                        <span>Simpan sebagai Template Banyak-ke-1</span>
+                    </label>
+                    <div v-if="form.save_as_template" class="flex-1 min-w-[200px]">
+                        <TextField
+                            id="m2o_tpl_name"
+                            v-model="form.template_name"
+                            size="sm"
+                            placeholder="Nama template (opsional, mis. Paket Hampers A)"
+                        />
+                    </div>
+                </div>
+            </div>
+
+            <!-- ================================================================== -->
+            <!-- MODE 3: ONE-TO-MANY (PEMECAHAN / DISASSEMBLY 1 -> M)               -->
+            <!-- ================================================================== -->
+            <div
+                v-else-if="form.conversion_type === 'one_to_many'"
+                class="border-t border-slate-200 pt-3 space-y-3"
+            >
+                <!-- Template 1-ke-Banyak & Pengali Batch -->
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                    <div class="md:col-span-8">
+                        <AsyncSelectField
+                            id="multi_tpl_one_to_many"
+                            v-model="form.template_id"
+                            :selected-label="multiTemplateMeta?.name || ''"
+                            label="Template Pemecahan (Opsional)"
+                            size="sm"
+                            placeholder="Pilih preset 1-ke-Banyak..."
+                            search-placeholder="Cari template atau barang..."
+                            :api-url="route('inventory.conversions.templates.index')"
+                            :api-params="{
+                                is_active: true,
+                                template_type: 'one_to_many',
+                                from_outlet_id: form.from_outlet_id,
+                                to_outlet_id: effectiveToOutletId,
+                            }"
+                            :limit="15"
+                            :min-dropdown-width="340"
+                            option-value="id"
+                            :option-label="tpl => tpl.name || 'Preset Pemecahan'"
+                            clearable
+                            @select="applyMultiTemplate"
+                            @clear="clearMultiTemplate"
+                        />
+                    </div>
+                    <div
+                        v-if="form.template_id"
+                        class="md:col-span-4 flex items-center gap-2 pb-1 text-xs text-slate-700"
+                    >
+                        <Switch v-model="batchMultiplierEnabled" size="sm" />
+                        <span>Pengali Batch Otomatis</span>
+                    </div>
+                </div>
+
+                <!-- Seksi 1: Barang Sumber (1 SKU Induk) -->
+                <div
+                    v-if="form.sources[0]"
+                    class="rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2"
+                >
+                    <h3 class="text-sm font-bold text-slate-800">1. Barang Sumber (1 SKU Induk)</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-start">
+                        <div class="md:col-span-6">
+                            <AsyncSelectField
+                                id="o2m_source_single"
+                                v-model="form.sources[0].inventory_item_id"
+                                :selected-label="form.sources[0]._meta?.name || ''"
+                                label="Barang Sumber"
+                                size="sm"
+                                placeholder="Pilih barang induk yang akan dipecah..."
+                                search-placeholder="Cari nama, kode, atau barcode..."
+                                :api-url="route('inventory.conversions.search-items')"
+                                :api-params="{
+                                    outlet_id: form.from_outlet_id,
+                                    role: 'source',
+                                }"
+                                :limit="15"
+                                :min-dropdown-width="320"
+                                option-value="id"
+                                option-label="name"
+                                :clearable="false"
+                                :error="form.errors['sources.0.inventory_item_id']"
+                                required
+                                @select="onOneToManySourceSelected"
+                            >
+                                <template #option="{ item }">
+                                    <div class="space-y-0.5">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="font-medium text-slate-800 truncate">
+                                                {{ item.name }}
+                                            </span>
+                                            <span
+                                                class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0"
+                                            >
+                                                Stok: {{ item.current_stock ?? 0 }}
+                                                {{ item.uom || 'Pcs' }}
+                                            </span>
+                                        </div>
+                                        <div class="text-[10px] text-slate-400 truncate">
+                                            Kode: {{ getItemCode(item) }}
+                                        </div>
+                                    </div>
+                                </template>
+                            </AsyncSelectField>
+                            <div
+                                v-if="form.sources[0]._meta"
+                                class="text-[11px] text-slate-500 mt-0.5"
+                            >
+                                Stok Asal:
+                                <span class="font-semibold text-slate-700">
+                                    {{ form.sources[0]._meta.current_stock ?? 0 }}
+                                    {{ getItemUom(form.sources[0]._meta) }}
+                                </span>
+                                <template v-if="canViewHpp">
+                                    • HPP:
+                                    {{ formatCurrency(form.sources[0]._meta.average_cost) }}
+                                </template>
+                            </div>
+                        </div>
+
+                        <div class="md:col-span-3">
+                            <NumberField
+                                id="o2m_source_qty"
+                                v-model="form.sources[0].qty"
+                                label="Qty Sumber"
+                                size="sm"
+                                :min="0.0001"
+                                :error="form.errors['sources.0.qty']"
+                                required
+                                @update:model-value="onOneToManySourceQtyChange"
+                            />
+                        </div>
+
+                        <div v-if="canViewHpp" class="md:col-span-3 text-right pt-1">
+                            <p class="text-[11px] text-slate-500">Total Nilai Sumber</p>
+                            <p class="text-sm font-bold text-slate-800">
+                                {{ formatCurrency(oneToManyTotalSourceCost) }}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bar Metode Alokasi & Smart Yield Badge -->
+                <div
+                    class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                >
+                    <div class="flex flex-wrap items-center gap-3">
+                        <span class="font-semibold text-slate-700">Rumus Rasio HPP:</span>
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                                v-model="form.allocation_method"
+                                type="radio"
+                                value="conversion_factor"
+                                class="accent-main"
+                            />
+                            <span>Faktor Rasio (1 : X)</span>
+                        </label>
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                                v-model="form.allocation_method"
+                                type="radio"
+                                value="sales_value"
+                                class="accent-main"
+                            />
+                            <span>Rasio Nilai Jual (PSAK 14)</span>
+                        </label>
+                    </div>
+
+                    <!-- Notifikasi Badge Pintar -->
+                    <div
+                        v-if="smartYieldStatus"
+                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold"
+                        :class="smartYieldStatus.badgeClass"
+                    >
+                        <FontAwesomeIcon :icon="smartYieldStatus.icon" />
+                        <span>{{ smartYieldStatus.text }}</span>
+                    </div>
+                </div>
+
+                <!-- Seksi 2: Daftar Barang Tujuan (Hasil Pecahan) -->
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-bold text-slate-800">
+                                2. Barang Tujuan (Hasil Pecahan)
+                            </h3>
+                            <p class="text-xs text-slate-500">
+                                Minimal 2 SKU hasil pecahan. Faktor rasio otomatis terisi jika
+                                template 1:1 tersedia.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                            @click="addMultiLine('targets')"
+                        >
+                            <FontAwesomeIcon :icon="faPlus" />
+                            <span>Tambah Hasil</span>
+                        </button>
+                    </div>
+
+                    <div v-if="form.errors.targets" class="text-danger text-xs">
+                        {{ form.errors.targets }}
+                    </div>
+
+                    <DrawerTableContainer aria-label="Daftar barang tujuan pemecahan">
+                        <table
+                            class="w-full text-xs text-left border-collapse"
+                            :class="canViewHpp ? 'min-w-[820px]' : 'min-w-[660px]'"
+                        >
+                            <thead
+                                class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                            >
+                                <tr>
+                                    <th class="px-2.5 py-2 w-10 text-center">#</th>
+                                    <th class="px-2.5 py-2 min-w-[230px]">
+                                        Barang Tujuan <span class="text-danger">*</span>
+                                    </th>
+                                    <th
+                                        v-if="form.allocation_method === 'conversion_factor'"
+                                        class="px-2.5 py-2 min-w-[120px]"
+                                    >
+                                        Faktor (1 : X) <span class="text-danger">*</span>
+                                    </th>
+                                    <th class="px-2.5 py-2 min-w-[110px]">
+                                        Qty Hasil <span class="text-danger">*</span>
+                                    </th>
+                                    <th class="px-2.5 py-2 min-w-[85px] text-right">Porsi (%)</th>
+                                    <th
+                                        v-if="canViewHpp"
+                                        class="px-2.5 py-2 min-w-[140px] text-right"
+                                    >
+                                        Estimasi HPP Hasil
+                                    </th>
+                                    <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 bg-white">
+                                <tr
+                                    v-for="(line, idx) in form.targets"
+                                    :key="line._key"
+                                    class="align-top hover:bg-slate-50/60"
+                                >
+                                    <td
+                                        class="px-2.5 py-2.5 text-center font-semibold text-slate-400"
+                                    >
+                                        {{ idx + 1 }}
+                                    </td>
+                                    <td class="px-2 py-2">
+                                        <AsyncSelectField
+                                            :id="'o2m_tgt_' + line._key"
+                                            v-model="line.inventory_item_id"
+                                            :selected-label="line._meta?.name || ''"
+                                            size="sm"
+                                            placeholder="Pilih barang tujuan..."
+                                            search-placeholder="Cari nama, kode, atau barcode..."
+                                            :api-url="route('inventory.conversions.search-items')"
+                                            :api-params="{
+                                                outlet_id: effectiveToOutletId,
+                                                role: 'target',
+                                                exclude_id: form.sources[0]?.inventory_item_id || '',
+                                            }"
+                                            :limit="15"
+                                            :min-dropdown-width="320"
+                                            option-value="id"
+                                            option-label="name"
+                                            :clearable="false"
+                                            :error="
+                                                form.errors[`targets.${idx}.inventory_item_id`]
+                                            "
+                                            required
+                                            @select="item => onOneToManyTargetSelected(idx, item)"
+                                        >
+                                            <template #option="{ item }">
+                                                <div class="space-y-0.5">
+                                                    <div
+                                                        class="flex items-center justify-between gap-2"
+                                                    >
+                                                        <span
+                                                            class="font-medium text-slate-800 truncate"
+                                                        >
+                                                            {{ item.name }}
+                                                        </span>
+                                                        <span
+                                                            class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0"
+                                                        >
+                                                            Stok: {{ item.current_stock ?? 0 }}
+                                                            {{ item.uom || 'Pcs' }}
+                                                        </span>
+                                                    </div>
+                                                    <div class="text-[10px] text-slate-400 truncate">
+                                                        Kode: {{ getItemCode(item) }}
+                                                    </div>
+                                                </div>
+                                            </template>
+                                        </AsyncSelectField>
+                                        <div
+                                            v-if="line._meta"
+                                            class="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5"
+                                        >
+                                            <span>
+                                                Stok:
+                                                <strong class="text-slate-700">
+                                                    {{ line._meta.current_stock ?? 0 }}
+                                                    {{ getItemUom(line._meta) }}
+                                                </strong>
+                                            </span>
+                                            <span
+                                                v-if="
+                                                    form.allocation_method === 'sales_value' &&
+                                                    Number(line._meta.selling_price || 0) > 0
+                                                "
+                                            >
+                                                • Harga Jual:
+                                                {{ formatCurrency(line._meta.selling_price) }}
+                                            </span>
+                                            <span
+                                                v-if="line._auto_factor"
+                                                class="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-medium"
+                                            >
+                                                Auto Template
+                                            </span>
+                                        </div>
+                                    </td>
+                                    <td
+                                        v-if="form.allocation_method === 'conversion_factor'"
+                                        class="px-2 py-2"
+                                    >
+                                        <NumberField
+                                            :id="'o2m_tgt_factor_' + line._key"
+                                            v-model="line.conversion_factor"
+                                            size="sm"
+                                            :min="0.0001"
+                                            placeholder="25"
+                                            :error="
+                                                form.errors[`targets.${idx}.conversion_factor`]
+                                            "
+                                            required
+                                            @update:model-value="line._auto_factor = false"
+                                        />
+                                    </td>
+                                    <td class="px-2 py-2">
+                                        <NumberField
+                                            :id="'o2m_tgt_qty_' + line._key"
+                                            v-model="line.qty"
+                                            size="sm"
+                                            :min="0.0001"
+                                            placeholder="1"
+                                            :error="form.errors[`targets.${idx}.qty`]"
+                                            required
+                                        />
+                                    </td>
+                                    <td
+                                        class="px-2.5 py-2.5 text-right whitespace-nowrap font-semibold text-slate-700"
+                                    >
+                                        {{
+                                            oneToManyPreview[idx]
+                                                ? `${(oneToManyPreview[idx].ratio * 100).toFixed(1)}%`
+                                                : '-'
+                                        }}
+                                    </td>
+                                    <td
+                                        v-if="canViewHpp"
+                                        class="px-2.5 py-2.5 text-right whitespace-nowrap"
+                                    >
+                                        <div class="font-semibold text-slate-800">
+                                            {{
+                                                formatCurrency(
+                                                    oneToManyPreview[idx]?.unitCost ?? 0
+                                                )
+                                            }}
+                                        </div>
+                                        <div class="text-[11px] text-slate-400">
+                                            Total:
+                                            {{
+                                                formatCurrency(
+                                                    oneToManyPreview[idx]?.totalCost ?? 0
+                                                )
+                                            }}
+                                        </div>
+                                    </td>
+                                    <td class="px-2 py-2 text-center">
+                                        <button
+                                            type="button"
+                                            class="btn btn-flat btn-sm h-[30px] text-slate-400 hover:text-danger cursor-pointer"
+                                            :disabled="form.targets.length <= 2"
+                                            title="Hapus hasil"
+                                            @click="form.targets.splice(idx, 1)"
+                                        >
+                                            <FontAwesomeIcon :icon="faTrash" />
+                                        </button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </DrawerTableContainer>
+                </div>
+
+                <!-- Simpan sebagai Preset -->
+                <div
+                    v-if="!form.template_id"
+                    class="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                >
+                    <label class="inline-flex items-center gap-2 cursor-pointer font-medium">
+                        <Switch v-model="form.save_as_template" size="sm" />
+                        <span>Simpan sebagai Template 1-ke-Banyak</span>
+                    </label>
+                    <div v-if="form.save_as_template" class="flex-1 min-w-[200px]">
+                        <TextField
+                            id="o2m_tpl_name"
+                            v-model="form.template_name"
+                            size="sm"
+                            placeholder="Nama template (opsional, mis. Pecah Beras 25Kg)"
+                        />
+                    </div>
                 </div>
             </div>
         </form>
@@ -528,7 +1285,7 @@
                     <button
                         type="button"
                         class="btn btn-outline-main btn-sm h-[30px] cursor-pointer"
-                        :disabled="form.processing || !form.isDirty || form.items.length === 0"
+                        :disabled="form.processing || !form.isDirty || !canSubmitForm"
                         @click="submit(true)"
                     >
                         Simpan Draf
@@ -537,7 +1294,7 @@
                     <button
                         type="button"
                         class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                        :disabled="form.processing || !form.isDirty || form.items.length === 0"
+                        :disabled="form.processing || !form.isDirty || !canSubmitForm"
                         @click="submit(false)"
                     >
                         <FontAwesomeIcon
@@ -558,10 +1315,19 @@ import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faPlus, faRepeat, faSpinner, faTrash } from '@fortawesome/free-solid-svg-icons'
+import {
+    faCircleCheck,
+    faCircleInfo,
+    faPlus,
+    faRepeat,
+    faSpinner,
+    faTrash,
+    faTriangleExclamation,
+} from '@fortawesome/free-solid-svg-icons'
 import AsyncSelectField from '@/Components/Form/AsyncSelectField.vue'
 import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
+import TextField from '@/Components/Form/TextField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
 import Switch from '@/Components/Form/Switch.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
@@ -610,7 +1376,30 @@ const isLoading = ref(false)
 const isReady = ref(false)
 const isEditMode = computed(() => Boolean(props.conversionId))
 const isCrossOutlet = ref(false)
+const multiTemplateMeta = ref(null)
+const batchMultiplierEnabled = ref(true)
 let rowKeyCounter = 0
+
+const conversionTypeOptions = [
+    {
+        value: 'one_to_one',
+        title: '1-ke-1',
+        badge: '1 : 1',
+        desc: 'Pecah/gabung 2 SKU, mendukung banyak baris sekaligus.',
+    },
+    {
+        value: 'many_to_one',
+        title: 'Banyak-ke-1',
+        badge: 'N → 1',
+        desc: 'Perakitan / bundling beberapa bahan menjadi 1 SKU.',
+    },
+    {
+        value: 'one_to_many',
+        title: '1-ke-Banyak',
+        badge: '1 → M',
+        desc: 'Pemecahan 1 SKU induk menjadi banyak SKU hasil.',
+    },
+]
 
 const outletOptions = computed(() =>
     (userOutlets.value || []).map(o => ({
@@ -633,12 +1422,30 @@ const defaultOutletId = computed(() => {
     return ''
 })
 
+const makeMultiLine = (qty = 1, conversionFactor = null) => ({
+    _key: ++rowKeyCounter,
+    inventory_item_id: '',
+    qty,
+    conversion_factor: conversionFactor,
+    _base_qty: qty,
+    _auto_factor: false,
+    _meta: null,
+    notes: '',
+})
+
 const form = useForm({
     from_outlet_id: defaultOutletId.value,
     to_outlet_id: defaultOutletId.value,
+    conversion_type: 'one_to_one',
+    allocation_method: 'conversion_factor',
+    template_id: '',
+    save_as_template: false,
+    template_name: '',
     is_draft: false,
     notes: '',
     items: [],
+    sources: [],
+    targets: [],
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard(form, isReady)
@@ -679,6 +1486,27 @@ const canAddRow = computed(() => {
     return true
 })
 
+const canSubmitForm = computed(() => {
+    if (!canAddRow.value) return false
+    if (form.conversion_type === 'one_to_one') {
+        return form.items.length > 0
+    }
+    if (form.conversion_type === 'many_to_one') {
+        return (
+            form.sources.length >= 2 &&
+            form.targets.length === 1 &&
+            form.sources.every(s => Boolean(s.inventory_item_id)) &&
+            Boolean(form.targets[0]?.inventory_item_id)
+        )
+    }
+    return (
+        form.sources.length === 1 &&
+        form.targets.length >= 2 &&
+        Boolean(form.sources[0]?.inventory_item_id) &&
+        form.targets.every(t => Boolean(t.inventory_item_id))
+    )
+})
+
 const activeFlowLabel = computed(() => {
     const isReceipt = effectiveWorkflowMode.value === 'with_receipt'
     if (props.requiresSupervision) {
@@ -716,7 +1544,7 @@ const formatTemplateLabel = tpl => {
     return `${srcName} (${tpl.source_qty}) ${arrow} ${tgtName} (${tpl.target_qty})`
 }
 
-const buildItemMetaFromRelation = (item, stock = 0, averageCost = 0) => {
+const buildItemMetaFromRelation = (item, stock = 0, averageCost = 0, sellingPrice = 0) => {
     if (!item) return null
     return {
         id: item.id,
@@ -727,6 +1555,7 @@ const buildItemMetaFromRelation = (item, stock = 0, averageCost = 0) => {
         uom: item.uom?.code || 'Pcs',
         current_stock: Number(stock || 0),
         average_cost: Number(averageCost || 0),
+        selling_price: Number(sellingPrice || 0),
     }
 }
 
@@ -745,6 +1574,123 @@ const grandTotalCost = computed(() =>
     form.items.reduce((sum, row) => sum + estimateRowTotalCost(row), 0)
 )
 
+// Many-to-One Costing Preview
+const manyToOneTotalSourceCost = computed(() =>
+    form.sources.reduce(
+        (sum, line) => sum + Number(line.qty || 0) * Number(line._meta?.average_cost || 0),
+        0
+    )
+)
+
+const manyToOneTargetUnitCost = computed(() => {
+    const targetQty = Number(form.targets[0]?.qty || 0)
+    return targetQty > 0 ? manyToOneTotalSourceCost.value / targetQty : 0
+})
+
+// One-to-Many Costing Preview & Smart Yield Badge
+const oneToManyTotalSourceCost = computed(() => {
+    const src = form.sources[0]
+    if (!src) return 0
+    return Number(src.qty || 0) * Number(src._meta?.average_cost || 0)
+})
+
+const smartYieldStatus = computed(() => {
+    if (
+        form.conversion_type !== 'one_to_many' ||
+        form.allocation_method !== 'conversion_factor'
+    ) {
+        return null
+    }
+    const src = form.sources[0]
+    const sourceQty = Number(src?.qty || 0)
+    if (sourceQty <= 0) return null
+
+    let totalEquivalent = 0
+    let hasValidTarget = false
+    for (const line of form.targets) {
+        const qty = Number(line.qty || 0)
+        const factor = Number(line.conversion_factor || 0)
+        if (qty > 0 && factor > 0) {
+            hasValidTarget = true
+            totalEquivalent += qty / factor
+        }
+    }
+    if (!hasValidTarget) return null
+
+    const yieldPct = (totalEquivalent / sourceQty) * 100
+    const uom = getItemUom(src?._meta)
+    const eqLabel = `${Number(totalEquivalent.toFixed(4))} / ${sourceQty} ${uom}`
+
+    if (yieldPct > 100.5) {
+        return {
+            badgeClass: 'bg-amber-50 border-amber-200 text-amber-800',
+            icon: faTriangleExclamation,
+            text: `Melebihi estimasi hasil (+${(yieldPct - 100).toFixed(1)}% • ${eqLabel})`,
+        }
+    }
+    if (yieldPct < 99.5) {
+        return {
+            badgeClass: 'bg-sky-50 border-sky-200 text-sky-800',
+            icon: faCircleInfo,
+            text: `Tersisa ${(100 - yieldPct).toFixed(1)}% belum dipecah (${eqLabel})`,
+        }
+    }
+    return {
+        badgeClass: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+        icon: faCircleCheck,
+        text: `Pas 100% sesuai estimasi (${eqLabel})`,
+    }
+})
+
+const oneToManyPreview = computed(() => {
+    if (form.conversion_type !== 'one_to_many' || form.targets.length === 0) return []
+    const totalCost = oneToManyTotalSourceCost.value
+    const weights = form.targets.map(line => {
+        const qty = Number(line.qty || 0)
+        if (qty <= 0) return 0
+        if (form.allocation_method === 'conversion_factor') {
+            const factor = Number(line.conversion_factor || 0)
+            return factor > 0 ? qty / factor : qty
+        }
+        return qty * Number(line._meta?.selling_price || 0)
+    })
+
+    let effectiveWeights = weights
+    if (weights.reduce((a, b) => a + b, 0) <= 0) {
+        effectiveWeights = form.targets.map(l => Math.max(0, Number(l.qty || 0)))
+    }
+    const totalWeight = effectiveWeights.reduce((a, b) => a + b, 0)
+    if (totalWeight <= 0) return form.targets.map(() => ({ ratio: 0, totalCost: 0, unitCost: 0 }))
+
+    let maxIdx = 0
+    let maxWeight = -1
+    effectiveWeights.forEach((w, idx) => {
+        if (w > maxWeight) {
+            maxWeight = w
+            maxIdx = idx
+        }
+    })
+
+    let sumOther = 0
+    const result = effectiveWeights.map((w, idx) => {
+        const ratio = w / totalWeight
+        if (idx === maxIdx) return { ratio, totalCost: 0, unitCost: 0 }
+        const c = Math.round(totalCost * ratio * 10000) / 10000
+        sumOther += c
+        const qty = Number(form.targets[idx]?.qty || 0)
+        return { ratio, totalCost: c, unitCost: qty > 0 ? c / qty : 0 }
+    })
+
+    const maxCost = Math.max(0, Math.round((totalCost - sumOther) * 10000) / 10000)
+    const maxQty = Number(form.targets[maxIdx]?.qty || 0)
+    result[maxIdx] = {
+        ratio: effectiveWeights[maxIdx] / totalWeight,
+        totalCost: maxCost,
+        unitCost: maxQty > 0 ? maxCost / maxQty : 0,
+    }
+    return result
+})
+
 const formatCurrency = val =>
     new Intl.NumberFormat('id-ID', {
         style: 'currency',
@@ -752,10 +1698,46 @@ const formatCurrency = val =>
         maximumFractionDigits: 0,
     }).format(Number(val || 0))
 
+const initMultiTypeDefaults = type => {
+    form.template_id = ''
+    multiTemplateMeta.value = null
+    form.save_as_template = false
+    form.template_name = ''
+
+    if (type === 'many_to_one') {
+        form.sources = [makeMultiLine(1), makeMultiLine(1)]
+        form.targets = [makeMultiLine(1)]
+    } else if (type === 'one_to_many') {
+        form.allocation_method = 'conversion_factor'
+        form.sources = [makeMultiLine(1)]
+        form.targets = [makeMultiLine(1, 1), makeMultiLine(1, 1)]
+    } else {
+        form.sources = []
+        form.targets = []
+    }
+}
+
+const setConversionType = type => {
+    if (form.conversion_type === type) return
+    form.conversion_type = type
+    if (type === 'one_to_one') {
+        form.sources = []
+        form.targets = []
+        form.template_id = ''
+        multiTemplateMeta.value = null
+    } else {
+        form.items = []
+        initMultiTypeDefaults(type)
+    }
+}
+
 const setCrossOutlet = val => {
     isCrossOutlet.value = val
     form.to_outlet_id = val ? '' : form.from_outlet_id
     form.items = []
+    if (form.conversion_type !== 'one_to_one') {
+        initMultiTypeDefaults(form.conversion_type)
+    }
 }
 
 watch(
@@ -768,6 +1750,9 @@ watch(
             form.to_outlet_id = ''
         }
         form.items = []
+        if (form.conversion_type !== 'one_to_one') {
+            initMultiTypeDefaults(form.conversion_type)
+        }
     }
 )
 
@@ -777,6 +1762,9 @@ watch(
         if (!isReady.value) return
         if (isCrossOutlet.value) {
             form.items = []
+            if (form.conversion_type !== 'one_to_one') {
+                initMultiTypeDefaults(form.conversion_type)
+            }
         }
     }
 )
@@ -801,6 +1789,120 @@ const addRow = () => {
 
 const removeRow = index => {
     form.items.splice(index, 1)
+}
+
+const addMultiLine = key => {
+    form[key].push(makeMultiLine(1, key === 'targets' ? 1 : null))
+}
+
+const applyMultiTemplate = tpl => {
+    if (!tpl) {
+        clearMultiTemplate()
+        return
+    }
+    multiTemplateMeta.value = tpl
+    batchMultiplierEnabled.value = true
+    form.save_as_template = false
+
+    if (tpl.allocation_method) {
+        form.allocation_method = tpl.allocation_method
+    }
+
+    const mapLine = l => ({
+        _key: ++rowKeyCounter,
+        inventory_item_id: l.inventory_item_id,
+        qty: Number(l.qty || 1),
+        conversion_factor: l.conversion_factor ? Number(l.conversion_factor) : null,
+        _base_qty: Number(l.qty || 1),
+        _auto_factor: false,
+        _meta: buildItemMetaFromRelation(
+            l.inventory_item,
+            l.current_stock ?? 0,
+            l.average_cost ?? 0,
+            l.selling_price ?? 0
+        ),
+        notes: '',
+    })
+
+    form.sources = (tpl.lines || []).filter(l => l.role === 'source').map(mapLine)
+    form.targets = (tpl.lines || []).filter(l => l.role === 'target').map(mapLine)
+}
+
+const clearMultiTemplate = () => {
+    form.template_id = ''
+    multiTemplateMeta.value = null
+}
+
+const onManyToOneTargetQtyChange = () => {
+    if (!form.template_id || !batchMultiplierEnabled.value) return
+    const target = form.targets[0]
+    const baseTarget = Number(target?._base_qty || 0)
+    const currentTarget = Number(target?.qty || 0)
+    if (baseTarget <= 0 || currentTarget <= 0) return
+
+    const multiplier = currentTarget / baseTarget
+    form.sources.forEach(src => {
+        const baseSrc = Number(src._base_qty || 0)
+        if (baseSrc > 0) {
+            src.qty = Number((baseSrc * multiplier).toFixed(4))
+        }
+    })
+}
+
+const onOneToManySourceQtyChange = () => {
+    if (!form.template_id || !batchMultiplierEnabled.value) return
+    const source = form.sources[0]
+    const baseSource = Number(source?._base_qty || 0)
+    const currentSource = Number(source?.qty || 0)
+    if (baseSource <= 0 || currentSource <= 0) return
+
+    const multiplier = currentSource / baseSource
+    form.targets.forEach(tgt => {
+        const baseTgt = Number(tgt._base_qty || 0)
+        if (baseTgt > 0) {
+            tgt.qty = Number((baseTgt * multiplier).toFixed(4))
+        }
+    })
+}
+
+const resolveFactorsForTargets = async targetIndices => {
+    const sourceId = form.sources[0]?.inventory_item_id
+    if (!sourceId || form.conversion_type !== 'one_to_many') return
+
+    const indices = targetIndices.filter(idx => Boolean(form.targets[idx]?.inventory_item_id))
+    if (indices.length === 0) return
+
+    const targetIds = indices.map(idx => form.targets[idx].inventory_item_id)
+    try {
+        const res = await axios.get(route('inventory.conversions.resolve-factors'), {
+            params: {
+                source_inventory_item_id: sourceId,
+                target_inventory_item_ids: targetIds,
+            },
+        })
+        const factors = res.data?.data || {}
+        indices.forEach(idx => {
+            const line = form.targets[idx]
+            const match = factors[line.inventory_item_id]
+            if (match && Number(match.conversion_factor) > 0) {
+                line.conversion_factor = Number(match.conversion_factor)
+                line._auto_factor = true
+            }
+        })
+    } catch {
+        // Silent fallback: user can fill factor manually
+    }
+}
+
+const onOneToManySourceSelected = item => {
+    form.sources[0]._meta = item
+    const indices = form.targets.map((_, i) => i)
+    resolveFactorsForTargets(indices)
+}
+
+const onOneToManyTargetSelected = (idx, item) => {
+    form.targets[idx]._meta = item
+    resolveFactorsForTargets([idx])
 }
 
 const applyTemplate = (index, tpl) => {
@@ -936,10 +2038,50 @@ const submit = asDraft => {
         },
     }
 
+    const transformed = form.transform(data => {
+        if (data.conversion_type === 'one_to_one') {
+            return {
+                from_outlet_id: data.from_outlet_id,
+                to_outlet_id: data.to_outlet_id,
+                conversion_type: 'one_to_one',
+                is_draft: data.is_draft,
+                notes: data.notes,
+                items: data.items,
+            }
+        }
+        return {
+            from_outlet_id: data.from_outlet_id,
+            to_outlet_id: data.to_outlet_id,
+            conversion_type: data.conversion_type,
+            allocation_method:
+                data.conversion_type === 'one_to_many' ? data.allocation_method : null,
+            template_id: data.template_id || null,
+            save_as_template: Boolean(!data.template_id && data.save_as_template),
+            template_name: data.template_name || null,
+            is_draft: data.is_draft,
+            notes: data.notes,
+            sources: data.sources.map(s => ({
+                inventory_item_id: s.inventory_item_id,
+                qty: Number(s.qty),
+                notes: s.notes || null,
+            })),
+            targets: data.targets.map(t => ({
+                inventory_item_id: t.inventory_item_id,
+                qty: Number(t.qty),
+                conversion_factor:
+                    data.conversion_type === 'one_to_many' &&
+                    data.allocation_method === 'conversion_factor'
+                        ? Number(t.conversion_factor)
+                        : null,
+                notes: t.notes || null,
+            })),
+        }
+    })
+
     if (isEditMode.value) {
-        form.put(route('inventory.conversions.update', props.conversionId), options)
+        transformed.put(route('inventory.conversions.update', props.conversionId), options)
     } else {
-        form.post(route('inventory.conversions.store'), options)
+        transformed.post(route('inventory.conversions.store'), options)
     }
 }
 
@@ -953,34 +2095,65 @@ onMounted(async () => {
                 form.from_outlet_id = String(data.from_outlet_id)
                 form.to_outlet_id = String(data.to_outlet_id)
                 isCrossOutlet.value = data.from_outlet_id !== data.to_outlet_id
+                form.conversion_type = data.conversion_type || 'one_to_one'
+                form.allocation_method = data.allocation_method || 'conversion_factor'
+                form.template_id = data.template_id || ''
+                multiTemplateMeta.value = data.template || null
                 form.notes = data.notes || ''
-                form.items = (data.items || []).map(i => ({
-                    _key: ++rowKeyCounter,
-                    template_id: i.template_id || '',
-                    _ratio:
-                        i.template && i.template.source_qty > 0
-                            ? Number(i.template.target_qty) / Number(i.template.source_qty)
+
+                if (form.conversion_type === 'one_to_one') {
+                    form.items = (data.items || []).map(i => ({
+                        _key: ++rowKeyCounter,
+                        template_id: i.template_id || '',
+                        _ratio:
+                            i.template && i.template.source_qty > 0
+                                ? Number(i.template.target_qty) / Number(i.template.source_qty)
+                                : null,
+                        _reversed:
+                            Boolean(i.template) &&
+                            i.source_inventory_item_id === i.template.target_inventory_item_id,
+                        _template_meta: i.template || null,
+                        _source_meta: buildItemMetaFromRelation(
+                            i.source_inventory_item,
+                            i.current_source_stock ?? 0,
+                            i.current_source_cost ?? 0
+                        ),
+                        _target_meta: buildItemMetaFromRelation(
+                            i.target_inventory_item,
+                            i.current_target_stock ?? 0
+                        ),
+                        source_inventory_item_id: i.source_inventory_item_id,
+                        target_inventory_item_id: i.target_inventory_item_id,
+                        source_qty: Number(i.source_qty),
+                        target_qty: Number(i.target_qty),
+                        save_as_template: false,
+                        notes: i.notes || '',
+                    }))
+                } else {
+                    const mapLine = l => ({
+                        _key: ++rowKeyCounter,
+                        inventory_item_id: l.inventory_item_id,
+                        qty: Number(l.qty),
+                        conversion_factor: l.conversion_factor
+                            ? Number(l.conversion_factor)
                             : null,
-                    _reversed:
-                        Boolean(i.template) &&
-                        i.source_inventory_item_id === i.template.target_inventory_item_id,
-                    _template_meta: i.template || null,
-                    _source_meta: buildItemMetaFromRelation(
-                        i.source_inventory_item,
-                        i.current_source_stock ?? 0,
-                        i.current_source_cost ?? 0
-                    ),
-                    _target_meta: buildItemMetaFromRelation(
-                        i.target_inventory_item,
-                        i.current_target_stock ?? 0
-                    ),
-                    source_inventory_item_id: i.source_inventory_item_id,
-                    target_inventory_item_id: i.target_inventory_item_id,
-                    source_qty: Number(i.source_qty),
-                    target_qty: Number(i.target_qty),
-                    save_as_template: false,
-                    notes: i.notes || '',
-                }))
+                        _base_qty: Number(l.qty),
+                        _auto_factor: false,
+                        _meta: buildItemMetaFromRelation(
+                            l.inventory_item,
+                            l.current_stock ?? 0,
+                            l.current_cost ?? 0,
+                            l.reference_price ?? 0
+                        ),
+                        notes: l.notes || '',
+                    })
+                    form.sources = (data.lines || [])
+                        .filter(l => l.role === 'source')
+                        .map(mapLine)
+                    form.targets = (data.lines || [])
+                        .filter(l => l.role === 'target')
+                        .map(mapLine)
+                }
             }
         } catch {
             toastStore.error('Gagal memuat data draf konversi stok.')

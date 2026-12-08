@@ -7,8 +7,11 @@ use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
 use App\Enums\ProductTypeEnum;
+use App\Enums\StockConversionAllocationMethod;
+use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
+use App\Enums\StockConversionType;
 use App\Enums\SubscriptionStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
@@ -18,6 +21,7 @@ use App\Models\Inventory\InventoryMovement;
 use App\Models\Inventory\StockConversionTemplate;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
+use App\Models\Master\ProductPrice;
 use App\Models\Outlet;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
@@ -1136,5 +1140,209 @@ class StockConversionTest extends TestCase
         // 7. Root Owner CAN void Completed cross-outlet
         $voided = $this->service->void($completed, $this->owner, 'Void resmi oleh owner');
         $this->assertEquals(StockConversionStatus::Voided, $voided->status);
+    }
+
+    public function test_many_to_one_direct_and_void_reversal_with_cost_conservation(): void
+    {
+        $uomPcs = Uom::whereRaw('LOWER(code) = ?', ['pcs'])->first();
+        $beras = $this->createTrackedItem('Beras 1Kg', 'BRS-1', $uomPcs, [$this->gudang->id]);
+        $gula = $this->createTrackedItem('Gula 1Kg', 'GUL-1', $uomPcs, [$this->gudang->id]);
+        $paket = $this->createTrackedItem('Paket Sembako', 'PKT-1', $uomPcs, [$this->gudang->id]);
+
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->gudang->id,
+            'inventory_item_id' => $beras->id,
+            'current_stock' => 50,
+            'average_cost' => 10000,
+            'last_cost' => 10000,
+            'total_value' => 500000,
+        ]);
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->gudang->id,
+            'inventory_item_id' => $gula->id,
+            'current_stock' => 30,
+            'average_cost' => 15000,
+            'last_cost' => 15000,
+            'total_value' => 450000,
+        ]);
+
+        $conversion = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->gudang->id,
+            'conversion_type' => StockConversionType::MANY_TO_ONE->value,
+            'is_draft' => false,
+            'save_as_template' => true,
+            'template_name' => 'Paket Sembako Hemat',
+            'sources' => [
+                ['inventory_item_id' => $beras->id, 'qty' => 2], // 20.000
+                ['inventory_item_id' => $gula->id, 'qty' => 1],  // 15.000
+            ],
+            'targets' => [
+                ['inventory_item_id' => $paket->id, 'qty' => 1],
+            ],
+        ], $this->staff);
+
+        $this->assertEquals(StockConversionType::MANY_TO_ONE, $conversion->conversion_type);
+        $this->assertEquals(StockConversionStatus::Completed, $conversion->status);
+        $this->assertNotNull($conversion->template_id);
+
+        $targetLine = $conversion->lines->where('role', StockConversionLineRole::TARGET)->first();
+        $this->assertEquals(35000.0, (float) $targetLine->unit_cost);
+        $this->assertEquals(35000.0, (float) $targetLine->total_cost);
+
+        $this->assertEquals(48.0, (float) InventoryBalance::where('outlet_id', $this->gudang->id)->where('inventory_item_id', $beras->id)->value('current_stock'));
+        $this->assertEquals(29.0, (float) InventoryBalance::where('outlet_id', $this->gudang->id)->where('inventory_item_id', $gula->id)->value('current_stock'));
+        $this->assertEquals(1.0, (float) InventoryBalance::where('outlet_id', $this->gudang->id)->where('inventory_item_id', $paket->id)->value('current_stock'));
+
+        // Void reversal restores source stocks and removes target stock
+        $voided = $this->service->void($conversion, $this->owner, 'Batal rakit');
+        $this->assertEquals(StockConversionStatus::Voided, $voided->status);
+        $this->assertEquals(50.0, (float) InventoryBalance::where('outlet_id', $this->gudang->id)->where('inventory_item_id', $beras->id)->value('current_stock'));
+        $this->assertEquals(30.0, (float) InventoryBalance::where('outlet_id', $this->gudang->id)->where('inventory_item_id', $gula->id)->value('current_stock'));
+        $this->assertEquals(0.0, (float) InventoryBalance::where('outlet_id', $this->gudang->id)->where('inventory_item_id', $paket->id)->value('current_stock'));
+    }
+
+    public function test_one_to_many_conversion_factor_allocation_yield_and_soft_warning(): void
+    {
+        $uomPcs = Uom::whereRaw('LOWER(code) = ?', ['pcs'])->first();
+        $sakBeras = $this->createTrackedItem('Beras Sak 25Kg', 'BRS-25', $uomPcs, [$this->gudang->id]);
+        $beras1Kg = $this->createTrackedItem('Beras 1Kg', 'BRS-1K', $uomPcs, [$this->gudang->id]);
+        $beras500g = $this->createTrackedItem('Beras 0.5Kg', 'BRS-500', $uomPcs, [$this->gudang->id]);
+
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->gudang->id,
+            'inventory_item_id' => $sakBeras->id,
+            'current_stock' => 5,
+            'average_cost' => 250000,
+            'last_cost' => 250000,
+            'total_value' => 1250000,
+        ]);
+
+        // Exact 100% split: 10/25 (0.40) + 30/50 (0.60) = 1.00 sak
+        $exact = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->gudang->id,
+            'conversion_type' => StockConversionType::ONE_TO_MANY->value,
+            'allocation_method' => StockConversionAllocationMethod::CONVERSION_FACTOR->value,
+            'is_draft' => false,
+            'sources' => [
+                ['inventory_item_id' => $sakBeras->id, 'qty' => 1],
+            ],
+            'targets' => [
+                ['inventory_item_id' => $beras1Kg->id, 'qty' => 10, 'conversion_factor' => 25],
+                ['inventory_item_id' => $beras500g->id, 'qty' => 30, 'conversion_factor' => 50],
+            ],
+        ], $this->staff);
+
+        $this->assertEquals(100.0, (float) $exact->yield_percentage);
+        $t1 = $exact->lines->firstWhere('inventory_item_id', $beras1Kg->id);
+        $t2 = $exact->lines->firstWhere('inventory_item_id', $beras500g->id);
+        $this->assertEquals(10000.0, (float) $t1->unit_cost);
+        $this->assertEquals(5000.0, (float) $t2->unit_cost);
+        $this->assertEquals(250000.0, round((float) $t1->total_cost + (float) $t2->total_cost, 2));
+
+        // Over-yield (>100% soft warning): 15/25 (0.60) + 25/50 (0.50) = 1.10 sak (110%) -> still allowed & conserves 250.000
+        $overYield = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->gudang->id,
+            'conversion_type' => StockConversionType::ONE_TO_MANY->value,
+            'allocation_method' => StockConversionAllocationMethod::CONVERSION_FACTOR->value,
+            'is_draft' => false,
+            'sources' => [
+                ['inventory_item_id' => $sakBeras->id, 'qty' => 1],
+            ],
+            'targets' => [
+                ['inventory_item_id' => $beras1Kg->id, 'qty' => 15, 'conversion_factor' => 25],
+                ['inventory_item_id' => $beras500g->id, 'qty' => 25, 'conversion_factor' => 50],
+            ],
+        ], $this->staff);
+
+        $this->assertEquals(110.0, (float) $overYield->yield_percentage);
+        $this->assertEquals(StockConversionStatus::Completed, $overYield->status);
+        $ovSum = $overYield->lines->where('role', StockConversionLineRole::TARGET)->sum('total_cost');
+        $this->assertEquals(250000.0, round((float) $ovSum, 2));
+    }
+
+    public function test_one_to_many_sales_value_psak14_and_dual_gate_hpp_redaction_and_resolve_factors(): void
+    {
+        $uomPcs = Uom::whereRaw('LOWER(code) = ?', ['pcs'])->first();
+        $ayamUtuh = $this->createTrackedItem('Ayam Utuh', 'AYM-1', $uomPcs, [$this->gudang->id]);
+        $dada = $this->createTrackedItem('Dada Ayam', 'AYM-DADA', $uomPcs, [$this->gudang->id]);
+        $ceker = $this->createTrackedItem('Ceker Ayam', 'AYM-CEKER', $uomPcs, [$this->gudang->id]);
+
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->gudang->id,
+            'inventory_item_id' => $ayamUtuh->id,
+            'current_stock' => 10,
+            'average_cost' => 40000,
+            'last_cost' => 40000,
+            'total_value' => 400000,
+        ]);
+
+        ProductPrice::create([
+            'product_id' => $dada->productItem->product_id,
+            'outlet_id' => $this->gudang->id,
+            'product_item_id' => $dada->productItem->id,
+            'amount' => 15000, // 2 * 15.000 = 30.000 (75%)
+        ]);
+        ProductPrice::create([
+            'product_id' => $ceker->productItem->product_id,
+            'outlet_id' => $this->gudang->id,
+            'product_item_id' => $ceker->productItem->id,
+            'amount' => 5000, // 2 * 5.000 = 10.000 (25%)
+        ]);
+
+        $conversion = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->gudang->id,
+            'conversion_type' => StockConversionType::ONE_TO_MANY->value,
+            'allocation_method' => StockConversionAllocationMethod::SALES_VALUE->value,
+            'is_draft' => false,
+            'sources' => [
+                ['inventory_item_id' => $ayamUtuh->id, 'qty' => 1],
+            ],
+            'targets' => [
+                ['inventory_item_id' => $dada->id, 'qty' => 2],
+                ['inventory_item_id' => $ceker->id, 'qty' => 2],
+            ],
+        ], $this->staff);
+
+        $dadaLine = $conversion->lines->firstWhere('inventory_item_id', $dada->id);
+        $cekerLine = $conversion->lines->firstWhere('inventory_item_id', $ceker->id);
+        $this->assertEquals(0.75, (float) $dadaLine->cost_allocation_ratio);
+        $this->assertEquals(30000.0, (float) $dadaLine->total_cost);
+        $this->assertEquals(15000.0, (float) $dadaLine->unit_cost);
+        $this->assertEquals(10000.0, (float) $cekerLine->total_cost);
+        $this->assertEquals(5000.0, (float) $cekerLine->unit_cost);
+
+        // Staff without inventory.view_cost sees allocation ratio but NOT cost numbers
+        $staffShow = $this->actingAs($this->staff)
+            ->getJson(route('inventory.conversions.show', $conversion->id))
+            ->assertOk();
+        $staffShow->assertJsonPath('can_view_hpp', false);
+        $linesPayload = collect($staffShow->json('data.lines'))->keyBy('inventory_item_id');
+        $this->assertArrayNotHasKey('unit_cost', $linesPayload[$dada->id]);
+        $this->assertArrayNotHasKey('total_cost', $linesPayload[$dada->id]);
+        $this->assertEquals(0.75, $linesPayload[$dada->id]['cost_allocation_ratio']);
+
+        // Resolve conversion factors from 1:1 templates
+        app(StockConversionTemplateService::class)->create([
+            'source_inventory_item_id' => $ayamUtuh->id,
+            'target_inventory_item_id' => $dada->id,
+            'source_qty' => 1,
+            'target_qty' => 2,
+        ], $this->owner);
+
+        $this->actingAs($this->staff)
+            ->getJson(route('inventory.conversions.resolve-factors', [
+                'source_inventory_item_id' => $ayamUtuh->id,
+                'target_inventory_item_ids' => [$dada->id, $ceker->id],
+            ]))
+            ->assertOk()
+            ->assertJsonPath("data.{$dada->id}.conversion_factor", 2);
     }
 }

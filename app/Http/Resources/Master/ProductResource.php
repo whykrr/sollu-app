@@ -3,9 +3,9 @@
 namespace App\Http\Resources\Master;
 
 use App\Enums\InventoryMovementType;
-use App\Models\Inventory\InventoryMovement;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\DB;
 
 class ProductResource extends JsonResource
 {
@@ -24,16 +24,33 @@ class ProductResource extends JsonResource
         $initialMovements = collect();
 
         if (! empty($inventoryItemIds)) {
-            $movements = InventoryMovement::whereIn('inventory_item_id', $inventoryItemIds)
-                ->select('inventory_item_id', 'outlet_id', 'movement_type', 'qty_change', 'unit_cost')
-                ->get();
+            $lockedQuery = DB::table('inventory_movements')
+                ->select('inventory_item_id', 'outlet_id')
+                ->selectRaw('1 as is_locked')
+                ->selectRaw('CAST(0 AS DECIMAL(15,4)) as qty_change')
+                ->selectRaw('CAST(0 AS DECIMAL(15,4)) as unit_cost')
+                ->where('business_id', $this->business_id)
+                ->whereIn('inventory_item_id', $inventoryItemIds)
+                ->where('movement_type', '!=', InventoryMovementType::Adjustment->value)
+                ->groupBy('inventory_item_id', 'outlet_id');
 
-            $lockedPairs = $movements
-                ->filter(fn ($m) => $m->movement_type !== InventoryMovementType::Adjustment)
+            $adjustmentQuery = DB::table('inventory_movements')
+                ->select('inventory_item_id', 'outlet_id')
+                ->selectRaw('0 as is_locked')
+                ->selectRaw('qty_change')
+                ->selectRaw('unit_cost')
+                ->where('business_id', $this->business_id)
+                ->whereIn('inventory_item_id', $inventoryItemIds)
+                ->where('movement_type', InventoryMovementType::Adjustment->value);
+
+            $movementRows = $lockedQuery->unionAll($adjustmentQuery)->get();
+
+            $lockedPairs = $movementRows
+                ->filter(fn ($m) => (int) $m->is_locked === 1)
                 ->groupBy('inventory_item_id');
 
-            $initialMovements = $movements
-                ->filter(fn ($m) => $m->movement_type === InventoryMovementType::Adjustment)
+            $initialMovements = $movementRows
+                ->filter(fn ($m) => (int) $m->is_locked === 0)
                 ->groupBy('inventory_item_id');
         }
 

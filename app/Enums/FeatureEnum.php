@@ -14,8 +14,8 @@ enum FeatureEnum: string
     case SHIFT_CASHIER = 'shift_cashier';
     case CASH_DRAWER = 'cash_drawer';
     case SPLIT_PAYMENT = 'split_payment';
-    case TRANSACTION_INVOICE = 'transaction_invoice';
-    case INVOICE_DEBT = 'invoice_debt';
+    case SALES_INVOICE = 'sales_invoice';
+    case CASH_FLOW = 'cash_flow';
 
     /*
     |--------------------------------------------------------------------------

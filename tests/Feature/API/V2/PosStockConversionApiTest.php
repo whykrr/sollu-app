@@ -805,4 +805,116 @@ class PosStockConversionApiTest extends TestCase
 
         $this->assertNotNull($unassignedOutlet->id);
     }
+
+    public function test_pos_v2_supports_many_to_one_and_one_to_many_including_offline_sync(): void
+    {
+        $uomPcs = Uom::whereRaw('LOWER(code) = ?', ['pcs'])->first();
+        $itemA = $this->createPosItemWithStock('Item A', 'ITM-A', $uomPcs, 20, 10000);
+        $itemB = $this->createPosItemWithStock('Item B', 'ITM-B', $uomPcs, 20, 20000);
+        $bundle = $this->createPosItemWithStock('Bundle AB', 'BND-AB', $uomPcs, 0, 0);
+
+        // 1. Offline Sync Push for Many-to-One
+        $offlineId = (string) Str::uuid();
+        $pushRes = $this->postJson('http://api.sollu.test/v2/pos/sync/push', [
+            'operations' => [
+                [
+                    'idempotency_key' => 'm2o-sync-1',
+                    'type' => 'stock_conversion.create',
+                    'entity_id' => $offlineId,
+                    'occurred_at' => now()->subMinutes(5)->toIso8601String(),
+                    'payload' => [
+                        'id' => $offlineId,
+                        'actor_id' => $this->supervisor->id,
+                        'conversion_type' => 'many_to_one',
+                        'sources' => [
+                            ['inventory_item_id' => $itemA->id, 'qty' => 2],
+                            ['inventory_item_id' => $itemB->id, 'qty' => 1],
+                        ],
+                        'targets' => [
+                            ['inventory_item_id' => $bundle->id, 'qty' => 1],
+                        ],
+                    ],
+                ],
+            ],
+        ])->assertOk()
+            ->assertJsonPath('data.results.0.status', 'applied')
+            ->assertJsonPath('data.results.0.conversion_status', 'completed');
+
+        $balances = collect($pushRes->json('data.updated_inventory_balances'))->keyBy('inventory_item_id');
+        $this->assertEquals(18.0, (float) $balances[$itemA->id]['current_stock']);
+        $this->assertEquals(19.0, (float) $balances[$itemB->id]['current_stock']);
+        $this->assertEquals(1.0, (float) $balances[$bundle->id]['current_stock']);
+
+        // 2. Direct Online One-to-Many with Faktor Rasio
+        $o2mRes = $this->postJson('http://api.sollu.test/v2/pos/stock-conversions', [
+            'actor_id' => $this->supervisor->id,
+            'conversion_type' => 'one_to_many',
+            'allocation_method' => 'conversion_factor',
+            'is_draft' => false,
+            'sources' => [
+                ['inventory_item_id' => $bundle->id, 'qty' => 1],
+            ],
+            'targets' => [
+                ['inventory_item_id' => $itemA->id, 'qty' => 2, 'conversion_factor' => 2],
+                ['inventory_item_id' => $itemB->id, 'qty' => 1, 'conversion_factor' => 1],
+            ],
+        ])->assertCreated()
+            ->assertJsonPath('data.conversion.conversion_type', 'one_to_many')
+            ->assertJsonPath('data.conversion.status', 'completed');
+
+        $this->assertCount(3, $o2mRes->json('data.conversion.lines'));
+    }
+
+    private function createPosItemWithStock(string $name, string $sku, Uom $uom, float $stock, float $cost): InventoryItem
+    {
+        $product = Product::create([
+            'business_id' => $this->business->id,
+            'name' => $name,
+            'code' => $sku,
+            'product_type' => ProductTypeEnum::BASIC,
+            'is_show' => true,
+            'sellable' => true,
+            'track_inventory' => true,
+        ]);
+        DB::table('outlet_product')->insert([
+            'outlet_id' => $this->outlet->id,
+            'product_id' => $product->id,
+            'is_enabled' => true,
+            'is_available' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $pi = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $product->id,
+            'uom_id' => $uom->id,
+            'item_type' => 'variant_sku',
+            'name' => $name,
+            'sku' => $sku,
+            'track_inventory' => true,
+            'is_show' => true,
+            'sellable' => true,
+            'is_active' => true,
+        ]);
+        $inv = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $pi->id,
+            'uom_id' => $uom->id,
+            'name' => $name,
+            'is_active' => true,
+        ]);
+        if ($stock > 0 || $cost > 0) {
+            InventoryBalance::create([
+                'business_id' => $this->business->id,
+                'outlet_id' => $this->outlet->id,
+                'inventory_item_id' => $inv->id,
+                'current_stock' => $stock,
+                'average_cost' => $cost,
+                'last_cost' => $cost,
+                'total_value' => $stock * $cost,
+            ]);
+        }
+
+        return $inv;
+    }
 }

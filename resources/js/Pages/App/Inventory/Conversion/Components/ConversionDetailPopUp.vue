@@ -71,6 +71,41 @@
                     </span>
                 </div>
                 <div>
+                    <p class="text-xs text-slate-500">Tipe Konversi</p>
+                    <div class="flex flex-wrap items-center gap-1 mt-0.5">
+                        <span
+                            class="badge text-[11px]"
+                            :class="
+                                getColor(
+                                    'StockConversionType',
+                                    conversion.conversion_type || 'one_to_one'
+                                ) || 'badge-gray'
+                            "
+                        >
+                            {{
+                                getLabel(
+                                    'StockConversionType',
+                                    conversion.conversion_type || 'one_to_one'
+                                )
+                            }}
+                        </span>
+                        <span
+                            v-if="
+                                conversion.conversion_type === 'one_to_many' &&
+                                conversion.allocation_method
+                            "
+                            class="badge badge-info text-[11px]"
+                        >
+                            {{
+                                getLabel(
+                                    'StockConversionAllocationMethod',
+                                    conversion.allocation_method
+                                )
+                            }}
+                        </span>
+                    </div>
+                </div>
+                <div>
                     <p class="text-xs text-slate-500">Tanggal Dibuat</p>
                     <p class="text-slate-700">{{ formatDateTimeSimple(conversion.created_at) }}</p>
                 </div>
@@ -102,8 +137,27 @@
                 </div>
             </div>
 
-            <!-- Tabel Detail Read-Only (Single-Line Horizontally-Scrollable Table) -->
-            <div>
+            <!-- Smart Yield Banner (One-to-Many) -->
+            <div
+                v-if="
+                    conversion.conversion_type === 'one_to_many' &&
+                    conversion.yield_percentage !== null &&
+                    conversion.yield_percentage !== undefined
+                "
+                class="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+                :class="yieldBannerClass"
+            >
+                <div class="flex items-center gap-2 font-medium">
+                    <FontAwesomeIcon :icon="yieldBannerIcon" />
+                    <span>{{ yieldBannerText }}</span>
+                </div>
+                <span class="font-bold shrink-0">
+                    {{ Number(conversion.yield_percentage).toFixed(2) }}%
+                </span>
+            </div>
+
+            <!-- Tabel Detail Read-Only (1-ke-1) -->
+            <div v-if="!conversion.conversion_type || conversion.conversion_type === 'one_to_one'">
                 <h4 class="font-bold text-xs text-slate-700 mb-1.5">Daftar Barang Konversi</h4>
                 <DrawerTableContainer aria-label="Rincian barang konversi stok">
                     <table
@@ -212,6 +266,207 @@
                     </table>
                 </DrawerTableContainer>
             </div>
+
+            <!-- Detail Banyak-ke-1 & 1-ke-Banyak (2 Tabel Terpisah: Sumber & Tujuan) -->
+            <div v-else class="space-y-3">
+                <div>
+                    <h4 class="font-bold text-xs text-slate-700 mb-1.5">
+                        1. Barang Sumber (Stok Keluar)
+                    </h4>
+                    <DrawerTableContainer aria-label="Daftar barang sumber konversi">
+                        <table
+                            class="w-full text-xs text-left border-collapse"
+                            :class="showHppColumns ? 'min-w-[640px]' : 'min-w-[420px]'"
+                        >
+                            <thead
+                                class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                            >
+                                <tr>
+                                    <th class="px-2.5 py-2 min-w-[220px]">Nama Barang</th>
+                                    <th class="px-2.5 py-2 min-w-[110px] text-right">
+                                        Qty Keluar
+                                    </th>
+                                    <th
+                                        v-if="showHppColumns"
+                                        class="px-2.5 py-2 min-w-[130px] text-right"
+                                    >
+                                        HPP / Unit
+                                    </th>
+                                    <th
+                                        v-if="showHppColumns"
+                                        class="px-2.5 py-2 min-w-[130px] text-right"
+                                    >
+                                        Total HPP
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 bg-white">
+                                <tr
+                                    v-for="line in sourceLines"
+                                    :key="line.id"
+                                    class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                                >
+                                    <td class="px-2.5 py-2">
+                                        <div
+                                            class="font-semibold text-slate-800 max-w-[240px] truncate"
+                                            :title="line.inventory_item?.name"
+                                        >
+                                            {{ line.inventory_item?.name || '-' }}
+                                        </div>
+                                        <div class="text-[11px] text-slate-400">
+                                            Kode:
+                                            {{
+                                                line.inventory_item?.sku ||
+                                                line.inventory_item?.product_item?.product?.code ||
+                                                '-'
+                                            }}
+                                            • {{ line.inventory_item?.uom?.code || 'Pcs' }}
+                                        </div>
+                                    </td>
+                                    <td class="px-2.5 py-2 text-right font-semibold text-danger">
+                                        -{{ line.qty_formatted }}
+                                    </td>
+                                    <td
+                                        v-if="showHppColumns"
+                                        class="px-2.5 py-2 text-right text-slate-700"
+                                    >
+                                        {{ formatCurrency(line.unit_cost) }}
+                                    </td>
+                                    <td
+                                        v-if="showHppColumns"
+                                        class="px-2.5 py-2 text-right font-semibold text-slate-800"
+                                    >
+                                        {{ formatCurrency(line.total_cost) }}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </DrawerTableContainer>
+                </div>
+
+                <div>
+                    <h4 class="font-bold text-xs text-slate-700 mb-1.5">
+                        2. Barang Tujuan (Stok Masuk)
+                    </h4>
+                    <DrawerTableContainer aria-label="Daftar barang tujuan konversi">
+                        <table
+                            class="w-full text-xs text-left border-collapse"
+                            :class="showHppColumns ? 'min-w-[780px]' : 'min-w-[560px]'"
+                        >
+                            <thead
+                                class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                            >
+                                <tr>
+                                    <th class="px-2.5 py-2 min-w-[220px]">Nama Barang</th>
+                                    <th
+                                        v-if="conversion.conversion_type === 'one_to_many'"
+                                        class="px-2.5 py-2 min-w-[95px] text-right"
+                                    >
+                                        Faktor
+                                    </th>
+                                    <th
+                                        v-if="conversion.conversion_type === 'one_to_many'"
+                                        class="px-2.5 py-2 min-w-[85px] text-right"
+                                    >
+                                        Porsi
+                                    </th>
+                                    <th class="px-2.5 py-2 min-w-[105px] text-right">
+                                        Qty Target
+                                    </th>
+                                    <th class="px-2.5 py-2 min-w-[110px] text-right">
+                                        Qty Diterima
+                                    </th>
+                                    <th
+                                        v-if="showHppColumns"
+                                        class="px-2.5 py-2 min-w-[125px] text-right"
+                                    >
+                                        HPP / Unit
+                                    </th>
+                                    <th
+                                        v-if="showHppColumns"
+                                        class="px-2.5 py-2 min-w-[125px] text-right"
+                                    >
+                                        Total HPP
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 bg-white">
+                                <tr
+                                    v-for="line in targetLines"
+                                    :key="line.id"
+                                    class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                                >
+                                    <td class="px-2.5 py-2">
+                                        <div
+                                            class="font-semibold text-slate-800 max-w-[240px] truncate"
+                                            :title="line.inventory_item?.name"
+                                        >
+                                            {{ line.inventory_item?.name || '-' }}
+                                        </div>
+                                        <div class="text-[11px] text-slate-400">
+                                            Kode:
+                                            {{
+                                                line.inventory_item?.sku ||
+                                                line.inventory_item?.product_item?.product?.code ||
+                                                '-'
+                                            }}
+                                            • {{ line.inventory_item?.uom?.code || 'Pcs' }}
+                                        </div>
+                                    </td>
+                                    <td
+                                        v-if="conversion.conversion_type === 'one_to_many'"
+                                        class="px-2.5 py-2 text-right text-slate-600"
+                                    >
+                                        {{
+                                            line.conversion_factor
+                                                ? `1 : ${Number(line.conversion_factor)}`
+                                                : '-'
+                                        }}
+                                    </td>
+                                    <td
+                                        v-if="conversion.conversion_type === 'one_to_many'"
+                                        class="px-2.5 py-2 text-right font-medium text-slate-700"
+                                    >
+                                        {{
+                                            line.cost_allocation_ratio !== null &&
+                                            line.cost_allocation_ratio !== undefined
+                                                ? `${(Number(line.cost_allocation_ratio) * 100).toFixed(1)}%`
+                                                : '-'
+                                        }}
+                                    </td>
+                                    <td class="px-2.5 py-2 text-right text-slate-700">
+                                        {{ line.qty_formatted }}
+                                    </td>
+                                    <td class="px-2.5 py-2 text-right">
+                                        <span class="font-semibold text-emerald-600">
+                                            +{{ line.qty_received_formatted }}
+                                        </span>
+                                        <div
+                                            v-if="line.qty_difference > 0"
+                                            class="text-[11px] text-danger"
+                                            :title="line.difference_reason || ''"
+                                        >
+                                            Selisih: -{{ line.qty_difference_formatted }}
+                                        </div>
+                                    </td>
+                                    <td
+                                        v-if="showHppColumns"
+                                        class="px-2.5 py-2 text-right text-slate-700"
+                                    >
+                                        {{ formatCurrency(line.unit_cost) }}
+                                    </td>
+                                    <td
+                                        v-if="showHppColumns"
+                                        class="px-2.5 py-2 text-right font-semibold text-slate-800"
+                                    >
+                                        {{ formatCurrency(line.total_cost) }}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </DrawerTableContainer>
+                </div>
+            </div>
         </div>
 
         <!-- Footer Aksi Kontekstual + Satu-Satunya Tombol Unduh PDF -->
@@ -298,7 +553,14 @@ import { ref, computed, onMounted } from 'vue'
 import { router } from '@inertiajs/vue3'
 import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faBan, faBoxOpen, faFilePdf } from '@fortawesome/free-solid-svg-icons'
+import {
+    faBan,
+    faBoxOpen,
+    faCircleCheck,
+    faCircleInfo,
+    faFilePdf,
+    faTriangleExclamation,
+} from '@fortawesome/free-solid-svg-icons'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
@@ -339,6 +601,39 @@ const hasOutletAccess = outletId => {
 const showHppColumns = computed(() =>
     serverCanViewHpp.value !== null ? serverCanViewHpp.value : props.canViewHpp
 )
+
+const sourceLines = computed(() =>
+    (conversion.value?.lines || []).filter(l => l.role === 'source')
+)
+
+const targetLines = computed(() =>
+    (conversion.value?.lines || []).filter(l => l.role === 'target')
+)
+
+const yieldBannerClass = computed(() => {
+    const yp = Number(conversion.value?.yield_percentage || 0)
+    if (yp > 100.5) return 'bg-amber-50 border-amber-200 text-amber-800'
+    if (yp < 99.5) return 'bg-sky-50 border-sky-200 text-sky-800'
+    return 'bg-emerald-50 border-emerald-200 text-emerald-800'
+})
+
+const yieldBannerIcon = computed(() => {
+    const yp = Number(conversion.value?.yield_percentage || 0)
+    if (yp > 100.5) return faTriangleExclamation
+    if (yp < 99.5) return faCircleInfo
+    return faCircleCheck
+})
+
+const yieldBannerText = computed(() => {
+    const yp = Number(conversion.value?.yield_percentage || 0)
+    if (yp > 100.5) {
+        return `Total pecahan melebihi estimasi sumber (+${(yp - 100).toFixed(1)}%)`
+    }
+    if (yp < 99.5) {
+        return `Tersisa ${(100 - yp).toFixed(1)}% belum dipecah / susut normal (terserap proporsional ke HPP)`
+    }
+    return 'Total pecahan pas 100% sesuai estimasi sumber'
+})
 
 const showProgressStepper = computed(() => {
     if (!conversion.value) return false

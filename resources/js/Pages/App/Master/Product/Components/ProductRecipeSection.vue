@@ -222,6 +222,9 @@ const onRawMaterialChange = item => {
 const getItemAvgCost = item => {
     const rm = rawMaterialList.value.find(r => r.id === item.product_item_id)
     if (!rm) return 0
+    if (rm.avg_cost !== undefined && rm.avg_cost !== null) {
+        return parseFloat(rm.avg_cost) || 0
+    }
     const balances = rm.inventory_item?.balances || rm.inventoryItem?.balances || []
     if (balances.length === 0) return 0
     const total = balances.reduce((sum, b) => sum + (parseFloat(b.average_cost) || 0), 0)

@@ -58,8 +58,9 @@ class TransactionEnumsIntegrityTest extends TestCase
         }
     }
 
-    public function test_feature_enum_invoice_debt_code(): void
+    public function test_feature_enum_sales_invoice_and_cash_flow_codes(): void
     {
-        $this->assertSame('invoice_debt', FeatureEnum::INVOICE_DEBT->value);
+        $this->assertSame('sales_invoice', FeatureEnum::SALES_INVOICE->value);
+        $this->assertSame('cash_flow', FeatureEnum::CASH_FLOW->value);
     }
 }

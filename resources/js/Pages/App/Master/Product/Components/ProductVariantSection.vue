@@ -144,6 +144,7 @@
                                     Lacak Stok
                                 </th>
                                 <th
+                                    v-feature.hide="$enums.FeatureEnum.SALES_INVOICE"
                                     class="px-2.5 py-2 w-28 text-center"
                                     title="Tampilkan di Faktur Penjualan"
                                 >
@@ -205,7 +206,10 @@
                                         />
                                     </div>
                                 </td>
-                                <td class="px-2 py-2.5 text-center">
+                                <td
+                                    v-feature.hide="$enums.FeatureEnum.SALES_INVOICE"
+                                    class="px-2 py-2.5 text-center"
+                                >
                                     <div class="inline-flex items-center justify-center">
                                         <Switch
                                             v-model="combo.sellable"

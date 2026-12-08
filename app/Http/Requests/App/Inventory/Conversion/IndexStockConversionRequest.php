@@ -5,6 +5,7 @@ namespace App\Http\Requests\App\Inventory\Conversion;
 use App\Enums\PermissionEnum;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
+use App\Enums\StockConversionType;
 use App\Http\Requests\BaseInertiaFormRequest;
 use Illuminate\Validation\Rule;
 
@@ -20,6 +21,7 @@ class IndexStockConversionRequest extends BaseInertiaFormRequest
         return [
             'search' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', 'string', Rule::enum(StockConversionStatus::class)],
+            'conversion_kind' => ['nullable', 'string', Rule::enum(StockConversionType::class)],
             'conversion_mode' => ['nullable', 'string', Rule::enum(StockConversionMode::class)],
             'scope' => ['nullable', 'string', Rule::in(['intra', 'cross_outlet'])],
             'conversion_type' => ['nullable', 'string', Rule::in(['all', 'intra', 'incoming', 'outgoing'])],

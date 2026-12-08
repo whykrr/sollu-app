@@ -126,8 +126,8 @@ class TransactionSodService
 
         try {
             $setting = $outlet->relationLoaded('settings')
-                ? $outlet->settings->first(fn ($s) => in_array($s->key, ['allow_sell_negative_stock', 'allow_negative_stock', 'allow_negative_stock_b2b'], true) && in_array($s->category, ['pos', 'sales'], true))
-                : ($outlet->settings() ? $outlet->settings()->whereIn('key', ['allow_sell_negative_stock', 'allow_negative_stock', 'allow_negative_stock_b2b'])->whereIn('category', ['pos', 'sales'])->first() : null);
+                ? $outlet->settings->first(fn ($s) => in_array($s->key, ['allow_sell_negative_stock', 'allow_negative_stock'], true) && in_array($s->category, ['pos', 'sales'], true))
+                : ($outlet->settings() ? $outlet->settings()->whereIn('key', ['allow_sell_negative_stock', 'allow_negative_stock'])->whereIn('category', ['pos', 'sales'])->first() : null);
 
             if ($setting !== null) {
                 $val = $setting->value;

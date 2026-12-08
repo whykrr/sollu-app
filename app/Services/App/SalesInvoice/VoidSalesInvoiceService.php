@@ -1,0 +1,100 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\App\SalesInvoice;
+
+use App\Contracts\Audit\ActivityLoggerInterface;
+use App\Contracts\Inventory\InventoryDeductionServiceInterface;
+use App\Enums\AuditModuleEnum;
+use App\Enums\TransactionStatus;
+use App\Models\Outlet;
+use App\Models\Sales\Transaction;
+use App\Models\User;
+use App\Services\App\Inventory\StockFreezeService;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class VoidSalesInvoiceService
+{
+    public function __construct(
+        private readonly InventoryDeductionServiceInterface $deductionService,
+        private readonly StockFreezeService $stockFreezeService,
+        private readonly ActivityLoggerInterface $auditLogger,
+    ) {}
+
+    public function execute(Transaction $transaction, User $actor, string $reason, bool $loadRelations = true): Transaction
+    {
+        return DB::transaction(function () use ($transaction, $actor, $reason, $loadRelations): Transaction {
+            /** @var Transaction $locked */
+            $locked = Transaction::with(['outlet:id,business_id,name,slug,is_stock_frozen', 'invoice', 'items'])
+                ->where('id', $transaction->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($locked->business_id !== $actor->business_id && $locked->outlet?->business_id !== $actor->business_id) {
+                abort(403, 'Anda tidak memiliki akses ke faktur ini.');
+            }
+
+            if (in_array($locked->status, [TransactionStatus::Void, TransactionStatus::Cancelled], true)) {
+                throw ValidationException::withMessages([
+                    'status' => 'Faktur ini sudah dibatalkan sebelumnya.',
+                ]);
+            }
+
+            if ($locked->status === TransactionStatus::Draft) {
+                throw ValidationException::withMessages([
+                    'status' => 'Gunakan aksi Hapus untuk draf faktur yang belum diterbitkan.',
+                ]);
+            }
+
+            $wasIssued = $locked->status === TransactionStatus::Completed;
+            $outlet = $locked->outlet ?? Outlet::findOrFail($locked->outlet_id);
+
+            if ($wasIssued) {
+                $this->stockFreezeService->assertNotFrozen($outlet);
+            }
+
+            $now = now();
+            $locked->update([
+                'status' => TransactionStatus::Void,
+                'voided_by' => $actor->id,
+                'voided_at' => $now,
+                'void_reason' => $reason,
+                'updated_by' => $actor->id,
+            ]);
+
+            if ($locked->invoice) {
+                $locked->invoice->update([
+                    'status' => TransactionStatus::Void,
+                    'voided_by' => $actor->id,
+                    'voided_at' => $now,
+                    'void_reason' => $reason,
+                ]);
+            }
+
+            if ($wasIssued) {
+                $this->deductionService->restoreFromTransaction($locked);
+            }
+
+            $invoiceNumber = $locked->invoice?->invoice_number ?? $locked->transaction_number;
+            $this->auditLogger->log(
+                module: AuditModuleEnum::POS->value,
+                action: 'sales_invoice.voided',
+                description: "Faktur {$invoiceNumber} dibatalkan (Void) oleh {$actor->name}. Alasan: {$reason}",
+                subject: $locked,
+                causer: $actor,
+                businessId: $outlet->business_id,
+                outletId: $outlet->id,
+                properties: [
+                    'reason' => $reason,
+                    'stock_restored' => $wasIssued,
+                ]
+            );
+
+            return $loadRelations
+                ? $locked->fresh(['invoice', 'items', 'payments.paymentMethod', 'customer', 'outlet'])
+                : $locked;
+        });
+    }
+}

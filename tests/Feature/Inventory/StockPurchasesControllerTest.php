@@ -21,6 +21,8 @@ use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\Inventory\PurchaseReturn;
 use App\Models\Inventory\Supplier;
+use App\Models\Master\Product;
+use App\Models\Master\ProductItem;
 use App\Models\Outlet;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
@@ -1086,5 +1088,57 @@ class StockPurchasesControllerTest extends TestCase
         $outletRes->assertJsonPath('can_view_cost', true);
         $outletRes->assertJsonPath("prices.{$this->item->id}.price", 9500);
         $outletRes->assertJsonPath("prices.{$this->item->id}.source", 'outlet');
+    }
+
+    public function test_purchase_order_and_direct_purchase_reject_untracked_items(): void
+    {
+        $product = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Non Tracked Product',
+            'product_type' => 'basic',
+            'track_inventory' => false,
+            'has_variants' => false,
+            'is_active' => true,
+        ]);
+
+        $productItem = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $product->id,
+            'name' => 'Non Tracked Product',
+            'sku' => 'SKU-UNTRACKED-01',
+            'item_type' => 'variant_sku',
+            'track_inventory' => false,
+            'is_active' => true,
+        ]);
+
+        $untrackedItem = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $productItem->id,
+            'name' => 'Non Tracked Product',
+            'uom_id' => $this->uomPcs->id,
+            'is_active' => false,
+        ]);
+
+        $payload = [
+            'outlet_id' => $this->outlet->id,
+            'supplier_id' => $this->supplier->id,
+            'order_date' => now()->format('Y-m-d'),
+            'items' => [
+                [
+                    'inventory_item_id' => $untrackedItem->id,
+                    'uom_id' => $this->uomPcs->id,
+                    'qty_ordered' => 2,
+                    'purchase_price' => 10000,
+                ],
+            ],
+        ];
+
+        $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/inventories/purchases", $payload)
+            ->assertSessionHasErrors('items');
+
+        $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/inventories/purchases/direct", $payload)
+            ->assertSessionHasErrors('items');
     }
 }

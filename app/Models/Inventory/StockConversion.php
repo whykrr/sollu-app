@@ -2,8 +2,11 @@
 
 namespace App\Models\Inventory;
 
+use App\Enums\StockConversionAllocationMethod;
+use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
+use App\Enums\StockConversionType;
 use App\Models\Business;
 use App\Models\Outlet;
 use App\Models\User;
@@ -26,9 +29,13 @@ class StockConversion extends Model
         'from_outlet_id',
         'to_outlet_id',
         'conversion_number',
+        'conversion_type',
         'conversion_mode',
+        'allocation_method',
+        'template_id',
         'status',
         'requires_approval',
+        'yield_percentage',
         'notes',
         'created_by',
         'approved_by',
@@ -47,9 +54,12 @@ class StockConversion extends Model
     protected function casts(): array
     {
         return [
+            'conversion_type' => StockConversionType::class,
             'conversion_mode' => StockConversionMode::class,
+            'allocation_method' => StockConversionAllocationMethod::class,
             'status' => StockConversionStatus::class,
             'requires_approval' => 'boolean',
+            'yield_percentage' => 'float',
             'approved_at' => 'datetime',
             'received_at' => 'datetime',
             'voided_at' => 'datetime',
@@ -88,6 +98,30 @@ class StockConversion extends Model
         return $this->hasMany(StockConversionItem::class);
     }
 
+    public function lines(): HasMany
+    {
+        return $this->hasMany(StockConversionLine::class)->orderBy('sort_order');
+    }
+
+    public function sourceLines(): HasMany
+    {
+        return $this->hasMany(StockConversionLine::class)
+            ->where('role', StockConversionLineRole::SOURCE->value)
+            ->orderBy('sort_order');
+    }
+
+    public function targetLines(): HasMany
+    {
+        return $this->hasMany(StockConversionLine::class)
+            ->where('role', StockConversionLineRole::TARGET->value)
+            ->orderBy('sort_order');
+    }
+
+    public function template(): BelongsTo
+    {
+        return $this->belongsTo(StockConversionTemplate::class, 'template_id');
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
@@ -120,6 +154,7 @@ class StockConversion extends Model
                 });
             })
             ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('stock_conversions.status', $status))
+            ->when($filters['conversion_kind'] ?? null, fn (Builder $q, string $kind) => $q->where('stock_conversions.conversion_type', $kind))
             ->when($filters['conversion_mode'] ?? null, fn (Builder $q, string $mode) => $q->where('stock_conversions.conversion_mode', $mode))
             ->when($filters['scope'] ?? null, function (Builder $q, string $scope) {
                 if ($scope === 'intra') {
@@ -156,7 +191,7 @@ class StockConversion extends Model
 
     public function scopeSortable(Builder $query, string $sort = 'created_at', string $direction = 'desc'): Builder
     {
-        $allowed = ['conversion_number', 'status', 'conversion_mode', 'created_at'];
+        $allowed = ['conversion_number', 'conversion_type', 'status', 'conversion_mode', 'created_at'];
         $column = in_array($sort, $allowed, true) ? $sort : 'created_at';
         $dir = strtolower($direction) === 'asc' ? 'asc' : 'desc';
 

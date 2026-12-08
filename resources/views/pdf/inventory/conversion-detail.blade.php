@@ -12,7 +12,12 @@
         .meta td { padding: 3px 6px; vertical-align: top; }
         .meta .label { color: #64748b; width: 18%; }
         .meta .value { font-weight: 600; width: 32%; }
-        table.items { width: 100%; border-collapse: collapse; margin-top: 8px; }
+        .section-title { font-size: 12px; font-weight: bold; color: #0f172a; margin: 14px 0 6px; }
+        .yield-banner { border: 1px solid #cbd5e1; border-radius: 4px; padding: 6px 10px; margin-bottom: 10px; font-size: 10.5px; }
+        .yield-ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+        .yield-under { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
+        .yield-over { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+        table.items { width: 100%; border-collapse: collapse; margin-top: 6px; }
         table.items th, table.items td { border: 1px solid #cbd5e1; padding: 6px; text-align: left; }
         table.items th { background: #f1f5f9; font-weight: bold; font-size: 10px; }
         .text-right { text-align: right; }
@@ -22,9 +27,23 @@
     </style>
 </head>
 <body>
+    @php
+        $showHpp = (bool) ($canViewHpp ?? false);
+        $convType = $data->conversion_type instanceof \App\Enums\StockConversionType
+            ? $data->conversion_type
+            : (\App\Enums\StockConversionType::tryFrom((string) ($data->conversion_type ?? 'one_to_one')) ?? \App\Enums\StockConversionType::ONE_TO_ONE);
+        $isOneToOne = $convType === \App\Enums\StockConversionType::ONE_TO_ONE;
+        $isOneToMany = $convType === \App\Enums\StockConversionType::ONE_TO_MANY;
+        $allocMethod = $data->allocation_method instanceof \App\Enums\StockConversionAllocationMethod
+            ? $data->allocation_method
+            : \App\Enums\StockConversionAllocationMethod::tryFrom((string) ($data->allocation_method ?? ''));
+        $sourceLines = $data->lines->filter(fn ($l) => ($l->role instanceof \BackedEnum ? $l->role->value : $l->role) === 'source')->values();
+        $targetLines = $data->lines->filter(fn ($l) => ($l->role instanceof \BackedEnum ? $l->role->value : $l->role) === 'target')->values();
+    @endphp
+
     <div class="header">
         <p class="title">BUKTI KONVERSI STOK</p>
-        <p class="subtitle">{{ $business?->name ?? 'Sollu App' }} &bull; No. Dokumen: {{ $data->conversion_number }}</p>
+        <p class="subtitle">{{ $business?->name ?? 'Sollu App' }} &bull; No. Dokumen: {{ $data->conversion_number }} &bull; {{ $convType->label() }}</p>
     </div>
 
     <table class="meta">
@@ -46,6 +65,12 @@
             <td class="label">Dibuat Oleh</td>
             <td class="value">{{ $data->creator?->name ?? '-' }}</td>
         </tr>
+        @if($isOneToMany && $allocMethod)
+        <tr>
+            <td class="label">Metode Alokasi HPP</td>
+            <td class="value" colspan="3">{{ $allocMethod->label() }}</td>
+        </tr>
+        @endif
         @if($data->notes)
         <tr>
             <td class="label">Catatan</td>
@@ -54,55 +79,145 @@
         @endif
     </table>
 
-    @php
-        $showHpp = (bool) ($canViewHpp ?? false);
-    @endphp
-    <table class="items">
-        <thead>
-            <tr>
-                <th style="width: 4%;">#</th>
-                <th style="width: {{ $showHpp ? '24%' : '36%' }};">Barang Sumber</th>
-                <th class="text-right" style="width: {{ $showHpp ? '11%' : '12%' }};">Qty Keluar</th>
-                @if($showHpp)
-                    <th class="text-right" style="width: 13%;">Total HPP</th>
-                @endif
-                <th style="width: {{ $showHpp ? '24%' : '36%' }};">Barang Tujuan</th>
-                <th class="text-right" style="width: {{ $showHpp ? '11%' : '12%' }};">Qty Hasil</th>
-                @if($showHpp)
-                    <th class="text-right" style="width: 13%;">HPP / Unit</th>
-                @endif
-            </tr>
-        </thead>
-        <tbody>
-            @foreach($data->items as $idx => $item)
-            <tr>
-                <td>{{ $idx + 1 }}</td>
-                <td>
-                    <strong>{{ $item->sourceInventoryItem?->name ?? '-' }}</strong><br>
-                    <small>Kode: {{ $item->sourceInventoryItem?->sku ?? $item->sourceInventoryItem?->productItem?->product?->code ?? '-' }}</small>
-                </td>
-                <td class="text-right">{{ $item->source_qty_formatted }} {{ $item->sourceInventoryItem?->uom?->code ?? '' }}</td>
-                @if($showHpp)
-                    <td class="text-right">Rp {{ number_format((float) ($item->total_source_cost ?? 0), 0, ',', '.') }}</td>
-                @endif
-                <td>
-                    <strong>{{ $item->targetInventoryItem?->name ?? '-' }}</strong><br>
-                    <small>Kode: {{ $item->targetInventoryItem?->sku ?? $item->targetInventoryItem?->productItem?->product?->code ?? '-' }}</small>
-                </td>
-                <td class="text-right">
-                    {{ $item->qty_received > 0 ? $item->qty_received_formatted : $item->target_qty_formatted }}
-                    {{ $item->targetInventoryItem?->uom?->code ?? '' }}
-                    @if($item->qty_difference > 0)
-                        <br><small style="color: #dc2626;">Selisih: -{{ $item->qty_difference_formatted }}</small>
+    @if($isOneToMany && $data->yield_percentage !== null)
+        @php
+            $yp = (float) $data->yield_percentage;
+            $yieldClass = $yp > 100.5 ? 'yield-over' : ($yp < 99.5 ? 'yield-under' : 'yield-ok');
+            $yieldText = $yp > 100.5
+                ? 'Peringatan: Total hasil pecahan melebihi estimasi sumber (' . number_format($yp, 2, ',', '.') . '%).'
+                : ($yp < 99.5
+                    ? 'Total hasil pecahan ' . number_format($yp, 2, ',', '.') . '% dari estimasi sumber (susut normal terserap proporsional).'
+                    : 'Total hasil pecahan pas 100% (' . number_format($yp, 2, ',', '.') . '%) sesuai estimasi sumber.');
+        @endphp
+        <div class="yield-banner {{ $yieldClass }}">
+            <strong>Ringkasan Rasio Hasil:</strong> {{ $yieldText }}
+        </div>
+    @endif
+
+    @if($isOneToOne)
+        <table class="items">
+            <thead>
+                <tr>
+                    <th style="width: 4%;">#</th>
+                    <th style="width: {{ $showHpp ? '24%' : '36%' }};">Barang Sumber</th>
+                    <th class="text-right" style="width: {{ $showHpp ? '11%' : '12%' }};">Qty Keluar</th>
+                    @if($showHpp)
+                        <th class="text-right" style="width: 13%;">Total HPP</th>
                     @endif
-                </td>
-                @if($showHpp)
-                    <td class="text-right">Rp {{ number_format((float) ($item->target_unit_cost ?? 0), 0, ',', '.') }}</td>
-                @endif
-            </tr>
-            @endforeach
-        </tbody>
-    </table>
+                    <th style="width: {{ $showHpp ? '24%' : '36%' }};">Barang Tujuan</th>
+                    <th class="text-right" style="width: {{ $showHpp ? '11%' : '12%' }};">Qty Hasil</th>
+                    @if($showHpp)
+                        <th class="text-right" style="width: 13%;">HPP / Unit</th>
+                    @endif
+                </tr>
+            </thead>
+            <tbody>
+                @foreach($data->items as $idx => $item)
+                <tr>
+                    <td>{{ $idx + 1 }}</td>
+                    <td>
+                        <strong>{{ $item->sourceInventoryItem?->name ?? '-' }}</strong><br>
+                        <small>Kode: {{ $item->sourceInventoryItem?->sku ?? $item->sourceInventoryItem?->productItem?->product?->code ?? '-' }}</small>
+                    </td>
+                    <td class="text-right">{{ $item->source_qty_formatted }} {{ $item->sourceInventoryItem?->uom?->code ?? '' }}</td>
+                    @if($showHpp)
+                        <td class="text-right">Rp {{ number_format((float) ($item->total_source_cost ?? 0), 0, ',', '.') }}</td>
+                    @endif
+                    <td>
+                        <strong>{{ $item->targetInventoryItem?->name ?? '-' }}</strong><br>
+                        <small>Kode: {{ $item->targetInventoryItem?->sku ?? $item->targetInventoryItem?->productItem?->product?->code ?? '-' }}</small>
+                    </td>
+                    <td class="text-right">
+                        {{ $item->qty_received > 0 ? $item->qty_received_formatted : $item->target_qty_formatted }}
+                        {{ $item->targetInventoryItem?->uom?->code ?? '' }}
+                        @if($item->qty_difference > 0)
+                            <br><small style="color: #dc2626;">Selisih: -{{ $item->qty_difference_formatted }}</small>
+                        @endif
+                    </td>
+                    @if($showHpp)
+                        <td class="text-right">Rp {{ number_format((float) ($item->target_unit_cost ?? 0), 0, ',', '.') }}</td>
+                    @endif
+                </tr>
+                @endforeach
+            </tbody>
+        </table>
+    @else
+        <div class="section-title">1. Barang Sumber (Stok Keluar)</div>
+        <table class="items">
+            <thead>
+                <tr>
+                    <th style="width: 5%;">#</th>
+                    <th style="width: {{ $showHpp ? '47%' : '75%' }};">Nama Barang</th>
+                    <th class="text-right" style="width: {{ $showHpp ? '16%' : '20%' }};">Qty Keluar</th>
+                    @if($showHpp)
+                        <th class="text-right" style="width: 16%;">HPP / Unit</th>
+                        <th class="text-right" style="width: 16%;">Total HPP</th>
+                    @endif
+                </tr>
+            </thead>
+            <tbody>
+                @foreach($sourceLines as $idx => $line)
+                <tr>
+                    <td>{{ $idx + 1 }}</td>
+                    <td>
+                        <strong>{{ $line->inventoryItem?->name ?? '-' }}</strong><br>
+                        <small>Kode: {{ $line->inventoryItem?->sku ?? $line->inventoryItem?->productItem?->product?->code ?? '-' }}</small>
+                    </td>
+                    <td class="text-right">{{ $line->qty_formatted }} {{ $line->inventoryItem?->uom?->code ?? '' }}</td>
+                    @if($showHpp)
+                        <td class="text-right">Rp {{ number_format((float) ($line->unit_cost ?? 0), 0, ',', '.') }}</td>
+                        <td class="text-right">Rp {{ number_format((float) ($line->total_cost ?? 0), 0, ',', '.') }}</td>
+                    @endif
+                </tr>
+                @endforeach
+            </tbody>
+        </table>
+
+        <div class="section-title">2. Barang Tujuan (Stok Masuk)</div>
+        <table class="items">
+            <thead>
+                <tr>
+                    <th style="width: 5%;">#</th>
+                    <th style="width: {{ $isOneToMany ? ($showHpp ? '31%' : '51%') : ($showHpp ? '47%' : '75%') }};">Nama Barang</th>
+                    @if($isOneToMany)
+                        <th class="text-right" style="width: 12%;">Faktor</th>
+                        <th class="text-right" style="width: 10%;">Porsi</th>
+                    @endif
+                    <th class="text-right" style="width: {{ $showHpp ? '14%' : '22%' }};">Qty Hasil</th>
+                    @if($showHpp)
+                        <th class="text-right" style="width: 14%;">HPP / Unit</th>
+                        <th class="text-right" style="width: 14%;">Total HPP</th>
+                    @endif
+                </tr>
+            </thead>
+            <tbody>
+                @foreach($targetLines as $idx => $line)
+                <tr>
+                    <td>{{ $idx + 1 }}</td>
+                    <td>
+                        <strong>{{ $line->inventoryItem?->name ?? '-' }}</strong><br>
+                        <small>Kode: {{ $line->inventoryItem?->sku ?? $line->inventoryItem?->productItem?->product?->code ?? '-' }}</small>
+                    </td>
+                    @if($isOneToMany)
+                        <td class="text-right">{{ $line->conversion_factor ? ('1 : ' . rtrim(rtrim(number_format((float) $line->conversion_factor, 4, ',', '.'), '0'), ',')) : '-' }}</td>
+                        <td class="text-right">{{ $line->cost_allocation_ratio !== null ? number_format((float) $line->cost_allocation_ratio * 100, 1, ',', '.') . '%' : '-' }}</td>
+                    @endif
+                    <td class="text-right">
+                        {{ $line->qty_received > 0 ? $line->qty_received_formatted : $line->qty_formatted }}
+                        {{ $line->inventoryItem?->uom?->code ?? '' }}
+                        @if($line->qty_difference > 0)
+                            <br><small style="color: #dc2626;">Selisih: -{{ $line->qty_difference_formatted }}</small>
+                        @endif
+                    </td>
+                    @if($showHpp)
+                        <td class="text-right">Rp {{ number_format((float) ($line->unit_cost ?? 0), 0, ',', '.') }}</td>
+                        <td class="text-right">Rp {{ number_format((float) ($line->total_cost ?? 0), 0, ',', '.') }}</td>
+                    @endif
+                </tr>
+                @endforeach
+            </tbody>
+        </table>
+    @endif
 
     <table class="signatures">
         <tr>

@@ -94,16 +94,17 @@ class SalesSettingTest extends TestCase
         [$user, $business, $outlet] = $this->createMerchantUser();
 
         $response = $this->actingAs($user, 'business')
-            ->get("http://{$this->appDomain}/settings/sales");
+            ->get("http://{$this->appDomain}/settings/transactions");
 
         $response->assertOk();
         $response->assertInertia(fn (Assert $page) => $page
             ->component('Settings/Sales/Index')
             ->has('outlets')
             ->has('selectedOutlet')
-            ->has('salesSettings')
-            ->where('salesSettings.allow_negative_stock_b2b', false)
-            ->where('salesSettings.allow_custom_price_b2b', true)
+            ->has('posSettings')
+            ->has('salesInvoiceSettings')
+            ->where('salesInvoiceSettings.allow_negative_stock', false)
+            ->where('salesInvoiceSettings.allow_custom_price', true)
         );
     }
 
@@ -112,7 +113,7 @@ class SalesSettingTest extends TestCase
         [$user, $business, $outlet] = $this->createMerchantUser(withPermission: false);
 
         $response = $this->actingAs($user, 'business')
-            ->get("http://{$this->appDomain}/settings/sales");
+            ->get("http://{$this->appDomain}/settings/transactions");
 
         $response->assertRedirect();
         $response->assertSessionHas(FlashDataVariable::FAILED->value);
@@ -124,35 +125,38 @@ class SalesSettingTest extends TestCase
 
         $payload = [
             'outlet_id' => $outlet->id,
-            'allow_negative_stock_b2b' => true,
-            'allow_custom_price_b2b' => false,
             'pos_order_types' => ['walk_in', 'dine_in'],
-            'default_due_days_b2b' => 30,
-            'default_terms_and_conditions_b2b' => 'Syarat khusus outlet cabang.',
-            'b2b_invoice_prefix' => 'INV',
+            'sales_invoice' => [
+                'allow_negative_stock' => true,
+                'allow_custom_price' => false,
+                'default_due_days' => 30,
+                'default_terms_and_conditions' => 'Syarat khusus outlet cabang.',
+                'invoice_prefix' => 'INV',
+            ],
         ];
 
         $response = $this->actingAs($user, 'business')
-            ->from("http://{$this->appDomain}/settings/sales")
-            ->put("http://{$this->appDomain}/settings/sales", $payload);
+            ->from("http://{$this->appDomain}/settings/transactions")
+            ->put("http://{$this->appDomain}/settings/transactions", $payload);
 
-        $response->assertRedirect("http://{$this->appDomain}/settings/sales");
+        $response->assertRedirect("http://{$this->appDomain}/settings/transactions");
         $response->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::UPDATE_SUCCESS);
 
         $this->assertDatabaseHas('outlet_settings', [
             'outlet_id' => $outlet->id,
-            'category' => 'sales',
-            'key' => 'allow_negative_stock_b2b',
+            'category' => 'pos',
+            'key' => 'pos_order_types',
         ]);
 
         $this->assertDatabaseHas('outlet_settings', [
             'outlet_id' => $outlet->id,
-            'category' => 'sales',
-            'key' => 'b2b_invoice_prefix',
+            'category' => 'sales_invoice',
+            'key' => 'allow_negative_stock',
         ]);
 
         $savedPrefix = OutletSetting::where('outlet_id', $outlet->id)
-            ->where('key', 'b2b_invoice_prefix')
+            ->where('category', 'sales_invoice')
+            ->where('key', 'invoice_prefix')
             ->value('value');
         $this->assertEquals('INV', $savedPrefix);
     }
@@ -164,17 +168,12 @@ class SalesSettingTest extends TestCase
 
         $payload = [
             'outlet_id' => $otherOutlet->id, // Belongs to otherBusiness
-            'allow_negative_stock_b2b' => true,
-            'allow_custom_price_b2b' => true,
             'pos_order_types' => ['walk_in'],
-            'default_due_days_b2b' => 14,
-            'default_terms_and_conditions_b2b' => 'T&C',
-            'b2b_invoice_prefix' => 'INV',
         ];
 
         $response = $this->actingAs($user, 'business')
-            ->from("http://{$this->appDomain}/settings/sales")
-            ->put("http://{$this->appDomain}/settings/sales", $payload);
+            ->from("http://{$this->appDomain}/settings/transactions")
+            ->put("http://{$this->appDomain}/settings/transactions", $payload);
 
         $response->assertSessionHasErrors('outlet_id');
     }
@@ -185,22 +184,23 @@ class SalesSettingTest extends TestCase
 
         $payload = [
             'outlet_id' => $outlet->id,
-            'allow_negative_stock_b2b' => 'invalid-boolean',
-            'allow_custom_price_b2b' => true,
             'pos_order_types' => ['invalid_order_type'],
-            'default_due_days_b2b' => -5,
-            'b2b_invoice_prefix' => '',
+            'sales_invoice' => [
+                'allow_negative_stock' => 'invalid-boolean',
+                'default_due_days' => -5,
+                'invoice_prefix' => '',
+            ],
         ];
 
         $response = $this->actingAs($user, 'business')
-            ->from("http://{$this->appDomain}/settings/sales")
-            ->put("http://{$this->appDomain}/settings/sales", $payload);
+            ->from("http://{$this->appDomain}/settings/transactions")
+            ->put("http://{$this->appDomain}/settings/transactions", $payload);
 
         $response->assertSessionHasErrors([
-            'allow_negative_stock_b2b',
             'pos_order_types.0',
-            'default_due_days_b2b',
-            'b2b_invoice_prefix',
+            'sales_invoice.allow_negative_stock',
+            'sales_invoice.default_due_days',
+            'sales_invoice.invoice_prefix',
         ]);
     }
 
@@ -214,10 +214,10 @@ class SalesSettingTest extends TestCase
         ];
 
         $response = $this->actingAs($user, 'business')
-            ->from("http://{$this->appDomain}/settings/sales")
-            ->put("http://{$this->appDomain}/settings/sales", $payload);
+            ->from("http://{$this->appDomain}/settings/transactions")
+            ->put("http://{$this->appDomain}/settings/transactions", $payload);
 
-        $response->assertRedirect("http://{$this->appDomain}/settings/sales");
+        $response->assertRedirect("http://{$this->appDomain}/settings/transactions");
         $response->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::UPDATE_SUCCESS);
 
         $this->assertDatabaseHas('outlet_settings', [
@@ -238,8 +238,8 @@ class SalesSettingTest extends TestCase
         ];
 
         $response = $this->actingAs($user, 'business')
-            ->from("http://{$this->appDomain}/settings/sales")
-            ->put("http://{$this->appDomain}/settings/sales", $payload);
+            ->from("http://{$this->appDomain}/settings/transactions")
+            ->put("http://{$this->appDomain}/settings/transactions", $payload);
 
         $response->assertStatus(403);
     }
@@ -289,10 +289,10 @@ class SalesSettingTest extends TestCase
         ];
 
         $response = $this->actingAs($user, 'business')
-            ->from("http://{$this->appDomain}/settings/sales")
-            ->put("http://{$this->appDomain}/settings/sales", $payload);
+            ->from("http://{$this->appDomain}/settings/transactions")
+            ->put("http://{$this->appDomain}/settings/transactions", $payload);
 
-        $response->assertRedirect("http://{$this->appDomain}/settings/sales");
+        $response->assertRedirect("http://{$this->appDomain}/settings/transactions");
         $response->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::UPDATE_SUCCESS);
 
         $this->assertDatabaseHas('outlet_settings', [
@@ -317,7 +317,7 @@ class SalesSettingTest extends TestCase
         $user->syncPermissions([PermissionEnum::SETTING_TAX->value]);
 
         $response = $this->actingAs($user, 'business')
-            ->get("http://{$this->appDomain}/settings/sales");
+            ->get("http://{$this->appDomain}/settings/transactions");
 
         $response->assertOk();
         $response->assertInertia(fn ($page) => $page

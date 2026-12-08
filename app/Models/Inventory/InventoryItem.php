@@ -163,6 +163,44 @@ class InventoryItem extends Model
         return $builder;
     }
 
+    /**
+     * Scope query (with product_items already joined) to active and stock-tracked items.
+     */
+    public function scopeActiveTrackedJoined(Builder $builder): Builder
+    {
+        return $builder
+            ->where('inventory_items.is_active', true)
+            ->where(function (Builder $q) {
+                $q->whereNull('inventory_items.product_item_id')
+                    ->orWhere(function (Builder $pi) {
+                        $pi->where('product_items.track_inventory', true)
+                            ->where('product_items.is_active', true)
+                            ->whereNull('product_items.deleted_at');
+                    });
+            });
+    }
+
+    /**
+     * Determine whether this inventory item is active and tracked for inventory operations.
+     */
+    public function isTrackable(): bool
+    {
+        if (! $this->is_active) {
+            return false;
+        }
+
+        if ($this->product_item_id !== null) {
+            $productItem = $this->productItem;
+
+            return $productItem !== null
+                && ! $productItem->trashed()
+                && (bool) $productItem->is_active
+                && (bool) $productItem->track_inventory;
+        }
+
+        return true;
+    }
+
     public function scopeFilters(Builder $builder, array $filters): Builder
     {
         return $builder->when(

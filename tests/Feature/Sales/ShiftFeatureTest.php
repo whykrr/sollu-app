@@ -103,7 +103,7 @@ class ShiftFeatureTest extends TestCase
 
     public function test_guest_cannot_access_shifts(): void
     {
-        $response = $this->get("http://{$this->appDomain}/sales/shifts");
+        $response = $this->get("http://{$this->appDomain}/transactions/shifts");
 
         $response->assertStatus(302);
         $response->assertRedirect(route('login'));
@@ -120,7 +120,7 @@ class ShiftFeatureTest extends TestCase
         ]);
 
         $response = $this->actingAs($unauthorizedUser, 'business')
-            ->get("http://{$this->appDomain}/sales/shifts");
+            ->get("http://{$this->appDomain}/transactions/shifts");
 
         $response->assertStatus(302);
         $response->assertSessionHas(FlashDataVariable::FAILED->value, AuthorizationMessage::CANT_ACCESS_PAGE);
@@ -141,11 +141,11 @@ class ShiftFeatureTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/sales/shifts");
+            ->get("http://{$this->appDomain}/transactions/shifts");
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('Sales/Shifts/Index')
+            ->component('Transactions/Shifts/Index')
             ->has('shifts.data', 1)
             ->where('shifts.data.0.id', $shift->id)
             ->where('shifts.data.0.opening_cash', 200000)
@@ -175,11 +175,11 @@ class ShiftFeatureTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/sales/shifts?status=open");
+            ->get("http://{$this->appDomain}/transactions/shifts?status=open");
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('Sales/Shifts/Index')
+            ->component('Transactions/Shifts/Index')
             ->has('shifts.data', 1)
             ->where('shifts.data.0.shift_number', 'SH-OPEN-001')
         );
@@ -204,11 +204,11 @@ class ShiftFeatureTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/sales/shifts?search=TARGET");
+            ->get("http://{$this->appDomain}/transactions/shifts?search=TARGET");
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('Sales/Shifts/Index')
+            ->component('Transactions/Shifts/Index')
             ->has('shifts.data', 1)
             ->where('shifts.data.0.shift_number', 'SH-TARGET-001')
         );
@@ -251,17 +251,17 @@ class ShiftFeatureTest extends TestCase
 
         // 1. Other business shift should not appear in current merchant's index
         $indexResponse = $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/sales/shifts");
+            ->get("http://{$this->appDomain}/transactions/shifts");
 
         $indexResponse->assertStatus(200);
         $indexResponse->assertInertia(fn (Assert $page) => $page
-            ->component('Sales/Shifts/Index')
+            ->component('Transactions/Shifts/Index')
             ->has('shifts.data', 0)
         );
 
         // 2. Current merchant cannot view other merchant's shift detail
         $showResponse = $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/sales/shifts/{$otherShift->id}");
+            ->get("http://{$this->appDomain}/transactions/shifts/{$otherShift->id}");
 
         $showResponse->assertStatus(403);
     }
@@ -291,7 +291,7 @@ class ShiftFeatureTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->user, 'business')
-            ->getJson("http://{$this->appDomain}/sales/shifts/{$shift->id}");
+            ->getJson("http://{$this->appDomain}/transactions/shifts/{$shift->id}");
 
         $response->assertStatus(200);
         $response->assertJsonStructure([
@@ -337,11 +337,11 @@ class ShiftFeatureTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/sales/shifts/{$shift->id}");
+            ->get("http://{$this->appDomain}/transactions/shifts/{$shift->id}");
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('Sales/Shifts/Show')
+            ->component('Transactions/Shifts/Show')
             ->where('shift.id', $shift->id)
             ->where('shift.shift_number', 'SH-PAGE-001')
         );
