@@ -44,16 +44,6 @@
             </div>
             <div class="hidden relative sm:flex items-center space-x-2">
                 <a
-                    href="/horizon"
-                    target="_blank"
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold select-none transition-all duration-150"
-                    title="Buka Horizon Queue Monitoring"
-                >
-                    <FontAwesomeIcon :icon="faServer" class="text-emerald-400" />
-                    <span>Horizon</span>
-                </a>
-
-                <a
                     href="/pulse"
                     target="_blank"
                     class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold select-none transition-all duration-150"

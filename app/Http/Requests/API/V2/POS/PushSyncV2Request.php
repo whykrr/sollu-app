@@ -28,6 +28,8 @@ class PushSyncV2Request extends FormRequest
                     'shift.open',
                     'shift.close',
                     'shift.cash_log',
+                    'shift.cash_log.update',
+                    'shift.cash_log.delete',
                     'transaction.create',
                     'transaction.void',
                     'stock_adjustment.create',

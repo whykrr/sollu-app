@@ -90,6 +90,10 @@ class UserCacheObserver
                     SummaryUser::cacheDelete($userId);
                     $permissionCacheService->clearUserPermissions($userId);
                 }
+                $outletIds = Outlet::whereIn('business_id', $businessIds)->pluck('id')->all();
+                if (! empty($outletIds)) {
+                    app(PosNudgeQueueService::class)->queueSignalsForOutlets($outletIds, 'setting');
+                }
             }
 
             return;

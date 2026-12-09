@@ -80,15 +80,6 @@ export const getCockpitSidebars = () => {
             separator: true,
         },
         {
-            route: 'horizon',
-            href: '/horizon',
-            icon: faServer,
-            label: 'Antrean (Horizon)',
-            permissions: '',
-            activeRoute: 'horizon',
-            external: true,
-        },
-        {
             route: 'pulse',
             href: '/pulse',
             icon: faHeartPulse,

@@ -11,6 +11,7 @@ use App\Enums\PlanEnum;
 use App\Enums\ProductTypeEnum;
 use App\Enums\PromotionStatus;
 use App\Enums\SubscriptionStatus;
+use App\Events\Pos\PosCatalogNudgeEvent;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
@@ -41,6 +42,7 @@ use App\Services\App\Sales\ForceCloseShiftService;
 use App\Services\Pos\PosDeviceAuthCacheService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -1030,5 +1032,146 @@ class PosSyncV2Test extends TestCase
             ->getJson('http://api.sollu.test/v2/pos/sync/pull?cursor='.urlencode($cursor).'&entities=setting');
         $deltaResp->assertOk();
         $this->assertEquals('fixed', $deltaResp->json('data.settings.settings.pos_discount_mode'));
+    }
+
+    public function test_delta_pull_returns_settings_when_subscription_mutated(): void
+    {
+        Sanctum::actingAs($this->device, ['pos-client']);
+
+        $fullResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?full=1');
+        $fullResp->assertOk();
+        $cursor = (string) $fullResp->json('data.server_cursor');
+
+        // Update subscription without touching businesses.updated_at or outlet_settings.updated_at
+        $this->travel(2)->seconds();
+        $subscription = Subscription::where('business_id', $this->business->id)->firstOrFail();
+        $subscription->update(['expired_at' => now()->addMonths(2)]);
+
+        // Normal delta pull (without explicit entities=setting) must still return settings
+        $deltaResp = $this->withHeaders($this->posHeaders())
+            ->getJson('http://api.sollu.test/v2/pos/sync/pull?cursor='.urlencode($cursor));
+        $deltaResp->assertOk();
+        $this->assertNotNull($deltaResp->json('data.settings.settings'));
+        $this->assertIsArray($deltaResp->json('data.settings.settings.active_features'));
+    }
+
+    public function test_payment_method_mutation_dispatches_pos_nudge(): void
+    {
+        Event::fake([PosCatalogNudgeEvent::class]);
+
+        PaymentMethod::create([
+            'business_id' => $this->business->id,
+            'name' => 'QRIS Baru',
+            'type' => 'qris',
+            'is_system' => false,
+            'is_active' => true,
+            'sort_order' => 10,
+        ]);
+
+        Event::assertDispatched(
+            PosCatalogNudgeEvent::class,
+            fn ($event) => $event->outletId === $this->outlet->id
+                && in_array('payment_method', (array) $event->entityType, true)
+        );
+    }
+
+    public function test_push_updates_and_deletes_shift_cash_log(): void
+    {
+        Sanctum::actingAs($this->device);
+
+        $shiftId = (string) Str::uuid();
+        $cashLogId = (string) Str::uuid();
+
+        // 1. Open shift & create cash log
+        $this->withHeaders($this->posHeaders())
+            ->postJson('http://api.sollu.test/v2/pos/sync/push', [
+                'operations' => [
+                    [
+                        'idempotency_key' => 'open-'.$shiftId,
+                        'type' => 'shift.open',
+                        'entity_id' => $shiftId,
+                        'occurred_at' => now()->subMinutes(10)->toIso8601String(),
+                        'payload' => [
+                            'id' => $shiftId,
+                            'user_id' => $this->cashier->id,
+                            'opening_cash' => 100000,
+                        ],
+                    ],
+                    [
+                        'idempotency_key' => 'cashlog-create-'.$cashLogId,
+                        'type' => 'shift.cash_log',
+                        'entity_id' => $cashLogId,
+                        'occurred_at' => now()->subMinutes(5)->toIso8601String(),
+                        'payload' => [
+                            'id' => $cashLogId,
+                            'shift_id' => $shiftId,
+                            'type' => 'cash_in',
+                            'amount' => 50000,
+                            'note' => 'Modal awal tambahan',
+                        ],
+                    ],
+                ],
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('shift_cash_logs', [
+            'id' => $cashLogId,
+            'type' => 'cash_in',
+            'amount' => 50000,
+            'description' => 'Modal awal tambahan',
+        ]);
+
+        // 2. Update cash log
+        $this->withHeaders($this->posHeaders())
+            ->postJson('http://api.sollu.test/v2/pos/sync/push', [
+                'operations' => [
+                    [
+                        'idempotency_key' => 'cashlog-upd-'.$cashLogId,
+                        'type' => 'shift.cash_log.update',
+                        'entity_id' => $cashLogId,
+                        'occurred_at' => now()->subMinutes(2)->toIso8601String(),
+                        'payload' => [
+                            'id' => $cashLogId,
+                            'shift_id' => $shiftId,
+                            'type' => 'cash_out',
+                            'amount' => 25000,
+                            'note' => 'Koreksi beli galon',
+                        ],
+                    ],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.results.0.status', 'applied');
+
+        $this->assertDatabaseHas('shift_cash_logs', [
+            'id' => $cashLogId,
+            'type' => 'cash_out',
+            'amount' => 25000,
+            'description' => 'Koreksi beli galon',
+        ]);
+
+        // 3. Delete cash log
+        $this->withHeaders($this->posHeaders())
+            ->postJson('http://api.sollu.test/v2/pos/sync/push', [
+                'operations' => [
+                    [
+                        'idempotency_key' => 'cashlog-del-'.$cashLogId,
+                        'type' => 'shift.cash_log.delete',
+                        'entity_id' => $cashLogId,
+                        'occurred_at' => now()->toIso8601String(),
+                        'payload' => [
+                            'id' => $cashLogId,
+                            'shift_id' => $shiftId,
+                        ],
+                    ],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.results.0.status', 'applied');
+
+        $this->assertDatabaseMissing('shift_cash_logs', [
+            'id' => $cashLogId,
+        ]);
     }
 }

@@ -17,6 +17,7 @@ use App\Models\Pos\PosSyncLog;
 use App\Models\Sales\Shift;
 use App\Models\Sales\ShiftCashLog;
 use App\Models\Sales\Transaction;
+use App\Models\Transactions\CashTransaction;
 use App\Models\User;
 use App\Services\App\Transaction\TransactionService;
 use Carbon\Carbon;
@@ -95,6 +96,8 @@ class PosSyncPushService
                         'shift.open' => $this->applyShiftOpen($device, $entityId, $occurredAt, $payload),
                         'shift.close' => $this->applyShiftClose($device, $entityId, $occurredAt, $payload),
                         'shift.cash_log' => $this->applyShiftCashLog($device, $entityId, $occurredAt, $payload),
+                        'shift.cash_log.update' => $this->applyShiftCashLogUpdate($device, $entityId, $occurredAt, $payload),
+                        'shift.cash_log.delete' => $this->applyShiftCashLogDelete($device, $entityId),
                         'transaction.create' => $this->applyTransactionCreate($device, $entityId, $occurredAt, $payload),
                         'transaction.void' => $this->applyTransactionVoid($device, $entityId, $occurredAt, $payload),
                         'stock_adjustment.create' => $this->applyStockAdjustmentCreate($device, $entityId, $occurredAt, $payload),
@@ -400,6 +403,54 @@ class PosSyncPushService
         $log->save();
 
         return ['status' => 'applied', 'entity_id' => $log->id, 'inventory_item_ids' => []];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>}
+     */
+    private function applyShiftCashLogUpdate(OutletDevice $device, string $entityId, Carbon $occurredAt, array $payload): array
+    {
+        $logId = ! empty($payload['id']) && Str::isUuid((string) $payload['id'])
+            ? (string) $payload['id']
+            : $entityId;
+
+        $log = ShiftCashLog::where('id', $logId)
+            ->whereHas('shift', fn ($q) => $q->where('outlet_id', $device->outlet_id))
+            ->first();
+
+        if (! $log) {
+            throw new InvalidArgumentException("Cash log {$logId} tidak ditemukan untuk diperbarui.");
+        }
+
+        $log->update([
+            'type' => (string) ($payload['type'] ?? $log->type->value),
+            'amount' => isset($payload['amount']) ? (float) $payload['amount'] : $log->amount,
+            'description' => array_key_exists('note', $payload)
+                ? $payload['note']
+                : (array_key_exists('description', $payload) ? $payload['description'] : $log->description),
+        ]);
+
+        return ['status' => 'applied', 'entity_id' => $log->id, 'inventory_item_ids' => []];
+    }
+
+    /**
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>}
+     */
+    private function applyShiftCashLogDelete(OutletDevice $device, string $entityId): array
+    {
+        $log = ShiftCashLog::where('id', $entityId)
+            ->whereHas('shift', fn ($q) => $q->where('outlet_id', $device->outlet_id))
+            ->first();
+
+        if (! $log) {
+            return ['status' => 'duplicate', 'entity_id' => $entityId, 'inventory_item_ids' => []];
+        }
+
+        CashTransaction::where('shift_cash_log_id', $log->id)->update(['shift_cash_log_id' => null]);
+        $log->delete();
+
+        return ['status' => 'applied', 'entity_id' => $entityId, 'inventory_item_ids' => []];
     }
 
     /**

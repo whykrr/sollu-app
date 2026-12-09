@@ -386,8 +386,12 @@ class DeltaSyncService
             $freshOutlet = Outlet::with('business')->find($outletId) ?? $outlet;
             $hasMutatedOutlet = $freshOutlet->updated_at !== null && $freshOutlet->updated_at->isAfter($since);
             $hasMutatedBusiness = $freshOutlet->business?->updated_at !== null && $freshOutlet->business->updated_at->isAfter($since);
+            $hasMutatedSubscription = DB::table('subscriptions')
+                ->where('business_id', $businessId)
+                ->where('updated_at', '>', $since)
+                ->exists();
 
-            if ($isExplicitSettingRequest || $hasMutatedSettings || $hasMutatedOutlet || $hasMutatedBusiness) {
+            if ($isExplicitSettingRequest || $hasMutatedSettings || $hasMutatedOutlet || $hasMutatedBusiness || $hasMutatedSubscription) {
                 $outletSettings = OutletSetting::where('outlet_id', $outletId)
                     ->get()
                     ->makeHidden('outlet_id');
