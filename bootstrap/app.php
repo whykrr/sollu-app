@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\ExceptionHandler;
+use App\Http\Controllers\Support\PwaController;
 use App\Http\Middleware\AttachApiDeprecationHeader;
 use App\Http\Middleware\AttachApiVersionHeader;
 use App\Http\Middleware\CheckPlanFeature;
@@ -30,6 +31,8 @@ return Application::configure(basePath: dirname(__DIR__))
         channels: __DIR__.'/../routes/channels.php',
         health: '/up',
         then: function () {
+            Route::get('/sw.js', [PwaController::class, 'serviceWorker'])->name('pwa.sw');
+
             $appDomain = config('domain.app', 'app.sollu.test');
             $cockpitDomain = config('domain.cockpit', 'cockpit.sollu.test');
             $apiDomain = config('domain.api', 'api.sollu.test');

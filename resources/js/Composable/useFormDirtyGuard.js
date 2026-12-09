@@ -1,6 +1,7 @@
 import { computed, inject, watch, onUnmounted, isRef } from 'vue'
 import { useModalStore } from '@/store/notification'
 import { usePopUpStore } from '@/store/popup'
+import { markFormDirty } from '@/Support/pwa-updater'
 
 /**
  * Composable untuk menangani lifecycle form, deteksi perubahan belum disimpan (dirty state),
@@ -43,6 +44,7 @@ export function useFormDirtyGuard(options = {}) {
     const popUpStore = usePopUpStore()
 
     const setPopUpDirty = inject('setPopUpDirty', null)
+    const pwaDirtySourceKey = Symbol('useFormDirtyGuard')
 
     const computedIsDirty = computed(() => {
         let formDirty = false
@@ -62,20 +64,25 @@ export function useFormDirtyGuard(options = {}) {
         return formDirty || customDirty
     })
 
-    // Sinkronisasi status dirty ke PopUpPage (jika dirender di dalam PopUpPage)
-    if (setPopUpDirty) {
-        watch(
-            computedIsDirty,
-            newVal => {
-                setPopUpDirty(Boolean(newVal))
-            },
-            { immediate: true }
-        )
+    // Sinkronisasi status dirty ke PopUpPage & PWA updater
+    watch(
+        computedIsDirty,
+        newVal => {
+            const isDirtyNow = Boolean(newVal)
+            markFormDirty(pwaDirtySourceKey, isDirtyNow)
+            if (setPopUpDirty) {
+                setPopUpDirty(isDirtyNow)
+            }
+        },
+        { immediate: true }
+    )
 
-        onUnmounted(() => {
+    onUnmounted(() => {
+        markFormDirty(pwaDirtySourceKey, false)
+        if (setPopUpDirty) {
             setPopUpDirty(false)
-        })
-    }
+        }
+    })
 
     const closeTarget = () => {
         if (setPopUpDirty) {

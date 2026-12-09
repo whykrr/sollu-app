@@ -11,7 +11,7 @@
         >
             <div
                 v-if="isOpen && isMobile"
-                class="fixed inset-0 z-[9998] bg-slate-900/40 backdrop-blur-[1px]"
+                class="fixed inset-0 z-[9998] bg-slate-900/45"
                 aria-hidden="true"
                 @click="emit('close')"
             />
@@ -20,22 +20,26 @@
         <!-- Dropdown Panel: Bottom Sheet on Mobile (< sm), Floating Popover on Desktop/Tablet (>= sm) -->
         <Transition
             :enter-active-class="
-                isMobile ? 'transition duration-200 ease-out' : 'transition duration-100 ease-out'
+                isMobile
+                    ? 'transition-transform duration-200 ease-out'
+                    : 'transition duration-100 ease-out'
             "
             :enter-from-class="
-                isMobile ? 'transform translate-y-full opacity-0' : 'transform scale-95 opacity-0'
+                isMobile ? 'transform translate-y-full' : 'transform scale-95 opacity-0'
             "
             :enter-to-class="
-                isMobile ? 'transform translate-y-0 opacity-100' : 'transform scale-100 opacity-100'
+                isMobile ? 'transform translate-y-0' : 'transform scale-100 opacity-100'
             "
             :leave-active-class="
-                isMobile ? 'transition duration-150 ease-in' : 'transition duration-75 ease-in'
+                isMobile
+                    ? 'transition-transform duration-150 ease-in'
+                    : 'transition duration-75 ease-in'
             "
             :leave-from-class="
-                isMobile ? 'transform translate-y-0 opacity-100' : 'transform scale-100 opacity-100'
+                isMobile ? 'transform translate-y-0' : 'transform scale-100 opacity-100'
             "
             :leave-to-class="
-                isMobile ? 'transform translate-y-full opacity-0' : 'transform scale-95 opacity-0'
+                isMobile ? 'transform translate-y-full' : 'transform scale-95 opacity-0'
             "
         >
             <div

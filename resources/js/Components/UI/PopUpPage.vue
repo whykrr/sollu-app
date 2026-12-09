@@ -89,6 +89,7 @@
 <script setup>
 import { computed, ref, watch, provide, onMounted, onUnmounted } from 'vue'
 import { useModalStore } from '@/store/notification'
+import { markFormDirty } from '@/Support/pwa-updater'
 
 const props = defineProps({
     show: {
@@ -133,6 +134,15 @@ const emit = defineEmits(['close'])
 const modalStore = useModalStore()
 const isDirty = ref(false)
 const isSubmitting = ref(false)
+const pwaDirtyKey = Symbol('PopUpPage')
+
+watch(isDirty, newVal => {
+    markFormDirty(pwaDirtyKey, Boolean(newVal))
+})
+
+onUnmounted(() => {
+    markFormDirty(pwaDirtyKey, false)
+})
 
 const markDirty = () => {
     isDirty.value = true

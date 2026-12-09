@@ -47,6 +47,7 @@
             <ModalContainer />
             <PopUpContainer />
             <SubscriptionLockModal />
+            <PwaUpdateBanner />
         </div>
     </div>
 </template>
@@ -57,6 +58,7 @@ import ModalContainer from '@/Components/Notifications/ModalContainer.vue'
 import ToastContainer from '@/Components/Notifications/ToastContainer.vue'
 import PopUpContainer from '@/Components/UI/PopUpContainer.vue'
 import SubscriptionLockModal from '@/Components/Modals/SubscriptionLockModal.vue'
+import PwaUpdateBanner from '@/Components/UI/PwaUpdateBanner.vue'
 
 import i18n from '@/i18n'
 import { useModalStore } from '@/store/notification'

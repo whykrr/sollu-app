@@ -298,6 +298,7 @@ const {
     registerMenu,
     floatingStyle,
     mobileSheetStyle,
+    shouldAutoFocusSearch,
     open: openFloating,
     close,
 } = useFloatingDropdown({
@@ -374,7 +375,7 @@ const open = () => {
     searchQuery.value = ''
     openFloating()
     nextTick(() => {
-        if (isSearchable.value && searchInputRef.value) {
+        if (isSearchable.value && shouldAutoFocusSearch() && searchInputRef.value) {
             searchInputRef.value.focus()
         }
     })

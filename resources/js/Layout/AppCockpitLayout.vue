@@ -26,6 +26,7 @@
             <ToastContainer />
             <ModalContainer />
             <PopUpContainer />
+            <PwaUpdateBanner />
         </div>
     </div>
 </template>
@@ -36,6 +37,7 @@ import HeaderCockpit from '@/Components/Cockpit/Layout/Header/HeaderCockpit.vue'
 import ModalContainer from '@/Components/Notifications/ModalContainer.vue'
 import ToastContainer from '@/Components/Notifications/ToastContainer.vue'
 import PopUpContainer from '@/Components/UI/PopUpContainer.vue'
+import PwaUpdateBanner from '@/Components/UI/PwaUpdateBanner.vue'
 
 import i18n from '@/i18n'
 import { useModalStore } from '@/store/notification'

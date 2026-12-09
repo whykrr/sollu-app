@@ -24,7 +24,7 @@ export function useFloatingDropdown(options = {}) {
         left: '0px',
     })
     const mobileSheetStyle = ref({
-        maxHeight: '85dvh',
+        maxHeight: '85vh',
         bottom: '0px',
     })
 
@@ -34,6 +34,13 @@ export function useFloatingDropdown(options = {}) {
 
     const registerMenu = el => {
         menuRef.value = el
+    }
+
+    const shouldAutoFocusSearch = () => {
+        if (isMobile.value) return false
+        if (typeof window === 'undefined') return true
+        if (window.matchMedia?.('(pointer: coarse)')?.matches) return false
+        return true
     }
 
     const updateMobileFlag = () => {
@@ -53,7 +60,7 @@ export function useFloatingDropdown(options = {}) {
             }
         } else {
             mobileSheetStyle.value = {
-                maxHeight: '85dvh',
+                maxHeight: '85vh',
                 bottom: '0px',
             }
         }
@@ -146,9 +153,14 @@ export function useFloatingDropdown(options = {}) {
     const startAutoUpdate = () => {
         stopAutoUpdate()
         if (!triggerRef.value || !menuRef.value || isMobile.value || !isOpen.value) return
-        cleanupAutoUpdate = autoUpdate(triggerRef.value, menuRef.value, () => {
-            updatePosition()
-        })
+        cleanupAutoUpdate = autoUpdate(
+            triggerRef.value,
+            menuRef.value,
+            () => {
+                updatePosition()
+            },
+            { layoutShift: false }
+        )
     }
 
     const open = () => {
@@ -255,6 +267,7 @@ export function useFloatingDropdown(options = {}) {
         registerMenu,
         floatingStyle,
         mobileSheetStyle,
+        shouldAutoFocusSearch,
         updatePosition,
         open,
         close,

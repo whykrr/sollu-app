@@ -6,10 +6,10 @@ import './echo'
 import AppLayout from '@/Layout/AppCockpitLayout.vue'
 import { createPinia } from 'pinia'
 import AccessHandle from '@/access-handle.js'
-import { registerSW } from 'virtual:pwa-register'
+import { initPwaUpdater } from '@/Support/pwa-updater'
 import { initCsrfManager } from '@/Support/csrf-manager'
 
-registerSW({ immediate: true })
+initPwaUpdater()
 initCsrfManager()
 
 createInertiaApp({

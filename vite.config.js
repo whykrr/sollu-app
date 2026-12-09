@@ -61,6 +61,7 @@ export default defineConfig({
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
                 navigateFallback: null,
                 cleanupOutdatedCaches: true,
+                clientsClaim: true,
                 runtimeCaching: [
                     {
                         urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
