@@ -2,7 +2,8 @@
     <div class="col-span-full flex items-center justify-end">
         <form method="POST" action="{{ route('pulse.logout') }}">
             @csrf
-            <button type="submit" class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800">
+            <button type="submit"
+                class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800">
                 Keluar Pulse
             </button>
         </form>
@@ -25,7 +26,7 @@
     @endif
 
     @if (config('pulse.cards.slow_queries', true))
-        <livewire:pulse.slow-queries cols="8" />
+        <livewire:pulse.slow-queries cols="full" />
     @endif
 
     @if (config('pulse.cards.reverb_connections', true))
@@ -37,7 +38,7 @@
     @endif
 
     @if (config('pulse.cards.exceptions', true))
-        <livewire:pulse.exceptions cols="6" />
+        <livewire:pulse.exceptions cols="full" />
     @endif
 
     @if (config('pulse.cards.slow_requests', true))
