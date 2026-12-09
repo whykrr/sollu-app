@@ -106,125 +106,110 @@
             feedbackMessage
         }}</span>
 
-        <!-- Floating Dropdown Teleport -->
-        <Teleport to="body">
-            <Transition
-                enter-active-class="transition duration-100 ease-out"
-                enter-from-class="transform scale-95 opacity-0"
-                enter-to-class="transform scale-100 opacity-100"
-                leave-active-class="transition duration-75 ease-in"
-                leave-from-class="transform scale-100 opacity-100"
-                leave-to-class="transform scale-95 opacity-0"
-            >
-                <div
-                    v-if="isOpen"
-                    ref="menuRef"
-                    class="fixed z-[9999] rounded-xl bg-white p-1.5 shadow-xl ring-1 ring-black/5 focus:outline-none border border-gray-200 text-xs sm:text-sm space-y-1"
-                    :class="dropdownClass"
-                    :style="menuStyle"
-                >
-                    <!-- Search input inside dropdown -->
-                    <div class="px-1 pt-1 pb-1">
-                        <div class="relative flex items-center">
-                            <input
-                                ref="searchInputRef"
-                                v-model="searchQuery"
-                                type="text"
-                                class="form sm w-full pr-7"
-                                :placeholder="searchPlaceholder"
-                                autocomplete="off"
-                                @input="debouncedSearch"
-                                @keydown.esc.stop="close"
-                            />
-                            <div
-                                v-if="isLoading"
-                                class="absolute right-2 text-neutral-400 flex items-center"
-                            >
-                                <FontAwesomeIcon :icon="faSpinner" class="animate-spin text-xs" />
-                            </div>
-                            <button
-                                v-else-if="searchQuery"
-                                type="button"
-                                class="absolute right-2 text-neutral-400 hover:text-neutral-600 text-xs p-0.5 cursor-pointer"
-                                @click="clearSearch"
-                            >
-                                ✕
-                            </button>
-                        </div>
+        <!-- Responsive Dropdown Overlay (Desktop Floating / Mobile Bottom Sheet) -->
+        <DropdownOverlay
+            :is-open="isOpen"
+            :is-mobile="isMobile"
+            :floating-style="floatingStyle"
+            :mobile-sheet-style="mobileSheetStyle"
+            :register-menu="registerMenu"
+            :title="label || placeholder"
+            :menu-class="dropdownClass"
+            :show-done-button="multiple"
+            :done-label="selectedChips.length > 0 ? `Selesai (${selectedChips.length})` : 'Selesai'"
+            @close="close"
+        >
+            <template #search>
+                <div class="relative flex items-center">
+                    <input
+                        ref="searchInputRef"
+                        v-model="searchQuery"
+                        type="text"
+                        class="form w-full pr-8 text-base sm:text-xs sm:h-[30px]"
+                        :placeholder="searchPlaceholder"
+                        autocomplete="off"
+                        @input="debouncedSearch"
+                        @keydown.esc.stop="close"
+                    />
+                    <div
+                        v-if="isLoading"
+                        class="absolute right-2 text-neutral-400 flex items-center"
+                    >
+                        <FontAwesomeIcon :icon="faSpinner" class="animate-spin text-xs" />
                     </div>
-
-                    <!-- Options List -->
-                    <div class="max-h-60 overflow-y-auto space-y-0.5 overscroll-contain">
-                        <!-- Loading State for Initial Load -->
-                        <div
-                            v-if="isLoading && results.length === 0"
-                            class="px-3 py-4 text-center text-xs text-neutral-400 flex items-center justify-center gap-2"
-                        >
-                            <FontAwesomeIcon :icon="faSpinner" class="animate-spin text-sm" />
-                            <span>Memuat data...</span>
-                        </div>
-
-                        <!-- Results List -->
-                        <template v-else-if="results.length > 0">
-                            <button
-                                v-for="(item, index) in results"
-                                :key="getItemKey(item, index)"
-                                type="button"
-                                class="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition cursor-pointer"
-                                :class="[
-                                    isItemSelected(item)
-                                        ? 'bg-primary-50 text-primary-700 font-semibold'
-                                        : 'text-neutral-700 hover:bg-gray-50',
-                                    { 'opacity-50 cursor-not-allowed': item.disabled },
-                                ]"
-                                :disabled="item.disabled"
-                                @click="selectItem(item)"
-                            >
-                                <div class="min-w-0 flex-1">
-                                    <slot
-                                        name="option"
-                                        :item="item"
-                                        :selected="isItemSelected(item)"
-                                    >
-                                        <div class="truncate">{{ getOptionLabel(item) }}</div>
-                                        <div
-                                            v-if="item.description"
-                                            class="text-[11px] text-neutral-400 truncate"
-                                        >
-                                            {{ item.description }}
-                                        </div>
-                                    </slot>
-                                </div>
-
-                                <div class="flex items-center gap-1.5 shrink-0 ml-2">
-                                    <FontAwesomeIcon
-                                        v-if="isItemSelected(item)"
-                                        :icon="faCheck"
-                                        class="text-xs text-primary-600"
-                                    />
-                                </div>
-                            </button>
-                        </template>
-
-                        <!-- Empty State -->
-                        <div
-                            v-else-if="!isLoading"
-                            class="px-3 py-3 text-center text-xs text-neutral-400"
-                        >
-                            Pencarian tidak ditemukan
-                        </div>
-                    </div>
+                    <button
+                        v-else-if="searchQuery"
+                        type="button"
+                        class="absolute right-2 text-neutral-400 hover:text-neutral-600 text-xs p-1 cursor-pointer"
+                        @click="clearSearch"
+                    >
+                        ✕
+                    </button>
                 </div>
-            </Transition>
-        </Teleport>
+            </template>
+
+            <!-- Loading State for Initial Load -->
+            <div
+                v-if="isLoading && results.length === 0"
+                class="px-3 py-6 text-center text-xs text-neutral-400 flex items-center justify-center gap-2"
+            >
+                <FontAwesomeIcon :icon="faSpinner" class="animate-spin text-sm" />
+                <span>Memuat data...</span>
+            </div>
+
+            <!-- Results List -->
+            <template v-else-if="results.length > 0">
+                <button
+                    v-for="(item, index) in results"
+                    :key="getItemKey(item, index)"
+                    type="button"
+                    class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors cursor-pointer"
+                    :class="[
+                        isItemSelected(item)
+                            ? 'bg-primary-50 text-primary-700 font-semibold'
+                            : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100',
+                        { 'opacity-50 cursor-not-allowed': item.disabled },
+                    ]"
+                    :disabled="item.disabled"
+                    @click="selectItem(item)"
+                >
+                    <div class="min-w-0 flex-1">
+                        <slot name="option" :item="item" :selected="isItemSelected(item)">
+                            <div class="truncate">{{ getOptionLabel(item) }}</div>
+                            <div
+                                v-if="item.description"
+                                class="text-[11px] text-neutral-400 truncate"
+                            >
+                                {{ item.description }}
+                            </div>
+                        </slot>
+                    </div>
+
+                    <div class="flex items-center gap-1.5 shrink-0 ml-2">
+                        <FontAwesomeIcon
+                            v-if="isItemSelected(item)"
+                            :icon="faCheck"
+                            class="text-xs text-primary-600"
+                        />
+                    </div>
+                </button>
+            </template>
+
+            <!-- Empty State -->
+            <div v-else-if="!isLoading" class="px-3 py-4 text-center text-xs text-neutral-400">
+                Pencarian tidak ditemukan
+            </div>
+        </DropdownOverlay>
     </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faChevronDown, faCheck, faSpinner } from '@fortawesome/free-solid-svg-icons'
+import DropdownOverlay from '@/Components/UI/DropdownOverlay.vue'
+import { useFloatingDropdown } from '@/Composable/useFloatingDropdown.js'
 
 defineOptions({
     inheritAttrs: false,
@@ -360,7 +345,6 @@ const emit = defineEmits([
 ])
 
 const inputId = computed(() => props.id)
-const isOpen = ref(false)
 const searchQuery = ref('')
 const results = ref([])
 const initialResults = ref([])
@@ -368,10 +352,26 @@ const isInitialLoaded = ref(false)
 const isLoading = ref(false)
 
 const containerRef = ref(null)
-const triggerRef = ref(null)
-const menuRef = ref(null)
 const searchInputRef = ref(null)
-const menuStyle = ref({})
+
+const {
+    isOpen,
+    isMobile,
+    triggerRef,
+    registerMenu,
+    floatingStyle,
+    mobileSheetStyle,
+    open: openFloating,
+    close: closeFloating,
+} = useFloatingDropdown({
+    placement: 'bottom-start',
+    offset: 4,
+    matchTriggerWidth: true,
+    minWidth: () => props.minDropdownWidth,
+    onClose: () => {
+        searchQuery.value = ''
+    },
+})
 
 let searchTimeout = null
 
@@ -579,39 +579,10 @@ const clearSearch = () => {
     isLoading.value = false
 }
 
-// Position Floating Menu
-const updatePosition = () => {
-    if (!triggerRef.value) return
-    const rect = triggerRef.value.getBoundingClientRect()
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-
-    const width = Math.max(rect.width, props.minDropdownWidth)
-    const estimatedHeight = 280
-
-    let top = rect.bottom + 4
-    if (top + estimatedHeight > viewportHeight && rect.top > estimatedHeight) {
-        top = Math.max(8, rect.top - estimatedHeight - 4)
-    }
-
-    let left = rect.left
-    if (left + width > viewportWidth - 8) {
-        left = Math.max(8, viewportWidth - width - 8)
-    }
-    if (left < 8) left = 8
-
-    menuStyle.value = {
-        top: `${top}px`,
-        left: `${left}px`,
-        width: `${width}px`,
-        maxWidth: `${viewportWidth - 16}px`,
-    }
-}
-
 const open = () => {
     if (props.disabled) return
-    isOpen.value = true
     searchQuery.value = ''
+    openFloating()
 
     if (!isInitialLoaded.value) {
         fetchInitial()
@@ -620,7 +591,6 @@ const open = () => {
     }
 
     nextTick(() => {
-        updatePosition()
         if (searchInputRef.value) {
             searchInputRef.value.focus()
         }
@@ -628,8 +598,7 @@ const open = () => {
 }
 
 const close = () => {
-    isOpen.value = false
-    searchQuery.value = ''
+    closeFloating()
 }
 
 const toggle = () => {
@@ -757,34 +726,7 @@ watch(
     { immediate: true }
 )
 
-const handleClickOutside = event => {
-    if (!isOpen.value) return
-    if (
-        triggerRef.value &&
-        !triggerRef.value.contains(event.target) &&
-        menuRef.value &&
-        !menuRef.value.contains(event.target)
-    ) {
-        close()
-    }
-}
-
-const handleScrollOrResize = () => {
-    if (isOpen.value) {
-        updatePosition()
-    }
-}
-
-onMounted(() => {
-    document.addEventListener('click', handleClickOutside)
-    window.addEventListener('scroll', handleScrollOrResize, true)
-    window.addEventListener('resize', handleScrollOrResize)
-})
-
 onBeforeUnmount(() => {
     clearTimeout(searchTimeout)
-    document.removeEventListener('click', handleClickOutside)
-    window.removeEventListener('scroll', handleScrollOrResize, true)
-    window.removeEventListener('resize', handleScrollOrResize)
 })
 </script>

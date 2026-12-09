@@ -64,145 +64,133 @@
         <span v-else-if="success" class="form-feedback text-success">{{ success }}</span>
         <span v-else-if="feedback" class="form-feedback text-neutral-500">{{ feedback }}</span>
 
-        <!-- Floating Dropdown Teleport -->
-        <Teleport to="body">
-            <Transition
-                enter-active-class="transition duration-100 ease-out"
-                enter-from-class="transform scale-95 opacity-0"
-                enter-to-class="transform scale-100 opacity-100"
-                leave-active-class="transition duration-75 ease-in"
-                leave-from-class="transform scale-100 opacity-100"
-                leave-to-class="transform scale-95 opacity-0"
+        <!-- Responsive Dropdown Overlay (Desktop Floating / Mobile Bottom Sheet) -->
+        <DropdownOverlay
+            :is-open="isOpen"
+            :is-mobile="isMobile"
+            :floating-style="floatingStyle"
+            :mobile-sheet-style="mobileSheetStyle"
+            :register-menu="registerMenu"
+            :title="label || placeholder"
+            :menu-class="dropdownClass"
+            @close="close"
+        >
+            <template v-if="isSearchable" #search>
+                <div class="relative flex items-center">
+                    <input
+                        ref="searchInputRef"
+                        v-model="searchQuery"
+                        type="text"
+                        class="form w-full pr-8 text-base sm:text-xs sm:h-[30px]"
+                        :placeholder="searchPlaceholder"
+                        @keydown.esc.stop="close"
+                        @keydown.enter.prevent="handleEnterKey"
+                    />
+                    <button
+                        v-if="searchQuery"
+                        type="button"
+                        class="absolute right-2 text-neutral-400 hover:text-neutral-600 text-xs p-1 cursor-pointer"
+                        @click="searchQuery = ''"
+                    >
+                        ✕
+                    </button>
+                </div>
+            </template>
+
+            <button
+                v-if="showAllOption"
+                type="button"
+                class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors cursor-pointer"
+                :class="
+                    !hasActiveValue
+                        ? 'bg-primary-50 text-primary-700 font-semibold'
+                        : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100'
+                "
+                @click="selectOption('')"
             >
-                <div
-                    v-if="isOpen"
-                    ref="menuRef"
-                    class="fixed z-[9999] rounded-xl bg-white p-1.5 shadow-xl ring-1 ring-black/5 focus:outline-none border border-gray-200 text-xs sm:text-sm space-y-1"
-                    :class="dropdownClass"
-                    :style="menuStyle"
-                >
-                    <!-- Search input inside dropdown -->
-                    <div v-if="isSearchable" class="px-1 pt-1 pb-1">
-                        <div class="relative flex items-center">
-                            <input
-                                ref="searchInputRef"
-                                v-model="searchQuery"
-                                type="text"
-                                class="form sm w-full pr-7"
-                                :placeholder="searchPlaceholder"
-                                @keydown.esc.stop="close"
-                                @keydown.enter.prevent="handleEnterKey"
-                            />
-                            <button
-                                v-if="searchQuery"
-                                type="button"
-                                class="absolute right-2 text-neutral-400 hover:text-neutral-600 text-xs p-0.5 cursor-pointer"
-                                @click="searchQuery = ''"
-                            >
-                                ✕
-                            </button>
-                        </div>
-                    </div>
+                <span>{{ allOptionLabel }}</span>
+                <FontAwesomeIcon
+                    v-if="!hasActiveValue"
+                    :icon="faCheck"
+                    class="text-xs text-primary-600"
+                />
+            </button>
 
-                    <!-- Option list -->
-                    <div class="max-h-60 overflow-y-auto space-y-0.5 overscroll-contain">
-                        <button
-                            v-if="showAllOption"
-                            type="button"
-                            class="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition cursor-pointer"
-                            :class="
-                                !hasActiveValue
-                                    ? 'bg-primary-50 text-primary-700 font-semibold'
-                                    : 'text-neutral-700 hover:bg-gray-50'
-                            "
-                            @click="selectOption('')"
-                        >
-                            <span>{{ allOptionLabel }}</span>
-                            <FontAwesomeIcon
-                                v-if="!hasActiveValue"
-                                :icon="faCheck"
-                                class="text-xs text-primary-600"
-                            />
-                        </button>
-
-                        <button
-                            v-for="option in filteredOptions"
-                            :key="option.value"
-                            type="button"
-                            class="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition cursor-pointer"
-                            :class="[
-                                isSelected(option.value)
-                                    ? 'bg-primary-50 text-primary-700 font-semibold'
-                                    : 'text-neutral-700 hover:bg-gray-50',
-                                { 'opacity-50 cursor-not-allowed': option.disabled },
-                            ]"
-                            :disabled="option.disabled"
-                            @click="selectOption(option.value)"
-                        >
-                            <div class="flex items-center gap-2 min-w-0 flex-1">
-                                <FontAwesomeIcon
-                                    v-if="option.icon"
-                                    :icon="option.icon"
-                                    class="text-xs text-neutral-400 shrink-0"
-                                />
-                                <div class="min-w-0 flex-1">
-                                    <div class="truncate">{{ option.label }}</div>
-                                    <div
-                                        v-if="option.description"
-                                        class="text-[11px] text-neutral-400 truncate"
-                                    >
-                                        {{ option.description }}
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="flex items-center gap-1.5 shrink-0 ml-2">
-                                <span
-                                    v-if="option.count !== undefined"
-                                    class="text-[10px] text-neutral-400 font-normal"
-                                >
-                                    {{ option.count }}
-                                </span>
-                                <FontAwesomeIcon
-                                    v-if="isSelected(option.value)"
-                                    :icon="faCheck"
-                                    class="text-xs text-primary-600"
-                                />
-                            </div>
-                        </button>
-
+            <button
+                v-for="option in filteredOptions"
+                :key="option.value"
+                type="button"
+                class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors cursor-pointer"
+                :class="[
+                    isSelected(option.value)
+                        ? 'bg-primary-50 text-primary-700 font-semibold'
+                        : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100',
+                    { 'opacity-50 cursor-not-allowed': option.disabled },
+                ]"
+                :disabled="option.disabled"
+                @click="selectOption(option.value)"
+            >
+                <div class="flex items-center gap-2 min-w-0 flex-1">
+                    <FontAwesomeIcon
+                        v-if="option.icon"
+                        :icon="option.icon"
+                        class="text-xs text-neutral-400 shrink-0"
+                    />
+                    <div class="min-w-0 flex-1">
+                        <div class="truncate">{{ option.label }}</div>
                         <div
-                            v-if="filteredOptions.length === 0"
-                            class="px-2 py-2 text-center text-xs text-neutral-400"
+                            v-if="option.description"
+                            class="text-[11px] text-neutral-400 truncate"
                         >
-                            <button
-                                v-if="canShowCreate"
-                                type="button"
-                                class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-primary-700 bg-primary-50/70 hover:bg-primary-100 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                                :disabled="creating"
-                                @click.stop="handleCreate"
-                            >
-                                <FontAwesomeIcon
-                                    :icon="creating ? faSpinner : faPlus"
-                                    :class="{ 'animate-spin': creating }"
-                                    class="text-xs shrink-0"
-                                />
-                                <span class="truncate">
-                                    {{ createLabel }} "{{ searchQuery.trim() }}"
-                                </span>
-                            </button>
-                            <span v-else class="block py-1">Pencarian tidak ditemukan</span>
+                            {{ option.description }}
                         </div>
                     </div>
                 </div>
-            </Transition>
-        </Teleport>
+                <div class="flex items-center gap-1.5 shrink-0 ml-2">
+                    <span
+                        v-if="option.count !== undefined"
+                        class="text-[10px] text-neutral-400 font-normal"
+                    >
+                        {{ option.count }}
+                    </span>
+                    <FontAwesomeIcon
+                        v-if="isSelected(option.value)"
+                        :icon="faCheck"
+                        class="text-xs text-primary-600"
+                    />
+                </div>
+            </button>
+
+            <div
+                v-if="filteredOptions.length === 0"
+                class="px-2 py-2 text-center text-xs text-neutral-400"
+            >
+                <button
+                    v-if="canShowCreate"
+                    type="button"
+                    class="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-2 text-left text-xs font-medium text-primary-700 bg-primary-50/70 hover:bg-primary-100 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                    :disabled="creating"
+                    @click.stop="handleCreate"
+                >
+                    <FontAwesomeIcon
+                        :icon="creating ? faSpinner : faPlus"
+                        :class="{ 'animate-spin': creating }"
+                        class="text-xs shrink-0"
+                    />
+                    <span class="truncate"> {{ createLabel }} "{{ searchQuery.trim() }}" </span>
+                </button>
+                <span v-else class="block py-2">Pencarian tidak ditemukan</span>
+            </div>
+        </DropdownOverlay>
     </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faChevronDown, faCheck, faPlus, faSpinner } from '@fortawesome/free-solid-svg-icons'
+import DropdownOverlay from '@/Components/UI/DropdownOverlay.vue'
+import { useFloatingDropdown } from '@/Composable/useFloatingDropdown.js'
 
 defineOptions({
     inheritAttrs: false,
@@ -299,13 +287,25 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'change', 'clear', 'create'])
 
 const inputId = computed(() => props.id)
-const isOpen = ref(false)
 const searchQuery = ref('')
 const containerRef = ref(null)
-const triggerRef = ref(null)
-const menuRef = ref(null)
 const searchInputRef = ref(null)
-const menuStyle = ref({})
+
+const {
+    isOpen,
+    isMobile,
+    triggerRef,
+    registerMenu,
+    floatingStyle,
+    mobileSheetStyle,
+    open: openFloating,
+    close,
+} = useFloatingDropdown({
+    placement: 'bottom-start',
+    offset: 4,
+    matchTriggerWidth: true,
+    minWidth: 220,
+})
 
 const isSearchable = computed(() => {
     if (props.searchable !== null) return props.searchable
@@ -369,48 +369,15 @@ const isSelected = val => {
     return String(props.modelValue ?? '') === String(val ?? '')
 }
 
-const updatePosition = () => {
-    if (!triggerRef.value) return
-    const rect = triggerRef.value.getBoundingClientRect()
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-
-    const width = Math.max(rect.width, 220)
-    const estimatedHeight = 260
-
-    let top = rect.bottom + 4
-    if (top + estimatedHeight > viewportHeight && rect.top > estimatedHeight) {
-        top = Math.max(8, rect.top - estimatedHeight - 4)
-    }
-
-    let left = rect.left
-    if (left + width > viewportWidth - 8) {
-        left = Math.max(8, viewportWidth - width - 8)
-    }
-    if (left < 8) left = 8
-
-    menuStyle.value = {
-        top: `${top}px`,
-        left: `${left}px`,
-        width: `${width}px`,
-        maxWidth: `${viewportWidth - 16}px`,
-    }
-}
-
 const open = () => {
     if (props.disabled) return
-    isOpen.value = true
     searchQuery.value = ''
+    openFloating()
     nextTick(() => {
-        updatePosition()
         if (isSearchable.value && searchInputRef.value) {
             searchInputRef.value.focus()
         }
     })
-}
-
-const close = () => {
-    isOpen.value = false
 }
 
 const toggle = () => {
@@ -458,34 +425,4 @@ watch(
         }
     }
 )
-
-const handleClickOutside = event => {
-    if (!isOpen.value) return
-    if (
-        triggerRef.value &&
-        !triggerRef.value.contains(event.target) &&
-        menuRef.value &&
-        !menuRef.value.contains(event.target)
-    ) {
-        close()
-    }
-}
-
-const handleScrollOrResize = () => {
-    if (isOpen.value) {
-        updatePosition()
-    }
-}
-
-onMounted(() => {
-    document.addEventListener('click', handleClickOutside)
-    window.addEventListener('scroll', handleScrollOrResize, true)
-    window.addEventListener('resize', handleScrollOrResize)
-})
-
-onBeforeUnmount(() => {
-    document.removeEventListener('click', handleClickOutside)
-    window.removeEventListener('scroll', handleScrollOrResize, true)
-    window.removeEventListener('resize', handleScrollOrResize)
-})
 </script>

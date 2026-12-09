@@ -16,43 +16,35 @@
                 />
             </button>
 
-            <Teleport to="body">
-                <Transition
-                    enter-active-class="transition duration-100 ease-out"
-                    enter-from-class="transform scale-95 opacity-0"
-                    enter-to-class="transform scale-100 opacity-100"
-                    leave-active-class="transition duration-75 ease-in"
-                    leave-from-class="transform scale-100 opacity-100"
-                    leave-to-class="transform scale-95 opacity-0"
+            <DropdownOverlay
+                :is-open="isPresetOpen"
+                :is-mobile="isMobilePreset"
+                :floating-style="presetFloatingStyle"
+                :mobile-sheet-style="presetMobileSheetStyle"
+                :register-menu="registerPresetMenu"
+                title="Periode Tanggal"
+                @close="closePreset"
+            >
+                <button
+                    v-for="preset in presetOptions"
+                    :key="preset.value"
+                    type="button"
+                    class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors cursor-pointer"
+                    :class="
+                        currentPreset === preset.value
+                            ? 'bg-primary-50 text-primary-700 font-semibold'
+                            : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100'
+                    "
+                    @click="selectPreset(preset.value)"
                 >
-                    <div
-                        v-if="isPresetOpen"
-                        ref="presetMenuRef"
-                        class="fixed z-[9999] w-44 rounded-xl bg-white p-1 shadow-lg ring-1 ring-black/5 focus:outline-none border border-gray-200 text-xs sm:text-sm"
-                        :style="presetStyle"
-                    >
-                        <button
-                            v-for="preset in presetOptions"
-                            :key="preset.value"
-                            type="button"
-                            class="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition cursor-pointer"
-                            :class="
-                                currentPreset === preset.value
-                                    ? 'bg-primary-50 text-primary-700 font-semibold'
-                                    : 'text-neutral-700 hover:bg-gray-50'
-                            "
-                            @click="selectPreset(preset.value)"
-                        >
-                            <span>{{ preset.label }}</span>
-                            <FontAwesomeIcon
-                                v-if="currentPreset === preset.value"
-                                :icon="faCheck"
-                                class="text-xs text-primary-600"
-                            />
-                        </button>
-                    </div>
-                </Transition>
-            </Teleport>
+                    <span>{{ preset.label }}</span>
+                    <FontAwesomeIcon
+                        v-if="currentPreset === preset.value"
+                        :icon="faCheck"
+                        class="text-xs text-primary-600"
+                    />
+                </button>
+            </DropdownOverlay>
         </div>
 
         <!-- Date Range Display & Popover Trigger -->
@@ -72,70 +64,82 @@
                 />
             </button>
 
-            <!-- Custom Date Range Popover -->
-            <Teleport to="body">
-                <Transition
-                    enter-active-class="transition duration-100 ease-out"
-                    enter-from-class="transform scale-95 opacity-0"
-                    enter-to-class="transform scale-100 opacity-100"
-                    leave-active-class="transition duration-75 ease-in"
-                    leave-from-class="transform scale-100 opacity-100"
-                    leave-to-class="transform scale-95 opacity-0"
-                >
+            <!-- Custom Date Range Popover / Mobile Bottom Sheet -->
+            <DropdownOverlay
+                :is-open="isRangeOpen"
+                :is-mobile="isMobileRange"
+                :floating-style="rangeFloatingStyle"
+                :mobile-sheet-style="rangeMobileSheetStyle"
+                :register-menu="registerRangeMenu"
+                title="Pilih Rentang Tanggal"
+                :menu-class="isMobileRange ? '' : 'p-3 space-y-3'"
+                @close="closeRange"
+            >
+                <div class="space-y-3 sm:space-y-2.5 p-1 sm:p-0">
                     <div
-                        v-if="isRangeOpen"
-                        ref="rangeMenuRef"
-                        class="fixed z-[9999] w-72 rounded-xl bg-white p-3 shadow-xl ring-1 ring-black/5 focus:outline-none border border-gray-200 space-y-3"
-                        :style="rangeStyle"
+                        v-if="!isMobileRange"
+                        class="text-xs font-bold text-neutral-800 uppercase tracking-wider"
                     >
-                        <div class="text-xs font-bold text-neutral-800 uppercase tracking-wider">
-                            Pilih Rentang Tanggal
-                        </div>
+                        Pilih Rentang Tanggal
+                    </div>
 
-                        <div class="space-y-2">
-                            <div class="space-y-1">
-                                <label class="block text-[11px] font-medium text-neutral-500">
-                                    Dari Tanggal
-                                </label>
-                                <input v-model="tempStartDate" type="date" class="form sm" />
-                            </div>
-                            <div class="space-y-1">
-                                <label class="block text-[11px] font-medium text-neutral-500">
-                                    Sampai Tanggal
-                                </label>
-                                <input v-model="tempEndDate" type="date" class="form sm" />
-                            </div>
+                    <div class="space-y-2.5 sm:space-y-2">
+                        <div class="space-y-1">
+                            <label
+                                class="block text-xs sm:text-[11px] font-medium text-neutral-500"
+                            >
+                                Dari Tanggal
+                            </label>
+                            <input
+                                v-model="tempStartDate"
+                                type="date"
+                                class="form w-full text-base sm:text-xs sm:h-[30px]"
+                            />
                         </div>
-
-                        <div
-                            class="flex items-center justify-end gap-1.5 pt-1 border-t border-gray-100"
-                        >
-                            <button
-                                type="button"
-                                class="btn btn-xs border border-gray-200 hover:bg-gray-50 text-neutral-600 rounded-md"
-                                @click="isRangeOpen = false"
+                        <div class="space-y-1">
+                            <label
+                                class="block text-xs sm:text-[11px] font-medium text-neutral-500"
                             >
-                                Batal
-                            </button>
-                            <button
-                                type="button"
-                                class="btn btn-xs btn-highlight-main rounded-md"
-                                @click="applyCustomRange"
-                            >
-                                Terapkan
-                            </button>
+                                Sampai Tanggal
+                            </label>
+                            <input
+                                v-model="tempEndDate"
+                                type="date"
+                                class="form w-full text-base sm:text-xs sm:h-[30px]"
+                            />
                         </div>
                     </div>
-                </Transition>
-            </Teleport>
+
+                    <div
+                        class="flex items-center justify-end gap-2 sm:gap-1.5 pt-2 sm:pt-1 border-t border-gray-100"
+                    >
+                        <button
+                            type="button"
+                            class="btn min-h-[44px] sm:min-h-0 sm:btn-xs border border-gray-200 hover:bg-gray-50 text-neutral-600 rounded-lg sm:rounded-md px-4 sm:px-2.5"
+                            @click="closeRange"
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="button"
+                            class="btn min-h-[44px] sm:min-h-0 sm:btn-xs btn-highlight-main rounded-lg sm:rounded-md px-4 sm:px-2.5"
+                            @click="applyCustomRange"
+                        >
+                            Terapkan
+                        </button>
+                    </div>
+                </div>
+            </DropdownOverlay>
         </div>
     </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faCalendarAlt, faChevronDown, faCheck } from '@fortawesome/free-solid-svg-icons'
+import DropdownOverlay from '@/Components/UI/DropdownOverlay.vue'
+import { useFloatingDropdown } from '@/Composable/useFloatingDropdown.js'
 
 const props = defineProps({
     modelValue: {
@@ -158,18 +162,38 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'update:startDate', 'update:endDate', 'change'])
 
-const isPresetOpen = ref(false)
-const isRangeOpen = ref(false)
 const presetDropdownRef = ref(null)
 const rangeDropdownRef = ref(null)
 
-const presetTriggerRef = ref(null)
-const presetMenuRef = ref(null)
-const presetStyle = ref({})
+const {
+    isOpen: isPresetOpen,
+    isMobile: isMobilePreset,
+    triggerRef: presetTriggerRef,
+    registerMenu: registerPresetMenu,
+    floatingStyle: presetFloatingStyle,
+    mobileSheetStyle: presetMobileSheetStyle,
+    open: openPreset,
+    close: closePreset,
+} = useFloatingDropdown({
+    placement: 'bottom-start',
+    offset: 6,
+    minWidth: 176,
+})
 
-const rangeTriggerRef = ref(null)
-const rangeMenuRef = ref(null)
-const rangeStyle = ref({})
+const {
+    isOpen: isRangeOpen,
+    isMobile: isMobileRange,
+    triggerRef: rangeTriggerRef,
+    registerMenu: registerRangeMenu,
+    floatingStyle: rangeFloatingStyle,
+    mobileSheetStyle: rangeMobileSheetStyle,
+    open: openRange,
+    close: closeRange,
+} = useFloatingDropdown({
+    placement: 'bottom-start',
+    offset: 6,
+    minWidth: 288,
+})
 
 const currentPreset = ref(props.modelValue || 'this_month')
 const activeStartDate = ref(props.startDate || '')
@@ -326,89 +350,34 @@ watch(
     }
 )
 
-const updatePresetPosition = () => {
-    if (!presetTriggerRef.value) return
-    const rect = presetTriggerRef.value.getBoundingClientRect()
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-    const menuWidth = 176
-    const menuHeight = 270
-
-    let top = rect.bottom + 6
-    if (top + menuHeight > viewportHeight && rect.top > menuHeight) {
-        top = Math.max(8, rect.top - menuHeight - 6)
-    }
-
-    let left = rect.left
-    if (left < 8) left = 8
-    if (left + menuWidth > viewportWidth - 8) {
-        left = Math.max(8, viewportWidth - menuWidth - 8)
-    }
-
-    presetStyle.value = {
-        top: `${top}px`,
-        left: `${left}px`,
-    }
-}
-
-const updateRangePosition = () => {
-    if (!rangeTriggerRef.value) return
-    const rect = rangeTriggerRef.value.getBoundingClientRect()
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-    const menuWidth = 288
-    const menuHeight = 200
-
-    let top = rect.bottom + 6
-    if (top + menuHeight > viewportHeight && rect.top > menuHeight) {
-        top = Math.max(8, rect.top - menuHeight - 6)
-    }
-
-    let left = rect.left
-    if (left < 8) left = 8
-    if (left + menuWidth > viewportWidth - 8) {
-        left = Math.max(8, viewportWidth - menuWidth - 8)
-    }
-
-    rangeStyle.value = {
-        top: `${top}px`,
-        left: `${left}px`,
-    }
-}
-
 const togglePresetDropdown = () => {
-    isPresetOpen.value = !isPresetOpen.value
     if (isPresetOpen.value) {
-        isRangeOpen.value = false
-        nextTick(() => {
-            updatePresetPosition()
-        })
+        closePreset()
+    } else {
+        closeRange()
+        openPreset()
     }
 }
 
 const toggleRangeDropdown = () => {
-    isRangeOpen.value = !isRangeOpen.value
     if (isRangeOpen.value) {
-        isPresetOpen.value = false
+        closeRange()
+    } else {
+        closePreset()
         tempStartDate.value = activeStartDate.value
         tempEndDate.value = activeEndDate.value
-        nextTick(() => {
-            updateRangePosition()
-        })
+        openRange()
     }
 }
 
 const selectPreset = presetVal => {
     currentPreset.value = presetVal
-    isPresetOpen.value = false
+    closePreset()
 
     if (presetVal === 'custom') {
         tempStartDate.value = activeStartDate.value
         tempEndDate.value = activeEndDate.value
-        isRangeOpen.value = true
-        nextTick(() => {
-            updateRangePosition()
-        })
+        openRange()
         return
     }
 
@@ -426,7 +395,7 @@ const applyCustomRange = () => {
     currentPreset.value = 'custom'
     activeStartDate.value = tempStartDate.value
     activeEndDate.value = tempEndDate.value
-    isRangeOpen.value = false
+    closeRange()
 
     emit('update:modelValue', 'custom')
     emit('update:startDate', activeStartDate.value)
@@ -437,42 +406,4 @@ const applyCustomRange = () => {
         endDate: activeEndDate.value,
     })
 }
-
-const handleClickOutside = event => {
-    if (
-        isPresetOpen.value &&
-        presetTriggerRef.value &&
-        !presetTriggerRef.value.contains(event.target) &&
-        presetMenuRef.value &&
-        !presetMenuRef.value.contains(event.target)
-    ) {
-        isPresetOpen.value = false
-    }
-    if (
-        isRangeOpen.value &&
-        rangeTriggerRef.value &&
-        !rangeTriggerRef.value.contains(event.target) &&
-        rangeMenuRef.value &&
-        !rangeMenuRef.value.contains(event.target)
-    ) {
-        isRangeOpen.value = false
-    }
-}
-
-const handleScrollOrResize = () => {
-    if (isPresetOpen.value) updatePresetPosition()
-    if (isRangeOpen.value) updateRangePosition()
-}
-
-onMounted(() => {
-    document.addEventListener('click', handleClickOutside)
-    window.addEventListener('scroll', handleScrollOrResize, true)
-    window.addEventListener('resize', handleScrollOrResize)
-})
-
-onBeforeUnmount(() => {
-    document.removeEventListener('click', handleClickOutside)
-    window.removeEventListener('scroll', handleScrollOrResize, true)
-    window.removeEventListener('resize', handleScrollOrResize)
-})
 </script>

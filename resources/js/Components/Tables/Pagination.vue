@@ -157,49 +157,42 @@
             </div>
         </div>
 
-        <!-- Teleported Per-Page Dropdown Menu (Shared for Desktop & Mobile) -->
-        <Teleport to="body">
-            <Transition
-                enter-active-class="transition duration-100 ease-out"
-                enter-from-class="transform scale-95 opacity-0"
-                enter-to-class="transform scale-100 opacity-100"
-                leave-active-class="transition duration-75 ease-in"
-                leave-from-class="transform scale-100 opacity-100"
-                leave-to-class="transform scale-95 opacity-0"
+        <!-- Per-Page Dropdown Overlay (Desktop Floating / Mobile Bottom Sheet) -->
+        <DropdownOverlay
+            :is-open="isOpen"
+            :is-mobile="isMobile"
+            :floating-style="floatingStyle"
+            :mobile-sheet-style="mobileSheetStyle"
+            :register-menu="registerMenu"
+            title="Baris per Halaman"
+            menu-class="text-xs"
+            @close="close"
+        >
+            <button
+                v-for="pp in perPageOptions"
+                :key="pp"
+                type="button"
+                class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors cursor-pointer"
+                :class="
+                    pp === currentPerPage
+                        ? 'bg-primary-50 text-primary-700 font-semibold'
+                        : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100'
+                "
+                @click="selectPerPage(pp)"
             >
-                <div
-                    v-if="isOpen"
-                    ref="menuRef"
-                    class="fixed z-[9999] min-w-[140px] rounded-xl bg-white p-1 shadow-xl ring-1 ring-black/5 focus:outline-none border border-gray-200 text-xs space-y-0.5"
-                    :style="menuStyle"
-                >
-                    <button
-                        v-for="pp in perPageOptions"
-                        :key="pp"
-                        type="button"
-                        class="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition cursor-pointer"
-                        :class="
-                            pp === currentPerPage
-                                ? 'bg-primary-50 text-primary-700 font-semibold'
-                                : 'text-neutral-700 hover:bg-gray-50'
-                        "
-                        @click="selectPerPage(pp)"
-                    >
-                        <span>{{ pp }} per halaman</span>
-                        <FontAwesomeIcon
-                            v-if="pp === currentPerPage"
-                            :icon="faCheck"
-                            class="text-xs text-primary-600"
-                        />
-                    </button>
-                </div>
-            </Transition>
-        </Teleport>
+                <span>{{ pp }} per halaman</span>
+                <FontAwesomeIcon
+                    v-if="pp === currentPerPage"
+                    :icon="faCheck"
+                    class="text-xs text-primary-600"
+                />
+            </button>
+        </DropdownOverlay>
     </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed } from 'vue'
 import {
     faAngleLeft,
     faAngleRight,
@@ -208,6 +201,8 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { Link, router } from '@inertiajs/vue3'
+import DropdownOverlay from '@/Components/UI/DropdownOverlay.vue'
+import { useFloatingDropdown } from '@/Composable/useFloatingDropdown.js'
 
 const props = defineProps({
     meta: {
@@ -236,11 +231,23 @@ const props = defineProps({
     },
 })
 
-const isOpen = ref(false)
 const desktopTriggerRef = ref(null)
 const mobileTriggerRef = ref(null)
-const menuRef = ref(null)
-const menuStyle = ref({})
+
+const {
+    isOpen,
+    isMobile,
+    triggerRef,
+    registerMenu,
+    floatingStyle,
+    mobileSheetStyle,
+    toggle: toggleFloating,
+    close,
+} = useFloatingDropdown({
+    placement: () => (isMobile.value ? 'bottom-start' : 'bottom-end'),
+    offset: 6,
+    minWidth: 140,
+})
 
 const perPageOptions = [20, 50, 100]
 
@@ -317,47 +324,13 @@ const getActiveTrigger = () => {
     return mobileTriggerRef.value
 }
 
-const updatePosition = () => {
-    const trigger = getActiveTrigger()
-    if (!trigger) return
-    const rect = trigger.getBoundingClientRect()
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-    const menuWidth = 140
-    const menuHeight = 120
-
-    let top = rect.bottom + 6
-    if (top + menuHeight > viewportHeight && rect.top > menuHeight) {
-        top = Math.max(8, rect.top - menuHeight - 6)
-    }
-
-    let left = rect.left
-    if (window.innerWidth >= 640) {
-        left = rect.right - menuWidth
-    }
-
-    if (left < 8) left = 8
-    if (left + menuWidth > viewportWidth - 8) {
-        left = Math.max(8, viewportWidth - menuWidth - 8)
-    }
-
-    menuStyle.value = {
-        top: `${top}px`,
-        left: `${left}px`,
-    }
-}
-
 const toggleDropdown = () => {
-    isOpen.value = !isOpen.value
-    if (isOpen.value) {
-        nextTick(() => {
-            updatePosition()
-        })
-    }
+    triggerRef.value = getActiveTrigger()
+    toggleFloating()
 }
 
 const selectPerPage = pp => {
-    isOpen.value = false
+    close()
     if (pp === currentPerPage.value) return
 
     router.get(
@@ -373,37 +346,4 @@ const selectPerPage = pp => {
         }
     )
 }
-
-const handleClickOutside = event => {
-    if (!isOpen.value) return
-    const desktopTrigger = desktopTriggerRef.value
-    const mobileTrigger = mobileTriggerRef.value
-    const menu = menuRef.value
-
-    const clickedTrigger =
-        (desktopTrigger && desktopTrigger.contains(event.target)) ||
-        (mobileTrigger && mobileTrigger.contains(event.target))
-
-    if (!clickedTrigger && menu && !menu.contains(event.target)) {
-        isOpen.value = false
-    }
-}
-
-const handleScrollOrResize = () => {
-    if (isOpen.value) {
-        updatePosition()
-    }
-}
-
-onMounted(() => {
-    document.addEventListener('click', handleClickOutside)
-    window.addEventListener('scroll', handleScrollOrResize, true)
-    window.addEventListener('resize', handleScrollOrResize)
-})
-
-onBeforeUnmount(() => {
-    document.removeEventListener('click', handleClickOutside)
-    window.removeEventListener('scroll', handleScrollOrResize, true)
-    window.removeEventListener('resize', handleScrollOrResize)
-})
 </script>
