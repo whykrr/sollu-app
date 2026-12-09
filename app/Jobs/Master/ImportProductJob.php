@@ -191,6 +191,7 @@ class ImportProductJob extends AbstractExcelImportJob
             if (str_ends_with(strtolower($this->filePath), '.csv')) {
                 if (($handle = fopen($fullPath, 'r')) !== false) {
                     $isFirstRow = true;
+                    $csvRowCount = 0;
                     while (($row = fgetcsv($handle)) !== false) {
                         if ($isFirstRow) {
                             $headers = $this->normalizeHeaderRow($row);
@@ -201,8 +202,13 @@ class ImportProductJob extends AbstractExcelImportJob
                         }
 
                         $this->processRawImportRow($row, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
+
+                        if (++$csvRowCount % 250 === 0) {
+                            gc_collect_cycles();
+                        }
                     }
                     fclose($handle);
+                    gc_collect_cycles();
                 }
             } else {
                 $job = $this;
@@ -246,6 +252,8 @@ class ImportProductJob extends AbstractExcelImportJob
                                 $this->failedRows
                             );
                         }
+
+                        gc_collect_cycles();
                     }
                 };
 

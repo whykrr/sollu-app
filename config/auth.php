@@ -49,6 +49,11 @@ return [
             'provider' => 'internal_users',
             'remember' => (int) env('AUTH_REMEMBER_DURATION_COCKPIT', 43200),
         ],
+        'pulse' => [
+            'driver' => 'session',
+            'provider' => 'internal_users',
+            'remember' => (int) env('AUTH_REMEMBER_DURATION_COCKPIT', 43200),
+        ],
     ],
 
     /*

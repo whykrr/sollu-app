@@ -9,9 +9,6 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote')->hourly();
 
-// Horizon snapshot every 5 minutes for Redis queue metrics
-Schedule::command('horizon:snapshot')->everyFiveMinutes();
-
 // Pulse metrics ingest & retention (flush Redis stream per minute without resident daemon, 14 days auto-pruning)
 if (config('pulse.enabled') && config('pulse.ingest.driver') === 'redis') {
     Schedule::command('pulse:work --stop-when-empty')
@@ -40,3 +37,8 @@ Schedule::command('audit:manage-partitions --prune-days=365')->dailyAt('02:00');
 Schedule::command('notifications:prune --days=365')->dailyAt('02:30');
 Schedule::command('promotions:expire')->dailyAt('00:05')->withoutOverlapping()->onOneServer()->runInBackground();
 Schedule::command('pos:prune-sync-logs --days=30 --idempotency-days=90')->dailyAt('03:15')->withoutOverlapping()->onOneServer()->runInBackground();
+
+// Recycle queue worker memory periodically & prune stale queue metadata
+Schedule::command('queue:restart')->everySixHours();
+Schedule::command('queue:prune-failed --hours=168')->dailyAt('03:30');
+Schedule::command('queue:prune-batches --hours=48')->dailyAt('03:45');

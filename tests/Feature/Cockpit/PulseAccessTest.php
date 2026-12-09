@@ -54,27 +54,65 @@ class PulseAccessTest extends TestCase
         ]);
     }
 
-    public function test_unauthenticated_guest_is_redirected(): void
+    public function test_unauthenticated_guest_is_redirected_to_pulse_login(): void
     {
         $response = $this->get("http://{$this->cockpitHost}/pulse");
 
-        $response->assertStatus(302);
+        $response->assertRedirect("http://{$this->cockpitHost}/pulse/login");
     }
 
-    public function test_active_cockpit_user_can_access_pulse(): void
+    public function test_cockpit_login_does_not_grant_pulse_access(): void
     {
         $response = $this->actingAs($this->activeAdmin, 'cockpit')
             ->get("http://{$this->cockpitHost}/pulse");
 
-        $response->assertStatus(200);
+        $response->assertRedirect("http://{$this->cockpitHost}/pulse/login");
     }
 
-    public function test_inactive_cockpit_user_is_forbidden_from_pulse(): void
+    public function test_active_user_can_login_and_access_pulse_standalone(): void
     {
-        $response = $this->actingAs($this->inactiveAdmin, 'cockpit')
+        $loginPage = $this->get("http://{$this->cockpitHost}/pulse/login");
+        $loginPage->assertStatus(200);
+        $loginPage->assertSee('Masuk ke Pulse');
+
+        $loginResponse = $this->post("http://{$this->cockpitHost}/pulse/login", [
+            'email' => $this->activeAdmin->email,
+            'password' => 'password',
+        ]);
+
+        $loginResponse->assertRedirect('/pulse');
+        $this->assertAuthenticatedAs($this->activeAdmin, 'pulse');
+
+        $dashboard = $this->get("http://{$this->cockpitHost}/pulse");
+        $dashboard->assertStatus(200);
+    }
+
+    public function test_inactive_user_cannot_login_or_access_pulse(): void
+    {
+        $loginResponse = $this->post("http://{$this->cockpitHost}/pulse/login", [
+            'email' => $this->inactiveAdmin->email,
+            'password' => 'password',
+        ]);
+
+        $loginResponse->assertSessionHasErrors('email');
+        $this->assertGuest('pulse');
+
+        $response = $this->actingAs($this->inactiveAdmin, 'pulse')
             ->get("http://{$this->cockpitHost}/pulse");
 
         $response->assertStatus(302);
+    }
+
+    public function test_pulse_logout_only_logs_out_pulse_guard(): void
+    {
+        $this->actingAs($this->activeAdmin, 'cockpit');
+        $this->actingAs($this->activeAdmin, 'pulse');
+
+        $response = $this->post("http://{$this->cockpitHost}/pulse/logout");
+
+        $response->assertRedirect("http://{$this->cockpitHost}/pulse/login");
+        $this->assertGuest('pulse');
+        $this->assertAuthenticatedAs($this->activeAdmin, 'cockpit');
     }
 
     public function test_regular_business_user_cannot_access_pulse(): void
@@ -101,7 +139,7 @@ class PulseAccessTest extends TestCase
     {
         putenv('PULSE_ALLOWED_EMAILS=superadmin@sollu.test');
 
-        $response = $this->actingAs($this->activeAdmin, 'cockpit')
+        $response = $this->actingAs($this->activeAdmin, 'pulse')
             ->get("http://{$this->cockpitHost}/pulse");
         $response->assertStatus(302);
 
@@ -112,7 +150,7 @@ class PulseAccessTest extends TestCase
             'status' => 'active',
         ]);
 
-        $response = $this->actingAs($superAdmin, 'cockpit')
+        $response = $this->actingAs($superAdmin, 'pulse')
             ->get("http://{$this->cockpitHost}/pulse");
         $response->assertStatus(200);
 
@@ -181,7 +219,7 @@ class PulseAccessTest extends TestCase
             'pulse.cards.slow_queries' => true,
         ]);
 
-        $response = $this->actingAs($this->activeAdmin, 'cockpit')
+        $response = $this->actingAs($this->activeAdmin, 'pulse')
             ->get("http://{$this->cockpitHost}/pulse");
 
         $response->assertStatus(200);

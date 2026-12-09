@@ -1,4 +1,13 @@
 <x-pulse>
+    <div class="col-span-full flex items-center justify-end">
+        <form method="POST" action="{{ route('pulse.logout') }}">
+            @csrf
+            <button type="submit" class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800">
+                Keluar Pulse
+            </button>
+        </form>
+    </div>
+
     @if (config('pulse.cards.servers', true))
         <livewire:pulse.servers cols="full" />
     @endif

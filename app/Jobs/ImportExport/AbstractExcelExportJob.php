@@ -119,6 +119,8 @@ abstract class AbstractExcelExportJob implements ShouldQueue
         // Store the file using Laravel Excel
         Excel::store($export, $filePath, 'public', \Maatwebsite\Excel\Excel::XLSX);
 
+        gc_collect_cycles();
+
         $url = route('exports.download', ['file' => $fileName]);
 
         // Notify user

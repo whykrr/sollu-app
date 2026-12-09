@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Http\Controllers\Pulse\PulseAuthController;
 use App\Models\CockpitUser;
 use App\Models\OutletDevice;
 use App\Models\User;
@@ -10,6 +11,7 @@ use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Pulse\Contracts\ResolvesUsers;
 use Laravel\Pulse\Facades\Pulse;
@@ -30,6 +32,7 @@ class PulseServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->gate();
+        $this->registerAuthRoutes();
 
         Event::listen(Authenticated::class, function (Authenticated $event): void {
             Pulse::rememberUser($event->user);
@@ -75,21 +78,39 @@ class PulseServiceProvider extends ServiceProvider
     }
 
     /**
+     * Register standalone Pulse login/logout routes (independent from Cockpit login).
+     */
+    protected function registerAuthRoutes(): void
+    {
+        $path = trim((string) config('pulse.path', 'pulse'), '/');
+        $domain = config('pulse.domain');
+
+        Route::middleware('web')
+            ->domain($domain)
+            ->prefix($path)
+            ->group(function (): void {
+                Route::get('/login', [PulseAuthController::class, 'showLoginForm'])->name('pulse.login');
+                Route::post('/login', [PulseAuthController::class, 'login'])->name('pulse.login.attempt');
+                Route::post('/logout', [PulseAuthController::class, 'logout'])->name('pulse.logout');
+            });
+    }
+
+    /**
      * Register the Pulse gate.
      */
     protected function gate(): void
     {
         Gate::define('viewPulse', function ($user = null): bool {
-            $cockpitUser = Auth::guard('cockpit')->user();
+            $pulseUser = Auth::guard('pulse')->user();
 
-            if (! $cockpitUser instanceof CockpitUser || $cockpitUser->status !== 'active') {
+            if (! $pulseUser instanceof CockpitUser || $pulseUser->status !== 'active') {
                 return false;
             }
 
             $allowedEmails = array_filter(array_map('trim', explode(',', (string) env('PULSE_ALLOWED_EMAILS', ''))));
 
             if (! empty($allowedEmails)) {
-                return in_array($cockpitUser->email, $allowedEmails, true);
+                return in_array($pulseUser->email, $allowedEmails, true);
             }
 
             return true;

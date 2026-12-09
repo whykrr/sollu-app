@@ -129,6 +129,8 @@ abstract class AbstractExcelImportJob implements ShouldQueue
                         $this->failedRows[] = $cleanRowData;
                     }
                 }
+
+                gc_collect_cycles();
             }
         };
 

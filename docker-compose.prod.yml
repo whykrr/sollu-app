@@ -4,10 +4,12 @@ services:
     container_name: sollu-app
     restart: always
     stop_grace_period: 60s
-    mem_limit: 900m
-    memswap_limit: 1800m
+    mem_limit: 1200m
+    memswap_limit: 2400m
     depends_on:
       sollu-redis:
+        condition: service_healthy
+      sollu-redis-cache:
         condition: service_healthy
     expose:
       - "80"   # Diakses NPM via http://sollu-app:80 di sollu-network
@@ -29,9 +31,9 @@ services:
     image: redis:7-alpine
     container_name: sollu-redis
     restart: always
-    mem_limit: 192m
-    memswap_limit: 384m
-    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction
+    mem_limit: 128m
+    memswap_limit: 256m
+    command: redis-server --appendonly yes --maxmemory 96mb --maxmemory-policy noeviction
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -39,6 +41,26 @@ services:
       retries: 3
     volumes:
       - sollu-redis-data:/data
+    networks:
+      - sollu-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  sollu-redis-cache:
+    image: redis:7-alpine
+    container_name: sollu-redis-cache
+    restart: always
+    mem_limit: 128m
+    memswap_limit: 256m
+    command: redis-server --save "" --appendonly no --maxmemory 96mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
     networks:
       - sollu-network
     logging:
