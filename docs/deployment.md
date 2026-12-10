@@ -138,8 +138,8 @@ Alur deployment otomatis dikonfigurasi melalui `.github/workflows/deploy.yml` da
 │     Production Server     │
 │ 1. docker compose pull    │
 │ 2. docker compose up -d   │
-│ 3. php artisan migrate    │
-│ 4. php artisan db:seed    │
+│ 3. artisan migrate (direct) │
+│ 4. artisan db:seed (direct) │
 │ 5. php artisan optimize   │
 │ 6. horizon:terminate      │
 │ 7. queue:restart          │
@@ -156,9 +156,9 @@ docker compose -f docker-compose.prod.yml pull
 # 2. Re-create container dengan graceful timeout
 docker compose -f docker-compose.prod.yml up -d
 
-# 3. Jalankan migrasi database & seeder (termasuk schema sollu_pulse)
-docker compose -f docker-compose.prod.yml exec -T sollu-app php artisan migrate --force
-docker compose -f docker-compose.prod.yml exec -T sollu-app php artisan db:seed --force
+# 3. Jalankan migrasi database & seeder melalui koneksi langsung (pgsql_direct)
+docker compose -f docker-compose.prod.yml exec -T sollu-app php artisan migrate --database=pgsql_direct --force
+docker compose -f docker-compose.prod.yml exec -T sollu-app php artisan db:seed --database=pgsql_direct --force
 
 # 4. Refresh dan optimalkan cache framework
 docker compose -f docker-compose.prod.yml exec -T sollu-app php artisan config:clear
@@ -174,6 +174,12 @@ docker compose -f docker-compose.prod.yml exec -T sollu-app php artisan pulse:re
 # 6. Bersihkan image lama yang sudah tidak terpakai
 docker image prune -f
 ```
+
+### Konfigurasi Database Pooler vs Direct Connection (`.env`)
+- **Runtime Aplikasi (`pgsql` & `pulse`):** Tetap diarahkan ke Supabase Transaction Pooler (port `6543`) dengan `DB_PREPARED=false` / `DB_EMULATE_PREPARES=true` (sudah aktif secara default pada `config/database.php` via `PDO::ATTR_EMULATE_PREPARES`) untuk mencegah error `SQLSTATE[26000]: prepared statement "pdo_stmt_..." does not exist`.
+- **Migrasi & Seeder (`pgsql_direct`):** Wajib menggunakan koneksi langsung atau Supabase Session Pooler (port `5432`) dengan native prepared statements (`PDO::ATTR_EMULATE_PREPARES => false`) melalui flag `--database=pgsql_direct`.
+  - Jika memakai **Supabase Session Pooler** (`aws-1-ap-southeast-1.pooler.supabase.com:5432`): cukup tambahkan `DB_DIRECT_PORT=5432` di `.env` (host dan kredensial otomatis mewarisi `DB_*`).
+  - Jika memakai **Supabase Direct Connection** (`db.<project-ref>.supabase.co:5432`): isi `DB_DIRECT_HOST`, `DB_DIRECT_PORT=5432`, `DB_DIRECT_USERNAME=postgres`, `DB_DIRECT_PASSWORD`, dan `DB_DIRECT_SSLMODE=require` (atau `DB_DIRECT_URL`).
 
 ---
 

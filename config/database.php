@@ -2,6 +2,11 @@
 
 use Illuminate\Support\Str;
 
+$dbEmulatePreparesEnv = env('DB_EMULATE_PREPARES');
+$pgsqlEmulatePrepares = ($dbEmulatePreparesEnv !== null && $dbEmulatePreparesEnv !== '')
+    ? filter_var($dbEmulatePreparesEnv, FILTER_VALIDATE_BOOLEAN)
+    : ! filter_var(env('DB_PREPARED', false), FILTER_VALIDATE_BOOLEAN);
+
 return [
 
     /*
@@ -91,11 +96,31 @@ return [
             'username' => env('DB_USERNAME', 'root'),
             'password' => env('DB_PASSWORD', ''),
             'charset' => env('DB_CHARSET', 'utf8'),
-            'prepared' => env('DB_PREPARED', true),
             'prefix' => '',
             'prefix_indexes' => true,
             'search_path' => 'public',
-            'sslmode' => 'prefer',
+            'sslmode' => env('DB_SSLMODE', 'prefer'),
+            'options' => extension_loaded('pdo_pgsql') ? [
+                PDO::ATTR_EMULATE_PREPARES => $pgsqlEmulatePrepares,
+            ] : [],
+        ],
+
+        'pgsql_direct' => [
+            'driver' => 'pgsql',
+            'url' => env('DB_DIRECT_URL'),
+            'host' => env('DB_DIRECT_HOST', env('DB_HOST', '127.0.0.1')),
+            'port' => env('DB_DIRECT_PORT', '5432'),
+            'database' => env('DB_DIRECT_DATABASE', env('DB_DATABASE', 'laravel')),
+            'username' => env('DB_DIRECT_USERNAME', env('DB_USERNAME', 'root')),
+            'password' => env('DB_DIRECT_PASSWORD', env('DB_PASSWORD', '')),
+            'charset' => env('DB_CHARSET', 'utf8'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'search_path' => 'public',
+            'sslmode' => env('DB_DIRECT_SSLMODE', env('DB_SSLMODE', 'prefer')),
+            'options' => extension_loaded('pdo_pgsql') ? [
+                PDO::ATTR_EMULATE_PREPARES => false,
+            ] : [],
         ],
 
         'telescope' => [
@@ -107,12 +132,14 @@ return [
             'username' => env('DB_TELESCOPE_USERNAME', env('DB_USERNAME', 'root')),
             'password' => env('DB_TELESCOPE_PASSWORD', env('DB_PASSWORD', '')),
             'charset' => env('DB_CHARSET', 'utf8'),
-            'prepared' => env('DB_PREPARED', true),
             'prefix' => '',
             'prefix_indexes' => true,
             'search_path' => env('DB_TELESCOPE_SCHEMA', 'telescope'),
-            'sslmode' => 'prefer',
+            'sslmode' => env('DB_TELESCOPE_SSLMODE', env('DB_SSLMODE', 'prefer')),
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
+            'options' => extension_loaded('pdo_pgsql') && env('DB_TELESCOPE_DRIVER', env('DB_CONNECTION', 'pgsql')) === 'pgsql' ? [
+                PDO::ATTR_EMULATE_PREPARES => $pgsqlEmulatePrepares,
+            ] : [],
         ],
 
         'pulse' => [
@@ -124,12 +151,14 @@ return [
             'username' => env('DB_PULSE_USERNAME', env('DB_USERNAME', 'root')),
             'password' => env('DB_PULSE_PASSWORD', env('DB_PASSWORD', '')),
             'charset' => env('DB_CHARSET', 'utf8'),
-            'prepared' => env('DB_PREPARED', true),
             'prefix' => '',
             'prefix_indexes' => true,
             'search_path' => env('DB_PULSE_SCHEMA', 'sollu_pulse'),
-            'sslmode' => 'prefer',
+            'sslmode' => env('DB_PULSE_SSLMODE', env('DB_SSLMODE', 'prefer')),
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
+            'options' => extension_loaded('pdo_pgsql') && env('DB_PULSE_DRIVER', env('DB_CONNECTION', 'pgsql')) === 'pgsql' ? [
+                PDO::ATTR_EMULATE_PREPARES => $pgsqlEmulatePrepares,
+            ] : [],
         ],
 
         'sqlsrv' => [

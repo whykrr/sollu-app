@@ -1,4 +1,4 @@
-.PHONY: dev db-up db-down db-logs ps test pint tinker migrate artisan
+.PHONY: dev db-up db-down db-logs ps test pint tinker migrate seed artisan
 
 # Single Command Runner: Vite, Queue Worker, Scheduler, and Reverb
 dev:
@@ -28,7 +28,10 @@ tinker:
 	php artisan tinker
 
 migrate:
-	php artisan migrate
+	php artisan migrate --database=pgsql_direct
+
+seed:
+	php artisan db:seed --database=pgsql_direct
 
 # Shortcut for artisan commands: make artisan migrate, make artisan route:list, etc.
 artisan:
