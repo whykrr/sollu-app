@@ -13,16 +13,16 @@ use App\Models\Outlet;
 use App\Models\Uom;
 use App\Models\User;
 use App\Notifications\ExcelImportCompleted;
+use App\Services\App\Master\AuditLogService;
 use App\Services\App\Master\ProductService;
 use App\Services\App\Master\ProductTransferLockService;
+use App\Services\Pos\PosNudgeQueueService;
 use Exception;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Maatwebsite\Excel\Concerns\ToCollection;
-use Maatwebsite\Excel\Concerns\WithChunkReading;
 use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Throwable;
 
 class ImportProductJob extends AbstractExcelImportJob
@@ -109,6 +109,9 @@ class ImportProductJob extends AbstractExcelImportJob
     {
         DB::disableQueryLog();
 
+        $nudgeQueue = app(PosNudgeQueueService::class);
+        $nudgeQueue->beginBatch();
+
         try {
             if (! $this->user) {
                 $this->user = User::find($this->userId);
@@ -187,7 +190,7 @@ class ImportProductJob extends AbstractExcelImportJob
             $currentParentData = null;
             $currentParentRows = [];
 
-            // Memory-safe streaming for CSV; chunked reader for XLSX/XLS
+            // Memory-safe streaming for CSV; single-pass read-only reader for XLSX/XLS
             if (str_ends_with(strtolower($this->filePath), '.csv')) {
                 if (($handle = fopen($fullPath, 'r')) !== false) {
                     $isFirstRow = true;
@@ -211,57 +214,54 @@ class ImportProductJob extends AbstractExcelImportJob
                     gc_collect_cycles();
                 }
             } else {
-                $job = $this;
-                $chunkImporter = new class($job, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows) implements ToCollection, WithChunkReading
-                {
-                    private bool $headersParsed = false;
+                $reader = IOFactory::createReaderForFile($fullPath);
+                $reader->setReadDataOnly(true);
+                $spreadsheet = $reader->load($fullPath);
+                $sheet = $spreadsheet->getActiveSheet();
+                $rowCount = 0;
 
-                    public function __construct(
-                        private ImportProductJob $job,
-                        private array &$headers,
-                        private ?array &$currentParentData,
-                        private array &$currentParentRows,
-                        private int &$successCount,
-                        private array &$failedRows
-                    ) {}
+                foreach ($sheet->getRowIterator() as $rowObj) {
+                    $cellIterator = $rowObj->getCellIterator();
+                    $cellIterator->setIterateOnlyExistingCells(false);
 
-                    public function chunkSize(): int
-                    {
-                        return 250;
+                    $rowArray = [];
+                    foreach ($cellIterator as $cell) {
+                        $rowArray[] = $cell->isFormula() ? $cell->getCalculatedValue() : $cell->getValue();
                     }
 
-                    public function collection(SupportCollection $rows): void
-                    {
-                        foreach ($rows as $row) {
-                            $rowArray = $row->toArray();
-
-                            if (! $this->headersParsed) {
-                                $this->headers = $this->job->normalizeHeaderRow($rowArray);
-                                $this->job->detectInitialStockColumns($this->headers);
-                                $this->headersParsed = true;
-
-                                continue;
-                            }
-
-                            $this->job->processRawImportRow(
-                                $rowArray,
-                                $this->headers,
-                                $this->currentParentData,
-                                $this->currentParentRows,
-                                $this->successCount,
-                                $this->failedRows
-                            );
+                    if (empty($headers)) {
+                        if (empty(array_filter($rowArray, fn ($val) => $val !== null && $val !== ''))) {
+                            continue;
                         }
 
+                        $headers = $this->normalizeHeaderRow($rowArray);
+                        $this->detectInitialStockColumns($headers);
+
+                        continue;
+                    }
+
+                    $this->processRawImportRow(
+                        $rowArray,
+                        $headers,
+                        $currentParentData,
+                        $currentParentRows,
+                        $successCount,
+                        $failedRows
+                    );
+
+                    if (++$rowCount % 250 === 0) {
                         gc_collect_cycles();
                     }
-                };
+                }
 
-                Excel::import($chunkImporter, $fullPath);
+                $spreadsheet->disconnectWorksheets();
+                unset($spreadsheet, $reader);
+                gc_collect_cycles();
             }
 
             if (empty($headers)) {
                 Storage::disk('local')->delete($this->filePath);
+                $this->notifyFatalFailure('File impor kosong atau header kolom tidak ditemukan.');
 
                 return;
             }
@@ -283,6 +283,19 @@ class ImportProductJob extends AbstractExcelImportJob
 
             $failedUrl = null;
             $failedCount = count($failedRows);
+
+            app(AuditLogService::class)->log(
+                $this->businessId,
+                'product',
+                $this->businessId,
+                'bulk_imported',
+                null,
+                [
+                    'file_path' => $this->filePath,
+                    'success_count' => $successCount,
+                    'failed_count' => $failedCount,
+                ]
+            );
 
             if ($failedCount > 0) {
                 Storage::disk('public')->makeDirectory('exports');
@@ -308,6 +321,7 @@ class ImportProductJob extends AbstractExcelImportJob
                 $expiresAt
             ));
         } finally {
+            $nudgeQueue->endBatch();
             app(ProductTransferLockService::class)->release($this->businessId);
         }
     }
@@ -611,6 +625,7 @@ class ImportProductJob extends AbstractExcelImportJob
             '_preloaded_business' => $this->businessCache,
             '_preloaded_active_outlet_ids' => $this->activeOutletIdsCache,
             '_preloaded_outlets_by_id' => $this->outletsByIdCache,
+            '_skip_audit_log' => true,
         ];
 
         // If parent has variant info, process it

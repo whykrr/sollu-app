@@ -133,6 +133,20 @@ return [
             'processors' => [PsrLogMessageProcessor::class],
         ],
 
+        'stderr_json' => [
+            'driver' => 'monolog',
+            'level' => env('LOG_LEVEL', 'warning'),
+            'handler' => StreamHandler::class,
+            'formatter' => JsonFormatter::class,
+            'with' => [
+                'stream' => 'php://stderr',
+            ],
+            'processors' => [
+                LogTraceContextProcessor::class,
+                PsrLogMessageProcessor::class,
+            ],
+        ],
+
         'syslog' => [
             'driver' => 'syslog',
             'level' => env('LOG_LEVEL', 'debug'),

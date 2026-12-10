@@ -6,6 +6,7 @@ use App\Auth\EloquentRedisUserProvider;
 use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Contracts\Inventory\InventoryDeductionServiceInterface;
 use App\Enums\PermissionEnum;
+use App\Logging\Processors\LogTraceContextProcessor;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Feature;
@@ -55,6 +56,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
@@ -195,5 +197,10 @@ class AppServiceProvider extends ServiceProvider
 
             return null;
         });
+
+        // Reset trace_id at job boundaries so long-lived queue workers never leak trace IDs across jobs.
+        Queue::before(fn () => LogTraceContextProcessor::resetTraceId());
+        Queue::after(fn () => LogTraceContextProcessor::resetTraceId());
+        Queue::failing(fn () => LogTraceContextProcessor::resetTraceId());
     }
 }

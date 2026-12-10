@@ -7,6 +7,9 @@ namespace App\Models\Pos;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * @mixin IdeHelperPosSyncIdempotencyKey
+ */
 class PosSyncIdempotencyKey extends Model
 {
     use HasUuids;

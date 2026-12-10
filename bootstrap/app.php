@@ -4,6 +4,7 @@ use App\Exceptions\ExceptionHandler;
 use App\Http\Controllers\Support\PwaController;
 use App\Http\Middleware\AttachApiDeprecationHeader;
 use App\Http\Middleware\AttachApiVersionHeader;
+use App\Http\Middleware\AttachTraceId;
 use App\Http\Middleware\CheckPlanFeature;
 use App\Http\Middleware\ConfigureDomainSession;
 use App\Http\Middleware\EnsureBusinessEmailIsVerified;
@@ -52,6 +53,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->trustProxies(at: '*');
+        $middleware->prepend(AttachTraceId::class);
 
         $middleware->web(prepend: [
             ConfigureDomainSession::class,

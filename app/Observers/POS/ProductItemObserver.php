@@ -20,6 +20,17 @@ class ProductItemObserver
      */
     protected static array $outletIdsCache = [];
 
+    /**
+     * @var array<string, array<string>>
+     */
+    protected static array $businessOutletIdsCache = [];
+
+    public static function flushCache(): void
+    {
+        static::$outletIdsCache = [];
+        static::$businessOutletIdsCache = [];
+    }
+
     public function saved(ProductItem $productItem): void
     {
         $this->broadcastNudge($productItem);
@@ -49,14 +60,22 @@ class ProductItemObserver
                     ->all();
 
                 if (empty($ids) && $productItem->business_id) {
-                    $ids = Outlet::where('business_id', $productItem->business_id)->pluck('id')->all();
+                    $businessId = (string) $productItem->business_id;
+                    if (! isset(static::$businessOutletIdsCache[$businessId])) {
+                        static::$businessOutletIdsCache[$businessId] = Outlet::where('business_id', $businessId)->pluck('id')->all();
+                    }
+                    $ids = static::$businessOutletIdsCache[$businessId];
                 }
 
                 static::$outletIdsCache[$productId] = $ids ?? [];
             }
             $outletIds = static::$outletIdsCache[$productId];
         } elseif ($productItem->business_id) {
-            $outletIds = Outlet::where('business_id', $productItem->business_id)->pluck('id')->all();
+            $businessId = (string) $productItem->business_id;
+            if (! isset(static::$businessOutletIdsCache[$businessId])) {
+                static::$businessOutletIdsCache[$businessId] = Outlet::where('business_id', $businessId)->pluck('id')->all();
+            }
+            $outletIds = static::$businessOutletIdsCache[$businessId];
         }
 
         $this->nudgeQueue->queueSignalsForOutlets($outletIds, 'product_item');

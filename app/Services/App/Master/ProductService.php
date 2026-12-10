@@ -189,7 +189,9 @@ class ProductService
                 $this->processProductImages($product, $data['images']);
             }
 
-            $this->auditLogService->log($product->business_id, 'product', $product->id, 'created', null, $product->toArray());
+            if (empty($data['_skip_audit_log'])) {
+                $this->auditLogService->log($product->business_id, 'product', $product->id, 'created', null, $product->toArray());
+            }
 
             return $product;
         });
@@ -308,7 +310,8 @@ class ProductService
     public function updateProduct(Product $product, array $data): Product
     {
         return DB::transaction(function () use ($product, $data) {
-            $before = $product->toArray();
+            $skipAuditLog = ! empty($data['_skip_audit_log']);
+            $before = $skipAuditLog ? [] : $product->toArray();
 
             $productType = $data['product_type'] ?? $product->product_type;
             if ($productType === 'service') {
@@ -444,12 +447,16 @@ class ProductService
 
                 // Price Updates
                 if (isset($data['base_price'])) {
-                    $product->prices()->whereNull('outlet_id')->delete();
-                    $product->prices()->create([
-                        'outlet_id' => null,
-                        'product_item_id' => $defaultItem->id,
-                        'amount' => $data['base_price'],
-                    ]);
+                    $existingBasePrice = $product->prices()->whereNull('outlet_id')->first();
+                    $newAmount = (float) $data['base_price'];
+                    if (! $existingBasePrice || (float) $existingBasePrice->amount !== $newAmount || $existingBasePrice->product_item_id !== $defaultItem->id) {
+                        $product->prices()->whereNull('outlet_id')->delete();
+                        $product->prices()->create([
+                            'outlet_id' => null,
+                            'product_item_id' => $defaultItem->id,
+                            'amount' => $data['base_price'],
+                        ]);
+                    }
                 }
 
                 if (isset($data['outlet_prices'])) {
@@ -520,7 +527,9 @@ class ProductService
                 $this->processProductImages($product, $data['images']);
             }
 
-            $this->auditLogService->log($product->business_id, 'product', $product->id, 'updated', $before, $product->toArray());
+            if (! $skipAuditLog) {
+                $this->auditLogService->log($product->business_id, 'product', $product->id, 'updated', $before, $product->toArray());
+            }
 
             return $product;
         });
@@ -818,7 +827,9 @@ class ProductService
                 $this->processProductImages($product, $data['images']);
             }
 
-            $this->auditLogService->log($product->business_id, 'product', $product->id, 'created', null, $product->toArray());
+            if (empty($data['_skip_audit_log'])) {
+                $this->auditLogService->log($product->business_id, 'product', $product->id, 'created', null, $product->toArray());
+            }
 
             return $product;
         });

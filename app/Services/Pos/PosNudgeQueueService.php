@@ -25,12 +25,45 @@ class PosNudgeQueueService
 
     protected bool $isFlushHookRegistered = false;
 
+    protected int $batchDepth = 0;
+
+    /**
+     * Mulai mode batch agar sinyal nudge diakumulasi dan hanya di-flush sekali saat endBatch().
+     */
+    public function beginBatch(): void
+    {
+        $this->batchDepth++;
+    }
+
+    /**
+     * Akhiri mode batch dan flush seluruh sinyal yang terkumpul.
+     */
+    public function endBatch(): void
+    {
+        if ($this->batchDepth > 0) {
+            $this->batchDepth--;
+        }
+
+        if ($this->batchDepth === 0) {
+            $this->flush();
+        }
+    }
+
+    public function isBatching(): bool
+    {
+        return $this->batchDepth > 0;
+    }
+
     /**
      * Antrekan sinyal nudge untuk suatu outlet.
      */
     public function queueSignal(int|string $outletId, string $entityType): void
     {
         $this->pendingSignals[(string) $outletId][$entityType] = true;
+
+        if ($this->batchDepth > 0) {
+            return;
+        }
 
         if (app()->runningUnitTests() && ! static::$deferInTests) {
             $this->flush();
@@ -52,6 +85,10 @@ class PosNudgeQueueService
             $this->pendingSignals[(string) $outletId][$entityType] = true;
         }
 
+        if ($this->batchDepth > 0) {
+            return;
+        }
+
         if (app()->runningUnitTests() && ! static::$deferInTests) {
             $this->flush();
 
@@ -66,7 +103,7 @@ class PosNudgeQueueService
      */
     protected function registerFlushCallback(): void
     {
-        if ($this->isFlushHookRegistered) {
+        if ($this->batchDepth > 0 || $this->isFlushHookRegistered) {
             return;
         }
 

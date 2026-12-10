@@ -3,10 +3,10 @@
 namespace App\Http\Controllers\API\V1\POS;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\SendDiscordErrorAlertJob;
+use App\Logging\Processors\LogTraceContextProcessor;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 
 class LogController extends Controller
 {
@@ -20,68 +20,54 @@ class LogController extends Controller
             'stack_trace' => 'nullable|string',
             'device_info' => 'nullable|array',
             'app_version' => 'nullable|string',
+            'trace_id' => 'nullable|string|max:64',
+        ]);
+
+        $traceId = $request->input('trace_id') ?: LogTraceContextProcessor::getTraceId();
+        $device = $request->user(); // Assuming authenticated via sanctum (pos.device middleware)
+
+        Log::error('POS Client Error: '.$request->input('error'), [
+            'trace_id' => $traceId,
+            'device_id' => $device?->id,
+            'device_name' => $device?->name,
+            'app_version' => $request->input('app_version', 'Unknown'),
         ]);
 
         if (config('app.env') !== 'production' && ! config('services.discord.allow_non_prod', false)) {
-            return response()->json(['message' => 'Logs are only forwarded to Discord in production.'], 200);
+            return response()->json([
+                'message' => 'Logs are only forwarded to Discord in production.',
+                'trace_id' => $traceId,
+            ], 200);
         }
 
-        $webhookUrl = config('services.discord.webhook_url', env('LOG_DISCORD_WEBHOOK_URL'));
-
-        if (! $webhookUrl) {
+        if (! config('services.discord.webhook_url')) {
             Log::warning('Discord Webhook URL is not configured.');
 
-            return response()->json(['message' => 'Discord Webhook URL is not configured.'], 500);
+            return response()->json([
+                'message' => 'Discord Webhook URL is not configured.',
+                'trace_id' => $traceId,
+            ], 500);
         }
 
-        $cleanWebhookUrl = Str::before($webhookUrl, '/slack');
+        $fingerprint = 'pos|'.($device?->id ?? 'unknown').'|'.substr($request->input('error'), 0, 120);
 
-        $device = $request->user(); // Assuming authenticated via sanctum (pos.device middleware)
-
-        $embed = [
-            'title' => '🚨 POS Client Error',
-            'color' => hexdec('ff0000'), // Red
-            'fields' => [
-                [
-                    'name' => 'Device ID / Name',
-                    'value' => $device ? "{$device->id} / {$device->name}" : 'Unknown',
-                    'inline' => true,
-                ],
-                [
-                    'name' => 'App Version',
-                    'value' => $request->input('app_version', 'Unknown'),
-                    'inline' => true,
-                ],
-                [
-                    'name' => 'Error',
-                    'value' => substr($request->input('error'), 0, 1024),
-                ],
+        SendDiscordErrorAlertJob::dispatchDeduplicated(
+            fingerprint: $fingerprint,
+            title: '🚨 POS Client Error',
+            message: $request->input('error'),
+            context: [
+                'trace_id' => $traceId,
+                'environment' => app()->environment(),
+                'device' => $device ? "{$device->id} / {$device->name}" : 'Unknown',
+                'app_version' => $request->input('app_version', 'Unknown'),
+                'stack_trace' => $request->input('stack_trace'),
+                'device_info' => $request->input('device_info'),
             ],
-            'timestamp' => now()->toIso8601String(),
-        ];
+        );
 
-        if ($request->filled('stack_trace')) {
-            $embed['fields'][] = [
-                'name' => 'Stack Trace',
-                'value' => '```'.substr($request->input('stack_trace'), 0, 1018).'```',
-            ];
-        }
-
-        if ($request->filled('device_info')) {
-            $embed['fields'][] = [
-                'name' => 'Device Info',
-                'value' => '```json'."\n".substr(json_encode($request->input('device_info'), JSON_PRETTY_PRINT), 0, 1010)."\n".'```',
-            ];
-        }
-
-        try {
-            Http::post($cleanWebhookUrl, [
-                'embeds' => [$embed],
-            ]);
-        } catch (\Exception $e) {
-            Log::error('Failed to send POS error to Discord: '.$e->getMessage());
-        }
-
-        return response()->json(['message' => 'Error logged successfully.'], 200);
+        return response()->json([
+            'message' => 'Error logged successfully.',
+            'trace_id' => $traceId,
+        ], 200);
     }
 }

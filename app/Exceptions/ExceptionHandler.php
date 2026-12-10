@@ -5,8 +5,11 @@ namespace App\Exceptions;
 use App\Constants\AuthorizationMessage;
 use App\Constants\ErrorMessage;
 use App\Constants\FlashDataVariable;
+use App\Jobs\SendDiscordErrorAlertJob;
+use App\Logging\Processors\LogTraceContextProcessor;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -14,9 +17,11 @@ use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Session\TokenMismatchException;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
+use Sentry\Laravel\Integration;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -47,10 +52,41 @@ class ExceptionHandler
      */
     protected function configureReporting(Exceptions $exceptions): void
     {
+        Integration::handles($exceptions);
+
         $exceptions->report(function (Throwable $e) {
+            $traceId = LogTraceContextProcessor::getTraceId();
+
             Log::error($e->getMessage(), [
+                'trace_id' => $traceId,
+                'exception' => $e::class,
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
                 'trace' => $e->getTraceAsString(),
             ]);
+
+            if ($this->shouldAlertDiscord($e)) {
+                $user = Auth::user();
+                $route = app()->runningInConsole()
+                    ? implode(' ', $_SERVER['argv'] ?? ['cli'])
+                    : (request()->route()?->getName() ?: request()->path());
+
+                SendDiscordErrorAlertJob::dispatchDeduplicated(
+                    fingerprint: $e::class.'|'.$e->getFile().':'.$e->getLine(),
+                    title: '🚨 Server Error: '.class_basename($e),
+                    message: $e->getMessage() ?: 'Unhandled server exception',
+                    context: [
+                        'trace_id' => $traceId,
+                        'environment' => app()->environment(),
+                        'route' => $route,
+                        'user_id' => $user?->id,
+                        'business_id' => $user?->business_id ?? null,
+                        'outlet_id' => $user?->outlet_id ?? null,
+                        'location' => $e->getFile().':'.$e->getLine(),
+                        'stack_trace' => $e->getTraceAsString(),
+                    ],
+                );
+            }
         });
     }
 
@@ -113,7 +149,10 @@ class ExceptionHandler
             }
 
             if ($this->shouldRenderJson($request)) {
-                return response()->json(['message' => ErrorMessage::DATABASE_ERROR], Response::HTTP_INTERNAL_SERVER_ERROR);
+                return response()->json([
+                    'message' => ErrorMessage::DATABASE_ERROR,
+                    'trace_id' => LogTraceContextProcessor::getTraceId(),
+                ], Response::HTTP_INTERNAL_SERVER_ERROR);
             }
 
             // Prevent infinite redirect loop if GET request fails on the current page
@@ -205,6 +244,55 @@ class ExceptionHandler
                 return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
             }
         });
+
+        // Fallback Server Error (500) for JSON APIs in production with trace_id
+        $exceptions->render(function (Throwable $e, Request $request) {
+            if (! $this->isProduction()) {
+                return null;
+            }
+
+            if ($e instanceof ValidationException || $e instanceof AuthenticationException) {
+                return null;
+            }
+
+            if ($this->shouldRenderJson($request)) {
+                return response()->json([
+                    'message' => 'Terjadi kesalahan pada server. Silakan hubungi tim dukungan dengan kode referensi berikut.',
+                    'trace_id' => LogTraceContextProcessor::getTraceId(),
+                ], Response::HTTP_INTERNAL_SERVER_ERROR);
+            }
+
+            return null;
+        });
+    }
+
+    /**
+     * Determine whether an exception warrants a critical Discord alert.
+     */
+    protected function shouldAlertDiscord(Throwable $e): bool
+    {
+        if (! $this->isProduction() && ! config('services.discord.allow_non_prod', false)) {
+            return false;
+        }
+
+        if ($e instanceof ValidationException
+            || $e instanceof AuthenticationException
+            || $e instanceof AuthorizationException
+            || $e instanceof AccessDeniedHttpException
+            || $e instanceof ModelNotFoundException
+            || $e instanceof NotFoundHttpException
+            || $e instanceof TokenMismatchException
+            || $e instanceof ThrottleRequestsException
+            || $e instanceof DomainException
+            || $e instanceof InvalidArgumentException) {
+            return false;
+        }
+
+        if ($e instanceof HttpException && $e->getStatusCode() < 500) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

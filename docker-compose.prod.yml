@@ -19,6 +19,7 @@ services:
     volumes:
       - sollu-storage-private:/var/www/html/storage/app/private
       - sollu-storage-public:/var/www/html/storage/app/public
+      - sollu-storage-logs:/var/www/html/storage/logs
     networks:
       - sollu-network
     logging:
@@ -75,6 +76,8 @@ volumes:
   sollu-storage-private:
     driver: local
   sollu-storage-public:
+    driver: local
+  sollu-storage-logs:
     driver: local
 
 networks:

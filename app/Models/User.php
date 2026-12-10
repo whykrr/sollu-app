@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Models\Permission;
 use App\Notifications\ResetPassword;
 use App\Notifications\VerifyEmailBusiness;
 use App\Services\Auth\UserPermissionCacheService;
@@ -273,8 +272,6 @@ class User extends Authenticatable implements MustVerifyEmail
      * Return all the permissions the model has, both directly and via roles.
      * For root users, return all available permissions so collection methods like
      * contains() or pluck() work transparently.
-     *
-     * @return Collection
      */
     public function getAllPermissions(): Collection
     {

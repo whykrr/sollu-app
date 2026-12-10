@@ -3,50 +3,17 @@ import { router, usePage } from '@inertiajs/vue3'
 
 /**
  * Tracks active per-business product/service import or export lock state.
- * Unlocks automatically via Echo notifications and a lightweight polling fallback
- * that only runs while a background transfer is active.
+ * Unlocks automatically via Echo notifications without periodic page reloads.
  */
 export function useProductTransferLock(activeTransferJobProp, reloadKeys = ['activeTransferJob']) {
     const page = usePage()
     const isLocked = ref(Boolean(activeTransferJobProp()))
-    let pollTimer = null
     let isUnmounted = false
-
-    const syncFromProp = val => {
-        isLocked.value = Boolean(val)
-    }
-
-    const stopPolling = () => {
-        if (pollTimer !== null) {
-            clearInterval(pollTimer)
-            pollTimer = null
-        }
-    }
-
-    const startPolling = () => {
-        if (pollTimer !== null || typeof window === 'undefined') return
-        pollTimer = setInterval(() => {
-            if (!isLocked.value) {
-                stopPolling()
-                return
-            }
-            router.reload({
-                only: reloadKeys,
-                preserveScroll: true,
-                preserveState: true,
-            })
-        }, 10000)
-    }
 
     watch(
         activeTransferJobProp,
         val => {
-            syncFromProp(val)
-            if (val) {
-                startPolling()
-            } else {
-                stopPolling()
-            }
+            isLocked.value = Boolean(val)
         },
         { immediate: true }
     )
@@ -62,7 +29,6 @@ export function useProductTransferLock(activeTransferJobProp, reloadKeys = ['act
             const moduleName = notification?.meta?.module || notification?.data?.meta?.module
             if (moduleName === 'Produk' || moduleName === 'Produk Layanan') {
                 isLocked.value = false
-                stopPolling()
                 router.reload({
                     only: reloadKeys,
                     preserveScroll: true,
@@ -74,7 +40,6 @@ export function useProductTransferLock(activeTransferJobProp, reloadKeys = ['act
 
     onBeforeUnmount(() => {
         isUnmounted = true
-        stopPolling()
     })
 
     return {

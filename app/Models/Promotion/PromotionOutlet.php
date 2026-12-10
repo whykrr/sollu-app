@@ -5,6 +5,9 @@ namespace App\Models\Promotion;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 
+/**
+ * @mixin IdeHelperPromotionOutlet
+ */
 class PromotionOutlet extends Pivot
 {
     use HasUuids;

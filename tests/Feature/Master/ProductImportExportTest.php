@@ -7,7 +7,9 @@ use App\Enums\FeatureEnum;
 use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
+use App\Events\Pos\PosCatalogNudgeEvent;
 use App\Exports\Master\AutoSizedArraySheet;
+use App\Jobs\Audit\RecordActivityLogJob;
 use App\Jobs\Master\ExportProductJob;
 use App\Jobs\Master\ImportProductJob;
 use App\Models\Business;
@@ -26,12 +28,15 @@ use App\Services\App\Master\ProductTransferLockService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithStyles;
 use Maatwebsite\Excel\Facades\Excel;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -529,5 +534,56 @@ class ProductImportExportTest extends TestCase
             'business_id' => $this->business->id,
             'code' => 'BAD-001',
         ]);
+    }
+
+    public function test_bulk_xlsx_import_2000_rows_batches_pos_nudges_and_logs_summary_audit(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+        Event::fake([PosCatalogNudgeEvent::class]);
+        Queue::fake([RecordActivityLogJob::class]);
+
+        $spreadsheet = new Spreadsheet;
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->fromArray([
+            ['SKU', 'Barcode', 'Nama Produk', 'Kategori', 'Deskripsi', 'Nama Varian 1', 'Opsi Varian 1', 'Nama Varian 2', 'Opsi Varian 2', 'Harga Jual', 'Satuan', 'Lacak Stok', 'Minimum Stok', 'Stok Awal', 'Harga Beli', 'Status Tampil'],
+        ], null, 'A1');
+
+        $rows = [];
+        for ($i = 1; $i <= 2000; $i++) {
+            $rows[] = [
+                sprintf('BULK-%04d', $i),
+                sprintf('899900%06d', $i),
+                "Produk Bulk {$i}",
+                'Minuman',
+                '',
+                '',
+                '',
+                '',
+                '',
+                15000,
+                'Pcs',
+                'Tidak',
+                0,
+                0,
+                0,
+                'Ya',
+            ];
+        }
+        $sheet->fromArray($rows, null, 'A2');
+
+        Storage::disk('local')->makeDirectory('imports');
+        $fullPath = Storage::disk('local')->path('imports/bulk_2000.xlsx');
+        (new Xlsx($spreadsheet))->save($fullPath);
+        $spreadsheet->disconnectWorksheets();
+        unset($spreadsheet);
+
+        (new ImportProductJob($this->user, 'imports/bulk_2000.xlsx', $this->business->id))->handle();
+
+        $this->assertSame(2000, Product::where('business_id', $this->business->id)->count());
+
+        $activeOutletCount = Outlet::where('business_id', $this->business->id)->active()->count();
+        Event::assertDispatchedTimes(PosCatalogNudgeEvent::class, $activeOutletCount);
+        Queue::assertPushed(RecordActivityLogJob::class, 1);
     }
 }
