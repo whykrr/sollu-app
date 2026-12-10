@@ -22,7 +22,7 @@ class SubscriptionActivatedNotification extends BaseNotification
         $this->businessId = $this->business->id;
         $this->title = 'Langganan Aktif';
         $this->message = 'Langganan paket '.$this->plan->name.' telah aktif sampai '.$this->expiredAt.'.';
-        $this->actionUrl = route('settings.billing.plans');
+        $this->actionUrl = route('settings.billing.index');
         $this->actionText = 'Lihat Paket';
 
         $this->meta = [
