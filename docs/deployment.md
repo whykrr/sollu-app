@@ -50,20 +50,20 @@ Supervisor bertindak sebagai init process (PID 1) di dalam container `sollu-app`
 | :--- | :--- | :--- | :--- | :--- |
 | **`php-fpm`** | `php-fpm` | `QUIT` | 30s | `/dev/stdout` & `/dev/stderr` |
 | **`nginx`** | `nginx -g 'daemon off;'` | `QUIT` | 10s | `/dev/stdout` & `/dev/stderr` |
-| **`horizon`** | `php artisan horizon` | `SIGTERM` | **3600s** (1 jam) | `storage/logs/horizon.log` |
+| **`horizon`** | `php -d memory_limit=384M artisan horizon` | `SIGTERM` | **660s** (11 menit) | `storage/logs/horizon.log` |
 | **`reverb`** | `php artisan reverb:start ...` | `SIGTERM` | 15s | `storage/logs/reverb.log` |
 | **`cron`** | `crond -f -l 2` | `SIGTERM` | 10s | `/dev/stdout` |
 | **`pulse-check`** | `php artisan pulse:check` | `SIGTERM` | 10s | `storage/logs/pulse-check.log` |
 
 ### Penjelasan Standar Graceful Shutdown:
-1. **Laravel Horizon (`stopwaitsecs=3600`, `stopasgroup=true`, `killasgroup=true`):**
-   - Laravel Horizon menangkap sinyal `SIGTERM` melalui ekstensi PHP `pcntl` dan berhenti mengambil job baru dari Redis, lalu menunggu job yang sedang aktif (misal: generate PDF/Excel laporan transaksi atau sinkronisasi multi-outlet) selesai dieksekusi.
-   - Durasi `stopwaitsecs=3600` menjamin job panjang tidak dibunuh paksa di tengah jalan.
+1. **Laravel Horizon (`stopwaitsecs=660`, `stopasgroup=true`, `killasgroup=true`):**
+   - Laravel Horizon menangkap sinyal `SIGTERM` melalui ekstensi PHP `pcntl` dan berhenti mengambil job baru dari Redis, lalu menunggu job yang sedang aktif (misal: generate PDF/Excel laporan transaksi atau sinkronisasi multi-outlet hingga timeout 600s) selesai dieksekusi.
+   - Durasi `stopwaitsecs=660` menjamin job panjang tidak dibunuh paksa di tengah jalan.
    - `stopasgroup=true` & `killasgroup=true` memastikan seluruh subprocess worker turunan ikut dihentikan secara teratur tanpa meninggalkan *zombie process*.
 2. **Nginx & PHP-FPM (`stopsignal=QUIT`):**
    - Menggunakan sinyal `QUIT` (graceful shutdown) agar Nginx dan PHP-FPM menyelesaikan seluruh HTTP request aktif sebelum menutup socket koneksi.
-3. **Docker Engine Coordination (`stop_grace_period: 60s`):**
-   - Diatur pada `docker-compose.prod.yml`. Docker daemon akan memberi tenggang waktu hingga 60 detik kepada container sebelum mengirim `SIGKILL` saat eksekusi `docker stop` atau `docker compose up -d`.
+3. **Docker Engine Coordination (`stop_grace_period: 90s`):**
+   - Diatur pada `docker-compose.prod.yml` (bersama `mem_limit: 900m`). Docker daemon akan memberi tenggang waktu hingga 90 detik kepada container sebelum mengirim `SIGKILL` saat eksekusi `docker stop` atau `docker compose up -d`.
 
 ---
 
@@ -79,8 +79,8 @@ Untuk mencegah *log noise* dan polusi stdout Docker:
 Job background dan event WebSocket dialihkan ke berkas khusus di dalam `storage/logs/` dengan rotasi bawaan Supervisor:
 
 - **Laravel Horizon:**
-  - Standard Log: `storage/logs/horizon.log` (`maxbytes=10MB`, `backups=5`)
-  - Error Log: `storage/logs/horizon-error.log` (`maxbytes=10MB`, `backups=5`)
+  - Standard Log: `storage/logs/horizon.log` (`maxbytes=10MB`, `backups=3`)
+  - Error Log: `storage/logs/horizon-error.log` (`maxbytes=10MB`, `backups=3`)
 - **Laravel Reverb:**
   - Standard Log: `storage/logs/reverb.log` (`maxbytes=10MB`, `backups=3`)
   - Error Log: `storage/logs/reverb-error.log` (`maxbytes=10MB`, `backups=3`)

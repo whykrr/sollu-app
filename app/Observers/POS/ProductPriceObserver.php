@@ -21,6 +21,11 @@ class ProductPriceObserver
      */
     protected static array $outletIdsCache = [];
 
+    public static function flushCache(): void
+    {
+        static::$outletIdsCache = [];
+    }
+
     public function saved(ProductPrice $productPrice): void
     {
         $this->queueNudge($productPrice);

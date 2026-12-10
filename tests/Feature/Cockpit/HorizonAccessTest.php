@@ -55,12 +55,12 @@ class HorizonAccessTest extends TestCase
         $response->assertStatus(403);
     }
 
-    public function test_active_cockpit_user_is_forbidden_when_horizon_disabled(): void
+    public function test_active_cockpit_user_can_access_horizon(): void
     {
         $response = $this->actingAs($this->activeAdmin, 'cockpit')
             ->get("http://{$this->cockpitHost}/horizon");
 
-        $response->assertStatus(403);
+        $response->assertStatus(200);
     }
 
     public function test_inactive_cockpit_user_is_forbidden_from_horizon(): void
@@ -93,7 +93,7 @@ class HorizonAccessTest extends TestCase
 
     public function test_allowed_emails_env_restricts_access(): void
     {
-        putenv('HORIZON_ALLOWED_EMAILS=superadmin@sollu.test');
+        config(['horizon.allowed_emails' => 'superadmin@sollu.test']);
 
         $response = $this->actingAs($this->activeAdmin, 'cockpit')
             ->get("http://{$this->cockpitHost}/horizon");
@@ -108,8 +108,8 @@ class HorizonAccessTest extends TestCase
 
         $response = $this->actingAs($superAdmin, 'cockpit')
             ->get("http://{$this->cockpitHost}/horizon");
-        $response->assertStatus(403);
+        $response->assertStatus(200);
 
-        putenv('HORIZON_ALLOWED_EMAILS');
+        config(['horizon.allowed_emails' => '']);
     }
 }

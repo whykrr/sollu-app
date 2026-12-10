@@ -181,6 +181,54 @@ class StockAdjustmentService
     }
 
     /**
+     * Create a single approved StockAdjustment header for bulk system initial stock imports.
+     */
+    public function createSystemBulkAdjustmentHeader(
+        Business $business,
+        Outlet $outlet,
+        ?User $user = null,
+        ?string $notes = null
+    ): StockAdjustment {
+        return DB::transaction(function () use ($business, $outlet, $user, $notes) {
+            $actorId = $user?->id ?? User::where('business_id', $business->id)->value('id');
+            $description = $notes ?: 'Stok awal impor produk';
+            $now = now();
+
+            $adjustment = new StockAdjustment([
+                'business_id' => $business->id,
+                'outlet_id' => $outlet->id,
+                'adjustment_number' => $this->generateAdjustmentNumber(),
+                'status' => AdjustmentStatus::Approved,
+                'requires_approval' => false,
+                'notes' => $description,
+                'created_by' => $actorId,
+                'approved_by' => $actorId,
+                'approved_at' => $now,
+            ]);
+            $adjustment->id = (string) Str::uuid();
+            $adjustment->created_at = $now;
+            $adjustment->updated_at = $now;
+
+            DB::table('stock_adjustments')->insert([
+                'id' => $adjustment->id,
+                'business_id' => $adjustment->business_id,
+                'outlet_id' => $adjustment->outlet_id,
+                'adjustment_number' => $adjustment->adjustment_number,
+                'status' => AdjustmentStatus::Approved->value,
+                'requires_approval' => false,
+                'notes' => $adjustment->notes,
+                'created_by' => $adjustment->created_by,
+                'approved_by' => $adjustment->approved_by,
+                'approved_at' => $adjustment->approved_at,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            return $adjustment;
+        });
+    }
+
+    /**
      * Record an auto-approved initial stock adjustment originated from Product Wizard / Product Import.
      */
     public function recordSystemInitialStockAdjustment(

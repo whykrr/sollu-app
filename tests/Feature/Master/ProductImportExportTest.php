@@ -16,18 +16,24 @@ use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
+use App\Models\Inventory\InventoryMovement;
+use App\Models\Inventory\StockAdjustment;
+use App\Models\Inventory\StockAdjustmentItem;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
+use App\Models\Master\ProductPrice;
 use App\Models\Outlet;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\Uom;
 use App\Models\User;
 use App\Services\App\Inventory\InventoryCostingService;
+use App\Services\App\Master\BulkProductImportService;
 use App\Services\App\Master\ProductTransferLockService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -585,5 +591,212 @@ class ProductImportExportTest extends TestCase
         $activeOutletCount = Outlet::where('business_id', $this->business->id)->active()->count();
         Event::assertDispatchedTimes(PosCatalogNudgeEvent::class, $activeOutletCount);
         Queue::assertPushed(RecordActivityLogJob::class, 1);
+    }
+
+    public function test_bulk_import_200_tracked_products_uses_bounded_queries_and_consolidates_initial_stock_adjustments(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+        Event::fake([PosCatalogNudgeEvent::class]);
+        Queue::fake([RecordActivityLogJob::class]);
+
+        $spreadsheet = new Spreadsheet;
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->fromArray([
+            ['SKU', 'Barcode', 'Nama Produk', 'Kategori', 'Deskripsi', 'Nama Varian 1', 'Opsi Varian 1', 'Nama Varian 2', 'Opsi Varian 2', 'Harga Jual', 'Satuan', 'Lacak Stok', 'Minimum Stok', 'Stok Awal: Cabang Alpha', 'Stok Awal: Cabang Beta', 'Harga Beli', 'Status Tampil', 'Outlet: Cabang Alpha', 'Outlet: Cabang Beta'],
+        ], null, 'A1');
+
+        $rows = [];
+        for ($i = 1; $i <= 200; $i++) {
+            $rows[] = [
+                sprintf('TRK-%04d', $i),
+                sprintf('899910%06d', $i),
+                "Produk Tracked {$i}",
+                'Minuman',
+                '',
+                '',
+                '',
+                '',
+                '',
+                25000,
+                'Pcs',
+                'Ya',
+                3,
+                10,
+                5,
+                15000,
+                'Ya',
+                'Ya',
+                'Ya',
+            ];
+        }
+        $sheet->fromArray($rows, null, 'A2');
+
+        Storage::disk('local')->makeDirectory('imports');
+        $fullPath = Storage::disk('local')->path('imports/tracked_200.xlsx');
+        (new Xlsx($spreadsheet))->save($fullPath);
+        $spreadsheet->disconnectWorksheets();
+        unset($spreadsheet);
+
+        $queryCount = 0;
+        DB::listen(function () use (&$queryCount) {
+            $queryCount++;
+        });
+
+        (new ImportProductJob($this->user, 'imports/tracked_200.xlsx', $this->business->id))->handle();
+
+        // Bulk SQL must stay well below 100 queries even for 200 tracked products across 2 outlets
+        $this->assertLessThan(100, $queryCount, "Expected < 100 SQL queries, got {$queryCount}.");
+        $this->assertSame(200, Product::where('business_id', $this->business->id)->count());
+        $this->assertSame(200, InventoryItem::where('business_id', $this->business->id)->count());
+        $this->assertSame(400, InventoryBalance::where('business_id', $this->business->id)->count());
+        $this->assertSame(400, InventoryMovement::where('business_id', $this->business->id)->count());
+
+        // Consolidated into exactly 1 StockAdjustment document per outlet (2 total)
+        $adjustments = StockAdjustment::where('business_id', $this->business->id)->get();
+        $this->assertCount(2, $adjustments);
+
+        $adjAlpha = $adjustments->firstWhere('outlet_id', $this->outletA->id);
+        $adjBeta = $adjustments->firstWhere('outlet_id', $this->outletB->id);
+        $this->assertNotNull($adjAlpha);
+        $this->assertNotNull($adjBeta);
+        $this->assertSame(200, StockAdjustmentItem::where('stock_adjustment_id', $adjAlpha->id)->count());
+        $this->assertSame(200, StockAdjustmentItem::where('stock_adjustment_id', $adjBeta->id)->count());
+    }
+
+    public function test_bulk_reimport_updates_existing_variant_products_and_preserves_pivot_and_stock_invariants(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $csvCreate = implode("\n", [
+            'SKU,Barcode,Nama Produk,Kategori,Deskripsi,Nama Varian 1,Opsi Varian 1,Nama Varian 2,Opsi Varian 2,Harga Jual,Satuan,Lacak Stok,Minimum Stok,Stok Awal: Cabang Alpha,Stok Awal: Cabang Beta,Harga Beli,Status Tampil,Outlet: Cabang Alpha,Outlet: Cabang Beta',
+            'V2-BASE,,Kemeja Flanel,Pakaian,Flanel,,,,,150000,Pcs,Ya,,,,,Ya,Ya,Ya',
+            'V2-M-RED,8997001001,,,,Ukuran,M,Warna,Merah,150000,,,2,10,4,80000,,,',
+            'V2-L-RED,8997001002,,,,Ukuran,L,Warna,Merah,160000,,,2,5,3,85000,,,',
+        ]);
+
+        Storage::disk('local')->put('imports/v2_create.csv', $csvCreate);
+        (new ImportProductJob($this->user, 'imports/v2_create.csv', $this->business->id))->handle();
+
+        $itemMRed = ProductItem::where('business_id', $this->business->id)->where('sku', 'V2-M-RED')->firstOrFail();
+        $this->assertCount(2, $itemMRed->variantGroupOptions);
+
+        // Re-import: update price & min stock of M-Merah, deactivate L-Merah, add new M-Biru with initial stock
+        $csvReimport = implode("\n", [
+            'SKU,Barcode,Nama Produk,Kategori,Deskripsi,Nama Varian 1,Opsi Varian 1,Nama Varian 2,Opsi Varian 2,Harga Jual,Satuan,Lacak Stok,Minimum Stok,Stok Awal: Cabang Alpha,Stok Awal: Cabang Beta,Harga Beli,Status Tampil,Outlet: Cabang Alpha,Outlet: Cabang Beta',
+            'V2-BASE,,Kemeja Flanel,Pakaian,Flanel Premium,,,,,170000,Pcs,Ya,,,,,Ya,Ya,Ya',
+            'V2-M-RED,8997001001,,,,Ukuran,M,Warna,Merah,175000,,,7,99,99,1000,,,',
+            'V2-M-BLU,8997001003,,,,Ukuran,M,Warna,Biru,180000,,,4,12,6,90000,,,',
+        ]);
+
+        Storage::disk('local')->put('imports/v2_reimport.csv', $csvReimport);
+        (new ImportProductJob($this->user, 'imports/v2_reimport.csv', $this->business->id))->handle();
+
+        // M-Merah: price and min_stock updated, existing stock & average_cost preserved
+        $itemMRed->refresh();
+        $invMRed = InventoryItem::where('product_item_id', $itemMRed->id)->firstOrFail();
+        $this->assertEquals(7.0, (float) $invMRed->minimum_stock);
+        $this->assertEquals(175000.0, (float) ProductPrice::where('product_item_id', $itemMRed->id)->whereNull('outlet_id')->value('amount'));
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $invMRed->id,
+            'outlet_id' => $this->outletA->id,
+            'current_stock' => 10,
+            'average_cost' => 80000,
+            'minimum_stock' => 7,
+        ]);
+
+        // L-Merah: deactivated cleanly
+        $itemLRed = ProductItem::where('business_id', $this->business->id)->where('sku', 'V2-L-RED')->firstOrFail();
+        $this->assertFalse((bool) $itemLRed->is_active);
+        $this->assertFalse((bool) InventoryItem::where('product_item_id', $itemLRed->id)->value('is_active'));
+
+        // M-Biru: created with pivot options and initial stocks
+        $itemMBiru = ProductItem::where('business_id', $this->business->id)->where('sku', 'V2-M-BLU')->firstOrFail();
+        $this->assertCount(2, $itemMBiru->variantGroupOptions);
+        $invMBiru = InventoryItem::where('product_item_id', $itemMBiru->id)->firstOrFail();
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $invMBiru->id,
+            'outlet_id' => $this->outletA->id,
+            'current_stock' => 12,
+            'average_cost' => 90000,
+        ]);
+        $this->assertDatabaseHas('inventory_balances', [
+            'inventory_item_id' => $invMBiru->id,
+            'outlet_id' => $this->outletB->id,
+            'current_stock' => 6,
+            'average_cost' => 90000,
+        ]);
+    }
+
+    public function test_bulk_import_chunk_falls_back_per_product_when_db_error_occurs_in_chunk(): void
+    {
+        $bulkService = app(BulkProductImportService::class);
+        $sessionAdjustments = [];
+
+        $validEntry1 = [
+            'data' => [
+                'business_id' => $this->business->id,
+                'user' => $this->user,
+                'skip_initial_stock_if_has_stock' => true,
+                'code' => 'FB-OK-1',
+                'barcode' => null,
+                'name' => 'Fallback Valid 1',
+                'product_category_id' => null,
+                'description' => null,
+                'product_type' => 'basic',
+                'base_price' => 10000,
+                'track_inventory' => false,
+                'minimum_stock' => 0,
+                'initial_stock' => 0,
+                'purchase_price' => 0,
+                'initial_stocks' => [],
+                'uom_id' => null,
+                'is_show' => true,
+                'has_variant' => false,
+                'has_modifier' => false,
+                'has_recipe' => false,
+                'sellable' => true,
+                'purchasable' => false,
+                'variants' => [],
+                'variant_combinations' => [],
+                'outlets' => null,
+                '_skip_audit_log' => true,
+            ],
+            'rows' => [['SKU' => 'FB-OK-1', 'Nama Produk' => 'Fallback Valid 1']],
+        ];
+
+        // Null name triggers SQL NOT NULL constraint failure on the chunk, exercising per-product recovery
+        $brokenEntry = [
+            'data' => array_merge($validEntry1['data'], [
+                'code' => 'FB-ERR-2',
+                'name' => null,
+            ]),
+            'rows' => [['SKU' => 'FB-ERR-2', 'Nama Produk' => '']],
+        ];
+
+        $validEntry3 = [
+            'data' => array_merge($validEntry1['data'], [
+                'code' => 'FB-OK-3',
+                'name' => 'Fallback Valid 3',
+            ]),
+            'rows' => [['SKU' => 'FB-OK-3', 'Nama Produk' => 'Fallback Valid 3']],
+        ];
+
+        $result = $bulkService->processChunk(
+            batch: [$validEntry1, $brokenEntry, $validEntry3],
+            business: $this->business,
+            user: $this->user,
+            existingProductsCache: [],
+            activeOutletIds: [$this->outletA->id, $this->outletB->id],
+            outletsById: [$this->outletA->id => $this->outletA, $this->outletB->id => $this->outletB],
+            sessionAdjustmentsByOutlet: $sessionAdjustments,
+        );
+
+        $this->assertSame(2, $result['success_count']);
+        $this->assertCount(1, $result['failed_rows']);
+        $this->assertNotEmpty($result['failed_rows'][0]['Error Message']);
+        $this->assertDatabaseHas('products', ['business_id' => $this->business->id, 'name' => 'Fallback Valid 1']);
+        $this->assertDatabaseHas('products', ['business_id' => $this->business->id, 'name' => 'Fallback Valid 3']);
     }
 }

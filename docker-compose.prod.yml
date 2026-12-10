@@ -3,9 +3,9 @@ services:
     image: ghcr.io/whykrr/sollu-app:latest
     container_name: sollu-app
     restart: always
-    stop_grace_period: 60s
-    mem_limit: 1200m
-    memswap_limit: 2400m
+    stop_grace_period: 90s
+    mem_limit: 900m
+    memswap_limit: 1800m
     depends_on:
       sollu-redis:
         condition: service_healthy

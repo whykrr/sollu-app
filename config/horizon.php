@@ -43,6 +43,8 @@ return [
 
     'path' => env('HORIZON_PATH', 'horizon'),
 
+    'allowed_emails' => env('HORIZON_ALLOWED_EMAILS', ''),
+
     /*
     |--------------------------------------------------------------------------
     | Horizon Redis Connection
@@ -98,6 +100,7 @@ return [
 
     'waits' => [
         'redis:high' => 30,
+        'redis:inventory' => 30,
         'redis:default' => 60,
         'redis:notifications' => 60,
         'redis:exports' => 120,
@@ -203,12 +206,12 @@ return [
     'defaults' => [
         'supervisor-1' => [
             'connection' => 'redis',
-            'queue' => ['high', 'default', 'notifications'],
-            'balance' => 'auto',
+            'queue' => ['high', 'inventory', 'default', 'notifications'],
+            'balance' => false,
             'autoScalingStrategy' => 'time',
             'minProcesses' => 1,
-            'maxProcesses' => 3,
-            'maxTime' => 0,
+            'maxProcesses' => 2,
+            'maxTime' => 3600,
             'maxJobs' => 0,
             'memory' => 128,
             'tries' => 3,
@@ -221,7 +224,7 @@ return [
             'balance' => false,
             'minProcesses' => 1,
             'maxProcesses' => 1,
-            'maxTime' => 0,
+            'maxTime' => 3600,
             'maxJobs' => 0,
             'memory' => 256,
             'tries' => 1,
@@ -235,16 +238,18 @@ return [
             'supervisor-1' => [
                 'balance' => false, // Single prioritized pool: 1 worker saat idle, scale hingga maxProcesses saat antre
                 'minProcesses' => 1,
-                'maxProcesses' => 3, // Jangan lebih dari 3 pada RAM 1GB-2GB
+                'maxProcesses' => 2, // Optimal untuk 2 vCPU / 2 GB RAM (container limit 900m)
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
                 'memory' => 128, // Restart worker jika memori > 128MB
+                'maxTime' => 3600,
             ],
             'supervisor-imports' => [
                 'balance' => false,
                 'minProcesses' => 1,
                 'maxProcesses' => 1, // Isolasi 1 worker khusus import/export agar aman di RAM 900m
                 'memory' => 256,
+                'maxTime' => 3600,
                 'tries' => 1,
                 'timeout' => 600,
             ],
@@ -253,7 +258,7 @@ return [
         'local' => [
             'supervisor-1' => [
                 'minProcesses' => 1,
-                'maxProcesses' => 3,
+                'maxProcesses' => 2,
             ],
             'supervisor-imports' => [
                 'minProcesses' => 1,

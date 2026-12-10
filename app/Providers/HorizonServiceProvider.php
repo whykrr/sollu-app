@@ -51,7 +51,7 @@ class HorizonServiceProvider extends HorizonApplicationServiceProvider
                 return false;
             }
 
-            $allowedEmails = array_filter(array_map('trim', explode(',', (string) env('HORIZON_ALLOWED_EMAILS', ''))));
+            $allowedEmails = array_filter(array_map('trim', explode(',', (string) config('horizon.allowed_emails', ''))));
 
             if (! empty($allowedEmails)) {
                 return in_array($user->email, $allowedEmails, true);

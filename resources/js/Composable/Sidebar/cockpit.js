@@ -90,6 +90,18 @@ export const getCockpitSidebars = () => {
         },
     ]
 
+    if (features.has_horizon) {
+        items.push({
+            route: 'horizon',
+            href: '/horizon',
+            icon: faServer,
+            label: 'Antrean (Horizon)',
+            permissions: '',
+            activeRoute: 'horizon',
+            external: true,
+        })
+    }
+
     if (features.has_telescope) {
         items.push({
             route: 'telescope',

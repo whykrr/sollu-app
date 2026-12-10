@@ -6,6 +6,7 @@ use App\Enums\FeatureEnum;
 use App\Exports\Master\AutoSizedArraySheet;
 use App\Jobs\ImportExport\AbstractExcelImportJob;
 use App\Models\Business;
+use App\Models\Inventory\StockAdjustment;
 use App\Models\Master\Product;
 use App\Models\Master\ProductCategory;
 use App\Models\Master\ProductItem;
@@ -13,21 +14,32 @@ use App\Models\Outlet;
 use App\Models\Uom;
 use App\Models\User;
 use App\Notifications\ExcelImportCompleted;
+use App\Observers\POS\ProductItemObserver;
+use App\Observers\POS\ProductObserver;
+use App\Observers\POS\ProductPriceObserver;
 use App\Services\App\Master\AuditLogService;
-use App\Services\App\Master\ProductService;
+use App\Services\App\Master\BulkProductImportService;
 use App\Services\App\Master\ProductTransferLockService;
+use App\Services\App\Reports\DashboardService;
 use App\Services\Pos\PosNudgeQueueService;
+use DateInterval;
+use DateTimeInterface;
 use Exception;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Maatwebsite\Excel\Facades\Excel;
+use OpenSpout\Common\Entity\Cell\FormulaCell;
+use OpenSpout\Reader\XLSX\Reader as OpenSpoutXlsxReader;
+use OpenSpout\Reader\XLSX\Sheet;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Throwable;
 
 class ImportProductJob extends AbstractExcelImportJob
 {
-    protected ProductService $productService;
+    private const BATCH_CHUNK_SIZE = 150;
+
+    protected BulkProductImportService $bulkImportService;
 
     protected $businessId;
 
@@ -89,6 +101,23 @@ class ImportProductJob extends AbstractExcelImportJob
      */
     protected array $outletsByIdCache = [];
 
+    /**
+     * @var array<int, array{data: array<string, mixed>, rows: array<int, array<string, mixed>>}>
+     */
+    protected array $pendingBatch = [];
+
+    /**
+     * @var array<string, bool>
+     */
+    protected array $pendingBatchNames = [];
+
+    /**
+     * @var array<string, StockAdjustment>
+     */
+    protected array $sessionAdjustmentsByOutlet = [];
+
+    protected bool $hasMutatedInventory = false;
+
     public function __construct($user, string $filePath, string $businessId)
     {
         parent::__construct($user, $filePath);
@@ -121,7 +150,11 @@ class ImportProductJob extends AbstractExcelImportJob
                 return;
             }
 
-            $this->productService = app(ProductService::class);
+            $this->bulkImportService = app(BulkProductImportService::class);
+            $this->pendingBatch = [];
+            $this->pendingBatchNames = [];
+            $this->sessionAdjustmentsByOutlet = [];
+            $this->hasMutatedInventory = false;
 
             if (! Storage::disk('local')->exists($this->filePath)) {
                 $this->notifyFatalFailure('File impor tidak ditemukan di penyimpanan.');
@@ -132,9 +165,14 @@ class ImportProductJob extends AbstractExcelImportJob
             $fullPath = Storage::disk('local')->path($this->filePath);
 
             // Preload tenant SaaS features
-            $this->businessCache = Business::findCached($this->businessId);
-            $this->hasVariantFeature = $this->businessCache ? $this->businessCache->hasFeature(FeatureEnum::PRODUCT_VARIANT) : true;
-            $this->hasMultiOutletFeature = $this->businessCache ? $this->businessCache->hasFeature(FeatureEnum::MULTI_OUTLET) : true;
+            $this->businessCache = Business::findCached($this->businessId) ?? Business::find($this->businessId);
+            if (! $this->businessCache) {
+                $this->notifyFatalFailure('Data bisnis tidak ditemukan.');
+
+                return;
+            }
+            $this->hasVariantFeature = $this->businessCache->hasFeature(FeatureEnum::PRODUCT_VARIANT);
+            $this->hasMultiOutletFeature = $this->businessCache->hasFeature(FeatureEnum::MULTI_OUTLET);
 
             // In-memory preloading of lookups for O(1) loop operations without DB queries
             $this->activeOutletsCache = Outlet::where('business_id', $this->businessId)->active()->orderBy('name')->get();
@@ -190,73 +228,14 @@ class ImportProductJob extends AbstractExcelImportJob
             $currentParentData = null;
             $currentParentRows = [];
 
-            // Memory-safe streaming for CSV; single-pass read-only reader for XLSX/XLS
-            if (str_ends_with(strtolower($this->filePath), '.csv')) {
-                if (($handle = fopen($fullPath, 'r')) !== false) {
-                    $isFirstRow = true;
-                    $csvRowCount = 0;
-                    while (($row = fgetcsv($handle)) !== false) {
-                        if ($isFirstRow) {
-                            $headers = $this->normalizeHeaderRow($row);
-                            $this->detectInitialStockColumns($headers);
-                            $isFirstRow = false;
-
-                            continue;
-                        }
-
-                        $this->processRawImportRow($row, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
-
-                        if (++$csvRowCount % 250 === 0) {
-                            gc_collect_cycles();
-                        }
-                    }
-                    fclose($handle);
-                    gc_collect_cycles();
-                }
+            // Memory-safe streaming for CSV & XLSX (OpenSpout); PhpSpreadsheet fallback for legacy XLS
+            $lowerPath = strtolower($this->filePath);
+            if (str_ends_with($lowerPath, '.csv')) {
+                $this->streamCsvRows($fullPath, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
+            } elseif (str_ends_with($lowerPath, '.xlsx')) {
+                $this->streamXlsxRows($fullPath, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
             } else {
-                $reader = IOFactory::createReaderForFile($fullPath);
-                $reader->setReadDataOnly(true);
-                $spreadsheet = $reader->load($fullPath);
-                $sheet = $spreadsheet->getActiveSheet();
-                $rowCount = 0;
-
-                foreach ($sheet->getRowIterator() as $rowObj) {
-                    $cellIterator = $rowObj->getCellIterator();
-                    $cellIterator->setIterateOnlyExistingCells(false);
-
-                    $rowArray = [];
-                    foreach ($cellIterator as $cell) {
-                        $rowArray[] = $cell->isFormula() ? $cell->getCalculatedValue() : $cell->getValue();
-                    }
-
-                    if (empty($headers)) {
-                        if (empty(array_filter($rowArray, fn ($val) => $val !== null && $val !== ''))) {
-                            continue;
-                        }
-
-                        $headers = $this->normalizeHeaderRow($rowArray);
-                        $this->detectInitialStockColumns($headers);
-
-                        continue;
-                    }
-
-                    $this->processRawImportRow(
-                        $rowArray,
-                        $headers,
-                        $currentParentData,
-                        $currentParentRows,
-                        $successCount,
-                        $failedRows
-                    );
-
-                    if (++$rowCount % 250 === 0) {
-                        gc_collect_cycles();
-                    }
-                }
-
-                $spreadsheet->disconnectWorksheets();
-                unset($spreadsheet, $reader);
-                gc_collect_cycles();
+                $this->streamLegacySpreadsheetRows($fullPath, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
             }
 
             if (empty($headers)) {
@@ -266,18 +245,11 @@ class ImportProductJob extends AbstractExcelImportJob
                 return;
             }
 
-            // Save the last parent
+            // Enqueue the last parent and flush remaining buffered batch
             if ($currentParentData) {
-                try {
-                    $this->saveParentProduct($currentParentData);
-                    $successCount += count($currentParentRows);
-                } catch (Exception $e) {
-                    foreach ($currentParentRows as $r) {
-                        $r['Error Message'] = $e->getMessage();
-                        $failedRows[] = $r;
-                    }
-                }
+                $this->enqueueParentForBatch($currentParentData, $currentParentRows, $successCount, $failedRows);
             }
+            $this->flushPendingBatch($successCount, $failedRows);
 
             Storage::disk('local')->delete($this->filePath);
 
@@ -321,6 +293,12 @@ class ImportProductJob extends AbstractExcelImportJob
                 $expiresAt
             ));
         } finally {
+            if ($this->hasMutatedInventory) {
+                DashboardService::invalidateForBusiness((string) $this->businessId);
+            }
+            ProductObserver::flushCache();
+            ProductItemObserver::flushCache();
+            ProductPriceObserver::flushCache();
             $nudgeQueue->endBatch();
             app(ProductTransferLockService::class)->release($this->businessId);
         }
@@ -376,17 +354,9 @@ class ImportProductJob extends AbstractExcelImportJob
         $nama = trim($rowData['Nama Produk'] ?? $rowData['Nama Layanan'] ?? '');
 
         if (! empty($nama)) {
-            // Save previous parent
+            // Buffer previous parent into chunk
             if ($currentParentData) {
-                try {
-                    $this->saveParentProduct($currentParentData);
-                    $successCount += count($currentParentRows);
-                } catch (Exception $e) {
-                    foreach ($currentParentRows as $r) {
-                        $r['Error Message'] = $e->getMessage();
-                        $failedRows[] = $r;
-                    }
-                }
+                $this->enqueueParentForBatch($currentParentData, $currentParentRows, $successCount, $failedRows);
             }
 
             // Start new parent
@@ -428,22 +398,255 @@ class ImportProductJob extends AbstractExcelImportJob
         parent::failed($exception);
     }
 
-    protected function saveParentProduct(array $data): void
-    {
-        unset($data['_target_outlet_ids']);
-        $existingProduct = $this->existingProductsCache[$data['name']] ?? null;
-
-        if ($existingProduct) {
-            if ($existingProduct->has_variant && ! $data['has_variant']) {
-                throw new Exception('Penonaktifan varian tidak dapat dilakukan melalui Impor. Silakan lakukan aksi ini secara manual melalui form produk di aplikasi.');
-            }
-            $updated = $this->productService->updateProduct($existingProduct, $data);
-            $this->recordProcessedCodes($updated, $data);
-        } else {
-            $created = $this->productService->createProduct($data);
-            $this->existingProductsCache[$data['name']] = $created;
-            $this->recordProcessedCodes($created, $data);
+    /**
+     * Stream rows from a CSV file line-by-line.
+     *
+     * @param  array<int, string>  $headers
+     * @param  array<string, mixed>|null  $currentParentData
+     * @param  array<int, array<string, mixed>>  $currentParentRows
+     * @param  array<int, array<string, mixed>>  $failedRows
+     */
+    protected function streamCsvRows(
+        string $fullPath,
+        array &$headers,
+        ?array &$currentParentData,
+        array &$currentParentRows,
+        int &$successCount,
+        array &$failedRows
+    ): void {
+        if (($handle = fopen($fullPath, 'r')) === false) {
+            return;
         }
+
+        $isFirstRow = true;
+        while (($row = fgetcsv($handle)) !== false) {
+            if ($isFirstRow) {
+                $headers = $this->normalizeHeaderRow($row);
+                $this->detectInitialStockColumns($headers);
+                $isFirstRow = false;
+
+                continue;
+            }
+
+            $this->processRawImportRow($row, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
+        }
+
+        fclose($handle);
+        gc_collect_cycles();
+    }
+
+    /**
+     * Stream rows from an XLSX file in O(1) memory using OpenSpout.
+     *
+     * @param  array<int, string>  $headers
+     * @param  array<string, mixed>|null  $currentParentData
+     * @param  array<int, array<string, mixed>>  $currentParentRows
+     * @param  array<int, array<string, mixed>>  $failedRows
+     */
+    protected function streamXlsxRows(
+        string $fullPath,
+        array &$headers,
+        ?array &$currentParentData,
+        array &$currentParentRows,
+        int &$successCount,
+        array &$failedRows
+    ): void {
+        $reader = new OpenSpoutXlsxReader;
+        $reader->open($fullPath);
+
+        try {
+            $processedSheet = false;
+            foreach ($reader->getSheetIterator() as $sheet) {
+                if (! $sheet->isActive()) {
+                    continue;
+                }
+
+                $this->consumeOpenSpoutSheet($sheet, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
+                $processedSheet = true;
+                break;
+            }
+
+            // Fallback to first sheet if no sheet was flagged active
+            if (! $processedSheet) {
+                foreach ($reader->getSheetIterator() as $sheet) {
+                    $this->consumeOpenSpoutSheet($sheet, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
+                    break;
+                }
+            }
+        } finally {
+            $reader->close();
+            gc_collect_cycles();
+        }
+    }
+
+    /**
+     * Consume rows from an OpenSpout sheet into the chunked import pipeline.
+     *
+     * @param  array<int, string>  $headers
+     * @param  array<string, mixed>|null  $currentParentData
+     * @param  array<int, array<string, mixed>>  $currentParentRows
+     * @param  array<int, array<string, mixed>>  $failedRows
+     */
+    protected function consumeOpenSpoutSheet(
+        Sheet $sheet,
+        array &$headers,
+        ?array &$currentParentData,
+        array &$currentParentRows,
+        int &$successCount,
+        array &$failedRows
+    ): void {
+        foreach ($sheet->getRowIterator() as $rowObj) {
+            $rowArray = [];
+            foreach ($rowObj->cells as $cell) {
+                $value = $cell instanceof FormulaCell
+                    ? ($cell->getComputedValue() ?? $cell->getValue())
+                    : $cell->getValue();
+
+                if ($value instanceof DateTimeInterface) {
+                    $value = $value->format('Y-m-d H:i:s');
+                } elseif ($value instanceof DateInterval) {
+                    $value = $value->format('%H:%I:%S');
+                } elseif (is_bool($value)) {
+                    $value = $value ? '1' : '0';
+                }
+
+                $rowArray[] = $value;
+            }
+
+            if (empty($headers)) {
+                if (empty(array_filter($rowArray, fn ($val) => $val !== null && $val !== ''))) {
+                    continue;
+                }
+
+                $headers = $this->normalizeHeaderRow($rowArray);
+                $this->detectInitialStockColumns($headers);
+
+                continue;
+            }
+
+            $this->processRawImportRow($rowArray, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
+        }
+    }
+
+    /**
+     * Fallback reader for legacy .xls workbooks using PhpSpreadsheet.
+     *
+     * @param  array<int, string>  $headers
+     * @param  array<string, mixed>|null  $currentParentData
+     * @param  array<int, array<string, mixed>>  $currentParentRows
+     * @param  array<int, array<string, mixed>>  $failedRows
+     */
+    protected function streamLegacySpreadsheetRows(
+        string $fullPath,
+        array &$headers,
+        ?array &$currentParentData,
+        array &$currentParentRows,
+        int &$successCount,
+        array &$failedRows
+    ): void {
+        $reader = IOFactory::createReaderForFile($fullPath);
+        $reader->setReadDataOnly(true);
+        $spreadsheet = $reader->load($fullPath);
+        $sheet = $spreadsheet->getActiveSheet();
+
+        foreach ($sheet->getRowIterator() as $rowObj) {
+            $cellIterator = $rowObj->getCellIterator();
+            $cellIterator->setIterateOnlyExistingCells(false);
+
+            $rowArray = [];
+            foreach ($cellIterator as $cell) {
+                $rowArray[] = $cell->isFormula() ? $cell->getCalculatedValue() : $cell->getValue();
+            }
+
+            if (empty($headers)) {
+                if (empty(array_filter($rowArray, fn ($val) => $val !== null && $val !== ''))) {
+                    continue;
+                }
+
+                $headers = $this->normalizeHeaderRow($rowArray);
+                $this->detectInitialStockColumns($headers);
+
+                continue;
+            }
+
+            $this->processRawImportRow($rowArray, $headers, $currentParentData, $currentParentRows, $successCount, $failedRows);
+        }
+
+        $spreadsheet->disconnectWorksheets();
+        unset($spreadsheet, $reader);
+        gc_collect_cycles();
+    }
+
+    /**
+     * Buffer a parsed parent product and flush when the chunk threshold is reached.
+     *
+     * @param  array<string, mixed>  $parentData
+     * @param  array<int, array<string, mixed>>  $parentRows
+     * @param  array<int, array<string, mixed>>  $failedRows
+     */
+    protected function enqueueParentForBatch(
+        array $parentData,
+        array $parentRows,
+        int &$successCount,
+        array &$failedRows
+    ): void {
+        $name = (string) ($parentData['name'] ?? '');
+        if ($name !== '' && isset($this->pendingBatchNames[$name])) {
+            $this->flushPendingBatch($successCount, $failedRows);
+        }
+
+        $this->pendingBatch[] = [
+            'data' => $parentData,
+            'rows' => $parentRows,
+        ];
+        if ($name !== '') {
+            $this->pendingBatchNames[$name] = true;
+        }
+
+        if (count($this->pendingBatch) >= self::BATCH_CHUNK_SIZE) {
+            $this->flushPendingBatch($successCount, $failedRows);
+        }
+    }
+
+    /**
+     * Flush the buffered batch through the bulk SQL import engine.
+     *
+     * @param  array<int, array<string, mixed>>  $failedRows
+     */
+    protected function flushPendingBatch(int &$successCount, array &$failedRows): void
+    {
+        if (empty($this->pendingBatch) || ! $this->businessCache) {
+            return;
+        }
+
+        $result = $this->bulkImportService->processChunk(
+            batch: $this->pendingBatch,
+            business: $this->businessCache,
+            user: $this->user,
+            existingProductsCache: $this->existingProductsCache,
+            activeOutletIds: $this->activeOutletIdsCache,
+            outletsById: $this->outletsByIdCache,
+            sessionAdjustmentsByOutlet: $this->sessionAdjustmentsByOutlet,
+        );
+
+        $successCount += $result['success_count'];
+        if (! empty($result['failed_rows'])) {
+            $failedRows = array_merge($failedRows, $result['failed_rows']);
+        }
+
+        foreach ($result['mutated_products'] as $mutated) {
+            $product = $mutated['product'];
+            $this->existingProductsCache[$product->name] = $product;
+            $this->recordProcessedCodes($product, $mutated['data']);
+        }
+
+        if ($result['mutated_inventory']) {
+            $this->hasMutatedInventory = true;
+        }
+
+        $this->pendingBatch = [];
+        $this->pendingBatchNames = [];
+        gc_collect_cycles();
     }
 
     protected function recordProcessedCodes(Product $product, array $data): void
