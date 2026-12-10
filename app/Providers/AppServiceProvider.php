@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Auth\EloquentRedisUserProvider;
 use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Contracts\Inventory\InventoryDeductionServiceInterface;
+use App\Database\PostgresConnection;
 use App\Enums\PermissionEnum;
 use App\Logging\Processors\LogTraceContextProcessor;
 use App\Models\Business;
@@ -51,6 +52,7 @@ use Barryvdh\LaravelIdeHelper\IdeHelperServiceProvider;
 use Cache;
 use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Connection;
 use Illuminate\Http\Request as HttpRequest;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -71,6 +73,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        Connection::resolverFor('pgsql', function ($connection, $database, $prefix, $config) {
+            return new PostgresConnection($connection, $database, $prefix, $config);
+        });
+
         $this->app['auth']->provider('eloquent_redis', function ($app, array $config) {
             return new EloquentRedisUserProvider($app['hash'], $config['model']);
         });

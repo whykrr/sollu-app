@@ -2,8 +2,12 @@
 
 namespace Tests\Feature\Config;
 
+use App\Database\PostgresConnection;
+use Carbon\Carbon;
 use Illuminate\Database\Connectors\PostgresConnector;
+use Mockery;
 use PDO;
+use PDOStatement;
 use Tests\TestCase;
 
 class DatabaseConnectionConfigTest extends TestCase
@@ -209,5 +213,63 @@ class DatabaseConnectionConfigTest extends TestCase
         $this->assertSame('direct-secret', $directOverride['password']);
         $this->assertSame('verify-full', $directOverride['sslmode']);
         $this->assertFalse($directOverride['options'][PDO::ATTR_EMULATE_PREPARES]);
+    }
+
+    public function test_custom_postgres_connection_preserves_and_binds_booleans_when_emulating_prepares(): void
+    {
+        $pdo = new PDO('sqlite::memory:');
+        $emulatedConnection = new PostgresConnection($pdo, 'postgres', '', [
+            'driver' => 'pgsql',
+            'options' => [
+                PDO::ATTR_EMULATE_PREPARES => true,
+            ],
+        ]);
+
+        $timestamp = Carbon::parse('2026-12-10 18:30:17');
+        $prepared = $emulatedConnection->prepareBindings([
+            'active',
+            false,
+            true,
+            null,
+            42,
+            $timestamp,
+        ]);
+
+        $this->assertSame('active', $prepared[0]);
+        $this->assertFalse($prepared[1]);
+        $this->assertTrue($prepared[2]);
+        $this->assertNull($prepared[3]);
+        $this->assertSame(42, $prepared[4]);
+        $this->assertSame('2026-12-10 18:30:17', $prepared[5]);
+
+        $statement = Mockery::mock(PDOStatement::class);
+        $statement->shouldReceive('bindValue')->once()->with(1, 'active', PDO::PARAM_STR);
+        $statement->shouldReceive('bindValue')->once()->with(2, false, PDO::PARAM_BOOL);
+        $statement->shouldReceive('bindValue')->once()->with(3, true, PDO::PARAM_BOOL);
+        $statement->shouldReceive('bindValue')->once()->with(4, null, PDO::PARAM_NULL);
+        $statement->shouldReceive('bindValue')->once()->with(5, 42, PDO::PARAM_INT);
+        $statement->shouldReceive('bindValue')->once()->with(6, '2026-12-10 18:30:17', PDO::PARAM_STR);
+
+        $emulatedConnection->bindValues($statement, $prepared);
+    }
+
+    public function test_custom_postgres_connection_uses_standard_bindings_when_native_prepares_are_active(): void
+    {
+        $pdo = new PDO('sqlite::memory:');
+        $nativeConnection = new PostgresConnection($pdo, 'postgres', '', [
+            'driver' => 'pgsql',
+            'options' => [
+                PDO::ATTR_EMULATE_PREPARES => false,
+            ],
+        ]);
+
+        $prepared = $nativeConnection->prepareBindings([false, true]);
+        $this->assertSame([0, 1], $prepared);
+
+        $statement = Mockery::mock(PDOStatement::class);
+        $statement->shouldReceive('bindValue')->once()->with(1, 0, PDO::PARAM_INT);
+        $statement->shouldReceive('bindValue')->once()->with(2, 1, PDO::PARAM_INT);
+
+        $nativeConnection->bindValues($statement, $prepared);
     }
 }
