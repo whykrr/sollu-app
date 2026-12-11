@@ -123,7 +123,7 @@ RUN mkdir -p /var/www/html/storage/framework/cache \
 RUN ln -s /var/www/html/storage/app/public /var/www/html/public/storage
 
 # Setup crontab untuk menjalankan Laravel schedule:run via Linux crond setiap menit
-RUN echo "* * * * * su -s /bin/sh www-data -c 'php /var/www/html/artisan schedule:run --no-interaction' >> /var/www/html/storage/logs/schedule.log 2>&1" > /etc/crontabs/root \
+RUN echo "* * * * * su -s /bin/sh www-data -c 'HOME=/var/www/html php /var/www/html/artisan schedule:run --no-interaction' >> /var/www/html/storage/logs/schedule.log 2>&1" > /etc/crontabs/root \
     && chmod 0600 /etc/crontabs/root
 
 EXPOSE 80 8080
