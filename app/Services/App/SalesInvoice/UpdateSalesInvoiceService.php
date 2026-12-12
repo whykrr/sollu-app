@@ -177,6 +177,7 @@ class UpdateSalesInvoiceService
             ], $calculated['items']);
 
             $locked->items()->insert($itemRows);
+            $locked->unsetRelation('items');
 
             if ($locked->invoice) {
                 $locked->invoice->fill([
@@ -209,7 +210,6 @@ class UpdateSalesInvoiceService
                     settings: $settings,
                     actor: $actor,
                     initialPayment: $data['payment'] ?? null,
-                    preverifiedStock: true,
                     persistChanges: true,
                     loadRelations: $loadRelations,
                 );

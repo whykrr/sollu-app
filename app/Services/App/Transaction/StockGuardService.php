@@ -4,18 +4,20 @@ declare(strict_types=1);
 
 namespace App\Services\App\Transaction;
 
+use App\DTOs\Inventory\StockDemandItem;
 use App\DTOs\Transaction\CreateTransactionItemDTO;
 use App\Exceptions\Transaction\InsufficientStockException;
-use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Outlet;
 use App\Models\User;
+use App\Services\App\Inventory\StockAvailabilityService;
 use Illuminate\Validation\ValidationException;
 
 class StockGuardService
 {
     public function __construct(
-        protected TransactionSodService $sodService
+        protected TransactionSodService $sodService,
+        protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
     ) {}
 
     /**
@@ -46,26 +48,46 @@ class StockGuardService
             return;
         }
 
-        // 2. Evaluasi ketersediaan saldo fisik
-        $insufficientItem = null;
+        // 2. Normalisasi item & batch-lookup inventory_item_id jika belum tersedia
+        $normalizedItems = [];
+        $productIdsToResolve = [];
 
         foreach ($items as $item) {
             $itemData = $item instanceof CreateTransactionItemDTO
                 ? $item->toArray()
                 : (is_array($item) ? $item : (array) $item);
 
-            // Item non-inventory / jasa lewati
             if (isset($itemData['track_inventory']) && ! $itemData['track_inventory']) {
                 continue;
             }
 
-            $productName = $itemData['product_name'] ?? 'Item';
+            $normalizedItems[] = $itemData;
+
+            if (empty($itemData['inventory_item_id']) && ! empty($itemData['product_id'])
+                && ! array_key_exists('stock', $itemData) && ! array_key_exists('current_stock', $itemData)) {
+                $productIdsToResolve[] = (string) $itemData['product_id'];
+            }
+        }
+
+        $productToInvMap = empty($productIdsToResolve)
+            ? collect()
+            : InventoryItem::query()
+                ->whereIn('product_id', array_values(array_unique($productIdsToResolve)))
+                ->where('business_id', $outlet->business_id)
+                ->pluck('id', 'product_id');
+
+        // 3. Evaluasi in-memory item & kumpulkan DB demands dalam 1 batch
+        $insufficientItem = null;
+        $demands = [];
+
+        foreach ($normalizedItems as $itemData) {
+            $productName = (string) ($itemData['product_name'] ?? 'Item');
             $requestedQty = (float) ($itemData['qty'] ?? $itemData['qty_deducted'] ?? 1);
 
             // Dukungan pengecekan in-memory/test
             if (array_key_exists('stock', $itemData) || array_key_exists('current_stock', $itemData)) {
                 $availableStock = (float) ($itemData['stock'] ?? $itemData['current_stock'] ?? 0);
-                if ($availableStock < $requestedQty) {
+                if ($availableStock < $requestedQty - 0.0001) {
                     $insufficientItem = [
                         'name' => $productName,
                         'current_stock' => $availableStock,
@@ -77,31 +99,37 @@ class StockGuardService
                 continue;
             }
 
-            // Lookup inventory_item_id
-            $invItemId = $itemData['inventory_item_id'] ?? null;
-            if (! $invItemId && ! empty($itemData['product_id'])) {
-                $invItemId = InventoryItem::where('product_id', $itemData['product_id'])
-                    ->where('business_id', $outlet->business_id)
-                    ->value('id');
-            }
-
+            $invItemId = $itemData['inventory_item_id'] ?? ($itemData['product_id'] ? $productToInvMap->get((string) $itemData['product_id']) : null);
             if ($invItemId && ! empty($outlet->id)) {
-                $balanceStock = (float) (InventoryBalance::where('outlet_id', $outlet->id)
-                    ->where('inventory_item_id', $invItemId)
-                    ->value('current_stock') ?? 0.0);
-
-                if ($balanceStock < $requestedQty) {
-                    $insufficientItem = [
-                        'name' => $productName,
-                        'current_stock' => $balanceStock,
-                        'requested_qty' => $requestedQty,
-                    ];
-                    break;
-                }
+                $demands[] = new StockDemandItem(
+                    inventoryItemId: (string) $invItemId,
+                    qty: $requestedQty,
+                    name: $productName,
+                    uomName: $itemData['uom_name'] ?? null,
+                    trackInventory: true,
+                );
             }
         }
 
-        // 3. Jika ditemukan stok tidak mencukupi
+        if ($insufficientItem === null && $demands !== [] && ! empty($outlet->id)) {
+            $checkResult = $this->stockAvailabilityService->check(
+                outlet: $outlet,
+                demands: $demands,
+                lock: true,
+                respectNegativeSetting: false,
+            );
+
+            if ($checkResult->hasShortages()) {
+                $firstShortage = $checkResult->shortages[0];
+                $insufficientItem = [
+                    'name' => $firstShortage->name,
+                    'current_stock' => $firstShortage->available,
+                    'requested_qty' => $firstShortage->requested,
+                ];
+            }
+        }
+
+        // 4. Jika ditemukan stok tidak mencukupi
         if ($insufficientItem !== null) {
             // Root user bypass mutlak
             if ($actor->is_root_user) {
@@ -120,7 +148,7 @@ class StockGuardService
                 return;
             }
 
-            // Lempar InsufficientStockException jika tidak ada otorisasi
+            // Lempar InsufficientStockException (ValidationException 422) jika tidak ada otorisasi
             throw InsufficientStockException::forItem(
                 productName: $insufficientItem['name'],
                 currentStock: $insufficientItem['current_stock'],

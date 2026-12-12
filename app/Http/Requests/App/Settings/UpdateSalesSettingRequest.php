@@ -28,7 +28,6 @@ class UpdateSalesSettingRequest extends BaseInertiaFormRequest
             ],
             // POS Settings
             'enable_supervisor_pin' => ['sometimes', 'boolean'],
-            'allow_negative_stock' => ['sometimes', 'boolean'],
             'pos_order_types' => ['sometimes', 'array', 'min:1'],
             'pos_order_types.*' => ['string', 'in:walk_in,dine_in,take_away'],
             'retained_cash_policy' => ['sometimes', 'string', Rule::in(RetainedCashPolicyEnum::values())],
@@ -43,7 +42,6 @@ class UpdateSalesSettingRequest extends BaseInertiaFormRequest
             'sales_invoice.invoice_reset_period' => ['sometimes', 'string', 'in:monthly,yearly,never'],
             'sales_invoice.default_due_days' => ['sometimes', 'integer', 'min:0', 'max:365'],
             'sales_invoice.require_customer' => ['sometimes', 'boolean'],
-            'sales_invoice.allow_negative_stock' => ['sometimes', 'boolean'],
             'sales_invoice.allow_custom_price' => ['sometimes', 'boolean'],
             'sales_invoice.allow_below_cogs_with_approval' => ['sometimes', 'boolean'],
             'sales_invoice.default_tax_mode' => ['sometimes', 'string', Rule::in(SalesInvoiceTaxModeEnum::values())],

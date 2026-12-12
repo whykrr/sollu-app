@@ -132,8 +132,17 @@ class Outlet extends Model
 
     public function isNegativeStockAllowed(): bool
     {
+        $business = $this->relationLoaded('business')
+            ? $this->business
+            : ($this->business_id ? Business::findCached($this->business_id) : null);
+
+        $businessSetting = $business?->isNegativeStockAllowed();
+        if ($businessSetting !== null) {
+            return $businessSetting;
+        }
+
         $setting = $this->relationLoaded('settings')
-            ? $this->settings->first(fn ($s) => in_array($s->key, ['allow_sell_negative_stock', 'allow_negative_stock']) && in_array($s->category, ['pos', 'sales']))
+            ? $this->settings->first(fn ($s) => in_array($s->key, ['allow_sell_negative_stock', 'allow_negative_stock'], true) && in_array($s->category, ['pos', 'sales'], true))
             : $this->settings()->whereIn('key', ['allow_sell_negative_stock', 'allow_negative_stock'])->whereIn('category', ['pos', 'sales'])->first();
 
         if ($setting !== null) {

@@ -56,6 +56,7 @@ Route::prefix('settings')
             ->name('inventory.')
             ->group(function () {
                 Route::get('/', [InventorySettingController::class, 'index'])->name('index');
+                Route::put('/stock', [InventorySettingController::class, 'updateStock'])->name('stock.update');
                 Route::put('/sod', [InventorySettingController::class, 'updateSod'])->name('sod.update');
                 Route::put('/conversion', [InventorySettingController::class, 'updateConversion'])->name('conversion.update');
                 Route::put('/transfer', [InventorySettingController::class, 'updateTransfer'])->name('transfer.update');

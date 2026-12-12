@@ -3,9 +3,23 @@
         <template #header>
             <MainPageHeader
                 title="Pengaturan Inventori"
-                description="Atur mode persetujuan stok dan alur konversi stok di tokomu."
+                description="Atur kebijakan stok negatif, mode persetujuan stok, dan alur mutasi di tokomu."
             />
             <div class="flex items-center gap-1 border-b border-slate-200 mb-4 overflow-x-auto">
+                <button
+                    type="button"
+                    class="px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                    :class="[
+                        activeTab === 'stock'
+                            ? 'border-main text-main font-bold'
+                            : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300',
+                    ]"
+                    @click="switchTab('stock')"
+                >
+                    <FontAwesomeIcon :icon="faBoxesStacked" />
+                    <span>Kebijakan Stok</span>
+                </button>
+
                 <button
                     type="button"
                     class="px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap"
@@ -51,6 +65,133 @@
                 </button>
             </div>
         </template>
+
+        <!-- Tab 0: Kebijakan Stok (Terpusat) -->
+        <div v-show="activeTab === 'stock'" class="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-12">
+            <div class="lg:col-span-8 flex flex-col gap-4">
+                <div class="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                        <div>
+                            <h3 class="text-sm font-bold text-slate-800">
+                                Kebijakan Stok Negatif (Stok Minus)
+                            </h3>
+                            <p class="text-xs text-slate-500 mt-0.5">
+                                Pengaturan terpusat yang berlaku untuk seluruh pengurangan stok di
+                                POS Kasir, Faktur Penjualan, Penyesuaian, Mutasi, Konversi, Retur,
+                                dan Pembatalan (Void).
+                            </p>
+                        </div>
+                        <span
+                            class="badge text-xs font-semibold px-2.5 py-1"
+                            :class="
+                                formStock.allow_negative_stock ? 'badge-warning' : 'badge-success'
+                            "
+                        >
+                            {{
+                                formStock.allow_negative_stock
+                                    ? 'Stok Minus Diizinkan'
+                                    : 'Ketat (Anti-Minus)'
+                            }}
+                        </span>
+                    </div>
+
+                    <label
+                        for="inventory_allow_negative_stock"
+                        class="flex items-start justify-between gap-4 p-4 rounded-xl border border-slate-200 cursor-pointer select-none hover:bg-slate-50/80 hover:border-slate-300 transition-colors"
+                    >
+                        <div class="space-y-1">
+                            <div class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                                <span>Izinkan Stok Negatif (Minus)</span>
+                            </div>
+                            <p class="text-xs text-slate-500 leading-relaxed">
+                                Jika diaktifkan, transaksi penjualan maupun mutasi keluar tetap
+                                dapat diproses meski saldo stok di sistem habis (menjadi minus).
+                                Jika dinonaktifkan, seluruh transaksi akan menolak pengurangan stok
+                                yang melebihi saldo fisik tersedia.
+                            </p>
+                        </div>
+                        <Switch
+                            id="inventory_allow_negative_stock"
+                            v-model="formStock.allow_negative_stock"
+                            size="md"
+                        />
+                    </label>
+                </div>
+
+                <!-- Sticky Bottom Action Bar (Tab Kebijakan Stok) -->
+                <div
+                    class="flex items-center justify-between sticky bottom-4 z-10 bg-white/95 backdrop-blur-xs p-4 rounded-xl border border-slate-200"
+                >
+                    <div class="text-xs text-slate-500">
+                        <span
+                            v-if="hasStockChanges"
+                            class="text-amber-600 font-medium flex items-center gap-1"
+                        >
+                            <FontAwesomeIcon :icon="faInfoCircle" />
+                            Ada perubahan kebijakan stok yang belum disimpan.
+                        </span>
+                        <span v-else class="text-slate-400">
+                            Kebijakan stok sudah sesuai dengan data tersimpan.
+                        </span>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="btn btn-main px-5 py-2 text-sm flex items-center gap-2 cursor-pointer"
+                        :disabled="formStock.processing || !hasStockChanges"
+                        @click="saveStockSettings"
+                    >
+                        <FontAwesomeIcon
+                            v-if="formStock.processing"
+                            :icon="faSpinner"
+                            class="animate-spin"
+                        />
+                        <FontAwesomeIcon v-else :icon="faSave" />
+                        <span>{{ formStock.processing ? 'Menyimpan...' : 'Simpan Perubahan' }}</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Right Column: Stock Policy Guide -->
+            <div class="lg:col-span-4 flex flex-col gap-4">
+                <div class="bg-white sticky top-0 rounded-xl border border-slate-200 p-4 space-y-3">
+                    <h4
+                        class="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-2 flex items-center gap-2"
+                    >
+                        <FontAwesomeIcon :icon="faBoxesStacked" class="text-main" />
+                        <span>Dampak Kebijakan Stok</span>
+                    </h4>
+
+                    <div class="space-y-2.5 text-xs text-slate-600 leading-relaxed">
+                        <div
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
+                        >
+                            <div class="font-semibold text-slate-700">
+                                Konsisten di Semua Kanal
+                            </div>
+                            <p class="text-[11px] text-slate-500">
+                                Berlaku otomatis untuk POS Kasir (termasuk sinkronisasi realtime ke
+                                aplikasi kasir), Faktur Penjualan, Penyesuaian Stok, Mutasi,
+                                Konversi, dan Retur.
+                            </p>
+                        </div>
+
+                        <div
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
+                        >
+                            <div class="font-semibold text-slate-700">
+                                Perlindungan Sibuk (Anti-Minus)
+                            </div>
+                            <p class="text-[11px] text-slate-500">
+                                Saat dinonaktifkan, sistem mengunci baris saldo stok selama
+                                transaksi berlangsung agar tidak terjadi stok minus akibat dua
+                                transaksi bersamaan.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
 
         <!-- Tab 1: Pengaturan Persetujuan Stok (SoD) -->
         <div
@@ -931,6 +1072,13 @@ import {
 import { useToastStore } from '@/store/toast'
 
 const props = defineProps({
+    stockSettings: {
+        type: Object,
+        default: () => ({
+            allow_negative_stock: false,
+            is_configured: false,
+        }),
+    },
     sodSettings: {
         type: Object,
         default: () => ({
@@ -961,11 +1109,10 @@ const props = defineProps({
 
 const toastStore = useToastStore()
 
+const validTabs = ['stock', 'approval', 'conversion', 'transfer']
 const urlTab =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null
-const activeTab = ref(
-    urlTab === 'conversion' || urlTab === 'transfer' ? urlTab : 'approval'
-)
+const activeTab = ref(validTabs.includes(urlTab) ? urlTab : 'stock')
 
 const switchTab = tab => {
     activeTab.value = tab
@@ -974,6 +1121,27 @@ const switchTab = tab => {
         url.searchParams.set('tab', tab)
         window.history.replaceState({}, '', url.toString())
     }
+}
+
+// Inventory Stock Policy Form
+const formStock = useForm({
+    allow_negative_stock: props.stockSettings?.allow_negative_stock ?? false,
+})
+
+const hasStockChanges = computed(() => {
+    return formStock.allow_negative_stock !== (props.stockSettings?.allow_negative_stock ?? false)
+})
+
+const saveStockSettings = () => {
+    formStock.put(route('settings.inventory.stock.update'), {
+        preserveScroll: true,
+        onSuccess: () => {
+            toastStore.success('Kebijakan stok berhasil disimpan!')
+        },
+        onError: () => {
+            toastStore.error('Gagal menyimpan kebijakan stok. Coba lagi ya.')
+        },
+    })
 }
 
 // Inventory Approval Mode Form

@@ -7,6 +7,7 @@ use App\Enums\PlanEnum;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\PurchaseReturnStatus;
 use App\Enums\SubscriptionStatus;
+use App\Exceptions\Transaction\InsufficientStockException;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\GoodsReceipt;
@@ -413,8 +414,8 @@ class GoodsReceiptServiceTest extends TestCase
         // Simulasi barang terjual di POS sehingga stok berkurang menjadi 3
         InventoryBalance::where('inventory_item_id', $item->id)->update(['current_stock' => 3]);
 
-        $this->expectException(\DomainException::class);
-        $this->expectExceptionMessage('kurang dari kuantitas pembatalan');
+        $this->expectException(InsufficientStockException::class);
+        $this->expectExceptionMessage('tidak mencukupi');
 
         $this->service->voidReceipt($receipt, $user, 'Salah catat');
     }

@@ -2,12 +2,12 @@
 
 namespace App\Services\App\Inventory;
 
+use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryMovementType;
 use App\Enums\PurchaseReturnStatus;
 use App\Models\Inventory\GoodsReceipt;
 use App\Models\Inventory\GoodsReceiptItem;
-use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\PurchaseReturn;
 use App\Models\Outlet;
@@ -19,7 +19,8 @@ class PurchaseReturnService
 {
     public function __construct(
         protected ActivityLogService $activityLogService,
-        protected InventoryCostingService $costingService
+        protected InventoryCostingService $costingService,
+        protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
     ) {}
 
     /**
@@ -61,6 +62,8 @@ class PurchaseReturnService
 
             $totalReturnAmount = 0;
             $items = $data['items'] ?? [];
+            $preparedLines = [];
+            $stockDemands = [];
 
             foreach ($items as $itemData) {
                 $goodsReceiptItemId = $itemData['goods_receipt_item_id'] ?? null;
@@ -72,6 +75,7 @@ class PurchaseReturnService
 
                 $inventoryItemId = $grItem?->inventory_item_id ?? $itemData['inventory_item_id'];
                 $inventoryItem = InventoryItem::query()
+                    ->with('uom')
                     ->where('business_id', $businessId)
                     ->findOrFail($inventoryItemId);
 
@@ -111,23 +115,19 @@ class PurchaseReturnService
                 }
 
                 $returnInventoryQty = $returnPurchaseQty * $conversionFactor;
-
-                // Validasi ketersediaan stok fisik di outlet saat ini
-                $balance = InventoryBalance::query()
-                    ->where('outlet_id', $outlet->id)
-                    ->where('inventory_item_id', $inventoryItemId)
-                    ->first();
-
-                $currentStock = (float) ($balance?->current_stock ?? 0);
-                if ($currentStock < $returnInventoryQty - 0.0001) {
-                    $unitName = $inventoryItem->uom?->name ?? 'unit';
-                    abort(422, "Stok {$inventoryItem->name} di outlet saat ini tidak mencukupi untuk diretur (tersisa {$currentStock} {$unitName}, dibutuhkan {$returnInventoryQty} {$unitName}).");
-                }
                 $subtotal = $returnPurchaseQty * $unitCost;
                 $totalReturnAmount += $subtotal;
 
-                // 1. Catat baris retur
-                $return->items()->create([
+                $stockDemands[] = new StockDemandItem(
+                    inventoryItemId: (string) $inventoryItemId,
+                    qty: $returnInventoryQty,
+                    name: (string) $inventoryItem->name,
+                    uomName: $inventoryItem->uom?->name,
+                    trackInventory: true,
+                );
+
+                $preparedLines[] = [
+                    'inventory_item' => $inventoryItem,
                     'inventory_item_id' => $inventoryItemId,
                     'goods_receipt_item_id' => $goodsReceiptItemId,
                     'uom_id' => $itemData['uom_id'] ?? $grItem?->uom_id ?? null,
@@ -136,6 +136,31 @@ class PurchaseReturnService
                     'return_inventory_qty' => $returnInventoryQty,
                     'unit_cost' => $unitCost,
                     'subtotal' => $subtotal,
+                ];
+            }
+
+            $lockedBalances = $this->stockAvailabilityService->assertAvailable(
+                outlet: $outlet,
+                demands: $stockDemands,
+                lock: true,
+                respectNegativeSetting: true,
+                errorPrefix: 'Stok di outlet saat ini tidak mencukupi untuk diretur',
+            );
+
+            foreach ($preparedLines as $line) {
+                $inventoryItem = $line['inventory_item'];
+                $inventoryItemId = $line['inventory_item_id'];
+
+                // 1. Catat baris retur
+                $return->items()->create([
+                    'inventory_item_id' => $inventoryItemId,
+                    'goods_receipt_item_id' => $line['goods_receipt_item_id'],
+                    'uom_id' => $line['uom_id'],
+                    'return_purchase_qty' => $line['return_purchase_qty'],
+                    'conversion_factor' => $line['conversion_factor'],
+                    'return_inventory_qty' => $line['return_inventory_qty'],
+                    'unit_cost' => $line['unit_cost'],
+                    'subtotal' => $line['subtotal'],
                 ]);
 
                 // 2. Potong stok keluar persediaan
@@ -143,11 +168,12 @@ class PurchaseReturnService
                     business: $business,
                     outlet: $outlet,
                     item: $inventoryItem,
-                    qty: $returnInventoryQty,
+                    qty: $line['return_inventory_qty'],
                     movementType: InventoryMovementType::PurchaseReturn,
                     reference: $return,
                     description: 'Retur pembelian ke supplier ('.$return->return_number.')',
-                    user: $creator
+                    user: $creator,
+                    preloadedBalance: $lockedBalances->get($inventoryItemId),
                 );
             }
 

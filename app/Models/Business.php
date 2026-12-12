@@ -463,6 +463,53 @@ class Business extends Model
     }
 
     /**
+     * Get the centralized inventory stock policy configuration.
+     *
+     * @return array{allow_negative_stock: bool, is_configured: bool}
+     */
+    public function getInventoryStockSettings(): array
+    {
+        $configured = $this->isNegativeStockAllowed();
+        if ($configured !== null) {
+            return [
+                'allow_negative_stock' => $configured,
+                'is_configured' => true,
+            ];
+        }
+
+        $legacyAllowed = false;
+        $outlets = $this->relationLoaded('outlets')
+            ? $this->outlets
+            : $this->outlets()->with('settings')->get();
+
+        foreach ($outlets as $outlet) {
+            if ($outlet->isNegativeStockAllowed()) {
+                $legacyAllowed = true;
+                break;
+            }
+        }
+
+        return [
+            'allow_negative_stock' => $legacyAllowed,
+            'is_configured' => false,
+        ];
+    }
+
+    /**
+     * Check whether negative stock is explicitly configured at the central business inventory level.
+     * Returns null when not yet configured so callers can fall back to legacy outlet settings.
+     */
+    public function isNegativeStockAllowed(): ?bool
+    {
+        $raw = $this->settings['inventory'] ?? null;
+        if (is_array($raw) && array_key_exists('allow_negative_stock', $raw)) {
+            return filter_var($raw['allow_negative_stock'], FILTER_VALIDATE_BOOLEAN);
+        }
+
+        return null;
+    }
+
+    /**
      * Get the inventory segregation of duties (SoD) configuration.
      *
      * @return array<string, mixed>

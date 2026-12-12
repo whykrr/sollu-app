@@ -42,26 +42,30 @@
                     </label>
                 </div>
 
-                <!-- Negative Stock Tolerance for POS -->
-                <label
-                    for="pos_allow_negative_stock"
-                    class="flex items-center justify-between p-3.5 border border-slate-200 rounded-lg cursor-pointer select-none hover:bg-slate-50/80 hover:border-slate-300 transition-colors"
+                <!-- Info Sentralisasi Toleransi Stok Negatif -->
+                <div
+                    class="flex items-start justify-between gap-3 p-3.5 border border-slate-200 rounded-lg bg-slate-50/70"
                 >
-                    <div class="pr-4">
-                        <div class="font-medium text-sm text-slate-700">
-                            Toleransi Stok Negatif di POS (Stok Minus)
-                        </div>
-                        <div class="text-xs text-slate-500 mt-0.5">
-                            Izinkan kasir tetap memproses checkout pesanan pelanggan meskipun saldo
-                            stok di sistem habis atau belum sempat diinput.
-                        </div>
+                    <div class="text-xs text-slate-600 leading-relaxed">
+                        <span class="font-semibold text-slate-700">
+                            Kebijakan Stok Negatif (Stok Minus)
+                        </span>
+                        kini diatur secara terpusat pada
+                        <Link
+                            :href="route('settings.inventory.index', { tab: 'stock' })"
+                            class="text-main font-semibold hover:underline"
+                        >
+                            Pengaturan Inventori → Kebijakan Stok
+                        </Link>
+                        agar konsisten antara Kasir POS, Faktur Penjualan, dan modul Gudang.
                     </div>
-                    <Switch
-                        id="pos_allow_negative_stock"
-                        v-model="posForm.allow_negative_stock"
-                        size="md"
-                    />
-                </label>
+                    <span
+                        class="badge shrink-0 text-[10px] px-2 py-0.5 font-semibold"
+                        :class="posSettings?.allow_negative_stock ? 'badge-warning' : 'badge-success'"
+                    >
+                        {{ posSettings?.allow_negative_stock ? 'Diizinkan' : 'Anti-Minus' }}
+                    </span>
+                </div>
 
                 <!-- Tipe Pesanan POS Aktif -->
                 <div class="p-3.5 border border-slate-200 rounded-lg bg-slate-50/50 space-y-2.5">
@@ -265,7 +269,7 @@
 
 <script setup>
 import { watch } from 'vue'
-import { useForm } from '@inertiajs/vue3'
+import { Link, useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faCashRegister, faSave } from '@fortawesome/free-solid-svg-icons'
 import Switch from '@/Components/Form/Switch.vue'
@@ -280,7 +284,7 @@ const props = defineProps({
         type: Object,
         default: () => ({
             enable_supervisor_pin: false,
-            allow_negative_stock: true,
+            allow_negative_stock: false,
             retained_cash_policy: 'zero',
             default_retained_cash_amount: 0,
             blind_close_shift: false,
@@ -346,7 +350,6 @@ const posDiscountModeOptions = [
 const posForm = useForm({
     outlet_id: props.outlet?.id,
     enable_supervisor_pin: props.posSettings?.enable_supervisor_pin ?? false,
-    allow_negative_stock: props.posSettings?.allow_negative_stock ?? true,
     pos_order_types: props.posSettings?.pos_order_types || ['walk_in', 'dine_in', 'take_away'],
     retained_cash_policy: props.posSettings?.retained_cash_policy || 'zero',
     default_retained_cash_amount: props.posSettings?.default_retained_cash_amount ?? 0,
@@ -371,7 +374,6 @@ watch(
     newSettings => {
         posForm.outlet_id = props.outlet?.id
         posForm.enable_supervisor_pin = newSettings?.enable_supervisor_pin ?? false
-        posForm.allow_negative_stock = newSettings?.allow_negative_stock ?? true
         posForm.pos_order_types = newSettings?.pos_order_types || [
             'walk_in',
             'dine_in',

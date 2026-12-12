@@ -148,7 +148,7 @@ class SalesSettingTest extends TestCase
             'key' => 'pos_order_types',
         ]);
 
-        $this->assertDatabaseHas('outlet_settings', [
+        $this->assertDatabaseMissing('outlet_settings', [
             'outlet_id' => $outlet->id,
             'category' => 'sales_invoice',
             'key' => 'allow_negative_stock',
@@ -198,7 +198,6 @@ class SalesSettingTest extends TestCase
 
         $response->assertSessionHasErrors([
             'pos_order_types.0',
-            'sales_invoice.allow_negative_stock',
             'sales_invoice.default_due_days',
             'sales_invoice.invoice_prefix',
         ]);

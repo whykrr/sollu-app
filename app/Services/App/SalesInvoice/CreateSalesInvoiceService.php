@@ -244,7 +244,6 @@ class CreateSalesInvoiceService
                     settings: $settings,
                     actor: $actor,
                     initialPayment: $data['payment'] ?? null,
-                    preverifiedStock: true,
                     persistChanges: false,
                     loadRelations: $loadRelations,
                 );

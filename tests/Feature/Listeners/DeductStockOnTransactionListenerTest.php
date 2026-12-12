@@ -186,6 +186,7 @@ class DeductStockOnTransactionListenerTest extends TestCase
 
         $this->assertNotNull($movement);
         $this->assertEquals(3.0, abs((float) $movement->qty_change));
+        $this->assertSame($this->cashier->id, $movement->created_by);
     }
 
     public function test_deduct_stock_listener_deducts_raw_materials_for_fnb_bom_product(): void

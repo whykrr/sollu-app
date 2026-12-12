@@ -464,7 +464,7 @@ class StockConversionController extends Controller
             $this->conversionService->delete($conversion, Auth::user());
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Draf konversi stok berhasil dihapus.');
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -495,7 +495,7 @@ class StockConversionController extends Controller
                 : 'Konversi stok berhasil disetujui dan diselesaikan.';
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, $message);
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -510,7 +510,7 @@ class StockConversionController extends Controller
             $this->conversionService->reject($conversion, $request->validated('notes'), $request->user());
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Pengajuan konversi stok berhasil ditolak.');
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -525,7 +525,7 @@ class StockConversionController extends Controller
             $this->conversionService->receive($conversion, $request->validated(), $request->user());
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Penerimaan barang hasil konversi berhasil dikonfirmasi.');
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -542,7 +542,7 @@ class StockConversionController extends Controller
             $this->conversionService->void($conversion, $request->user(), $reason);
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Konversi stok berhasil dibatalkan (void).');
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());

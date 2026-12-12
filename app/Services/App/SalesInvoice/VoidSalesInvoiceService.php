@@ -11,6 +11,7 @@ use App\Enums\TransactionStatus;
 use App\Models\Outlet;
 use App\Models\Sales\Transaction;
 use App\Models\User;
+use App\Services\App\Inventory\StockAvailabilityService;
 use App\Services\App\Inventory\StockFreezeService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -21,6 +22,7 @@ class VoidSalesInvoiceService
         private readonly InventoryDeductionServiceInterface $deductionService,
         private readonly StockFreezeService $stockFreezeService,
         private readonly ActivityLoggerInterface $auditLogger,
+        private readonly StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
     ) {}
 
     public function execute(Transaction $transaction, User $actor, string $reason, bool $loadRelations = true): Transaction
@@ -74,7 +76,17 @@ class VoidSalesInvoiceService
             }
 
             if ($wasIssued) {
-                $this->deductionService->restoreFromTransaction($locked);
+                $invItemIds = $locked->items
+                    ->pluck('inventory_item_id')
+                    ->filter()
+                    ->values()
+                    ->all();
+
+                $lockedBalances = $invItemIds !== []
+                    ? $this->stockAvailabilityService->lockBalances($outlet, $invItemIds)
+                    : collect();
+
+                $this->deductionService->restoreFromTransaction($locked, $actor, $lockedBalances);
             }
 
             $invoiceNumber = $locked->invoice?->invoice_number ?? $locked->transaction_number;

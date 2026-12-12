@@ -6,6 +6,7 @@ use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryMovementType;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\PurchaseReturnStatus;
+use App\Exceptions\Transaction\InsufficientStockException;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\GoodsReceipt;
@@ -607,7 +608,7 @@ class PurchaseReturnServiceTest extends TestCase
             ],
         ];
 
-        $this->expectException(HttpException::class);
+        $this->expectException(InsufficientStockException::class);
         $this->expectExceptionMessage('tidak mencukupi untuk diretur');
 
         $this->service->createReturn($returnData, $user);

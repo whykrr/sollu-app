@@ -52,7 +52,7 @@ class SalesSettingController extends Controller
 
         $posSettings = [
             'enable_supervisor_pin' => false,
-            'allow_negative_stock' => true,
+            'allow_negative_stock' => $targetOutlet ? $targetOutlet->isNegativeStockAllowed() : false,
             'pos_order_types' => ['walk_in', 'dine_in', 'take_away'],
             'retained_cash_policy' => RetainedCashPolicyEnum::Zero->value,
             'default_retained_cash_amount' => 0.0,
@@ -101,10 +101,6 @@ class SalesSettingController extends Controller
                         $posSettings['pos_discount_mode'] = in_array($mode, PosDiscountModeEnum::values(), true)
                             ? $mode
                             : PosDiscountModeEnum::Both->value;
-                    }
-                } elseif ($setting->category === 'sales') {
-                    if ($setting->key === 'allow_negative_stock') {
-                        $posSettings['allow_negative_stock'] = filter_var($setting->value, FILTER_VALIDATE_BOOLEAN);
                     }
                 } elseif ($setting->category === 'financial') {
                     if ($setting->key === 'tax') {
@@ -171,10 +167,6 @@ class SalesSettingController extends Controller
             $settingsArray[] = ['category' => 'pos', 'key' => 'enable_supervisor_pin', 'value' => $isSupervisorPin];
         }
 
-        if (array_key_exists('allow_negative_stock', $validated)) {
-            $settingsArray[] = ['category' => 'sales', 'key' => 'allow_negative_stock', 'value' => (bool) $validated['allow_negative_stock']];
-        }
-
         if (array_key_exists('pos_order_types', $validated)) {
             $settingsArray[] = ['category' => 'pos', 'key' => 'pos_order_types', 'value' => array_values($validated['pos_order_types'])];
         }
@@ -202,9 +194,13 @@ class SalesSettingController extends Controller
             }
 
             foreach ($validated['sales_invoice'] as $key => $val) {
+                if ($key === 'allow_negative_stock') {
+                    continue;
+                }
+
                 if ($key === 'invoice_prefix') {
                     $val = strtoupper(trim((string) ($val ?: 'INV')));
-                } elseif (in_array($key, ['require_customer', 'allow_negative_stock', 'allow_custom_price', 'allow_below_cogs_with_approval', 'auto_apply_outlet_tax', 'require_approval', 'show_signature_block', 'enable_delivery_note'], true)) {
+                } elseif (in_array($key, ['require_customer', 'allow_custom_price', 'allow_below_cogs_with_approval', 'auto_apply_outlet_tax', 'require_approval', 'show_signature_block', 'enable_delivery_note'], true)) {
                     $val = (bool) $val;
                 } elseif ($key === 'default_due_days') {
                     $val = max(0, (int) $val);

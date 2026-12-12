@@ -3,6 +3,7 @@
 namespace App\Services\App\Inventory;
 
 use App\Contracts\Audit\ActivityLoggerInterface;
+use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\AuditModuleEnum;
 use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
@@ -34,7 +35,8 @@ class StockTransferService
         protected ActivityLoggerInterface $auditLogger,
         protected StockFreezeService $stockFreezeService,
         protected InventoryCostingService $costingService,
-        protected InventorySodService $inventorySodService
+        protected InventorySodService $inventorySodService,
+        protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
     ) {}
 
     public function createTransfer(array $data, User $creator): StockTransfer
@@ -290,6 +292,13 @@ class StockTransferService
             $balances = $this->preloadBalances([$fromOutlet->id, $toOutlet->id], $itemIds);
             $timestamp = now();
 
+            $this->assertTransferItemsAvailable(
+                outlet: $fromOutlet,
+                items: $transfer->items,
+                balances: $balances,
+                prefix: "Stok {$fromOutlet->name} tidak mencukupi untuk mutasi transfer",
+            );
+
             if ($effectiveMode === StockTransferMode::DIRECT) {
                 $this->stockFreezeService->assertNotFrozen($fromOutlet);
                 $this->stockFreezeService->assertNotFrozen($toOutlet);
@@ -457,6 +466,13 @@ class StockTransferService
 
             $itemIds = $transfer->items->pluck('inventory_item_id')->unique()->values();
             $balances = $this->preloadBalances([$transfer->fromOutlet->id], $itemIds);
+
+            $this->assertTransferItemsAvailable(
+                outlet: $transfer->fromOutlet,
+                items: $transfer->items,
+                balances: $balances,
+                prefix: "Stok {$transfer->fromOutlet->name} tidak mencukupi untuk mengirim mutasi transfer",
+            );
 
             foreach ($transfer->items as $transferItem) {
                 $invItem = $transferItem->inventoryItem;
@@ -636,23 +652,32 @@ class StockTransferService
                 $this->stockFreezeService->assertNotFrozen($toOutlet);
                 $balances = $this->preloadBalances([$fromOutlet->id, $toOutlet->id], $itemIds);
 
-                if (! $toOutlet->isNegativeStockAllowed()) {
-                    foreach ($transfer->items as $transferItem) {
-                        $qtyReceived = (float) $transferItem->qty_received;
-                        if ($qtyReceived <= 0) {
-                            continue;
-                        }
-
-                        $invItem = $transferItem->inventoryItem;
-                        $toBalance = $balances->get($this->balanceKey($toOutlet->id, $invItem->id));
-                        $currentStock = (float) ($toBalance?->current_stock ?? 0);
-
-                        if ($currentStock < $qtyReceived - 0.0001) {
-                            $name = $invItem->name ?? 'Barang';
-                            $unitName = $invItem->uom?->name ?? 'unit';
-                            throw new \DomainException("Mutasi transfer tidak dapat dibatalkan karena stok fisik {$name} di outlet tujuan ({$toOutlet->name}) saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$qtyReceived} {$unitName} (sebagian barang telah terjual).");
-                        }
+                $voidDemands = [];
+                foreach ($transfer->items as $transferItem) {
+                    $qtyReceived = (float) $transferItem->qty_received;
+                    if ($qtyReceived <= 0) {
+                        continue;
                     }
+
+                    $invItem = $transferItem->inventoryItem;
+                    $voidDemands[] = new StockDemandItem(
+                        inventoryItemId: (string) $invItem->id,
+                        qty: $qtyReceived,
+                        name: (string) ($invItem->name ?? 'Barang'),
+                        uomName: $invItem->uom?->name,
+                        trackInventory: true,
+                    );
+                }
+
+                if ($voidDemands !== []) {
+                    $this->stockAvailabilityService->assertAvailable(
+                        outlet: $toOutlet,
+                        demands: $voidDemands,
+                        lock: true,
+                        preloadedBalances: $balances,
+                        respectNegativeSetting: true,
+                        errorPrefix: "Mutasi transfer tidak dapat dibatalkan karena stok fisik di outlet tujuan ({$toOutlet->name}) tidak mencukupi",
+                    );
                 }
 
                 foreach ($transfer->items as $transferItem) {
@@ -901,6 +926,14 @@ class StockTransferService
         $inventoryItems = $this->preloadInventoryItems((string) $transfer->business_id, $itemIds);
         $balances = $this->preloadBalances([$fromOutlet->id, $toOutlet->id], $itemIds);
 
+        $this->assertRawTransferItemsAvailable(
+            outlet: $fromOutlet,
+            itemsInput: $itemsInput,
+            inventoryItems: $inventoryItems,
+            balances: $balances,
+            prefix: "Stok {$fromOutlet->name} tidak mencukupi untuk mutasi transfer",
+        );
+
         $rowsToInsert = [];
 
         foreach ($itemsInput as $itemData) {
@@ -970,6 +1003,14 @@ class StockTransferService
         $itemIds = collect($itemsInput)->pluck('inventory_item_id')->unique()->values();
         $inventoryItems = $this->preloadInventoryItems((string) $transfer->business_id, $itemIds);
         $balances = $this->preloadBalances([$fromOutlet->id], $itemIds);
+
+        $this->assertRawTransferItemsAvailable(
+            outlet: $fromOutlet,
+            itemsInput: $itemsInput,
+            inventoryItems: $inventoryItems,
+            balances: $balances,
+            prefix: "Stok {$fromOutlet->name} tidak mencukupi untuk mengirim mutasi transfer",
+        );
 
         $rowsToInsert = [];
 
@@ -1062,19 +1103,83 @@ class StockTransferService
      */
     protected function preloadBalances(array $outletIds, iterable $itemIds): Collection
     {
-        $oIds = array_values(array_unique(array_filter($outletIds)));
-        $iIds = collect($itemIds)->unique()->filter()->values();
+        return $this->stockAvailabilityService->lockMultipleOutletBalances($outletIds, $itemIds);
+    }
 
-        if ($oIds === [] || $iIds->isEmpty()) {
-            return collect();
+    /**
+     * @param  iterable<int, StockTransferItem>  $items
+     * @param  Collection<string, InventoryBalance>  $balances
+     */
+    protected function assertTransferItemsAvailable(
+        Outlet $outlet,
+        iterable $items,
+        Collection $balances,
+        string $prefix,
+    ): void {
+        $demands = [];
+        foreach ($items as $transferItem) {
+            $invItem = $transferItem->inventoryItem;
+            if (! $invItem) {
+                continue;
+            }
+            $demands[] = new StockDemandItem(
+                inventoryItemId: (string) $invItem->id,
+                qty: (float) $transferItem->qty,
+                name: (string) ($invItem->name ?? 'Barang'),
+                uomName: $invItem->uom?->name,
+                trackInventory: true,
+            );
         }
 
-        return InventoryBalance::query()
-            ->whereIn('outlet_id', $oIds)
-            ->whereIn('inventory_item_id', $iIds)
-            ->lockForUpdate()
-            ->get()
-            ->keyBy(fn (InventoryBalance $b) => $this->balanceKey($b->outlet_id, $b->inventory_item_id));
+        if ($demands !== []) {
+            $this->stockAvailabilityService->assertAvailable(
+                outlet: $outlet,
+                demands: $demands,
+                lock: true,
+                preloadedBalances: $balances,
+                respectNegativeSetting: true,
+                errorPrefix: $prefix,
+            );
+        }
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $itemsInput
+     * @param  Collection<string, InventoryItem>  $inventoryItems
+     * @param  Collection<string, InventoryBalance>  $balances
+     */
+    protected function assertRawTransferItemsAvailable(
+        Outlet $outlet,
+        array $itemsInput,
+        Collection $inventoryItems,
+        Collection $balances,
+        string $prefix,
+    ): void {
+        $demands = [];
+        foreach ($itemsInput as $itemData) {
+            $invItem = $inventoryItems->get($itemData['inventory_item_id']);
+            if (! $invItem) {
+                throw new \InvalidArgumentException('Item inventori tidak valid.');
+            }
+            $demands[] = new StockDemandItem(
+                inventoryItemId: (string) $invItem->id,
+                qty: (float) $itemData['qty'],
+                name: (string) ($invItem->name ?? 'Barang'),
+                uomName: $invItem->uom?->name,
+                trackInventory: true,
+            );
+        }
+
+        if ($demands !== []) {
+            $this->stockAvailabilityService->assertAvailable(
+                outlet: $outlet,
+                demands: $demands,
+                lock: true,
+                preloadedBalances: $balances,
+                respectNegativeSetting: true,
+                errorPrefix: $prefix,
+            );
+        }
     }
 
     protected function balanceKey(string $outletId, string $inventoryItemId): string

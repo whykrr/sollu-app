@@ -252,11 +252,10 @@ class PosDeviceLifecycleTest extends TestCase
             'value' => 'true',
         ]);
 
-        $this->assertDatabaseHas('outlet_settings', [
+        $this->assertDatabaseMissing('outlet_settings', [
             'outlet_id' => $this->outlet->id,
             'category' => 'sales',
             'key' => 'allow_negative_stock',
-            'value' => 'true',
         ]);
     }
 

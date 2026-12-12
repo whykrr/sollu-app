@@ -210,13 +210,11 @@ class OutletProvisioningService
         $defaultTnc = "1. Pembayaran dilakukan sesuai tanggal jatuh tempo yang tertera pada faktur.\n2. Pembayaran via transfer ditujukan ke rekening resmi yang tertera.\n3. Barang yang sudah diterima dalam kondisi baik tidak dapat dikembalikan tanpa persetujuan tertulis.";
 
         $defaults = [
-            ['category' => 'sales', 'key' => 'allow_negative_stock', 'value' => true],
             ['category' => 'sales_invoice', 'key' => 'invoice_prefix', 'value' => 'INV'],
             ['category' => 'sales_invoice', 'key' => 'invoice_number_format', 'value' => '{PREFIX}/{YYYY}/{MM}/{OUTLET}/{SEQ:4}'],
             ['category' => 'sales_invoice', 'key' => 'invoice_reset_period', 'value' => 'monthly'],
             ['category' => 'sales_invoice', 'key' => 'default_due_days', 'value' => 14],
             ['category' => 'sales_invoice', 'key' => 'require_customer', 'value' => true],
-            ['category' => 'sales_invoice', 'key' => 'allow_negative_stock', 'value' => false],
             ['category' => 'sales_invoice', 'key' => 'allow_custom_price', 'value' => true],
             ['category' => 'sales_invoice', 'key' => 'allow_below_cogs_with_approval', 'value' => true],
             ['category' => 'sales_invoice', 'key' => 'default_tax_mode', 'value' => 'exclusive'],

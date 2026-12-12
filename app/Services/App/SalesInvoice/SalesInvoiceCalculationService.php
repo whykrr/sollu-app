@@ -4,16 +4,24 @@ declare(strict_types=1);
 
 namespace App\Services\App\SalesInvoice;
 
+use App\DTOs\Inventory\StockDemandItem;
+use App\DTOs\Inventory\StockShortage;
 use App\Enums\SalesInvoiceTaxModeEnum;
+use App\Exceptions\Transaction\InsufficientStockException;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Outlet;
+use App\Services\App\Inventory\StockAvailabilityService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class SalesInvoiceCalculationService
 {
+    public function __construct(
+        private readonly StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
+    ) {}
+
     /**
      * Prefetch products, product items, prices, and inventory balances in bounded O(1) queries.
      * Uses flat DB query for inventory_items + inventory_balances to bypass InventoryItem::$with recursion.
@@ -50,7 +58,7 @@ class SalesInvoiceCalculationService
             : ProductItem::query()
                 ->where('business_id', $outlet->business_id)
                 ->whereIn('id', $productItemIds)
-                ->select(['id', 'product_id', 'uom_id', 'name', 'sku', 'variant_combination', 'sellable', 'is_active'])
+                ->select(['id', 'product_id', 'uom_id', 'name', 'sku', 'variant_combination', 'track_inventory', 'sellable', 'is_active'])
                 ->with([
                     'uom:id,name',
                 ])
@@ -69,6 +77,8 @@ class SalesInvoiceCalculationService
                 })
                 ->where('ii.business_id', $outlet->business_id)
                 ->where('ii.is_active', true)
+                ->where('pi.is_active', true)
+                ->whereNull('pi.deleted_at')
                 ->where(function ($q) use ($explicitInvIds, $productItemIds, $productIds) {
                     if (! empty($explicitInvIds)) {
                         $q->orWhereIn('ii.id', $explicitInvIds);
@@ -124,7 +134,7 @@ class SalesInvoiceCalculationService
         $resolvedItems = [];
         $subtotal = 0.0;
         $hasBelowCogs = false;
-        $stockShortages = [];
+        $stockDemands = [];
 
         foreach ($rawItems as $index => $row) {
             $productId = (string) ($row['product_id'] ?? '');
@@ -182,22 +192,26 @@ class SalesInvoiceCalculationService
                 $hasBelowCogs = true;
             }
 
-            $tracksInventory = (bool) ($product->track_inventory && ! $product->has_recipe && ($product->product_type?->value ?? $product->product_type) !== 'service');
-            if ($tracksInventory && $inventoryItemId) {
-                $availableStock = (float) ($invRecord?->current_stock ?? 0.0);
-                if ($availableStock < $qty) {
-                    $displayLabel = $productItem ? "{$product->name} - {$productItem->name}" : $product->name;
-                    $stockShortages[] = [
-                        'name' => $displayLabel,
-                        'available' => $availableStock,
-                        'requested' => $qty,
-                    ];
-                }
-            }
-
             $displayName = $productItem && $productItem->name && $productItem->name !== $product->name
                 ? "{$product->name} - {$productItem->name}"
                 : $product->name;
+
+            $productType = $product->product_type?->value ?? (string) $product->product_type;
+            $tracksInventory = (bool) (
+                $product->track_inventory
+                && ($productItem ? (bool) $productItem->track_inventory : true)
+                && ! $product->has_recipe
+                && ! in_array($productType, ['service', 'bundle'], true)
+            );
+            if ($tracksInventory && $inventoryItemId) {
+                $stockDemands[] = new StockDemandItem(
+                    inventoryItemId: $inventoryItemId,
+                    qty: $qty,
+                    name: $displayName,
+                    uomName: $productItem?->uom?->name,
+                    trackInventory: true,
+                );
+            }
 
             $resolvedItems[] = [
                 'product_id' => $product->id,
@@ -222,15 +236,28 @@ class SalesInvoiceCalculationService
             ];
         }
 
-        if ($validateStockNow && ! $settings['allow_negative_stock'] && ! empty($stockShortages)) {
-            $messages = array_map(
-                fn (array $s) => "{$s['name']} (tersedia: ".rtrim(rtrim(number_format((float) $s['available'], 4, ',', '.'), '0'), ',').', diminta: '.rtrim(rtrim(number_format((float) $s['requested'], 4, ',', '.'), '0'), ',').')',
-                $stockShortages
-            );
+        $stockCheck = $this->stockAvailabilityService->check(
+            outlet: $outlet,
+            demands: $stockDemands,
+            lock: false,
+            preloadedBalances: $invByInventoryItemId,
+            respectNegativeSetting: false,
+        );
 
-            throw ValidationException::withMessages([
-                'items' => 'Stok tidak mencukupi untuk menerbitkan faktur: '.implode('; ', $messages).'.',
-            ]);
+        $stockShortages = array_map(
+            static fn (StockShortage $s): array => [
+                'name' => $s->name,
+                'available' => $s->available,
+                'requested' => $s->requested,
+            ],
+            $stockCheck->shortages
+        );
+
+        if ($validateStockNow && ! $settings['allow_negative_stock'] && $stockCheck->hasShortages()) {
+            throw InsufficientStockException::forShortages(
+                shortages: $stockCheck->shortages,
+                prefix: 'Stok tidak mencukupi untuk menerbitkan faktur',
+            );
         }
 
         // Document-level discount

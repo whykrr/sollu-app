@@ -10,6 +10,8 @@ use App\Models\Inventory\InventoryMovement;
 use App\Models\Outlet;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 class InventoryCostingService
@@ -45,17 +47,8 @@ class InventoryCostingService
             $user,
             $preloadedBalance
         ) {
-            // 1. Ambil atau inisialisasi saldo stok berjalan
-            $balance = $preloadedBalance ?? InventoryBalance::firstOrCreate([
-                'business_id' => $business->id,
-                'outlet_id' => $outlet->id,
-                'inventory_item_id' => $item->id,
-            ], [
-                'current_stock' => 0,
-                'average_cost' => $unitCost,
-                'last_cost' => $unitCost,
-                'total_value' => 0,
-            ]);
+            // 1. Ambil atau inisialisasi saldo stok berjalan secara atomik (row-locked)
+            $balance = $this->resolveLockedBalance($business, $outlet, $item, $unitCost, $preloadedBalance);
 
             $stockBefore = (float) $balance->current_stock;
             $stockAfter = $stockBefore + $qty;
@@ -126,16 +119,7 @@ class InventoryCostingService
             $user,
             $preloadedBalance
         ) {
-            $balance = $preloadedBalance ?? InventoryBalance::firstOrCreate([
-                'business_id' => $business->id,
-                'outlet_id' => $outlet->id,
-                'inventory_item_id' => $item->id,
-            ], [
-                'current_stock' => 0,
-                'average_cost' => 0,
-                'last_cost' => 0,
-                'total_value' => 0,
-            ]);
+            $balance = $this->resolveLockedBalance($business, $outlet, $item, 0.0, $preloadedBalance);
 
             $stockBefore = (float) $balance->current_stock;
             $stockAfter = $stockBefore - $qty;
@@ -296,5 +280,48 @@ class InventoryCostingService
         }
 
         return ($currentTotalValue + $incomingTotalValue) / $newTotalStock;
+    }
+
+    /**
+     * Ambil atau buat row InventoryBalance dengan row lock (FOR UPDATE) yang aman terhadap race condition & Postgres savepoint.
+     */
+    protected function resolveLockedBalance(
+        Business $business,
+        Outlet $outlet,
+        InventoryItem $item,
+        float $defaultCost,
+        ?InventoryBalance $preloadedBalance = null,
+    ): InventoryBalance {
+        if ($preloadedBalance !== null) {
+            return $preloadedBalance;
+        }
+
+        $existing = InventoryBalance::query()
+            ->where('outlet_id', $outlet->id)
+            ->where('inventory_item_id', $item->id)
+            ->lockForUpdate()
+            ->first();
+
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        try {
+            return DB::transaction(static fn (): InventoryBalance => InventoryBalance::create([
+                'business_id' => $business->id,
+                'outlet_id' => $outlet->id,
+                'inventory_item_id' => $item->id,
+                'current_stock' => 0,
+                'average_cost' => $defaultCost,
+                'last_cost' => $defaultCost,
+                'total_value' => 0,
+            ]));
+        } catch (UniqueConstraintViolationException|QueryException) {
+            return InventoryBalance::query()
+                ->where('outlet_id', $outlet->id)
+                ->where('inventory_item_id', $item->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+        }
     }
 }

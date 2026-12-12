@@ -6,6 +6,7 @@ namespace App\Services\App\Transaction;
 
 use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Contracts\Transaction\TransactionChannelDriverInterface;
+use App\DTOs\Inventory\StockDemandItem;
 use App\DTOs\Transaction\CalculatedTransactionDTO;
 use App\DTOs\Transaction\CreateTransactionDTO;
 use App\DTOs\Transaction\CreateTransactionItemDTO;
@@ -15,6 +16,7 @@ use App\Enums\SalesChannelEnum;
 use App\Enums\TransactionPaymentStatus;
 use App\Enums\TransactionStatus;
 use App\Enums\TransactionTypeEnum;
+use App\Exceptions\Transaction\InsufficientStockException;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
@@ -25,12 +27,12 @@ use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Outlet;
 use App\Models\OutletDevice;
-use App\Models\OutletSetting;
 use App\Models\Promotion\Promotion;
 use App\Models\Sales\Shift;
 use App\Models\Sales\Transaction;
 use App\Models\User;
 use App\Services\App\Inventory\InventoryCostingService;
+use App\Services\App\Inventory\StockAvailabilityService;
 use App\Services\App\Transaction\Drivers\PosChannelDriver;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
@@ -45,6 +47,7 @@ class TransactionService
         private readonly ?ActivityLoggerInterface $auditLogger = null,
         private readonly ?DynamicInvoiceNumberService $invoiceNumberService = null,
         private readonly ?TransactionSodService $sodService = null,
+        private readonly StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
     ) {}
 
     /**
@@ -274,36 +277,13 @@ class TransactionService
      */
     public function checkStockAvailability(array $items, Outlet $outlet, bool $isOffline = false): Collection
     {
-        $allowNegativeSetting = OutletSetting::where('outlet_id', $outlet->id)
-            ->where(function ($q) {
-                $q->where(function ($sq) {
-                    $sq->where('category', 'pos')->where('key', 'allow_negative_stock');
-                })->orWhere(function ($sq) {
-                    $sq->where('category', 'sales')->whereIn('key', ['allow_negative_stock', 'allow_negative_stock_b2b']);
-                });
-            })
-            ->pluck('value', 'key');
-
-        $isNegativeAllowed = false;
-        foreach (['allow_negative_stock_b2b', 'allow_negative_stock'] as $k) {
-            if (isset($allowNegativeSetting[$k])) {
-                $val = $allowNegativeSetting[$k];
-                $isNegativeAllowed = is_array($val) ? ($val[0] ?? false) : (bool) $val;
-                break;
-            }
-        }
-
         $invItemIds = array_values(array_unique(array_filter(array_column($items, 'inventory_item_id'))));
         if (empty($invItemIds)) {
             return collect();
         }
 
-        // Bulk lock and fetch balances in a single query
-        $balances = InventoryBalance::where('outlet_id', $outlet->id)
-            ->whereIn('inventory_item_id', $invItemIds)
-            ->lockForUpdate()
-            ->get()
-            ->keyBy('inventory_item_id');
+        // Bulk lock and fetch balances in deterministic sorted order (anti-deadlock)
+        $balances = $this->stockAvailabilityService->lockBalances($outlet, $invItemIds);
 
         $hasOfflineId = false;
         foreach ($items as $item) {
@@ -313,53 +293,68 @@ class TransactionService
             }
         }
 
-        if ($isOffline || $hasOfflineId || $isNegativeAllowed) {
+        if ($isOffline || $hasOfflineId || $outlet->isNegativeStockAllowed()) {
             return $balances;
         }
 
+        $demands = [];
         foreach ($items as $item) {
             $invId = $item['inventory_item_id'] ?? null;
             if (empty($invId)) {
                 continue;
             }
-
-            // Jika item dalam payload secara eksplisit menyatakan track_inventory === false, lewati
             if (isset($item['track_inventory']) && $item['track_inventory'] === false) {
                 continue;
             }
 
-            $balance = $balances->get($invId);
-            $currentStock = $balance ? (float) $balance->current_stock : 0.0;
-            $qty = (float) ($item['qty_deducted'] ?? $item['qty'] ?? 1);
+            $demands[] = new StockDemandItem(
+                inventoryItemId: (string) $invId,
+                qty: (float) ($item['qty_deducted'] ?? $item['qty'] ?? 1),
+                name: (string) ($item['product_name'] ?? 'Item'),
+                uomName: $item['uom_name'] ?? null,
+                trackInventory: true,
+            );
+        }
 
-            if ($currentStock < $qty) {
-                // Pastikan item benar-benar dilacak sebelum melempar exception
-                $isTracked = DB::table('inventory_items')
-                    ->leftJoin('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
-                    ->leftJoin('products', 'product_items.product_id', '=', 'products.id')
-                    ->where('inventory_items.id', $invId)
-                    ->where('inventory_items.business_id', $outlet->business_id)
-                    ->where(function ($q) {
-                        $q->where(function ($sq) {
-                            $sq->whereNotNull('inventory_items.product_item_id')
-                                ->where('product_items.track_inventory', true)
-                                ->where(function ($psq) {
-                                    $psq->whereNull('products.product_type')
-                                        ->orWhere('products.product_type', '!=', 'service');
-                                });
-                        })->orWhere(function ($sq) {
-                            $sq->whereNull('inventory_items.product_item_id')
-                                ->where('inventory_items.is_active', true);
-                        });
-                    })
-                    ->exists();
+        $checkResult = $this->stockAvailabilityService->check(
+            outlet: $outlet,
+            demands: $demands,
+            lock: true,
+            preloadedBalances: $balances,
+            respectNegativeSetting: false,
+        );
 
-                if (! $isTracked) {
-                    continue;
-                }
+        if ($checkResult->hasShortages()) {
+            $shortageIds = array_map(static fn ($s): string => $s->inventoryItemId, $checkResult->shortages);
 
-                $productName = $item['product_name'] ?? 'Item';
-                throw new InvalidArgumentException("Stok {$productName} tidak mencukupi. Sisa stok: {$currentStock}");
+            $trackedMap = DB::table('inventory_items')
+                ->leftJoin('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
+                ->leftJoin('products', 'product_items.product_id', '=', 'products.id')
+                ->whereIn('inventory_items.id', $shortageIds)
+                ->where('inventory_items.business_id', $outlet->business_id)
+                ->where(function ($q) {
+                    $q->where(function ($sq) {
+                        $sq->whereNotNull('inventory_items.product_item_id')
+                            ->where('product_items.track_inventory', true)
+                            ->where(function ($psq) {
+                                $psq->whereNull('products.product_type')
+                                    ->orWhere('products.product_type', '!=', 'service');
+                            });
+                    })->orWhere(function ($sq) {
+                        $sq->whereNull('inventory_items.product_item_id')
+                            ->where('inventory_items.is_active', true);
+                    });
+                })
+                ->pluck('inventory_items.id')
+                ->flip();
+
+            $realShortages = array_values(array_filter(
+                $checkResult->shortages,
+                static fn ($s): bool => $trackedMap->has($s->inventoryItemId)
+            ));
+
+            if ($realShortages !== []) {
+                throw InsufficientStockException::forShortages($realShortages);
             }
         }
 

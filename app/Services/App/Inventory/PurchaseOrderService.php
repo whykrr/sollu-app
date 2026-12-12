@@ -2,11 +2,11 @@
 
 namespace App\Services\App\Inventory;
 
+use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PurchaseOrderStatus;
-use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\User;
@@ -21,7 +21,8 @@ class PurchaseOrderService
     public function __construct(
         protected ActivityLogService $activityLogService,
         protected InventoryCostingService $costingService,
-        ?InventorySodService $sodService = null
+        ?InventorySodService $sodService = null,
+        protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
     ) {
         $this->sodService = $sodService ?? app(InventorySodService::class);
     }
@@ -391,24 +392,27 @@ class PurchaseOrderService
                 $outlet = $po->outlet;
                 $business = $outlet?->business ?? $voider->business;
 
-                if (! $outlet->isNegativeStockAllowed()) {
-                    foreach ($po->items as $poItem) {
-                        $qtyToReverse = (float) $poItem->converted_qty;
-                        if ($qtyToReverse > 0) {
-                            $balance = InventoryBalance::query()
-                                ->where('outlet_id', $outlet->id)
-                                ->where('inventory_item_id', $poItem->inventory_item_id)
-                                ->first();
-
-                            $currentStock = (float) ($balance?->current_stock ?? 0);
-                            if ($currentStock < $qtyToReverse - 0.0001) {
-                                $itemName = $poItem->inventoryItem?->name ?? 'Barang';
-                                $unitName = $poItem->inventoryItem?->uom?->name ?? 'unit';
-                                throw new \DomainException("Penerimaan PO tidak dapat dibatalkan karena stok fisik {$itemName} saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$qtyToReverse} {$unitName} (sebagian barang telah terjual).");
-                            }
-                        }
+                $voidDemands = [];
+                foreach ($po->items as $poItem) {
+                    $qtyToReverse = (float) $poItem->converted_qty;
+                    if ($qtyToReverse > 0 && $poItem->inventory_item_id) {
+                        $voidDemands[] = new StockDemandItem(
+                            inventoryItemId: (string) $poItem->inventory_item_id,
+                            qty: $qtyToReverse,
+                            name: (string) ($poItem->inventoryItem?->name ?? 'Barang'),
+                            uomName: $poItem->inventoryItem?->uom?->name,
+                            trackInventory: true,
+                        );
                     }
                 }
+
+                $lockedBalances = $this->stockAvailabilityService->assertAvailable(
+                    outlet: $outlet,
+                    demands: $voidDemands,
+                    lock: true,
+                    respectNegativeSetting: true,
+                    errorPrefix: 'Penerimaan PO tidak dapat dibatalkan karena stok fisik tidak mencukupi',
+                );
 
                 foreach ($po->items as $poItem) {
                     if ($poItem->converted_qty > 0) {
@@ -420,7 +424,8 @@ class PurchaseOrderService
                             movementType: InventoryMovementType::PurchaseVoid,
                             reference: $po,
                             description: 'Void penerimaan barang dari PO: '.$po->po_number.($reason ? ' - Alasan: '.$reason : ''),
-                            user: $voider
+                            user: $voider,
+                            preloadedBalance: $lockedBalances->get($poItem->inventory_item_id),
                         );
                     }
                 }

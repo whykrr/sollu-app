@@ -12,6 +12,7 @@ use App\Helpers\SummaryUser;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Settings\UpdateInventoryConversionSettingRequest;
 use App\Http\Requests\App\Settings\UpdateInventorySodSettingRequest;
+use App\Http\Requests\App\Settings\UpdateInventoryStockSettingRequest;
 use App\Http\Requests\App\Settings\UpdateInventoryTransferSettingRequest;
 use App\Models\Business;
 use App\Services\App\Inventory\InventorySodService;
@@ -38,11 +39,51 @@ class InventorySettingController extends Controller
         $activeOutletsCount = $business->outlets()->where('is_active', true)->count();
 
         return Inertia::render('Settings/Inventory/Index', [
+            'stockSettings' => $business->getInventoryStockSettings(),
             'sodSettings' => $business->getInventorySodSettings(),
             'conversionSettings' => $business->getInventoryConversionSettings(),
             'transferSettings' => $business->getInventoryTransferSettings(),
             'activeOutletsCount' => $activeOutletsCount,
         ]);
+    }
+
+    public function updateStock(UpdateInventoryStockSettingRequest $request): RedirectResponse
+    {
+        $validated = $request->validated();
+
+        /** @var Business $business */
+        $business = Auth::user()->business;
+
+        $settings = $business->settings ?? [];
+        $oldStock = $settings['inventory'] ?? [];
+
+        $settings['inventory'] = [
+            ...$oldStock,
+            'allow_negative_stock' => (bool) $validated['allow_negative_stock'],
+        ];
+
+        $business->settings = $settings;
+        $business->save();
+
+        $this->auditLogger->log(
+            module: AuditModuleEnum::SETTINGS->value,
+            action: 'inventory_settings.stock_updated',
+            description: 'Memperbarui kebijakan stok negatif (minus) persediaan',
+            subject: $business,
+            causer: $request->user(),
+            businessId: $business->id,
+            properties: [
+                'old' => $oldStock,
+                'new' => $settings['inventory'],
+            ]
+        );
+
+        SummaryUser::cacheDelete($request->user()->id);
+
+        return redirect()->back()->with(
+            FlashDataVariable::SUCCESS->value,
+            ResourceMessage::UPDATE_SUCCESS
+        );
     }
 
     public function updateSod(UpdateInventorySodSettingRequest $request): RedirectResponse

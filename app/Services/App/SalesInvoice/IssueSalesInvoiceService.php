@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace App\Services\App\SalesInvoice;
 
 use App\Contracts\Audit\ActivityLoggerInterface;
+use App\Contracts\Inventory\InventoryDeductionServiceInterface;
+use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\AuditModuleEnum;
 use App\Enums\TransactionPaymentStatus;
 use App\Enums\TransactionStatus;
-use App\Events\Transaction\TransactionCompleted;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Outlet;
 use App\Models\Sales\Transaction;
 use App\Models\User;
+use App\Services\App\Inventory\StockAvailabilityService;
 use App\Services\App\Inventory\StockFreezeService;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -25,6 +28,8 @@ class IssueSalesInvoiceService
         private readonly RecordSalesInvoicePaymentService $paymentService,
         private readonly StockFreezeService $stockFreezeService,
         private readonly ActivityLoggerInterface $auditLogger,
+        private readonly InventoryDeductionServiceInterface $deductionService,
+        private readonly StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
     ) {}
 
     /**
@@ -57,7 +62,6 @@ class IssueSalesInvoiceService
                 actor: $actor,
                 initialPayment: $initialPayment,
                 approvedBy: $approvedBy,
-                preverifiedStock: false,
                 persistChanges: true,
                 loadRelations: $loadRelations,
             );
@@ -77,7 +81,6 @@ class IssueSalesInvoiceService
         User $actor,
         ?array $initialPayment = null,
         ?User $approvedBy = null,
-        bool $preverifiedStock = false,
         bool $persistChanges = true,
         bool $loadRelations = true,
     ): Transaction {
@@ -92,11 +95,16 @@ class IssueSalesInvoiceService
                     'status' => 'Hanya faktur berstatus Draf atau Menunggu Persetujuan yang dapat diterbitkan.',
                 ]);
             }
+        }
 
-            if (! $settings['allow_negative_stock'] && ! $preverifiedStock) {
-                $this->assertSufficientStock($locked, $outlet);
-            }
+        // Always lock balances in deterministic order inside DB::transaction() to prevent TOCTOU races & deadlocks
+        $lockedBalances = $this->lockAndVerifyStock(
+            transaction: $locked,
+            outlet: $outlet,
+            allowNegativeStock: (bool) $settings['allow_negative_stock'],
+        );
 
+        if ($persistChanges) {
             $currentNumber = (string) ($invoice?->invoice_number ?? '');
             $needsOfficialNumber = $currentNumber === '' || str_starts_with($currentNumber, 'DRF/');
 
@@ -145,8 +153,8 @@ class IssueSalesInvoiceService
             );
         }
 
-        // Dispatch stock deduction event (listener handles FIFO/Moving Avg deduction)
-        TransactionCompleted::dispatch($locked);
+        // Synchronously deduct stock and record InventoryMovement ledger inside the same atomic DB transaction
+        $this->deductionService->deductFromTransaction($locked, $actor, $lockedBalances);
 
         $this->auditLogger->log(
             module: AuditModuleEnum::POS->value,
@@ -168,25 +176,18 @@ class IssueSalesInvoiceService
             : $locked;
     }
 
-    private function assertSufficientStock(Transaction $transaction, Outlet $outlet): void
+    /**
+     * Lock relevant outlet inventory balances and validate sufficiency when negative stock is disallowed.
+     *
+     * @return Collection<string, InventoryBalance>
+     */
+    private function lockAndVerifyStock(Transaction $transaction, Outlet $outlet, bool $allowNegativeStock): Collection
     {
-        $inventoryItemIds = $transaction->items
-            ->pluck('inventory_item_id')
-            ->filter()
-            ->unique()
-            ->values()
-            ->all();
+        $transaction->loadMissing('items');
 
-        if (empty($inventoryItemIds)) {
-            return;
-        }
+        $demands = [];
+        $invItemIds = [];
 
-        $balances = InventoryBalance::query()
-            ->where('outlet_id', $outlet->id)
-            ->whereIn('inventory_item_id', $inventoryItemIds)
-            ->pluck('current_stock', 'inventory_item_id');
-
-        $shortages = [];
         foreach ($transaction->items as $item) {
             $meta = is_array($item->metadata) ? $item->metadata : [];
             if (isset($meta['track_inventory']) && ! $meta['track_inventory']) {
@@ -196,17 +197,34 @@ class IssueSalesInvoiceService
                 continue;
             }
 
-            $available = (float) ($balances[$item->inventory_item_id] ?? 0.0);
-            $requested = (float) $item->qty;
-            if ($available < $requested) {
-                $shortages[] = "{$item->product_name} (tersedia: ".rtrim(rtrim(number_format($available, 4, ',', '.'), '0'), ',').', diminta: '.rtrim(rtrim(number_format($requested, 4, ',', '.'), '0'), ',').')';
+            $invItemId = (string) $item->inventory_item_id;
+            $invItemIds[] = $invItemId;
+
+            if (! $allowNegativeStock) {
+                $demands[] = new StockDemandItem(
+                    inventoryItemId: $invItemId,
+                    qty: (float) $item->qty,
+                    name: (string) ($item->product_name ?: 'Item'),
+                    uomName: $item->uom_name,
+                    trackInventory: true,
+                );
             }
         }
 
-        if (! empty($shortages)) {
-            throw ValidationException::withMessages([
-                'items' => 'Stok tidak mencukupi untuk menerbitkan faktur: '.implode('; ', $shortages).'.',
-            ]);
+        if ($invItemIds === []) {
+            return collect();
         }
+
+        if (! $allowNegativeStock) {
+            return $this->stockAvailabilityService->assertAvailable(
+                outlet: $outlet,
+                demands: $demands,
+                lock: true,
+                respectNegativeSetting: false,
+                errorPrefix: 'Stok tidak mencukupi untuk menerbitkan faktur',
+            );
+        }
+
+        return $this->stockAvailabilityService->lockBalances($outlet, $invItemIds);
     }
 }

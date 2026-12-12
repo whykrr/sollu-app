@@ -165,6 +165,8 @@ class StockAdjustmentController extends Controller
             $service->approve($stock_adjustment, Auth::user());
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Penyesuaian stok berhasil disetujui.');
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -200,6 +202,8 @@ class StockAdjustmentController extends Controller
             $service->void($stock_adjustment, Auth::user(), $request->input('reason'));
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Penyesuaian stok berhasil dibatalkan.');
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }

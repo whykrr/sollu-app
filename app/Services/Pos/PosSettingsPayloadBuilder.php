@@ -140,8 +140,21 @@ class PosSettingsPayloadBuilder
             $enableSupervisorPin = filter_var($rawSupervisorPin, FILTER_VALIDATE_BOOLEAN);
         }
 
-        $allowNegativeRaw = $outletSettings->firstWhere('key', 'allow_negative_stock')?->value;
-        $allowNegativeStock = $allowNegativeRaw === null ? true : filter_var($allowNegativeRaw, FILTER_VALIDATE_BOOLEAN);
+        $centralNegative = $outlet->business?->isNegativeStockAllowed();
+        if ($centralNegative !== null) {
+            $allowNegativeStock = $centralNegative;
+        } else {
+            $allowNegativeRaw = $outletSettings->first(
+                fn ($s) => in_array($s->key ?? null, ['allow_sell_negative_stock', 'allow_negative_stock'], true)
+                    && in_array($s->category ?? null, ['pos', 'sales'], true)
+            )?->value ?? $outletSettings->firstWhere('key', 'allow_negative_stock')?->value;
+
+            $allowNegativeStock = $allowNegativeRaw === null
+                ? $outlet->isNegativeStockAllowed()
+                : (is_array($allowNegativeRaw)
+                    ? filter_var($allowNegativeRaw[0] ?? false, FILTER_VALIDATE_BOOLEAN)
+                    : filter_var($allowNegativeRaw, FILTER_VALIDATE_BOOLEAN));
+        }
 
         $retainedCashPolicyRaw = (string) ($outletSettings->where('category', 'pos')->firstWhere('key', 'retained_cash_policy')?->value ?? RetainedCashPolicyEnum::Zero->value);
         $retainedCashPolicy = in_array($retainedCashPolicyRaw, RetainedCashPolicyEnum::values(), true)

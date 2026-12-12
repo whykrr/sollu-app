@@ -11,6 +11,7 @@ use App\Enums\PurchaseOrderStatus;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
 use App\Enums\SubscriptionStatus;
+use App\Exceptions\Transaction\InsufficientStockException;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
@@ -28,7 +29,6 @@ use App\Services\App\Inventory\PurchaseReturnService;
 use App\Services\App\Inventory\StockAdjustmentService;
 use App\Services\App\Inventory\StockTransferService;
 use Database\Seeders\DatabaseSeeder;
-use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
@@ -150,6 +150,7 @@ class UniversalInventoryVoidTest extends TestCase
             'business_id' => $this->business->id,
             'is_root_user' => false,
         ]);
+        $this->user->outlets()->attach([$this->outletA->id, $this->outletB->id]);
 
         setPermissionsTeamId($this->business->id);
         $allPerms = Permission::all();
@@ -197,9 +198,9 @@ class UniversalInventoryVoidTest extends TestCase
             ->where('outlet_id', $this->outletA->id)
             ->update(['current_stock' => 2]);
 
-        // Attempting to void the receipt should throw DomainException
-        $this->expectException(DomainException::class);
-        $this->expectExceptionMessage('kurang dari kuantitas pembatalan');
+        // Attempting to void the receipt should throw InsufficientStockException (ValidationException 422)
+        $this->expectException(InsufficientStockException::class);
+        $this->expectExceptionMessage('tidak mencukupi');
 
         $grService->voidReceipt($receipt, $this->user, 'Salah catat');
     }
@@ -285,12 +286,12 @@ class UniversalInventoryVoidTest extends TestCase
             ->where('outlet_id', $this->outletA->id)
             ->update(['current_stock' => 2]);
 
-        // Outlet A has negative stock disallowed -> must throw DomainException
+        // Outlet A has negative stock disallowed -> must throw InsufficientStockException (ValidationException 422)
         try {
             $adjService->void($adj, $this->user, 'Batal adjustment');
             $this->fail('Harusnya gagal karena saldo tidak mencukupi');
-        } catch (DomainException $e) {
-            $this->assertStringContainsString('kurang dari kuantitas pembatalan', $e->getMessage());
+        } catch (InsufficientStockException $e) {
+            $this->assertStringContainsString('tidak mencukupi', $e->getMessage());
         }
 
         // Allow negative stock on Outlet A
@@ -354,8 +355,8 @@ class UniversalInventoryVoidTest extends TestCase
         try {
             $tfService->voidTransfer($transfer, ['void_reason' => 'Tolak void transfer'], $this->user);
             $this->fail('Harusnya gagal karena stok di Outlet B tidak cukup');
-        } catch (DomainException $e) {
-            $this->assertStringContainsString('kurang dari kuantitas pembatalan', $e->getMessage());
+        } catch (InsufficientStockException $e) {
+            $this->assertStringContainsString('tidak mencukupi', $e->getMessage());
         }
 
         // Re-enable negative stock on Outlet B

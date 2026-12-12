@@ -92,24 +92,29 @@
                     />
                 </label>
 
-                <label
-                    for="si_allow_negative_stock"
-                    class="flex items-center justify-between p-3 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50/80 transition-colors duration-200 ease-in-out"
+                <div
+                    class="flex items-start justify-between gap-3 p-3 border border-slate-200 rounded-lg bg-slate-50/70"
                 >
-                    <div class="pr-4">
-                        <div class="font-medium text-sm text-slate-700">
-                            Toleransi Stok Negatif (Stok Minus)
-                        </div>
-                        <div class="text-xs text-slate-500 mt-0.5">
-                            Izinkan penerbitan faktur meski stok gudang outlet belum mencukupi.
-                        </div>
+                    <div class="text-xs text-slate-600 leading-relaxed">
+                        <span class="font-semibold text-slate-700">
+                            Kebijakan Stok Negatif (Stok Minus)
+                        </span>
+                        diatur secara terpusat pada
+                        <Link
+                            :href="route('settings.inventory.index', { tab: 'stock' })"
+                            class="text-main font-semibold hover:underline"
+                        >
+                            Pengaturan Inventori → Kebijakan Stok
+                        </Link>
+                        .
                     </div>
-                    <Switch
-                        id="si_allow_negative_stock"
-                        v-model="form.sales_invoice.allow_negative_stock"
-                        size="md"
-                    />
-                </label>
+                    <span
+                        class="badge shrink-0 text-[10px] px-2 py-0.5 font-semibold"
+                        :class="settings?.allow_negative_stock ? 'badge-warning' : 'badge-success'"
+                    >
+                        {{ settings?.allow_negative_stock ? 'Diizinkan' : 'Anti-Minus' }}
+                    </span>
+                </div>
 
                 <label
                     for="si_allow_custom_price"
@@ -363,7 +368,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useForm } from '@inertiajs/vue3'
+import { Link, useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
     faCalendarAlt,
@@ -418,7 +423,6 @@ const buildPayload = s => ({
     invoice_reset_period: s?.invoice_reset_period || 'monthly',
     default_due_days: s?.default_due_days ?? 14,
     require_customer: s?.require_customer ?? true,
-    allow_negative_stock: s?.allow_negative_stock ?? false,
     allow_custom_price: s?.allow_custom_price ?? true,
     allow_below_cogs_with_approval: s?.allow_below_cogs_with_approval ?? true,
     default_tax_mode: s?.default_tax_mode || 'exclusive',

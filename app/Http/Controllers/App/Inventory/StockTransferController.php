@@ -27,6 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class StockTransferController extends Controller
 {
@@ -276,7 +277,7 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 $message
             );
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -341,7 +342,7 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 $message
             );
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -360,7 +361,7 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Draf mutasi stok berhasil dihapus.'
             );
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -393,7 +394,7 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 $message
             );
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -414,7 +415,7 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Mutasi stok berhasil ditolak.'
             );
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -433,7 +434,7 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Barang mutasi berhasil ditandai dalam perjalanan.'
             );
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -451,7 +452,7 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Barang mutasi telah diterima dan stok telah disesuaikan.'
             );
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
@@ -469,7 +470,7 @@ class StockTransferController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Mutasi stok berhasil dibatalkan (void).'
             );
-        } catch (AuthorizationException $e) {
+        } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());

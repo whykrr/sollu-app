@@ -2,6 +2,7 @@
 
 namespace App\Services\App\Inventory;
 
+use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryMovementType;
 use App\Enums\PurchaseOrderStatus;
@@ -18,7 +19,8 @@ class GoodsReceiptService
     public function __construct(
         protected ActivityLogService $activityLogService,
         protected InventoryCostingService $costingService,
-        protected InventorySodService $inventorySodService
+        protected InventorySodService $inventorySodService,
+        protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
     ) {}
 
     /**
@@ -211,25 +213,28 @@ class GoodsReceiptService
                 }
             }
 
-            // 2. Validasi ketersediaan stok fisik di outlet (Anti-Negative Stock Guard)
-            if (! $outlet->isNegativeStockAllowed()) {
-                foreach ($receipt->items as $receiptItem) {
-                    $qtyToReverse = (float) $receiptItem->received_inventory_qty;
-                    if ($qtyToReverse > 0) {
-                        $balance = InventoryBalance::query()
-                            ->where('outlet_id', $outlet->id)
-                            ->where('inventory_item_id', $receiptItem->inventory_item_id)
-                            ->first();
-
-                        $currentStock = (float) ($balance?->current_stock ?? 0);
-                        if ($currentStock < $qtyToReverse - 0.0001) {
-                            $itemName = $receiptItem->inventoryItem?->name ?? 'Barang';
-                            $unitName = $receiptItem->inventoryItem?->uom?->name ?? 'unit';
-                            throw new \DomainException("Penerimaan barang tidak dapat dibatalkan karena stok fisik {$itemName} saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$qtyToReverse} {$unitName} (sebagian barang telah terjual).");
-                        }
-                    }
+            // 2. Validasi ketersediaan stok fisik & row locking di outlet (Anti-Negative Stock Guard)
+            $voidDemands = [];
+            foreach ($receipt->items as $receiptItem) {
+                $qtyToReverse = (float) $receiptItem->received_inventory_qty;
+                if ($qtyToReverse > 0 && $receiptItem->inventory_item_id) {
+                    $voidDemands[] = new StockDemandItem(
+                        inventoryItemId: (string) $receiptItem->inventory_item_id,
+                        qty: $qtyToReverse,
+                        name: (string) ($receiptItem->inventoryItem?->name ?? 'Barang'),
+                        uomName: $receiptItem->inventoryItem?->uom?->name,
+                        trackInventory: true,
+                    );
                 }
             }
+
+            $lockedBalances = $this->stockAvailabilityService->assertAvailable(
+                outlet: $outlet,
+                demands: $voidDemands,
+                lock: true,
+                respectNegativeSetting: true,
+                errorPrefix: 'Penerimaan barang tidak dapat dibatalkan karena stok fisik tidak mencukupi',
+            );
 
             foreach ($receipt->items as $receiptItem) {
                 $qtyToReverse = (float) $receiptItem->received_inventory_qty;
@@ -244,7 +249,8 @@ class GoodsReceiptService
                         movementType: InventoryMovementType::PurchaseVoid,
                         reference: $receipt,
                         description: 'Void penerimaan barang '.$receipt->receipt_number.($reason ? ' - Alasan: '.$reason : ''),
-                        user: $voider
+                        user: $voider,
+                        preloadedBalance: $lockedBalances->get($receiptItem->inventory_item_id),
                     );
 
                     // 2. Kurangi kembali akumulasi qty_received pada baris PO

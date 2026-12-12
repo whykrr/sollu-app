@@ -35,6 +35,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class StockPurchasesController extends Controller
 {
@@ -349,6 +350,8 @@ class StockPurchasesController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Purchase Order berhasil disetujui dan berstatus Dipesan.'
             );
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -368,6 +371,8 @@ class StockPurchasesController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Pengajuan Purchase Order telah ditolak.'
             );
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -395,6 +400,8 @@ class StockPurchasesController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Purchase Order berhasil diproses menjadi pesanan.'
             );
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -454,6 +461,8 @@ class StockPurchasesController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Penerimaan barang berhasil dicatat.'
             );
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -475,6 +484,8 @@ class StockPurchasesController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Pembelian berhasil dibatalkan (void) dan seluruh stok telah disesuaikan.'
             );
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -496,6 +507,8 @@ class StockPurchasesController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Penerimaan barang berhasil dibatalkan dan stok telah disesuaikan.'
             );
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
@@ -530,6 +543,8 @@ class StockPurchasesController extends Controller
                 FlashDataVariable::SUCCESS->value,
                 'Retur pembelian berhasil dibatalkan dan stok telah dikembalikan.'
             );
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }

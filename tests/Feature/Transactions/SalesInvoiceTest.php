@@ -4,17 +4,21 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Transactions;
 
+use App\Contracts\Inventory\InventoryDeductionServiceInterface;
 use App\Enums\FeatureEnum;
+use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
 use App\Enums\SubscriptionStatus;
 use App\Enums\TransactionPaymentStatus;
 use App\Enums\TransactionStatus;
+use App\Events\Transaction\TransactionCompleted;
 use App\Jobs\Transactions\ExportSalesInvoicesJob;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
+use App\Models\Inventory\InventoryMovement;
 use App\Models\Master\Customer;
 use App\Models\Master\PaymentMethod;
 use App\Models\Master\Product;
@@ -31,6 +35,7 @@ use App\Services\App\SalesInvoice\SalesInvoiceSettingResolver;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -304,8 +309,29 @@ class SalesInvoiceTest extends TestCase
 
         $issueRes->assertOk();
         $this->assertSame(TransactionStatus::Completed->value, $issueRes->json('data.status'));
-        $this->assertStringStartsWith('INV/', (string) $issueRes->json('data.invoice.invoice_number'));
+        $invoiceNumber = (string) $issueRes->json('data.invoice.invoice_number');
+        $this->assertStringStartsWith('INV/', $invoiceNumber);
         $this->assertEquals(17.0, (float) InventoryBalance::where('outlet_id', $this->outlet->id)->value('current_stock'));
+
+        $saleMovement = InventoryMovement::query()
+            ->where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $this->inventoryItem->id)
+            ->where('reference_type', Transaction::class)
+            ->where('reference_id', $txId)
+            ->where('movement_type', InventoryMovementType::Sale)
+            ->first();
+
+        $this->assertNotNull($saleMovement);
+        $this->assertEquals(-3.0, (float) $saleMovement->qty_change);
+        $this->assertEquals(20.0, (float) $saleMovement->stock_before);
+        $this->assertEquals(17.0, (float) $saleMovement->stock_after);
+        $this->assertEquals(60000.0, (float) $saleMovement->unit_cost);
+        $this->assertSame($this->staff->id, $saleMovement->created_by);
+        $this->assertStringContainsString($invoiceNumber, (string) $saleMovement->description);
+
+        $issuedTx = Transaction::with('items')->findOrFail($txId);
+        $this->assertEquals(60000.0, (float) $issuedTx->items->first()->unit_cogs);
+        $this->assertEquals(180000.0, (float) $issuedTx->items->first()->cogs_amount);
 
         // 4. Record Partial Payment (DP 153,000 -> balance_due = 200,000)
         $dpRes = $this->actingAs($this->staff, 'business')
@@ -364,6 +390,21 @@ class SalesInvoiceTest extends TestCase
         $voidRes->assertOk();
         $this->assertSame(TransactionStatus::Void->value, $voidRes->json('data.status'));
         $this->assertEquals(20.0, (float) InventoryBalance::where('outlet_id', $this->outlet->id)->value('current_stock'));
+
+        $returnMovement = InventoryMovement::query()
+            ->where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $this->inventoryItem->id)
+            ->where('reference_type', Transaction::class)
+            ->where('reference_id', $txId)
+            ->where('movement_type', InventoryMovementType::SaleReturn)
+            ->first();
+
+        $this->assertNotNull($returnMovement);
+        $this->assertEquals(3.0, (float) $returnMovement->qty_change);
+        $this->assertEquals(17.0, (float) $returnMovement->stock_before);
+        $this->assertEquals(20.0, (float) $returnMovement->stock_after);
+        $this->assertSame($this->staff->id, $returnMovement->created_by);
+        $this->assertStringContainsString($invoiceNumber, (string) $returnMovement->description);
     }
 
     public function test_inclusive_tax_calculation_and_negative_stock_guard(): void
@@ -388,11 +429,14 @@ class SalesInvoiceTest extends TestCase
             ])
             ->assertStatus(422);
 
-        // Enable allow_negative_stock in settings
-        OutletSetting::updateOrCreate(
-            ['outlet_id' => $this->outlet->id, 'category' => 'sales_invoice', 'key' => 'allow_negative_stock'],
-            ['value' => true]
-        );
+        // Enable allow_negative_stock in centralized inventory settings
+        $this->business->update([
+            'settings' => [
+                ...($this->business->settings ?? []),
+                'inventory' => ['allow_negative_stock' => true],
+            ],
+        ]);
+        $this->outlet->unsetRelation('business');
         SalesInvoiceSettingResolver::clearCache($this->outlet->id);
 
         $res = $this->actingAs($this->staff, 'business')
@@ -616,5 +660,120 @@ class SalesInvoiceTest extends TestCase
         $directIssueRes->assertRedirect("http://{$this->appDomain}/transactions/invoices");
         $this->assertEquals(18.0, (float) InventoryBalance::where('outlet_id', $this->outlet->id)->value('current_stock'));
         $this->assertLessThanOrEqual(26, count($issueQueries), 'Expected <= 26 queries for direct POST /issue (including sync listener). Actual: '.count($issueQueries));
+    }
+
+    public function test_direct_issue_deducts_stock_synchronously_without_queue_and_is_idempotent(): void
+    {
+        Event::fake([TransactionCompleted::class]);
+        Queue::fake();
+
+        $res = $this->actingAs($this->staff, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices", [
+                'outlet_id' => $this->outlet->id,
+                'customer_id' => $this->customer->id,
+                'action' => 'issue',
+                'items' => [
+                    [
+                        'product_id' => $this->product->id,
+                        'product_item_id' => $this->productItem->id,
+                        'inventory_item_id' => $this->inventoryItem->id,
+                        'qty' => 4,
+                        'price' => 100000,
+                    ],
+                ],
+            ]);
+
+        $res->assertCreated();
+        $txId = (string) $res->json('data.id');
+        $invoiceNumber = (string) $res->json('data.invoice.invoice_number');
+
+        Event::assertNotDispatched(TransactionCompleted::class);
+
+        $this->assertEquals(16.0, (float) InventoryBalance::where('outlet_id', $this->outlet->id)->value('current_stock'));
+        $this->assertSame(1, InventoryMovement::where('reference_type', Transaction::class)
+            ->where('reference_id', $txId)
+            ->where('movement_type', InventoryMovementType::Sale)
+            ->count());
+
+        // Calling deduction again for the same transaction must be a no-op (idempotent)
+        $tx = Transaction::with(['outlet.business', 'invoice', 'items'])->findOrFail($txId);
+        $deductionService = app(InventoryDeductionServiceInterface::class);
+        $deductionService->deductFromTransaction($tx, $this->staff);
+
+        $this->assertEquals(16.0, (float) InventoryBalance::where('outlet_id', $this->outlet->id)->value('current_stock'));
+        $this->assertSame(1, InventoryMovement::where('reference_type', Transaction::class)
+            ->where('reference_id', $txId)
+            ->where('movement_type', InventoryMovementType::Sale)
+            ->count());
+
+        // Voiding restores once and calling restoreFromTransaction again must also be idempotent
+        $this->actingAs($this->staff, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices/{$txId}/void", [
+                'reason' => 'Batal uji idempotensi',
+            ])
+            ->assertOk();
+
+        $deductionService->restoreFromTransaction($tx->fresh(), $this->staff);
+
+        $this->assertEquals(20.0, (float) InventoryBalance::where('outlet_id', $this->outlet->id)->value('current_stock'));
+        $returnMovement = InventoryMovement::where('reference_type', Transaction::class)
+            ->where('reference_id', $txId)
+            ->where('movement_type', InventoryMovementType::SaleReturn)
+            ->first();
+
+        $this->assertNotNull($returnMovement);
+        $this->assertSame(1, InventoryMovement::where('reference_type', Transaction::class)
+            ->where('reference_id', $txId)
+            ->where('movement_type', InventoryMovementType::SaleReturn)
+            ->count());
+        $this->assertStringContainsString($invoiceNumber, (string) $returnMovement->description);
+    }
+
+    public function test_untracked_variant_product_item_skips_stock_validation_and_deduction(): void
+    {
+        $untrackedItem = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $this->product->id,
+            'uom_id' => $this->productItem->uom_id,
+            'item_type' => 'variant_sku',
+            'name' => 'Kopi Non-Stok',
+            'sku' => 'KOP-NON-STOK',
+            'track_inventory' => false,
+            'is_active' => true,
+            'sellable' => true,
+            'is_show' => true,
+        ]);
+
+        $untrackedInv = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $untrackedItem->id,
+            'uom_id' => $this->productItem->uom_id,
+            'name' => 'Kopi Non-Stok',
+            'is_active' => true,
+        ]);
+
+        // No InventoryBalance exists for $untrackedInv, yet issuing must succeed without creating any movement
+        $res = $this->actingAs($this->staff, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices", [
+                'outlet_id' => $this->outlet->id,
+                'customer_id' => $this->customer->id,
+                'action' => 'issue',
+                'items' => [
+                    [
+                        'product_id' => $this->product->id,
+                        'product_item_id' => $untrackedItem->id,
+                        'inventory_item_id' => $untrackedInv->id,
+                        'qty' => 5,
+                        'price' => 100000,
+                    ],
+                ],
+            ]);
+
+        $res->assertCreated();
+        $txId = (string) $res->json('data.id');
+        $this->assertFalse((bool) Transaction::with('items')->findOrFail($txId)->items->first()->metadata['track_inventory']);
+        $this->assertSame(0, InventoryMovement::where('reference_type', Transaction::class)
+            ->where('reference_id', $txId)
+            ->count());
     }
 }

@@ -53,7 +53,10 @@ class SalesInvoiceSettingResolver
     public function resolve(Outlet $outlet): array
     {
         if (isset(static::$cache[$outlet->id])) {
-            return static::$cache[$outlet->id];
+            $cached = static::$cache[$outlet->id];
+            $cached['allow_negative_stock'] = $outlet->isNegativeStockAllowed();
+
+            return $cached;
         }
 
         $defaults = [
@@ -62,7 +65,7 @@ class SalesInvoiceSettingResolver
             'invoice_reset_period' => 'monthly',
             'default_due_days' => 14,
             'require_customer' => true,
-            'allow_negative_stock' => false,
+            'allow_negative_stock' => $outlet->isNegativeStockAllowed(),
             'allow_custom_price' => true,
             'allow_below_cogs_with_approval' => true,
             'default_tax_mode' => SalesInvoiceTaxModeEnum::Exclusive->value,
@@ -84,7 +87,6 @@ class SalesInvoiceSettingResolver
 
         $booleanKeys = [
             'require_customer',
-            'allow_negative_stock',
             'allow_custom_price',
             'allow_below_cogs_with_approval',
             'auto_apply_outlet_tax',
@@ -100,7 +102,7 @@ class SalesInvoiceSettingResolver
                 continue;
             }
 
-            if ($setting->category !== 'sales_invoice') {
+            if ($setting->category !== 'sales_invoice' || $setting->key === 'allow_negative_stock') {
                 continue;
             }
 

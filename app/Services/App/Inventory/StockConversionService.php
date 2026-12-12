@@ -2,6 +2,7 @@
 
 namespace App\Services\App\Inventory;
 
+use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\StockConversionAllocationMethod;
@@ -32,7 +33,8 @@ class StockConversionService
         protected StockFreezeService $stockFreezeService,
         protected InventoryCostingService $costingService,
         protected InventorySodService $inventorySodService,
-        protected StockConversionTemplateService $templateService
+        protected StockConversionTemplateService $templateService,
+        protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
     ) {}
 
     /**
@@ -701,23 +703,29 @@ class StockConversionService
                         $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
                     }
 
-                    if (! $toOutlet->isNegativeStockAllowed()) {
-                        $cumulativeReversalQty = [];
-
-                        foreach ($conversion->items as $item) {
-                            $qtyReceived = (float) $item->qty_received;
-                            if ($qtyReceived > 0) {
-                                $targetId = $item->target_inventory_item_id;
-                                $cumulativeReversalQty[$targetId] = ($cumulativeReversalQty[$targetId] ?? 0.0) + $qtyReceived;
-                                $currentStock = (float) ($targetBalances->get($targetId)?->current_stock ?? 0);
-
-                                if ($currentStock < $cumulativeReversalQty[$targetId] - 0.0001) {
-                                    $name = $item->targetInventoryItem?->name ?? 'Barang';
-                                    $unitName = $item->targetInventoryItem?->uom?->name ?? 'unit';
-                                    throw new \DomainException("Konversi stok tidak dapat dibatalkan karena stok fisik {$name} di {$toOutlet->name} saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$cumulativeReversalQty[$targetId]} {$unitName} (sebagian barang telah terjual).");
-                                }
-                            }
+                    $voidDemands = [];
+                    foreach ($conversion->items as $item) {
+                        $qtyReceived = (float) $item->qty_received;
+                        if ($qtyReceived > 0 && $item->target_inventory_item_id) {
+                            $voidDemands[] = new StockDemandItem(
+                                inventoryItemId: (string) $item->target_inventory_item_id,
+                                qty: $qtyReceived,
+                                name: (string) ($item->targetInventoryItem?->name ?? 'Barang'),
+                                uomName: $item->targetInventoryItem?->uom?->name,
+                                trackInventory: true,
+                            );
                         }
+                    }
+
+                    if ($voidDemands !== []) {
+                        $this->stockAvailabilityService->assertAvailable(
+                            outlet: $toOutlet,
+                            demands: $voidDemands,
+                            lock: true,
+                            preloadedBalances: $targetBalances,
+                            respectNegativeSetting: true,
+                            errorPrefix: "Konversi stok tidak dapat dibatalkan karena stok fisik di {$toOutlet->name} tidak mencukupi",
+                        );
                     }
 
                     foreach ($conversion->items as $item) {
@@ -769,23 +777,29 @@ class StockConversionService
                         $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
                     }
 
-                    if (! $toOutlet->isNegativeStockAllowed()) {
-                        $cumulativeReversalQty = [];
-
-                        foreach ($targetLines as $line) {
-                            $qtyReceived = (float) $line->qty_received;
-                            if ($qtyReceived > 0) {
-                                $targetId = $line->inventory_item_id;
-                                $cumulativeReversalQty[$targetId] = ($cumulativeReversalQty[$targetId] ?? 0.0) + $qtyReceived;
-                                $currentStock = (float) ($targetBalances->get($targetId)?->current_stock ?? 0);
-
-                                if ($currentStock < $cumulativeReversalQty[$targetId] - 0.0001) {
-                                    $name = $line->inventoryItem?->name ?? 'Barang';
-                                    $unitName = $line->inventoryItem?->uom?->name ?? 'unit';
-                                    throw new \DomainException("Konversi stok tidak dapat dibatalkan karena stok fisik {$name} di {$toOutlet->name} saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$cumulativeReversalQty[$targetId]} {$unitName} (sebagian barang telah terjual).");
-                                }
-                            }
+                    $voidDemands = [];
+                    foreach ($targetLines as $line) {
+                        $qtyReceived = (float) $line->qty_received;
+                        if ($qtyReceived > 0 && $line->inventory_item_id) {
+                            $voidDemands[] = new StockDemandItem(
+                                inventoryItemId: (string) $line->inventory_item_id,
+                                qty: $qtyReceived,
+                                name: (string) ($line->inventoryItem?->name ?? 'Barang'),
+                                uomName: $line->inventoryItem?->uom?->name,
+                                trackInventory: true,
+                            );
                         }
+                    }
+
+                    if ($voidDemands !== []) {
+                        $this->stockAvailabilityService->assertAvailable(
+                            outlet: $toOutlet,
+                            demands: $voidDemands,
+                            lock: true,
+                            preloadedBalances: $targetBalances,
+                            respectNegativeSetting: true,
+                            errorPrefix: "Konversi stok tidak dapat dibatalkan karena stok fisik di {$toOutlet->name} tidak mencukupi",
+                        );
                     }
 
                     foreach ($targetLines as $line) {
@@ -1813,17 +1827,7 @@ class StockConversionService
      */
     protected function preloadBalances(Outlet $outlet, iterable $itemIds): Collection
     {
-        $ids = collect($itemIds)->unique()->filter()->values();
-        if ($ids->isEmpty()) {
-            return collect();
-        }
-
-        return InventoryBalance::query()
-            ->where('outlet_id', $outlet->id)
-            ->whereIn('inventory_item_id', $ids)
-            ->lockForUpdate()
-            ->get()
-            ->keyBy('inventory_item_id');
+        return $this->stockAvailabilityService->lockBalances($outlet, collect($itemIds)->all());
     }
 
     protected function resolveBusiness(User $user): ?Business
@@ -1839,15 +1843,22 @@ class StockConversionService
         float $qty,
         ?InventoryBalance $balance
     ): void {
-        if ($fromOutlet->isNegativeStockAllowed()) {
-            return;
-        }
-
-        $currentStock = (float) ($balance?->current_stock ?? 0);
-
-        if ($currentStock < $qty - 0.0001) {
-            throw new \DomainException("Stok {$sourceItem->name} di {$fromOutlet->name} tidak mencukupi (tersedia: {$currentStock}, dibutuhkan: {$qty}).");
-        }
+        $this->stockAvailabilityService->assertAvailable(
+            outlet: $fromOutlet,
+            demands: [
+                new StockDemandItem(
+                    inventoryItemId: (string) $sourceItem->id,
+                    qty: $qty,
+                    name: (string) $sourceItem->name,
+                    uomName: $sourceItem->uom?->name,
+                    trackInventory: true,
+                ),
+            ],
+            lock: false,
+            preloadedBalances: $balance ? collect([$sourceItem->id => $balance]) : collect(),
+            respectNegativeSetting: true,
+            errorPrefix: "Stok {$fromOutlet->name} tidak mencukupi untuk konversi",
+        );
     }
 
     protected function buildOutgoingDescription(StockConversion $conversion, ?string $targetName): string

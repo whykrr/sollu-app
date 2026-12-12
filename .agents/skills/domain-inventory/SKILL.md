@@ -2,9 +2,11 @@
 name: domain-inventory
 description: >-
     Knowledge and standards for Inventory Domain in Sollu App. Covers InventoryItem, InventoryBalance
-    (Moving Average), InventoryMovement ledger, StockAdjustment, StockOpname, StockTransfer, PurchaseOrder,
-    GoodsReceipt, PurchaseReturn, Stock Freeze Guard, Segregation of Duties (SoD), and Fast-Path Directory Cheatsheet.
-    Activate whenever working on inventory, stock costing, transfers, opname, goods receipt, supplier returns, or inventory supervision settings.
+    (Moving Average), InventoryMovement ledger, StockAvailabilityService (anti-race stock guard & 422 errors),
+    centralized negative stock policy (allow_negative_stock), StockAdjustment, StockOpname, StockTransfer,
+    PurchaseOrder, GoodsReceipt, PurchaseReturn, Stock Freeze Guard, Segregation of Duties (SoD), and Fast-Path Directory Cheatsheet.
+    Activate whenever working on inventory, stock availability/validation, negative stock policy, stock costing,
+    transfers, opname, goods receipt, supplier returns, or inventory settings.
 ---
 
 # Domain Skill: Modul Inventori (Inventory Domain)
@@ -152,6 +154,22 @@ Dievaluasi terpusat via `App\Services\App\Inventory\InventorySodService`:
    - **Bypass Akun Utama (Root User):** Pengguna dengan `is_root_user === true` memiliki hak bypass mutlak dari seluruh aturan SoD di atas dan validasi wewenang supervisi, terlepas dari apakah flag `allow_owner_bypass` toko bernilai aktif atau tidak.
    - **DILARANG KERAS** menulis pengecekan manual di controller. WAJIB panggil `InventorySodService`.
 
+### 4.3. Validasi Ketersediaan Stok, Anti-Race Lock & Kebijakan Stok Minus
+
+1. **SSOT Pengecekan Stok (`StockAvailabilityService`):**
+   - Semua pemotongan stok server-side (Sales Invoice, Stock Adjustment/Transfer/Conversion, Purchase Return, GR/PO Void, POS online guard) **WAJIB** menggunakan `App\Services\App\Inventory\StockAvailabilityService` (`check()` / `assertAvailable()`), dilarang cek `current_stock` ad-hoc atau memakai flag bypass TOCTOU di luar transaksi.
+   - Kirim daftar `App\DTOs\Inventory\StockDemandItem` (skip otomatis jika `trackInventory = false`, `inventoryItemId === ''`, atau `qty <= 0`). Service mengagregasi permintaan per `inventory_item_id` (mencegah duplikat SKU/komponen resep lolos parsial) lalu membandingkan saldo dengan toleransi `epsilon = 0.0001`.
+2. **Anti-Race Condition & Anti-Deadlock Lock:**
+   - Wajib dieksekusi di dalam `DB::transaction()`. `lockBalances()` / `lockMultipleOutletBalances()` menormalkan & mengurutkan UUID secara deterministik (`ORDER BY inventory_item_id ASC` / `ORDER BY outlet_id, inventory_item_id ASC`) sebelum `lockForUpdate()`, dan hasil `$balances` diteruskan sebagai `preloadedBalances` ke `InventoryCostingService`.
+   - `InventoryCostingService::resolveLockedBalance()` mengunci row via `lockForUpdate()`. Jika baris `InventoryBalance` belum ada, pembuatan awal dijalankan dalam nested `DB::transaction()` (PostgreSQL savepoint) dan menangkap `UniqueConstraintViolationException|QueryException` untuk fallback `lockForUpdate()->firstOrFail()`.
+3. **Form Validation Error `422` (Anti-Discord Alert):**
+   - Kekurangan stok **WAJIB** melempar `App\Exceptions\Transaction\InsufficientStockException` (`extends Illuminate\Validation\ValidationException`, HTTP `422`, key default `'items'`, tersedia factory `forItem()` dan `forShortages()`) agar `ExceptionHandler::shouldAlertDiscord()` tidak mengirim alert ke Discord.
+   - Controller yang memiliki `catch (\Throwable)` **WAJIB** menangkap dan melempar ulang `ValidationException` terlebih dahulu (`catch (ValidationException $e) { throw $e; }`) sebelum fallback error generik.
+4. **Kebijakan Stok Minus Terpusat (`allow_negative_stock`):**
+   - **SSOT Bisnis:** `business.settings['inventory']['allow_negative_stock']` (default `false` jika belum dikonfigurasi), diakses melalui `Business::getInventoryStockSettings()`, `Business::isNegativeStockAllowed(): ?bool`, dan `Outlet::isNegativeStockAllowed(): bool` (memiliki fallback ke legacy `outlet_settings` kategori `'pos'`/`'sales'` hanya saat setting bisnis masih `null`).
+   - **Mutasi Tunggal & Realtime Sync:** Hanya diubah melalui `InventorySettingController::updateStock()` (`UpdateInventoryStockSettingRequest`, route `settings.inventory.stock.update`, tab *Kebijakan Stok* di `Settings/Inventory/Index.vue`). Perubahan `Business` otomatis memicu `UserCacheObserver` untuk mengirim `PosCatalogNudgeEvent` (`setting`) ke semua outlet.
+   - **Kompatibilitas Klien:** Toggle penulisan dihapus dari Sales & POS Settings, tetapi `PosSettingsPayloadBuilder` dan `SalesInvoiceSettingResolver` tetap menyertakan key `allow_negative_stock` (dibaca dinamis dari `Outlet::isNegativeStockAllowed()`).
+
 ---
 
 ## 5. Komunikasi Lintas Modul & Integrasi Penjualan (Decoupling)
@@ -185,7 +203,8 @@ Gunakan tabel ini sebagai panduan langsung untuk menghindari pencarian luas (*fu
 | **Konversi Stok** | `routes/app/inventories.php`<br>`/inventories/conversions` | `StockConversionController` | `StoreStockConversionRequest`<br>`UpdateStockConversionRequest` | `StockConversionService` | `Conversion/Index.vue`<br>Lihat skill `domain-stock-conversion` |
 | **Pengadaan & GR** | `routes/app/inventories.php`<br>`/inventories/purchases` | `StockPurchasesController` | `StorePurchaseOrderRequest`<br>`StoreGoodsReceiptRequest` | `PurchaseOrderService`<br>`GoodsReceiptService`<br>`PurchaseReturnService` | `Purchase/Index.vue`<br>`Purchase/Components/Detail.vue` |
 | **Pembekuan Stok** | `routes/app/inventories.php`<br>`/inventories/outlets/{outlet}/freeze` | `OutletFreezeController` | N/A (Inline toggle) | `StockFreezeService` | `Components/Inventory/FreezeStockPopUp.vue` |
-| **Pengaturan SoD** | `routes/app/settings.php`<br>`/settings/inventory` | `InventorySettingController` | `UpdateInventorySodSettingRequest` | `InventorySodService` | `Pages/App/Settings/Inventory/Index.vue` |
+| **Pengaturan Inventori (Stok & SoD)** | `routes/app/settings.php`<br>`/settings/inventory` (`settings.inventory.stock.update`) | `InventorySettingController` | `UpdateInventoryStockSettingRequest`<br>`UpdateInventorySodSettingRequest` | `InventorySodService` | `Pages/App/Settings/Inventory/Index.vue` |
+| **Validasi & Lock Stok** | Internal Service | N/A | N/A | `StockAvailabilityService`<br>DTO: `StockDemandItem`, `StockCheckResult`, `StockShortage`<br>Exception: `InsufficientStockException` (422) | Error form inline key `items` |
 | **Costing & Buku Besar** | Internal Service | N/A | N/A | `InventoryCostingService` | Relasi ke `InventoryMovement`, `InventoryBalance` |
 
 ### State Transitions Cepat:

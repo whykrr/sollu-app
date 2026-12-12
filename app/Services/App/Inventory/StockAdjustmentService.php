@@ -2,6 +2,7 @@
 
 namespace App\Services\App\Inventory;
 
+use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\AdjustmentReason;
 use App\Enums\AdjustmentStatus;
 use App\Enums\InventoryMovementType;
@@ -21,7 +22,8 @@ class StockAdjustmentService
     public function __construct(
         protected ActivityLogService $activityLogService,
         protected InventoryCostingService $costingService,
-        protected InventorySodService $inventorySodService
+        protected InventorySodService $inventorySodService,
+        protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
     ) {}
 
     /**
@@ -288,28 +290,46 @@ class StockAdjustmentService
      */
     protected function applyStockMutations(StockAdjustment $adjustment, User $user): void
     {
-        $adjustment->load(['outlet.business', 'items.inventoryItem']);
+        $adjustment->load(['outlet.business', 'items.inventoryItem.uom']);
         $outlet = $adjustment->outlet;
         $business = $outlet?->business ?? $user->business;
+
+        $allItemIds = $adjustment->items->pluck('inventory_item_id')->filter()->values()->all();
+        $lockedBalances = $this->stockAvailabilityService->lockBalances($outlet, $allItemIds);
+
+        $outgoingDemands = [];
+        foreach ($adjustment->items as $item) {
+            $qtyChange = (float) $item->qty_change;
+            if ($qtyChange < 0 && $item->inventory_item_id) {
+                $invItem = $item->inventoryItem;
+                $outgoingDemands[] = new StockDemandItem(
+                    inventoryItemId: (string) $item->inventory_item_id,
+                    qty: abs($qtyChange),
+                    name: (string) ($invItem?->name ?? 'Barang'),
+                    uomName: $invItem?->uom?->name,
+                    trackInventory: true,
+                );
+            }
+        }
+
+        if ($outgoingDemands !== []) {
+            $lockedBalances = $this->stockAvailabilityService->assertAvailable(
+                outlet: $outlet,
+                demands: $outgoingDemands,
+                lock: true,
+                preloadedBalances: $lockedBalances,
+                respectNegativeSetting: true,
+                errorPrefix: 'Stok tidak mencukupi untuk penyesuaian stok',
+            );
+        }
 
         foreach ($adjustment->items as $item) {
             $qtyChange = (float) $item->qty_change;
             $invItem = $item->inventoryItem;
 
-            $balance = InventoryBalance::firstOrCreate([
-                'business_id' => $adjustment->business_id,
-                'outlet_id' => $adjustment->outlet_id,
-                'inventory_item_id' => $item->inventory_item_id,
-            ], [
-                'current_stock' => 0,
-            ]);
-
-            $stockBefore = (float) $balance->current_stock;
+            $balance = $lockedBalances->get($item->inventory_item_id);
+            $stockBefore = (float) ($balance?->current_stock ?? 0.0);
             $stockAfter = $stockBefore + $qtyChange;
-
-            if ($stockAfter < 0) {
-                throw new \Exception("Stok tidak mencukupi untuk item {$invItem->name}. Stok saat ini: {$stockBefore}, perubahan: {$qtyChange}.");
-            }
 
             $item->update([
                 'stock_before' => $stockBefore,
@@ -317,7 +337,7 @@ class StockAdjustmentService
             ]);
 
             if ($qtyChange > 0) {
-                $unitCost = (float) ($item->unit_cost ?? $balance->average_cost ?? $balance->last_cost ?? 0);
+                $unitCost = (float) ($item->unit_cost ?? $balance?->average_cost ?? $balance?->last_cost ?? 0);
                 $movementType = match (true) {
                     $item->reason === AdjustmentReason::InitialStock => InventoryMovementType::Adjustment,
                     $item->movement_type === InventoryMovementType::Waste => InventoryMovementType::Waste,
@@ -337,8 +357,20 @@ class StockAdjustmentService
                     movementType: $movementType,
                     reference: $adjustment,
                     description: $item->description ?: $defaultDescription,
-                    user: $user
+                    user: $user,
+                    preloadedBalance: $balance,
                 );
+
+                if ($balance === null && $item->inventory_item_id) {
+                    $createdBalance = InventoryBalance::query()
+                        ->where('outlet_id', $adjustment->outlet_id)
+                        ->where('inventory_item_id', $item->inventory_item_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($createdBalance !== null) {
+                        $lockedBalances->put($item->inventory_item_id, $createdBalance);
+                    }
+                }
             } elseif ($qtyChange < 0) {
                 $movementType = $item->movement_type instanceof InventoryMovementType
                     ? ($item->movement_type === InventoryMovementType::Waste ? InventoryMovementType::Waste : InventoryMovementType::AdjustmentOut)
@@ -352,8 +384,20 @@ class StockAdjustmentService
                     movementType: $movementType,
                     reference: $adjustment,
                     description: $item->description ?: ('Penyesuaian Keluar ('.$adjustment->adjustment_number.')'),
-                    user: $user
+                    user: $user,
+                    preloadedBalance: $balance,
                 );
+
+                if ($balance === null && $item->inventory_item_id) {
+                    $createdBalance = InventoryBalance::query()
+                        ->where('outlet_id', $adjustment->outlet_id)
+                        ->where('inventory_item_id', $item->inventory_item_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($createdBalance !== null) {
+                        $lockedBalances->put($item->inventory_item_id, $createdBalance);
+                    }
+                }
             }
         }
     }
@@ -423,29 +467,39 @@ class StockAdjustmentService
             $outlet = $adjustment->outlet;
             $business = $outlet?->business ?? $user->business;
 
-            // Anti-Negative Stock Guard for positive adjustments being reversed (outgoing)
-            if (! $outlet->isNegativeStockAllowed()) {
-                foreach ($adjustment->items as $item) {
-                    $qtyChange = (float) $item->qty_change;
-                    if ($qtyChange > 0) {
-                        $balance = InventoryBalance::query()
-                            ->where('outlet_id', $outlet->id)
-                            ->where('inventory_item_id', $item->inventory_item_id)
-                            ->first();
+            // Anti-Negative Stock Guard & Row Locking for positive adjustments being reversed (outgoing)
+            $allItemIds = $adjustment->items->pluck('inventory_item_id')->filter()->values()->all();
+            $lockedBalances = $this->stockAvailabilityService->lockBalances($outlet, $allItemIds);
 
-                        $currentStock = (float) ($balance?->current_stock ?? 0);
-                        if ($currentStock < $qtyChange - 0.0001) {
-                            $itemName = $item->inventoryItem?->name ?? 'Barang';
-                            $unitName = $item->inventoryItem?->uom?->name ?? 'unit';
-                            throw new \DomainException("Penyesuaian stok tidak dapat dibatalkan karena stok fisik {$itemName} saat ini tersisa {$currentStock} {$unitName}, kurang dari kuantitas pembatalan {$qtyChange} {$unitName} (sebagian barang telah terjual).");
-                        }
-                    }
+            $voidDemands = [];
+            foreach ($adjustment->items as $item) {
+                $qtyChange = (float) $item->qty_change;
+                if ($qtyChange > 0 && $item->inventory_item_id) {
+                    $voidDemands[] = new StockDemandItem(
+                        inventoryItemId: (string) $item->inventory_item_id,
+                        qty: $qtyChange,
+                        name: (string) ($item->inventoryItem?->name ?? 'Barang'),
+                        uomName: $item->inventoryItem?->uom?->name,
+                        trackInventory: true,
+                    );
                 }
+            }
+
+            if ($voidDemands !== []) {
+                $lockedBalances = $this->stockAvailabilityService->assertAvailable(
+                    outlet: $outlet,
+                    demands: $voidDemands,
+                    lock: true,
+                    preloadedBalances: $lockedBalances,
+                    respectNegativeSetting: true,
+                    errorPrefix: 'Penyesuaian stok tidak dapat dibatalkan karena stok fisik tidak mencukupi',
+                );
             }
 
             foreach ($adjustment->items as $item) {
                 $qtyChange = (float) $item->qty_change;
                 $invItem = $item->inventoryItem;
+                $balance = $lockedBalances->get($item->inventory_item_id);
 
                 // Reversal movement: opposite of original qty_change
                 if ($qtyChange > 0) {
@@ -457,10 +511,11 @@ class StockAdjustmentService
                         movementType: InventoryMovementType::AdjustmentOut,
                         reference: $adjustment,
                         description: 'Void Penyesuaian Masuk ('.$adjustment->adjustment_number.')'.($reason ? ' - Alasan: '.$reason : ''),
-                        user: $user
+                        user: $user,
+                        preloadedBalance: $balance,
                     );
                 } elseif ($qtyChange < 0) {
-                    $unitCost = (float) ($item->unit_cost ?? $invItem->balances()->where('outlet_id', $outlet->id)->value('average_cost') ?? 0);
+                    $unitCost = (float) ($item->unit_cost ?? $balance?->average_cost ?? 0);
                     $this->costingService->recordIncomingStock(
                         business: $business,
                         outlet: $outlet,
@@ -470,7 +525,8 @@ class StockAdjustmentService
                         movementType: InventoryMovementType::AdjustmentIn,
                         reference: $adjustment,
                         description: 'Void Penyesuaian Keluar ('.$adjustment->adjustment_number.')'.($reason ? ' - Alasan: '.$reason : ''),
-                        user: $user
+                        user: $user,
+                        preloadedBalance: $balance,
                     );
                 }
             }
