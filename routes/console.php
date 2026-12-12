@@ -3,6 +3,7 @@
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
+use Laravel\Pulse\Facades\Pulse;
 use Laravel\Telescope\Telescope;
 
 Artisan::command('inspire', function () {
@@ -21,7 +22,9 @@ if (config('pulse.enabled') && config('pulse.ingest.driver') === 'redis') {
         ->runInBackground();
 }
 
-Schedule::command('pulse:clear --days='.(int) env('PULSE_PRUNE_DAYS', 14))->daily();
+if (config('pulse.enabled')) {
+    Schedule::call(fn () => Pulse::trim())->daily();
+}
 
 // Telescope pruning (strictly non-production / development)
 if (! app()->isProduction() && class_exists(Telescope::class)) {
@@ -43,4 +46,3 @@ Schedule::command('pos:prune-sync-logs --days=30 --idempotency-days=90')->dailyA
 
 // Prune stale queue metadata
 Schedule::command('queue:prune-failed --hours=168')->dailyAt('03:30');
-Schedule::command('queue:prune-batches --hours=48')->dailyAt('03:45');

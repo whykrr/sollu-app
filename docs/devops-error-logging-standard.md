@@ -68,7 +68,7 @@ Agar keluhan user (*"aplikasi error saat simpan transaksi"*) bisa langsung ditem
 | **Discord Alerting** | **Wajib lewat Queue** + **Rate-Limit / Deduplikasi** (misal 1 alert per fingerprint exception tiap 5–10 menit via Redis cache lock) | Mencegah HTTP timeout ke Discord memblokir PHP-FPM dan mencegah banjir spam saat terjadi spike error. |
 | **Error yang Diabaikan (Ignore List)** | Jangan kirim ke Sentry/Discord: `401`, `403`, `404`, `419` (CSRF expired), `422` (`ValidationException`), `429` (`ThrottleRequestsException`) | Error validasi/auth normal bukan bug server dan akan menghabiskan kuota event Sentry. |
 | **Telescope** | **Dilarang aktif di production** (tetap `dont-discover` & `require-dev`) | Telescope menulis ribuan baris query/request ke database dan sangat membebani I/O & storage. |
-| **Laravel Pulse** | Tetap gunakan `ingest.driver = redis` dengan pruning rutin (`pulse:clear`) | Sudah ringan dan terjadwal di `routes/console.php`. |
+| **Laravel Pulse** | Tetap gunakan `ingest.driver = redis` dengan pruning otomatis (`Pulse::trim()` + `PULSE_STORAGE_KEEP`) | Sudah ringan dan terjadwal di `routes/console.php`. |
 
 ---
 
@@ -84,7 +84,7 @@ Sebelum event dikirim ke Sentry, Discord, atau ditulis ke log JSON, field beriku
 1. **Docker Container Logs:** Pertahankan konfigurasi `json-file` dengan `max-size: "10m"` dan `max-file: "3"` di semua service (maksimal 30 MB per container).
 2. **Supervisor Worker Logs:** Pertahankan `maxbytes=10MB` dan `backups=3` di [supervisord.conf](../docker/supervisord.conf).
 3. **Laravel Daily Logs:** Gunakan `LOG_DAILY_DAYS=7` (atau maksimal `14`), dan jika ingin log tetap bertahan setelah redeploy container, mount volume khusus `/var/www/html/storage/logs` pada `docker-compose.prod.yml`.
-4. **Laravel Pulse:** Pertahankan jadwal `pulse:clear --days=14` (atau `7` hari jika disk VPS terbatas).
+4. **Laravel Pulse:** Pertahankan retensi via `PULSE_STORAGE_KEEP="14 days"` (atau `"7 days"` jika disk VPS terbatas) yang diproses otomatis oleh `Pulse::trim()` / `pulse:work`.
 
 ---
 
