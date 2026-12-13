@@ -68,6 +68,14 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
                 permissions: ['promo.view'],
                 activeRoute: 'reports.promotions.',
             },
+            {
+                type: 'item',
+                url: route('reports.profit-loss.index'),
+                label: 'Laporan Laba Rugi',
+                feature: enums.FeatureEnum.ADVANCED_REPORTS,
+                permissions: ['report.profit_loss'],
+                activeRoute: 'reports.profit-loss.',
+            },
         ],
     },
     {

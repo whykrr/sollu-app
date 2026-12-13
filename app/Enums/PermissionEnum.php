@@ -209,6 +209,7 @@ enum PermissionEnum: string
     case REPORT_INVENTORY = 'report.inventory';
     case REPORT_SHIFT = 'report.shift';
     case REPORT_PRODUCT = 'report.product';
+    case REPORT_PROFIT_LOSS = 'report.profit_loss';
     case REPORT_EXPORT = 'report.export';
 
     /*
@@ -383,6 +384,7 @@ enum PermissionEnum: string
             self::REPORT_INVENTORY => 'Akses Laporan Inventori',
             self::REPORT_SHIFT => 'Akses Laporan Shift & Kas',
             self::REPORT_PRODUCT => 'Akses Laporan Produk',
+            self::REPORT_PROFIT_LOSS => 'Akses Laporan Laba Rugi',
             self::REPORT_EXPORT => 'Akses Export Laporan',
 
             // Setting
@@ -500,6 +502,7 @@ enum PermissionEnum: string
             self::REPORT_INVENTORY,
             self::REPORT_SHIFT,
             self::REPORT_PRODUCT,
+            self::REPORT_PROFIT_LOSS,
             self::REPORT_EXPORT => 'reports_and_analytics',
 
             self::BUSINESS_VIEW,

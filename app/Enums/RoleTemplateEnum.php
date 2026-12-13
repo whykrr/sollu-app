@@ -457,6 +457,7 @@ enum RoleTemplateEnum: string
                 PermissionEnum::REPORT_INVENTORY->value,
                 PermissionEnum::REPORT_SHIFT->value,
                 PermissionEnum::REPORT_PRODUCT->value,
+                PermissionEnum::REPORT_PROFIT_LOSS->value,
                 PermissionEnum::REPORT_EXPORT->value,
                 PermissionEnum::TRANSACTION_VIEW->value,
                 PermissionEnum::SALES_INVOICE_VIEW->value,

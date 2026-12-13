@@ -3,6 +3,7 @@
 use App\Enums\FeatureEnum;
 use App\Http\Controllers\App\Reports\CashierShiftReportController;
 use App\Http\Controllers\App\Reports\ProductReportController;
+use App\Http\Controllers\App\Reports\ProfitLossReportController;
 use App\Http\Controllers\App\Reports\PromotionReportController;
 use App\Http\Controllers\App\Reports\SalesReportController;
 use App\Http\Controllers\App\Reports\StockAssetReportController;
@@ -42,5 +43,12 @@ Route::prefix('reports')->name('reports.')->group(function () {
         Route::get('/', [PromotionReportController::class, 'index'])->name('index');
         Route::match(['get', 'post'], '/export-pdf', [PromotionReportController::class, 'exportPdf'])->name('export.pdf');
         Route::match(['get', 'post'], '/export-csv', [PromotionReportController::class, 'exportCsv'])->name('export.csv');
+    });
+
+    // 6. Laporan Laba Rugi (Profit & Loss)
+    Route::prefix('profit-loss')->name('profit-loss.')->middleware('plan.feature:'.FeatureEnum::ADVANCED_REPORTS->value)->group(function () {
+        Route::get('/', [ProfitLossReportController::class, 'index'])->name('index');
+        Route::match(['get', 'post'], '/export-pdf', [ProfitLossReportController::class, 'exportPdf'])->name('export.pdf');
+        Route::match(['get', 'post'], '/export-csv', [ProfitLossReportController::class, 'exportCsv'])->name('export.csv');
     });
 });
