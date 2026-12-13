@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Inventory;
 
+use App\Helpers\SelectedOutlet;
 use App\Jobs\ImportExport\AbstractExcelExportJob;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\User;
@@ -42,6 +43,16 @@ class ExportStockJob extends AbstractExcelExportJob
         if ($this->canViewCost) {
             $columns[] = 'inventory_balances.last_purchase_cost';
             $columns[] = 'inventory_balances.average_cost';
+            $columns[] = 'inventory_balances.total_value';
+        }
+
+        $accessibleOutletIds = $this->filters['accessible_outlet_ids'] ?? null;
+        if (! is_array($accessibleOutletIds)) {
+            $accessibleOutletIds = collect(SelectedOutlet::make($this->user)->getAccessibleOutletsList())
+                ->map(fn ($o) => is_array($o) ? ($o['id'] ?? null) : ($o->id ?? null))
+                ->filter()
+                ->values()
+                ->all();
         }
 
         $stockQuery = InventoryBalance::query()
@@ -52,19 +63,22 @@ class ExportStockJob extends AbstractExcelExportJob
             ->leftJoin('products', 'product_items.product_id', '=', 'products.id')
             ->leftJoin('product_categories', 'products.product_category_id', '=', 'product_categories.id')
             ->join('outlets', 'inventory_balances.outlet_id', '=', 'outlets.id')
+            ->where('outlets.is_active', true)
             ->select($columns);
 
         if (! empty($this->filters['outlet_id'])) {
             $stockQuery->where('inventory_balances.outlet_id', $this->filters['outlet_id']);
+        } elseif ($accessibleOutletIds !== []) {
+            $stockQuery->whereIn('inventory_balances.outlet_id', $accessibleOutletIds);
         }
 
         if (! empty($this->filters['search'])) {
             $search = $this->filters['search'];
-            $stockQuery->where(function ($q) use ($search) {
-                $q->where('inventory_items.name', 'ilike', "%{$search}%")
-                    ->orWhere('product_items.name', 'ilike', "%{$search}%")
-                    ->orWhere('product_items.sku', 'ilike', "%{$search}%")
-                    ->orWhere('product_items.barcode', 'ilike', "%{$search}%");
+            $stockQuery->where(function ($q) use ($search): void {
+                $q->whereLike('inventory_items.name', "%{$search}%")
+                    ->orWhereLike('product_items.name', "%{$search}%")
+                    ->orWhereLike('product_items.sku', "%{$search}%")
+                    ->orWhereLike('product_items.barcode', "%{$search}%");
             });
         }
 
@@ -81,7 +95,7 @@ class ExportStockJob extends AbstractExcelExportJob
             if ($status === 'aman') {
                 $stockQuery->whereRaw('inventory_balances.current_stock > inventory_balances.minimum_stock');
             } elseif ($status === 'menipis') {
-                $stockQuery->whereRaw('inventory_balances.current_stock > 0')
+                $stockQuery->where('inventory_balances.current_stock', '>', 0)
                     ->whereRaw('inventory_balances.current_stock <= inventory_balances.minimum_stock');
             } elseif ($status === 'habis') {
                 $stockQuery->where('inventory_balances.current_stock', '<=', 0);
@@ -92,7 +106,7 @@ class ExportStockJob extends AbstractExcelExportJob
         $stockQuery->whereNull('product_items.deleted_at');
 
         if ($trackingStatus === 'untracked') {
-            $stockQuery->where(function ($q) {
+            $stockQuery->where(function ($q): void {
                 $q->where('inventory_items.is_active', false)
                     ->orWhere('product_items.track_inventory', false)
                     ->orWhere('product_items.is_active', false);
@@ -108,6 +122,7 @@ class ExportStockJob extends AbstractExcelExportJob
         }
 
         $allowedSorts = [
+            'sku' => 'product_items.sku',
             'item_name' => 'product_items.name',
             'product_items.name' => 'product_items.name',
             'inventory_items.name' => 'product_items.name',
@@ -121,19 +136,17 @@ class ExportStockJob extends AbstractExcelExportJob
             $allowedSorts['average_cost'] = 'inventory_balances.average_cost';
         }
         $sort = $allowedSorts[$this->filters['sort'] ?? 'item_name'] ?? 'product_items.name';
-        $direction = in_array(strtolower((string) ($this->filters['direction'] ?? 'asc')), ['asc', 'desc'], true)
-            ? strtolower((string) ($this->filters['direction'] ?? 'asc'))
-            : 'asc';
+        $direction = strtolower((string) ($this->filters['direction'] ?? 'asc')) === 'desc' ? 'desc' : 'asc';
 
-        return $stockQuery->orderBy($sort, $direction);
+        return $stockQuery->orderBy($sort, $direction)->orderBy('outlets.name');
     }
 
     public function getHeaders(): array
     {
         $headers = [
             'Outlet',
-            'Nama',
             'SKU',
+            'Nama Barang',
             'Barcode',
             'Tipe Item',
             'Kategori',
@@ -146,6 +159,7 @@ class ExportStockJob extends AbstractExcelExportJob
         if ($this->canViewCost) {
             $headers[] = 'Harga Beli Terakhir';
             $headers[] = 'HPP (Rata-rata)';
+            $headers[] = 'Total Nilai Stok';
         }
 
         return $headers;
@@ -162,8 +176,8 @@ class ExportStockJob extends AbstractExcelExportJob
 
         $mapped = [
             $row->outlet_name ?? '-',
-            $row->item_name ?? '-',
             $row->sku ?? '-',
+            $row->item_name ?? '-',
             $row->barcode ?? '-',
             $row->item_type === 'raw_material' ? 'Bahan Baku' : 'Produk',
             $row->category_name ?? '-',
@@ -176,6 +190,7 @@ class ExportStockJob extends AbstractExcelExportJob
         if ($this->canViewCost) {
             $mapped[] = $row->last_purchase_cost !== null ? (float) $row->last_purchase_cost : '-';
             $mapped[] = (float) ($row->average_cost ?? 0);
+            $mapped[] = (float) ($row->total_value ?? 0);
         }
 
         return $mapped;

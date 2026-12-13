@@ -25,6 +25,7 @@ Route::prefix('inventories')->group(function () {
             Route::get('items/export-csv', [StockController::class, 'exportCsv'])->name('items.export-csv');
             Route::get('items/export-pdf-list', [StockController::class, 'exportPdfList'])->name('items.export-pdf-list');
             Route::get('items/{id}', [StockController::class, 'show'])->name('items.show');
+            Route::get('items/{id}/movements', [StockController::class, 'movements'])->name('items.movements');
             Route::patch('items/{id}/minimum-stock', [StockController::class, 'updateMinimumStock'])->name('items.minimum-stock.update');
             Route::patch('items/{id}/toggle-tracking', [StockController::class, 'toggleTracking'])
                 ->name('items.toggle-tracking')

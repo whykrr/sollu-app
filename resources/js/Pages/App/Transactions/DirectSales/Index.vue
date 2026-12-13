@@ -101,6 +101,7 @@ import { formatIDR as formatCurrency } from '@/Composable/currency-format.js'
 import { useAuth } from '@/Composable/useAuth.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { usePopUpStore } from '@/store/popup'
+import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
 
 const { outlets: userOutlets } = useAuth()
 const { getLabel, getColor } = useEnum()
@@ -187,4 +188,6 @@ const openDetail = row => {
         },
     })
 }
+
+useAutoOpenDocument(id => openDetail({ id }))
 </script>

@@ -227,6 +227,7 @@ import { formatDateTimeSimple } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
+import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
 
 const page = usePage()
 const popUpStore = usePopUpStore()
@@ -381,4 +382,6 @@ const openFreezeModal = () => {
 const refreshData = () => {
     router.reload({ only: ['conversions'] })
 }
+
+useAutoOpenDocument(id => openDetail({ id }))
 </script>

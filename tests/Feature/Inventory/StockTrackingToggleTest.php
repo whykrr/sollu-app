@@ -143,6 +143,7 @@ class StockTrackingToggleTest extends TestCase
             'business_id' => $this->business->id,
             'is_root_user' => false,
         ]);
+        $this->user->outlets()->attach($this->outlet->id);
 
         setPermissionsTeamId($this->business->id);
         $this->user->givePermissionTo(PermissionEnum::INVENTORY_UPDATE->value);

@@ -345,7 +345,7 @@ class InitialStockAdjustmentTest extends TestCase
         $staffShow->assertJsonMissingPath('current_balance.average_cost');
         $staffShow->assertJsonMissingPath('current_balance.last_purchase_cost');
         $staffShow->assertJsonMissingPath('current_balance.total_value');
-        $staffShow->assertJsonMissingPath('movements.0.unit_cost');
+        $staffShow->assertJsonMissingPath('movements.data.0.unit_cost');
 
         // 2. Root / User WITH inventory.view_cost
         $ownerIndex = $this->actingAs($this->user, 'business')
@@ -366,7 +366,8 @@ class InitialStockAdjustmentTest extends TestCase
         $ownerShow->assertJsonPath('current_balance.last_purchase_cost', 12000);
         $ownerShow->assertJsonPath('current_balance.average_cost', 11000);
         $ownerShow->assertJsonPath('current_balance.total_value', 110000);
-        $ownerShow->assertJsonPath('movements.0.unit_cost', 12000);
+        $ownerShow->assertJsonPath('movements.data.0.unit_cost', 12000);
+        $ownerShow->assertJsonMissingPath('chart');
 
         // 3. ExportStockJob headers & rows gating
         $jobNoCost = new ExportStockJob($staff, $this->business->id, [], false);
@@ -374,13 +375,21 @@ class InitialStockAdjustmentTest extends TestCase
         $rowNoCost = $jobNoCost->getQuery()->first();
         $this->assertCount(10, $jobNoCost->mapRow($rowNoCost));
 
-        $jobWithCost = new ExportStockJob($this->user, $this->business->id, [], true);
-        $this->assertContains('Harga Beli Terakhir', $jobWithCost->getHeaders());
-        $this->assertContains('HPP (Rata-rata)', $jobWithCost->getHeaders());
+        $jobWithCost = new ExportStockJob($this->user, $this->business->id, ['sort' => 'sku', 'direction' => 'desc'], true);
+        $headersWithCost = $jobWithCost->getHeaders();
+        $this->assertSame('Outlet', $headersWithCost[0]);
+        $this->assertSame('SKU', $headersWithCost[1]);
+        $this->assertSame('Nama Barang', $headersWithCost[2]);
+        $this->assertContains('Harga Beli Terakhir', $headersWithCost);
+        $this->assertContains('HPP (Rata-rata)', $headersWithCost);
+        $this->assertContains('Total Nilai Stok', $headersWithCost);
         $rowWithCost = $jobWithCost->getQuery()->first();
         $mappedWithCost = $jobWithCost->mapRow($rowWithCost);
-        $this->assertCount(12, $mappedWithCost);
+        $this->assertCount(13, $mappedWithCost);
+        $this->assertSame($rowWithCost->sku ?? '-', $mappedWithCost[1]);
+        $this->assertSame($rowWithCost->item_name ?? '-', $mappedWithCost[2]);
         $this->assertEquals(12000.0, $mappedWithCost[10]);
         $this->assertEquals(11000.0, $mappedWithCost[11]);
+        $this->assertEquals(110000.0, $mappedWithCost[12]);
     }
 }

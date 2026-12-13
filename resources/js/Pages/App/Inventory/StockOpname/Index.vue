@@ -128,6 +128,7 @@ import OpnameDetailPopUp from './Components/OpnameDetailPopUp.vue'
 import FreezeStockPopUp from '@/Components/Inventory/FreezeStockPopUp.vue'
 import { useModalStore } from '@/store/notification'
 import { usePopUpStore } from '@/store/popup'
+import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
 import { useEnum } from '@/Composable/useEnum'
 import { formatDateTimeSimple } from '@/Composable/date.js'
 
@@ -241,4 +242,6 @@ const openDetail = async item => {
         isLoading.value = false
     }
 }
+
+useAutoOpenDocument(id => openDetail({ id }))
 </script>

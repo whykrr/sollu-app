@@ -53,7 +53,7 @@
         <template #search>
             <FilterSearch
                 v-model="filterForm.search"
-                placeholder="Cari nama item..."
+                placeholder="Cari nama, SKU, atau barcode..."
                 @clear="updateQuery"
             />
         </template>

@@ -227,6 +227,7 @@ import { formatDateTimeSimple } from '@/Composable/date.js'
 import { usePopUpStore } from '@/store/popup'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
+import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
 
 const page = usePage()
 const popUpStore = usePopUpStore()
@@ -393,4 +394,6 @@ const exportPdf = id => {
 const refreshData = () => {
     router.reload({ only: ['transfers'] })
 }
+
+useAutoOpenDocument(id => openDetail({ id }))
 </script>

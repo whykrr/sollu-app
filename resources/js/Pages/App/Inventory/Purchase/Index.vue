@@ -168,6 +168,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { useModalStore } from '@/store/notification'
 import { useToastStore } from '@/store/toast'
 import { usePopUpStore } from '@/store/popup'
+import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
 import { formatDateID } from '@/Composable/date.js'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
@@ -375,4 +376,6 @@ const handleExportCsv = filterData => {
     })
     window.location.href = route('inventory.purchases.export-csv', filterData)
 }
+
+useAutoOpenDocument(id => openDetail({ id }))
 </script>

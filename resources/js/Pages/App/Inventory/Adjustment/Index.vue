@@ -102,6 +102,7 @@ import { formatDateTimeSimple } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
+import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
 
 const popUpStore = usePopUpStore()
 const { can } = useAuth()
@@ -207,4 +208,6 @@ const openFreezeModal = () => {
         component: FreezeStockPopUp,
     })
 }
+
+useAutoOpenDocument(id => openDetail({ id }))
 </script>
