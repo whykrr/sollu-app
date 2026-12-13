@@ -36,12 +36,18 @@ class CashierShiftReportController extends Controller
         $startDate = Carbon::parse($range['start_date'])->startOfDay();
         $endDate = Carbon::parse($range['end_date'])->endOfDay();
 
+        $validated = $request->validated();
+        [$sort, , $direction] = $service->resolveSort(
+            $validated['sort'] ?? null,
+            $validated['direction'] ?? null
+        );
+
         $data = $service->getReport(
             $businessId,
             $outletIds,
             $startDate,
             $endDate,
-            $request->validated()
+            $validated
         );
 
         return Inertia::render('Reports/Cashiers/Index', [
@@ -51,6 +57,8 @@ class CashierShiftReportController extends Controller
                 'end_date' => $range['end_date'],
                 'outlet' => $request->input('outlet', ''),
                 'search' => $request->input('search', ''),
+                'sort' => $sort,
+                'direction' => $direction,
             ],
             'summary' => $data['summary'],
             'shifts' => $data['shifts'],

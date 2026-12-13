@@ -5,6 +5,7 @@ namespace App\Http\Controllers\App\Reports;
 use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\DatePresetEnum;
+use App\Enums\PermissionEnum;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Reports\ExportReportRequest;
 use App\Http\Requests\App\Reports\GetStockReportRequest;
@@ -36,12 +37,21 @@ class StockAssetReportController extends Controller
         $startDate = Carbon::parse($range['start_date'])->startOfDay();
         $endDate = Carbon::parse($range['end_date'])->endOfDay();
 
+        $canViewCost = $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+        $validated = $request->validated();
+        [$sort, , $direction] = $service->resolveSort(
+            $validated['sort'] ?? null,
+            $validated['direction'] ?? null,
+            $canViewCost
+        );
+
         $data = $service->getReport(
             $businessId,
             $outletIds,
             $startDate,
             $endDate,
-            $request->validated()
+            $validated,
+            $canViewCost
         );
 
         return Inertia::render('Reports/Stocks/Index', [
@@ -51,7 +61,10 @@ class StockAssetReportController extends Controller
                 'end_date' => $range['end_date'],
                 'outlet' => $request->input('outlet', ''),
                 'search' => $request->input('search', ''),
+                'sort' => $sort,
+                'direction' => $direction,
             ],
+            'canViewCost' => $canViewCost,
             'summary' => $data['summary'],
             'stocks' => $data['items'],
         ]);

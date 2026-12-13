@@ -10,6 +10,58 @@ use Illuminate\Support\Facades\DB;
 class SalesReportService
 {
     /**
+     * Resolve active tab for sales report.
+     */
+    public function resolveTab(?string $tab): string
+    {
+        return $tab === 'payment' ? 'payment' : 'daily';
+    }
+
+    /**
+     * Resolve whitelisted sort column and direction for the active tab.
+     *
+     * @return array{0: string, 1: string, 2: string}
+     */
+    public function resolveSort(string $tab, ?string $sort, ?string $direction): array
+    {
+        $driver = DB::connection()->getDriverName();
+        $dateExpr = match ($driver) {
+            'pgsql' => "to_char(transactions.created_at, 'YYYY-MM-DD')",
+            'sqlite' => "strftime('%Y-%m-%d', transactions.created_at)",
+            default => 'DATE(transactions.created_at)',
+        };
+
+        if ($tab === 'payment') {
+            $allowed = [
+                'payment_name' => 'payment_methods.name',
+                'total_transactions' => 'total_transactions',
+                'total_revenue' => 'total_revenue',
+            ];
+            $defaultSort = 'total_transactions';
+            $defaultDirection = 'desc';
+        } else {
+            $allowed = [
+                'date' => $dateExpr,
+                'gross_sales' => 'gross_sales',
+                'total_discount' => 'total_discount',
+                'total_tax' => 'total_tax',
+                'net_sales' => 'net_sales',
+                'transaction_count' => 'transaction_count',
+            ];
+            $defaultSort = 'date';
+            $defaultDirection = 'desc';
+        }
+
+        if ($sort === null || ! array_key_exists($sort, $allowed)) {
+            return [$defaultSort, $allowed[$defaultSort], $defaultDirection];
+        }
+
+        $normalizedDirection = strtolower((string) $direction) === 'asc' ? 'asc' : 'desc';
+
+        return [$sort, $allowed[$sort], $normalizedDirection];
+    }
+
+    /**
      * Get complete sales report dataset with summary KPIs and paginated detail.
      *
      * @param  array<string>  $outletIds
@@ -24,12 +76,39 @@ class SalesReportService
         array $filters = []
     ): array {
         $outletIds = array_values(array_filter($outletIds));
-        $perPage = (int) ($filters['perpage'] ?? 15);
+        $perPage = max(1, min(100, (int) ($filters['perpage'] ?? 20)));
+        $tab = $this->resolveTab($filters['tab'] ?? null);
+        [, $sortColumn, $direction] = $this->resolveSort(
+            $tab,
+            $filters['sort'] ?? null,
+            $filters['direction'] ?? null
+        );
+
+        [, $dailyDefaultCol, $dailyDefaultDir] = $this->resolveSort('daily', null, null);
+        [, $paymentDefaultCol, $paymentDefaultDir] = $this->resolveSort('payment', null, null);
 
         return [
             'summary' => $this->getSummary($businessId, $outletIds, $startDate, $endDate),
-            'daily_sales' => $this->getDailySalesPaginated($businessId, $outletIds, $startDate, $endDate, $perPage),
-            'payment_methods' => $this->getPaymentMethodsSummary($businessId, $outletIds, $startDate, $endDate),
+            'daily_sales' => $this->getDailySalesPaginated(
+                $businessId,
+                $outletIds,
+                $startDate,
+                $endDate,
+                $perPage,
+                $tab === 'daily' ? $sortColumn : $dailyDefaultCol,
+                $tab === 'daily' ? $direction : $dailyDefaultDir,
+                $tab === 'daily' ? null : 1
+            ),
+            'payment_methods' => $this->getPaymentMethodsPaginated(
+                $businessId,
+                $outletIds,
+                $startDate,
+                $endDate,
+                $perPage,
+                $tab === 'payment' ? $sortColumn : $paymentDefaultCol,
+                $tab === 'payment' ? $direction : $paymentDefaultDir,
+                $tab === 'payment' ? null : 1
+            ),
         ];
     }
 
@@ -90,7 +169,10 @@ class SalesReportService
         array $outletIds,
         Carbon $startDate,
         Carbon $endDate,
-        int $perPage = 15
+        int $perPage = 20,
+        ?string $sortColumn = null,
+        string $direction = 'desc',
+        ?int $page = null
     ): LengthAwarePaginator {
         $outletIds = array_values(array_filter($outletIds));
 
@@ -100,6 +182,9 @@ class SalesReportService
             'sqlite' => "strftime('%Y-%m-%d', transactions.created_at)",
             default => 'DATE(transactions.created_at)',
         };
+
+        $orderExpr = $sortColumn ?: $dateExpr;
+        $orderDir = strtolower($direction) === 'asc' ? 'asc' : 'desc';
 
         $paginator = DB::table('transactions')
             ->join('outlets', 'transactions.outlet_id', '=', 'outlets.id')
@@ -118,8 +203,10 @@ class SalesReportService
                 COUNT(transactions.id) as transaction_count
             ")
             ->groupByRaw($dateExpr)
+            ->orderByRaw("$orderExpr $orderDir")
             ->orderByRaw("$dateExpr DESC")
-            ->paginate($perPage);
+            ->paginate($perPage, ['*'], 'page', $page)
+            ->withQueryString();
 
         $paginator->getCollection()->transform(function ($item) {
             return (object) [
@@ -129,6 +216,59 @@ class SalesReportService
                 'total_tax' => (float) $item->total_tax,
                 'net_sales' => (float) $item->net_sales,
                 'transaction_count' => (int) $item->transaction_count,
+            ];
+        });
+
+        return $paginator;
+    }
+
+    /**
+     * Get paginated payment methods breakdown.
+     *
+     * @param  array<string>  $outletIds
+     */
+    public function getPaymentMethodsPaginated(
+        string $businessId,
+        array $outletIds,
+        Carbon $startDate,
+        Carbon $endDate,
+        int $perPage = 20,
+        string $sortColumn = 'total_transactions',
+        string $direction = 'desc',
+        ?int $page = null
+    ): LengthAwarePaginator {
+        $outletIds = array_values(array_filter($outletIds));
+        $orderDir = strtolower($direction) === 'asc' ? 'asc' : 'desc';
+
+        $paginator = DB::table('transaction_payments')
+            ->join('transactions', 'transaction_payments.transaction_id', '=', 'transactions.id')
+            ->join('outlets', 'transactions.outlet_id', '=', 'outlets.id')
+            ->join('payment_methods', 'transaction_payments.payment_method_id', '=', 'payment_methods.id')
+            ->where('outlets.business_id', $businessId)
+            ->where('payment_methods.business_id', $businessId)
+            ->where('transactions.status', 'completed')
+            ->whereBetween('transactions.created_at', [$startDate, $endDate])
+            ->when(! empty($outletIds), function ($query) use ($outletIds) {
+                $query->whereIn('transactions.outlet_id', $outletIds);
+            })
+            ->selectRaw('
+                payment_methods.id as payment_id,
+                payment_methods.name as payment_name,
+                COUNT(transaction_payments.id) as total_transactions,
+                COALESCE(SUM(transaction_payments.amount), 0) as total_revenue
+            ')
+            ->groupBy('payment_methods.id', 'payment_methods.name')
+            ->orderBy($sortColumn, $orderDir)
+            ->orderBy('payment_methods.name', 'asc')
+            ->paginate($perPage, ['*'], 'page', $page)
+            ->withQueryString();
+
+        $paginator->getCollection()->transform(function ($row) {
+            return (object) [
+                'payment_id' => (string) $row->payment_id,
+                'payment_name' => (string) $row->payment_name,
+                'total_transactions' => (int) $row->total_transactions,
+                'total_revenue' => (float) $row->total_revenue,
             ];
         });
 

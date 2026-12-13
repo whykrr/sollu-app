@@ -13,6 +13,7 @@ use App\Services\App\Reports\SalesReportService;
 use Carbon\Carbon;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Tests\TestCase;
 
 class SalesReportServiceTest extends TestCase
@@ -137,11 +138,23 @@ class SalesReportServiceTest extends TestCase
         $this->assertEquals(95000, $firstDaily->net_sales);
 
         $paymentMethods = $result['payment_methods'];
-        $this->assertNotEmpty($paymentMethods);
+        $this->assertInstanceOf(LengthAwarePaginator::class, $paymentMethods);
+        $this->assertNotEmpty($paymentMethods->items());
         $firstPayment = $paymentMethods[0];
 
         $this->assertEquals('Cash', $firstPayment->payment_name);
         $this->assertEquals(1, $firstPayment->total_transactions);
         $this->assertEquals(95000, $firstPayment->total_revenue);
+
+        // Payment tab sorting
+        $sortedPayment = $this->service->getReport(
+            $business->id,
+            [$outlet->id],
+            $startDate,
+            $endDate,
+            ['tab' => 'payment', 'sort' => 'payment_name', 'direction' => 'asc', 'perpage' => 20]
+        );
+        $this->assertEquals(20, $sortedPayment['payment_methods']->perPage());
+        $this->assertEquals('Cash', $sortedPayment['payment_methods']->items()[0]->payment_name);
     }
 }

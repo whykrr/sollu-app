@@ -27,6 +27,16 @@ class GetStockReportRequest extends BaseInertiaFormRequest
             'start_date' => ['nullable', 'date'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
             'outlet' => ['nullable', 'string', 'uuid'],
+            'sort' => ['nullable', 'string', Rule::in([
+                'item_name',
+                'item_type',
+                'starting_stock',
+                'stock_in',
+                'stock_out',
+                'closing_stock',
+                'closing_asset_value',
+            ])],
+            'direction' => ['nullable', 'string', Rule::in(['asc', 'desc'])],
             'perpage' => ['nullable', 'integer', 'min:1', 'max:100'],
         ];
     }

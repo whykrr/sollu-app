@@ -76,6 +76,34 @@ class CashierShiftReportService
     }
 
     /**
+     * Resolve whitelisted sort column and direction.
+     *
+     * @return array{0: string, 1: string, 2: string}
+     */
+    public function resolveSort(?string $sort, ?string $direction): array
+    {
+        $allowed = [
+            'cashier_name' => 'users.name',
+            'opened_at' => 'shifts.created_at',
+            'starting_cash' => 'shifts.opening_cash',
+            'expected_ending_cash' => 'shifts.expected_cash',
+            'actual_ending_cash' => 'shifts.closing_cash',
+            'deposited_cash' => 'shifts.deposited_cash',
+            'retained_cash' => 'shifts.retained_cash',
+            'difference' => 'difference',
+            'status' => 'shifts.status',
+        ];
+
+        if ($sort === null || ! array_key_exists($sort, $allowed)) {
+            return ['opened_at', 'shifts.created_at', 'desc'];
+        }
+
+        $normalizedDirection = strtolower((string) $direction) === 'asc' ? 'asc' : 'desc';
+
+        return [$sort, $allowed[$sort], $normalizedDirection];
+    }
+
+    /**
      * Dapatkan data daftar shift terpaginasi.
      *
      * @param  array<string>  $outletIds
@@ -89,10 +117,14 @@ class CashierShiftReportService
         array $filters = []
     ): LengthAwarePaginator {
         $outletIds = array_values(array_filter($outletIds));
-        $perPage = (int) ($filters['perpage'] ?? 15);
-        $search = $filters['search'] ?? null;
+        $perPage = max(1, min(100, (int) ($filters['perpage'] ?? 20)));
+        $search = trim((string) ($filters['search'] ?? ''));
+        [, $sortColumn, $direction] = $this->resolveSort(
+            $filters['sort'] ?? null,
+            $filters['direction'] ?? null
+        );
 
-        $paginator = DB::table('shifts')
+        $query = DB::table('shifts')
             ->join('outlets', 'shifts.outlet_id', '=', 'outlets.id')
             ->join('users', 'shifts.user_id', '=', 'users.id')
             ->leftJoin('outlet_devices', 'shifts.outlet_device_id', '=', 'outlet_devices.id')
@@ -101,10 +133,10 @@ class CashierShiftReportService
             ->when(! empty($outletIds), function ($query) use ($outletIds) {
                 $query->whereIn('shifts.outlet_id', $outletIds);
             })
-            ->when($search, function ($query) use ($search) {
+            ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($sub) use ($search) {
-                    $sub->where('users.name', 'ilike', "%{$search}%")
-                        ->orWhere('shifts.shift_number', 'ilike', "%{$search}%");
+                    $sub->whereLike('users.name', "%{$search}%")
+                        ->orWhereLike('shifts.shift_number', "%{$search}%");
                 });
             })
             ->select(
@@ -124,9 +156,18 @@ class CashierShiftReportService
                 'shifts.total_sales',
                 'shifts.status',
                 DB::raw('(COALESCE(shifts.closing_cash, 0) - COALESCE(shifts.expected_cash, 0)) as difference')
-            )
-            ->orderBy('shifts.created_at', 'desc')
-            ->paginate($perPage);
+            );
+
+        if ($sortColumn === 'difference') {
+            $query->orderByRaw('(COALESCE(shifts.closing_cash, 0) - COALESCE(shifts.expected_cash, 0)) '.$direction);
+        } else {
+            $query->orderBy($sortColumn, $direction);
+        }
+
+        $paginator = $query
+            ->orderBy('shifts.id', 'asc')
+            ->paginate($perPage)
+            ->withQueryString();
 
         $paginator->getCollection()->transform(function ($item) {
             return (object) [

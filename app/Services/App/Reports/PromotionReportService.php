@@ -70,6 +70,29 @@ class PromotionReportService
     }
 
     /**
+     * Resolve whitelisted sort column and direction.
+     *
+     * @return array{0: string, 1: string, 2: string}
+     */
+    public function resolveSort(?string $sort, ?string $direction): array
+    {
+        $allowed = [
+            'promo_name' => 'promotions.name',
+            'promo_type' => 'promotions.discount_type',
+            'total_usage' => 'total_usage',
+            'total_discount_given' => 'total_discount_given',
+        ];
+
+        if ($sort === null || ! array_key_exists($sort, $allowed)) {
+            return ['total_usage', 'total_usage', 'desc'];
+        }
+
+        $normalizedDirection = strtolower((string) $direction) === 'asc' ? 'asc' : 'desc';
+
+        return [$sort, $allowed[$sort], $normalizedDirection];
+    }
+
+    /**
      * Dapatkan data daftar promosi terpaginasi.
      *
      * @param  array<string>  $outletIds
@@ -83,8 +106,12 @@ class PromotionReportService
         array $filters = []
     ): LengthAwarePaginator {
         $outletIds = array_values(array_filter($outletIds));
-        $perPage = (int) ($filters['perpage'] ?? 15);
-        $search = $filters['search'] ?? null;
+        $perPage = max(1, min(100, (int) ($filters['perpage'] ?? 20)));
+        $search = trim((string) ($filters['search'] ?? ''));
+        [, $sortColumn, $direction] = $this->resolveSort(
+            $filters['sort'] ?? null,
+            $filters['direction'] ?? null
+        );
 
         $paginator = DB::table('transaction_promos')
             ->join('transactions', 'transaction_promos.transaction_id', '=', 'transactions.id')
@@ -97,8 +124,11 @@ class PromotionReportService
             ->when(! empty($outletIds), function ($query) use ($outletIds) {
                 $query->whereIn('transactions.outlet_id', $outletIds);
             })
-            ->when($search, function ($query) use ($search) {
-                $query->where('promotions.name', 'ilike', "%{$search}%");
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($sub) use ($search) {
+                    $sub->whereLike('promotions.name', "%{$search}%")
+                        ->orWhereLike('promotions.promo_code', "%{$search}%");
+                });
             })
             ->select(
                 'promotions.id as promo_id',
@@ -108,8 +138,10 @@ class PromotionReportService
                 DB::raw('COALESCE(SUM(transaction_promos.discount_amount), 0) as total_discount_given')
             )
             ->groupBy('promotions.id', 'promotions.name', 'promotions.discount_type')
-            ->orderBy('total_usage', 'desc')
-            ->paginate($perPage);
+            ->orderBy($sortColumn, $direction)
+            ->orderBy('promotions.id', 'asc')
+            ->paginate($perPage)
+            ->withQueryString();
 
         $paginator->getCollection()->transform(function ($item) {
             return (object) [

@@ -20,7 +20,7 @@
             <FilterSegmented
                 :model-value="tab"
                 :options="tabOptions"
-                @update:model-value="$emit('update:tab', $event)"
+                @update:model-value="handleTabChange"
             />
         </template>
 
@@ -52,7 +52,7 @@ const props = defineProps({
     },
 })
 
-defineEmits(['update:tab'])
+const emit = defineEmits(['update:tab'])
 
 const tabOptions = [
     { value: 'daily', label: 'Penjualan Harian' },
@@ -89,16 +89,32 @@ watch(
     { deep: true }
 )
 
-const applyFilters = () => {
-    const params = {}
-    if (formFilters.value.outlet) params.outlet = formFilters.value.outlet
-    if (formFilters.value.period) params.period = formFilters.value.period
-    if (formFilters.value.start_date) params.start_date = formFilters.value.start_date
-    if (formFilters.value.end_date) params.end_date = formFilters.value.end_date
+const buildParams = (overrides = {}) => ({
+    ...(route().params || {}),
+    outlet: formFilters.value.outlet || undefined,
+    period: formFilters.value.period || undefined,
+    start_date: formFilters.value.start_date || undefined,
+    end_date: formFilters.value.end_date || undefined,
+    tab: props.tab || 'daily',
+    page: 1,
+    ...overrides,
+})
 
-    router.get(route('reports.sales.index'), params, {
+const applyFilters = (overrides = {}) => {
+    router.get(route('reports.sales.index'), buildParams(overrides), {
         preserveState: true,
         preserveScroll: true,
+    })
+}
+
+const handleTabChange = nextTab => {
+    if (nextTab === props.tab) return
+    emit('update:tab', nextTab)
+    applyFilters({
+        tab: nextTab,
+        sort: undefined,
+        direction: undefined,
+        page: 1,
     })
 }
 

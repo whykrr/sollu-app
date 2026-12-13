@@ -4,6 +4,7 @@ namespace Tests\Feature\App\Reports;
 
 use App\Constants\ResourceMessage;
 use App\Enums\FeatureEnum;
+use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
 use App\Enums\SubscriptionStatus;
 use App\Jobs\Reports\ExportCashierReportJob;
@@ -26,6 +27,7 @@ use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
+use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
 class ReportsControllerTest extends TestCase
@@ -283,5 +285,88 @@ class ReportsControllerTest extends TestCase
             ->get("http://{$this->appDomain}/reports/sales?period=this_month&outlet={$foreignOutlet->id}");
 
         $response->assertStatus(403);
+    }
+
+    public function test_sales_report_supports_tab_sort_and_pagination_params(): void
+    {
+        $response = $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/reports/sales?period=this_month&tab=payment&sort=total_revenue&direction=asc&perpage=50");
+
+        $response->assertStatus(200);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Reports/Sales/Index')
+            ->where('filters.tab', 'payment')
+            ->where('filters.sort', 'total_revenue')
+            ->where('filters.direction', 'asc')
+            ->where('paymentMethods.per_page', 50)
+            ->where('dailySales.per_page', 50)
+        );
+    }
+
+    public function test_reports_default_per_page_is_20_and_preserve_search_and_sort(): void
+    {
+        $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/reports/products?period=this_month&search=Kopi&sort=total_sales&direction=asc")
+            ->assertStatus(200)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Reports/Products/Index')
+                ->where('filters.search', 'Kopi')
+                ->where('filters.sort', 'total_sales')
+                ->where('filters.direction', 'asc')
+                ->where('products.per_page', 20)
+            );
+
+        $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/reports/cashiers?period=this_month&search=Budi&sort=difference&direction=asc")
+            ->assertStatus(200)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Reports/Cashiers/Index')
+                ->where('filters.search', 'Budi')
+                ->where('filters.sort', 'difference')
+                ->where('filters.direction', 'asc')
+                ->where('shifts.per_page', 20)
+            );
+
+        $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/reports/promotions?period=this_month&search=PROMO&sort=total_discount_given&direction=asc")
+            ->assertStatus(200)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Reports/Promotions/Index')
+                ->where('filters.search', 'PROMO')
+                ->where('filters.sort', 'total_discount_given')
+                ->where('filters.direction', 'asc')
+                ->where('promotions.per_page', 20)
+            );
+    }
+
+    public function test_stocks_report_hides_cost_when_user_lacks_inventory_view_cost_permission(): void
+    {
+        Permission::firstOrCreate([
+            'name' => PermissionEnum::REPORT_INVENTORY->value,
+            'guard_name' => 'business',
+        ]);
+
+        $staff = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Staff Gudang',
+            'email' => 'staff_'.uniqid().'@test.test',
+            'password' => bcrypt('password'),
+            'is_root_user' => false,
+            'email_verified_at' => now(),
+        ]);
+        $staff->givePermissionTo(PermissionEnum::REPORT_INVENTORY->value);
+
+        $response = $this->actingAs($staff, 'business')
+            ->get("http://{$this->appDomain}/reports/stocks?period=this_month&sort=closing_asset_value&direction=desc");
+
+        $response->assertStatus(200);
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Reports/Stocks/Index')
+            ->where('canViewCost', false)
+            ->where('summary.total_asset_value', null)
+            ->where('filters.sort', 'item_name')
+            ->where('filters.direction', 'asc')
+            ->where('stocks.per_page', 20)
+        );
     }
 }

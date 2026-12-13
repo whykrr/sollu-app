@@ -23,7 +23,7 @@
             <FilterSearch
                 v-model="formFilters.search"
                 placeholder="Cari promo / kode..."
-                @search="applyFilters"
+                @clear="handleClearSearch"
             />
         </template>
 
@@ -36,6 +36,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { router } from '@inertiajs/vue3'
+import { debounce } from 'lodash'
 import { faFileCsv, faFilePdf, faStore } from '@fortawesome/free-solid-svg-icons'
 import ActionBar from '@/Components/UI/ActionBar/ActionBar.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
@@ -84,17 +85,33 @@ watch(
 )
 
 const applyFilters = () => {
-    const params = {}
-    if (formFilters.value.outlet) params.outlet = formFilters.value.outlet
-    if (formFilters.value.period) params.period = formFilters.value.period
-    if (formFilters.value.start_date) params.start_date = formFilters.value.start_date
-    if (formFilters.value.end_date) params.end_date = formFilters.value.end_date
-    if (formFilters.value.search) params.search = formFilters.value.search
+    const params = {
+        ...(route().params || {}),
+        outlet: formFilters.value.outlet || undefined,
+        period: formFilters.value.period || undefined,
+        start_date: formFilters.value.start_date || undefined,
+        end_date: formFilters.value.end_date || undefined,
+        search: formFilters.value.search || undefined,
+        page: 1,
+    }
 
     router.get(route('reports.promotions.index'), params, {
         preserveState: true,
         preserveScroll: true,
     })
+}
+
+const debouncedSearch = debounce(() => {
+    if (formFilters.value.search === (props.filters?.search ?? '')) return
+    applyFilters()
+}, 500)
+
+watch(() => formFilters.value.search, debouncedSearch)
+
+const handleClearSearch = () => {
+    debouncedSearch.cancel()
+    formFilters.value.search = ''
+    applyFilters()
 }
 
 const handleDateChange = range => {

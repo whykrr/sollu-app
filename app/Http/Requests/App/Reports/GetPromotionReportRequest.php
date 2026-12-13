@@ -22,10 +22,18 @@ class GetPromotionReportRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         return [
+            'search' => ['nullable', 'string', 'max:255'],
             'period' => ['nullable', 'string', Rule::enum(DatePresetEnum::class)],
             'start_date' => ['nullable', 'date'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
             'outlet' => ['nullable', 'string', 'uuid'],
+            'sort' => ['nullable', 'string', Rule::in([
+                'promo_name',
+                'promo_type',
+                'total_usage',
+                'total_discount_given',
+            ])],
+            'direction' => ['nullable', 'string', Rule::in(['asc', 'desc'])],
             'perpage' => ['nullable', 'integer', 'min:1', 'max:100'],
         ];
     }

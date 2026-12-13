@@ -36,12 +36,20 @@ class SalesReportController extends Controller
         $startDate = Carbon::parse($range['start_date'])->startOfDay();
         $endDate = Carbon::parse($range['end_date'])->endOfDay();
 
+        $validated = $request->validated();
+        $tab = $service->resolveTab($validated['tab'] ?? null);
+        [$sort, , $direction] = $service->resolveSort(
+            $tab,
+            $validated['sort'] ?? null,
+            $validated['direction'] ?? null
+        );
+
         $data = $service->getReport(
             $businessId,
             $outletIds,
             $startDate,
             $endDate,
-            $request->validated()
+            $validated
         );
 
         return Inertia::render('Reports/Sales/Index', [
@@ -50,6 +58,9 @@ class SalesReportController extends Controller
                 'start_date' => $range['start_date'],
                 'end_date' => $range['end_date'],
                 'outlet' => $request->input('outlet', ''),
+                'tab' => $tab,
+                'sort' => $sort,
+                'direction' => $direction,
             ],
             'summary' => $data['summary'],
             'dailySales' => $data['daily_sales'],

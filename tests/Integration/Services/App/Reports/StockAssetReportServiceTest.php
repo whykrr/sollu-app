@@ -186,4 +186,87 @@ class StockAssetReportServiceTest extends TestCase
         $this->assertEquals(15, $firstItem->closing_stock);
         $this->assertEquals(180000, $firstItem->closing_asset_value);
     }
+
+    public function test_it_supports_sorting_search_and_cost_hiding(): void
+    {
+        $itemA = ProductItem::create([
+            'business_id' => $this->business->id,
+            'name' => 'Gula Pasir',
+            'sku' => 'GULA-001',
+            'item_type' => 'raw_material',
+            'track_inventory' => true,
+        ]);
+        $invA = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $itemA->id,
+            'minimum_stock' => 5,
+        ]);
+
+        $itemB = ProductItem::create([
+            'business_id' => $this->business->id,
+            'name' => 'Kopi Bubuk',
+            'sku' => 'KOPI-002',
+            'item_type' => 'raw_material',
+            'track_inventory' => true,
+        ]);
+        $invB = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $itemB->id,
+            'minimum_stock' => 5,
+        ]);
+
+        $now = Carbon::now();
+        DB::table('inventory_balances')->insert([
+            [
+                'id' => Str::uuid()->toString(),
+                'business_id' => $this->business->id,
+                'outlet_id' => $this->outlet->id,
+                'inventory_item_id' => $invA->id,
+                'current_stock' => 5,
+                'average_cost' => 10000,
+                'total_value' => 50000,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+            [
+                'id' => Str::uuid()->toString(),
+                'business_id' => $this->business->id,
+                'outlet_id' => $this->outlet->id,
+                'inventory_item_id' => $invB->id,
+                'current_stock' => 25,
+                'average_cost' => 20000,
+                'total_value' => 500000,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        ]);
+
+        $startDate = $now->copy()->startOfDay();
+        $endDate = $now->copy()->endOfDay();
+
+        // Sort by closing_stock desc
+        $sorted = $this->service->getReport(
+            $this->business->id,
+            [$this->outlet->id],
+            $startDate,
+            $endDate,
+            ['sort' => 'closing_stock', 'direction' => 'desc']
+        );
+        $this->assertEquals('Kopi Bubuk', $sorted['items']->items()[0]->item_name);
+
+        // Search by SKU (case-insensitive) and hide cost
+        $filtered = $this->service->getReport(
+            $this->business->id,
+            [$this->outlet->id],
+            $startDate,
+            $endDate,
+            ['search' => 'gula-001', 'sort' => 'closing_asset_value', 'direction' => 'desc'],
+            false
+        );
+
+        $this->assertNull($filtered['summary']['total_asset_value']);
+        $this->assertCount(1, $filtered['items']->items());
+        $this->assertEquals('Gula Pasir', $filtered['items']->items()[0]->item_name);
+        $this->assertNull($filtered['items']->items()[0]->closing_asset_value);
+    }
 }

@@ -26,6 +26,19 @@ class GetSalesReportRequest extends BaseInertiaFormRequest
             'start_date' => ['nullable', 'date'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
             'outlet' => ['nullable', 'string', 'uuid'],
+            'tab' => ['nullable', 'string', Rule::in(['daily', 'payment'])],
+            'sort' => ['nullable', 'string', Rule::in([
+                'date',
+                'gross_sales',
+                'total_discount',
+                'total_tax',
+                'net_sales',
+                'transaction_count',
+                'payment_name',
+                'total_transactions',
+                'total_revenue',
+            ])],
+            'direction' => ['nullable', 'string', Rule::in(['asc', 'desc'])],
             'perpage' => ['nullable', 'integer', 'min:1', 'max:100'],
         ];
     }

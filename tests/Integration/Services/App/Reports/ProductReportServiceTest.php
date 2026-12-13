@@ -160,5 +160,17 @@ class ProductReportServiceTest extends TestCase
         $this->assertEquals('Food', $firstItem->category_name);
         $this->assertEquals(2, $firstItem->total_qty);
         $this->assertEquals(100000, $firstItem->total_sales);
+
+        // Search by SKU / name and sort
+        $filtered = $this->service->getReport(
+            $business->id,
+            [$outlet->id],
+            $startDate,
+            $endDate,
+            ['search' => 'nasi', 'sort' => 'total_sales', 'direction' => 'asc']
+        );
+
+        $this->assertCount(1, $filtered['products']->items());
+        $this->assertEquals('Nasi Goreng', $filtered['products']->items()[0]->product_name);
     }
 }

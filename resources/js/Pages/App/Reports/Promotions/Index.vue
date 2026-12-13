@@ -8,48 +8,39 @@
         </template>
 
         <template #widgets>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <WidgetMini
-                    :icon="faTags"
-                    variant="main"
-                    title="Total Pemakaian Promo"
-                    :value="`${formatNumberID(summary?.total_usage || 0)} Kali`"
-                />
-                <WidgetMini
-                    :icon="faPercent"
-                    variant="danger"
-                    title="Total Diskon Diberikan"
-                    :value="formatIDR(summary?.total_discount_given || 0)"
-                />
-                <WidgetMini
-                    :icon="faBullhorn"
-                    variant="success"
-                    title="Promo Aktif Dipakai"
-                    :value="`${formatNumberID(summary?.total_active_promos || 0)} Promo`"
-                />
-            </div>
+            <PromotionWidgets :summary="summary" />
         </template>
 
         <template #filter>
             <PromotionFilter :filters="filters" />
         </template>
 
-        <Table :headers="headers" :data="promotions.data" :action="false">
+        <Table
+            :headers="headers"
+            :data="promotions.data"
+            :action="false"
+            :sort="filters.sort"
+            :sort-direction="filters.direction"
+        >
             <template #promo_name="{ row }">
-                <span class="font-medium text-xs text-neutral-900">{{ row.promo_name }}</span>
+                <span class="font-medium text-xs text-neutral-900 whitespace-nowrap">{{
+                    row.promo_name
+                }}</span>
             </template>
             <template #promo_type="{ row }">
-                <span class="badge badge-neutral text-[11px] uppercase tracking-wider">
+                <span
+                    class="badge badge-neutral text-[11px] uppercase tracking-wider whitespace-nowrap"
+                >
                     {{ row.promo_type || 'Diskon' }}
                 </span>
             </template>
             <template #total_usage="{ row }">
-                <span class="text-xs font-semibold text-neutral-800"
+                <span class="text-xs font-semibold text-neutral-800 whitespace-nowrap"
                     >{{ formatNumberID(row.total_usage) }} Kali</span
                 >
             </template>
             <template #total_discount_given="{ row }">
-                <span class="text-xs font-bold text-rose-600">{{
+                <span class="text-xs font-bold text-rose-600 whitespace-nowrap">{{
                     formatIDR(row.total_discount_given)
                 }}</span>
             </template>
@@ -68,12 +59,11 @@
 </template>
 
 <script setup>
-import { faBullhorn, faPercent, faTags } from '@fortawesome/free-solid-svg-icons'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
-import WidgetMini from '@/Components/Widgets/WidgetMini.vue'
 import Table from '@/Components/Tables/Table.vue'
 import Pagination from '@/Components/Tables/Pagination.vue'
+import PromotionWidgets from './Components/PromotionWidgets.vue'
 import PromotionFilter from './Components/PromotionFilter.vue'
 import { formatIDR } from '@/Composable/currency-format'
 import { formatNumberID } from '@/Composable/useNumberFormat'
@@ -94,13 +84,15 @@ defineProps({
 })
 
 const headers = [
-    { label: 'Nama Promo', field: 'promo_name', slot: 'promo_name' },
-    { label: 'Tipe', field: 'promo_type', slot: 'promo_type' },
-    { label: 'Pemakaian', field: 'total_usage', slot: 'total_usage' },
+    { label: 'Nama Promo', field: 'promo_name', slot: 'promo_name', sortable: true, nowrap: true },
+    { label: 'Tipe', field: 'promo_type', slot: 'promo_type', sortable: true, nowrap: true },
+    { label: 'Pemakaian', field: 'total_usage', slot: 'total_usage', sortable: true, nowrap: true },
     {
         label: 'Total Diskon Diberikan',
         field: 'total_discount_given',
         slot: 'total_discount_given',
+        sortable: true,
+        nowrap: true,
     },
 ]
 </script>
