@@ -572,6 +572,28 @@ class StockTransferService
                         preloadedBalance: $toBalance
                     );
                 }
+
+                // Book transit loss into Operating P&L ledger when destination receives less than shipped qty
+                if ($qtyDifference > 0.0001) {
+                    $invItem = $transferItem->inventoryItem;
+                    $fromBalance = $balances->get($this->balanceKey($fromOutlet->id, $invItem->id));
+                    $unitCost = ($transferItem->unit_cost && $transferItem->unit_cost > 0)
+                        ? (float) $transferItem->unit_cost
+                        : (float) ($fromBalance?->average_cost ?? 0);
+
+                    $this->costingService->recordTransitLoss(
+                        business: $business,
+                        fromOutlet: $fromOutlet,
+                        item: $invItem,
+                        lostQty: $qtyDifference,
+                        unitCost: $unitCost,
+                        reference: $transfer,
+                        description: 'Susut / Hilang Transit TF: '.$transfer->transfer_number.($diffReason ? ' ('.$diffReason.')' : ''),
+                        user: $receiver,
+                        isReversal: false,
+                        preloadedBalance: $fromBalance,
+                    );
+                }
             }
 
             $transfer->status = StockTransferStatus::Completed;
@@ -682,42 +704,69 @@ class StockTransferService
 
                 foreach ($transfer->items as $transferItem) {
                     $qtyReceived = (float) $transferItem->qty_received;
-                    if ($qtyReceived <= 0) {
+                    $qtyDifference = (float) ($transferItem->qty_difference ?? 0.0);
+                    $qtyToRestoreOrigin = $qtyReceived + max(0.0, $qtyDifference);
+
+                    if ($qtyReceived <= 0 && $qtyDifference <= 0.0001) {
                         continue;
                     }
 
                     $invItem = $transferItem->inventoryItem;
                     $toBalance = $balances->get($this->balanceKey($toOutlet->id, $invItem->id));
                     $fromBalance = $balances->get($this->balanceKey($fromOutlet->id, $invItem->id));
+                    $unitCost = ($transferItem->unit_cost && $transferItem->unit_cost > 0)
+                        ? (float) $transferItem->unit_cost
+                        : (float) ($fromBalance?->average_cost ?? 0);
 
-                    $outResult = $this->costingService->recordOutgoingStock(
-                        business: $business,
-                        outlet: $toOutlet,
-                        item: $invItem,
-                        qty: $qtyReceived,
-                        movementType: InventoryMovementType::TransferOut,
-                        reference: $transfer,
-                        description: 'Void Transfer TF: '.$transfer->transfer_number,
-                        user: $user,
-                        preloadedBalance: $toBalance
-                    );
+                    if ($qtyReceived > 0) {
+                        $outResult = $this->costingService->recordOutgoingStock(
+                            business: $business,
+                            outlet: $toOutlet,
+                            item: $invItem,
+                            qty: $qtyReceived,
+                            movementType: InventoryMovementType::TransferOut,
+                            reference: $transfer,
+                            description: 'Void Transfer TF: '.$transfer->transfer_number,
+                            user: $user,
+                            preloadedBalance: $toBalance
+                        );
 
-                    $unitCost = $outResult['unit_cogs'] > 0
-                        ? $outResult['unit_cogs']
-                        : (($transferItem->unit_cost && $transferItem->unit_cost > 0) ? (float) $transferItem->unit_cost : 0);
+                        $unitCost = $outResult['unit_cogs'] > 0 ? $outResult['unit_cogs'] : $unitCost;
+                    }
 
-                    $this->costingService->recordIncomingStock(
-                        business: $business,
-                        outlet: $fromOutlet,
-                        item: $invItem,
-                        qty: $qtyReceived,
-                        unitCost: $unitCost,
-                        movementType: InventoryMovementType::TransferIn,
-                        reference: $transfer,
-                        description: 'Void Transfer TF: '.$transfer->transfer_number,
-                        user: $user,
-                        preloadedBalance: $fromBalance
-                    );
+                    if ($qtyToRestoreOrigin > 0) {
+                        $this->costingService->recordIncomingStock(
+                            business: $business,
+                            outlet: $fromOutlet,
+                            item: $invItem,
+                            qty: $qtyToRestoreOrigin,
+                            unitCost: $unitCost,
+                            movementType: InventoryMovementType::TransferIn,
+                            reference: $transfer,
+                            description: 'Void Transfer TF: '.$transfer->transfer_number,
+                            user: $user,
+                            preloadedBalance: $fromBalance
+                        );
+                    }
+
+                    if ($qtyDifference > 0.0001) {
+                        $origUnitCost = ($transferItem->unit_cost && $transferItem->unit_cost > 0)
+                            ? (float) $transferItem->unit_cost
+                            : $unitCost;
+
+                        $this->costingService->recordTransitLoss(
+                            business: $business,
+                            fromOutlet: $fromOutlet,
+                            item: $invItem,
+                            lostQty: $qtyDifference,
+                            unitCost: $origUnitCost,
+                            reference: $transfer,
+                            description: 'Void Pembalikan Susut Transit TF: '.$transfer->transfer_number,
+                            user: $user,
+                            isReversal: true,
+                            preloadedBalance: $fromBalance,
+                        );
+                    }
                 }
             }
 

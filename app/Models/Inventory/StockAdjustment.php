@@ -3,6 +3,7 @@
 namespace App\Models\Inventory;
 
 use App\Enums\AdjustmentStatus;
+use App\Enums\InventoryAccountingImpact;
 use App\Models\Business;
 use App\Models\Outlet;
 use App\Models\User;
@@ -52,6 +53,7 @@ class StockAdjustment extends Model
         'outlet_id',
         'adjustment_number',
         'status',
+        'accounting_impact',
         'requires_approval',
         'notes',
         'created_by',
@@ -60,6 +62,9 @@ class StockAdjustment extends Model
         'voided_at',
         'voided_by',
         'void_reason',
+        'reclassified_at',
+        'reclassified_by',
+        'reclassification_reason',
     ];
 
     protected array $sortable = [
@@ -72,9 +77,11 @@ class StockAdjustment extends Model
     {
         return [
             'status' => AdjustmentStatus::class,
+            'accounting_impact' => InventoryAccountingImpact::class,
             'requires_approval' => 'boolean',
             'approved_at' => 'datetime',
             'voided_at' => 'datetime',
+            'reclassified_at' => 'datetime',
         ];
     }
 
@@ -101,6 +108,11 @@ class StockAdjustment extends Model
     public function voidedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'voided_by');
+    }
+
+    public function reclassifiedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reclassified_by');
     }
 
     public function items(): HasMany
@@ -134,6 +146,9 @@ class StockAdjustment extends Model
         )->when(
             $filters['status'] ?? false,
             fn (Builder $q, $value) => $q->where('status', $value)
+        )->when(
+            $filters['accounting_impact'] ?? false,
+            fn (Builder $q, $value) => $q->where('accounting_impact', $value)
         )->when(
             $filters['outlet_id'] ?? false,
             fn (Builder $q, $value) => $q->where('outlet_id', $value)

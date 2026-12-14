@@ -8,6 +8,7 @@ enum StockOpnameStatus: string
     case PendingApproval = 'pending_approval';
     case Approved = 'approved';
     case Rejected = 'rejected';
+    case Voided = 'voided';
 
     public function label(): string
     {
@@ -16,6 +17,7 @@ enum StockOpnameStatus: string
             self::PendingApproval => 'Menunggu Persetujuan',
             self::Approved => 'Disetujui',
             self::Rejected => 'Ditolak',
+            self::Voided => 'Dibatalkan',
         };
     }
 
@@ -26,6 +28,7 @@ enum StockOpnameStatus: string
             self::PendingApproval => 'badge-info',
             self::Approved => 'badge-success',
             self::Rejected => 'badge-danger',
+            self::Voided => 'badge-danger',
         };
     }
 }

@@ -8,6 +8,7 @@ use App\Models\Business;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\Inventory\StockAdjustment;
 use App\Models\Inventory\StockConversion;
+use App\Models\Inventory\StockOpeningBalance;
 use App\Models\Inventory\StockOpname;
 use App\Models\Inventory\StockTransfer;
 use App\Models\User;
@@ -26,6 +27,7 @@ class InventorySodService
             'allow_owner_bypass' => true,
             'rules' => [
                 'stock_adjustment' => true,
+                'stock_opening_balance' => true,
                 'stock_opname' => true,
                 'stock_transfer_approval' => true,
                 'stock_transfer_receive' => true,
@@ -123,6 +125,7 @@ class InventorySodService
     {
         $ruleKey = match ($module) {
             'adjustment', 'stock_adjustment' => 'stock_adjustment',
+            'opening_balance', 'stock_opening_balance' => 'stock_opening_balance',
             'opname', 'stock_opname' => 'stock_opname',
             'transfer', 'stock_transfer' => 'stock_transfer_approval',
             'conversion', 'stock_conversion', 'stock_conversion_approval' => 'stock_conversion_approval',
@@ -202,6 +205,28 @@ class InventorySodService
 
         if ($adjustment->created_by === $user->id) {
             throw new \Exception('Pemisahan tugas aktif: Kamu tidak dapat menyetujui draf penyesuaian stok yang kamu buat sendiri. Silakan minta rekan kerja atau supervisormu untuk memeriksa dan menyetujuinya.');
+        }
+    }
+
+    /**
+     * Validasi apakah pengguna diizinkan menyetujui dokumen saldo awal / koreksi migrasi.
+     *
+     * @throws \Exception
+     */
+    public function assertCanApproveOpeningBalance(StockOpeningBalance $openingBalance, User $user): void
+    {
+        $business = $openingBalance->business ?? $openingBalance->outlet?->business ?? $user->business;
+
+        if (! $this->isRuleEnabled($business, 'stock_opening_balance')) {
+            return;
+        }
+
+        if ($this->canBypass($business, $user)) {
+            return;
+        }
+
+        if ($openingBalance->created_by === $user->id) {
+            throw new \Exception('Pemisahan tugas aktif: Kamu tidak dapat menyetujui dokumen saldo awal atau koreksi migrasi yang kamu buat sendiri. Silakan minta rekan kerja atau supervisormu untuk memeriksa dan menyetujuinya.');
         }
     }
 

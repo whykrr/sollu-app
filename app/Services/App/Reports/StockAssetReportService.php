@@ -117,19 +117,24 @@ class StockAssetReportService
             )
             ->groupBy('inventory_movements.inventory_item_id');
 
+        $closingCutoffSub = $this->buildHistoricalValuationSubquery($businessId, $outletIds, $endDate, inclusive: true);
+        $startingCutoffSub = $this->buildHistoricalValuationSubquery($businessId, $outletIds, $startDate, inclusive: false);
+
         $closingStockExpr = '(COALESCE(bal.current_stock, 0) - COALESCE(after_mov.net_change_after, 0))';
         $qtyInExpr = 'COALESCE(in_mov.qty_in, 0)';
         $qtyOutExpr = 'COALESCE(in_mov.qty_out, 0)';
         $startingStockExpr = "($closingStockExpr - $qtyInExpr + $qtyOutExpr)";
-        $avgCostExpr = 'COALESCE(bal.average_cost, 0)';
-        $closingAssetValueExpr = "(CASE WHEN ($closingStockExpr * $avgCostExpr) > 0 THEN ($closingStockExpr * $avgCostExpr) ELSE 0 END)";
-        $startingAssetValueExpr = "(CASE WHEN ($startingStockExpr * $avgCostExpr) > 0 THEN ($startingStockExpr * $avgCostExpr) ELSE 0 END)";
+        $closingAssetValueExpr = 'COALESCE(close_val.asset_value, CASE WHEN after_mov.net_change_after IS NULL THEN COALESCE(bal.total_value, 0) ELSE 0 END)';
+        $startingAssetValueExpr = 'COALESCE(start_val.asset_value, 0)';
+        $unitCostExpr = "CASE WHEN $closingStockExpr > 0.0001 THEN ($closingAssetValueExpr / $closingStockExpr) ELSE COALESCE(bal.average_cost, 0) END";
 
         $query = DB::table('inventory_items')
             ->join('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
             ->leftJoinSub($balancesSub, 'bal', 'bal.inventory_item_id', '=', 'inventory_items.id')
             ->leftJoinSub($movementsInPeriodSub, 'in_mov', 'in_mov.inventory_item_id', '=', 'inventory_items.id')
             ->leftJoinSub($movementsAfterPeriodSub, 'after_mov', 'after_mov.inventory_item_id', '=', 'inventory_items.id')
+            ->leftJoinSub($closingCutoffSub, 'close_val', 'close_val.inventory_item_id', '=', 'inventory_items.id')
+            ->leftJoinSub($startingCutoffSub, 'start_val', 'start_val.inventory_item_id', '=', 'inventory_items.id')
             ->where('inventory_items.business_id', $businessId)
             ->when($search !== '', function ($q) use ($search) {
                 $q->where(function ($sub) use ($search) {
@@ -146,7 +151,7 @@ class StockAssetReportService
                 DB::raw("$qtyInExpr as stock_in"),
                 DB::raw("$qtyOutExpr as stock_out"),
                 DB::raw("$closingStockExpr as closing_stock"),
-                DB::raw("$avgCostExpr as unit_cost"),
+                DB::raw("$unitCostExpr as unit_cost"),
                 DB::raw("$startingAssetValueExpr as starting_asset_value"),
                 DB::raw('COALESCE(in_mov.cost_in, 0) as inflow_asset_value'),
                 DB::raw('COALESCE(in_mov.cost_out, 0) as outflow_asset_value'),
@@ -224,5 +229,70 @@ class StockAssetReportService
             'period_cost_in' => $canViewCost ? (float) ($movements?->total_cost_in ?? 0) : null,
             'period_cost_out' => $canViewCost ? (float) ($movements?->total_cost_out ?? 0) : null,
         ];
+    }
+
+    /**
+     * Build a set-based subquery returning summed balance_value_after per inventory_item_id
+     * as of the given cutoff timestamp (backed by idx_inv_mov_cutoff_val).
+     *
+     * @param  array<string>  $outletIds
+     */
+    private function buildHistoricalValuationSubquery(
+        string $businessId,
+        array $outletIds,
+        Carbon $cutoffDate,
+        bool $inclusive = true,
+    ) {
+        $operator = $inclusive ? '<=' : '<';
+        $cutoffStr = $cutoffDate->toDateTimeString();
+        $isPgsql = DB::connection()->getDriverName() === 'pgsql';
+
+        $valueExpr = 'CASE WHEN COALESCE(%sbalance_value_after, 0) > 0 THEN %sbalance_value_after WHEN COALESCE(%sstock_after, 0) > 0.0001 AND COALESCE(%sunit_cost, 0) > 0 THEN (%sstock_after * %sunit_cost) ELSE 0 END';
+
+        if ($isPgsql) {
+            $latestPerOutletItem = DB::table('inventory_movements')
+                ->where('business_id', $businessId)
+                ->when(! empty($outletIds), fn ($q) => $q->whereIn('outlet_id', $outletIds))
+                ->where('created_at', $operator, $cutoffStr)
+                ->selectRaw('DISTINCT ON (outlet_id, inventory_item_id) inventory_item_id, stock_after, unit_cost, balance_value_after')
+                ->orderBy('outlet_id')
+                ->orderBy('inventory_item_id')
+                ->orderByDesc('created_at')
+                ->orderByDesc('id');
+
+            return DB::query()
+                ->fromSub($latestPerOutletItem, 'latest_bal')
+                ->select(
+                    'inventory_item_id',
+                    DB::raw('SUM('.sprintf($valueExpr, '', '', '', '', '', '').') as asset_value')
+                )
+                ->groupBy('inventory_item_id');
+        }
+
+        $outletFilterSql = '';
+        $bindings = [$businessId, $cutoffStr, $cutoffStr];
+        if (! empty($outletIds)) {
+            $placeholders = implode(',', array_fill(0, count($outletIds), '?'));
+            $outletFilterSql = " AND m1.outlet_id IN ({$placeholders})";
+            $bindings = [$businessId, ...$outletIds, $cutoffStr, $cutoffStr];
+        }
+
+        return DB::table('inventory_movements as m1')
+            ->whereRaw(
+                "m1.business_id = ?{$outletFilterSql} AND m1.created_at {$operator} ? AND NOT EXISTS (".
+                'SELECT 1 FROM inventory_movements m2 '.
+                'WHERE m2.business_id = m1.business_id '.
+                'AND m2.outlet_id = m1.outlet_id '.
+                'AND m2.inventory_item_id = m1.inventory_item_id '.
+                "AND m2.created_at {$operator} ? ".
+                'AND (m2.created_at > m1.created_at OR (m2.created_at = m1.created_at AND m2.id > m1.id))'.
+                ')',
+                $bindings
+            )
+            ->select(
+                'm1.inventory_item_id',
+                DB::raw('SUM('.sprintf($valueExpr, 'm1.', 'm1.', 'm1.', 'm1.', 'm1.', 'm1.').') as asset_value')
+            )
+            ->groupBy('m1.inventory_item_id');
     }
 }

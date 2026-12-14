@@ -18,6 +18,15 @@
                 @change="updateQuery"
             />
 
+            <!-- Accounting Impact Filter -->
+            <FilterDropdown
+                v-model="filterForm.accounting_impact"
+                label="Dampak"
+                :options="impactOptions"
+                all-option-label="Semua Dampak"
+                @change="updateQuery"
+            />
+
             <!-- Outlet Filter: HANYA jika outlet user > 1 DAN tidak ada selectedOutlet aktif di sidebar -->
             <FilterDropdown
                 v-if="outletOptions.length > 1 && !selectedOutlet"
@@ -90,6 +99,10 @@ const outletOptions = computed(() =>
 )
 
 const statusOptions = computed(() => getOptions('AdjustmentStatus'))
+const impactOptions = [
+    { value: 'operating_pnl', label: 'Operasional (P&L)' },
+    { value: 'opening_equity', label: 'Non-P&L (Migrasi)' },
+]
 
 const toolItems = computed(() => {
     const items = []
@@ -114,6 +127,7 @@ const filterForm = reactive({
     date_from: props.filters?.date_from || '',
     date_to: props.filters?.date_to || '',
     status: props.filters?.status || '',
+    accounting_impact: props.filters?.accounting_impact || '',
     outlet_id: props.filters?.outlet_id ? String(props.filters.outlet_id) : '',
     search: props.filters?.search || '',
 })
@@ -133,6 +147,7 @@ const updateQuery = () => {
         date_from: filterForm.date_from || undefined,
         date_to: filterForm.date_to || undefined,
         status: filterForm.status || undefined,
+        accounting_impact: filterForm.accounting_impact || undefined,
         reason: undefined,
         outlet_id: filterForm.outlet_id !== '' ? filterForm.outlet_id : undefined,
         search: filterForm.search || undefined,

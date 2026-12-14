@@ -12,6 +12,7 @@ use App\Models\Inventory\PurchaseOrder;
 use App\Models\Inventory\PurchaseReturn;
 use App\Models\Inventory\StockAdjustment;
 use App\Models\Inventory\StockConversion;
+use App\Models\Inventory\StockOpeningBalance;
 use App\Models\Inventory\StockOpname;
 use App\Models\Inventory\StockTransfer;
 use App\Models\Sales\Transaction;
@@ -93,6 +94,8 @@ class MovementReferenceResolver
                 && $user->can(PermissionEnum::INVENTORY_TRANSFER_VIEW->value),
             StockConversion::class => $hasFeature(FeatureEnum::STOCK_CONVERSIONS)
                 && $user->can(PermissionEnum::INVENTORY_CONVERSION_VIEW->value),
+            StockOpeningBalance::class => $hasFeature(FeatureEnum::INVENTORY_MANAGEMENT)
+                && $user->can(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value),
             'purchase' => $hasFeature(FeatureEnum::PURCHASE_ORDER)
                 && $user->can(PermissionEnum::PURCHASE_VIEW->value),
             'sales_invoice' => $hasFeature(FeatureEnum::SALES_INVOICE)
@@ -136,6 +139,13 @@ class MovementReferenceResolver
                 ->where('business_id', $businessId)
                 ->whereIn('id', $ids)
                 ->get(['id', 'conversion_number'])
+                ->keyBy('id')
+                ->all(),
+
+            StockOpeningBalance::class => DB::table('stock_opening_balances')
+                ->where('business_id', $businessId)
+                ->whereIn('id', $ids)
+                ->get(['id', 'document_number'])
                 ->keyBy('id')
                 ->all(),
 
@@ -215,6 +225,14 @@ class MovementReferenceResolver
                 'type_label' => 'Konversi Stok',
                 'url' => $record && ($accessCache[StockConversion::class] ?? false)
                     ? route('inventory.conversions.index', ['open' => $record->id], false)
+                    : null,
+            ],
+
+            StockOpeningBalance::class => [
+                'label' => $record?->document_number,
+                'type_label' => 'Saldo Awal & Migrasi',
+                'url' => $record && ($accessCache[StockOpeningBalance::class] ?? false)
+                    ? route('inventory.opening-balances.index', ['open' => $record->id], false)
                     : null,
             ],
 

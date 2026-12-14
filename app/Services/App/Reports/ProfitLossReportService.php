@@ -285,9 +285,10 @@ class ProfitLossReportService
         ];
 
         $opexRows = [
-            $makeRow('waste_cost', 'Beban Barang Rusak / Waste (Adjustment Out)', 'item', $now['waste_cost'], $prev['waste_cost'], 1),
+            $makeRow('waste_cost', 'Beban Barang Rusak / Penyesuaian Stok', 'item', $now['waste_cost'], $prev['waste_cost'], 1),
             $makeRow('opname_deficit_cost', 'Selisih Kurang Stock Opname', 'item', $now['opname_deficit_cost'], $prev['opname_deficit_cost'], 1),
             $makeRow('opname_surplus_cost', 'Pemulihan / Surplus Stock Opname', 'deduction', $now['opname_surplus_cost'], $prev['opname_surplus_cost'], 1),
+            $makeRow('transit_loss_cost', 'Beban Susut / Hilang Transit Transfer', 'item', $now['transit_loss_cost'], $prev['transit_loss_cost'], 1),
         ];
 
         if ($includeCashFlow) {
@@ -327,6 +328,7 @@ class ProfitLossReportService
             'title' => 'Catatan Informatif (Di Luar Laba Rugi)',
             'rows' => [
                 $makeRow('total_tax', 'Total Pajak / PPN Dipungut (Titipan Pajak)', 'memo', $now['total_tax'], $prev['total_tax'], 1),
+                $makeRow('opening_equity_adjustment', 'Koreksi Saldo Awal / Migrasi & Revaluasi HPP (Non-P&L)', 'memo', $now['opening_equity_adjustment'], $prev['opening_equity_adjustment'], 1),
             ],
         ];
 
@@ -379,7 +381,9 @@ class ProfitLossReportService
         $wasteCost = (float) ($inv['waste_cost'] ?? 0.0);
         $opnameDeficitCost = (float) ($inv['opname_deficit_cost'] ?? 0.0);
         $opnameSurplusCost = (float) ($inv['opname_surplus_cost'] ?? 0.0);
-        $netInventoryLoss = ($wasteCost + $opnameDeficitCost) - $opnameSurplusCost;
+        $transitLossCost = (float) ($inv['transit_loss_cost'] ?? 0.0);
+        $openingEquityAdjustment = (float) ($inv['opening_equity_adjustment'] ?? 0.0);
+        $netInventoryLoss = ($wasteCost + $opnameDeficitCost + $transitLossCost) - $opnameSurplusCost;
 
         $totalCashExpenses = (float) array_sum(array_column($cash['cash_out'], 'amount'));
         $totalOperatingExpenses = $netInventoryLoss + $totalCashExpenses;
@@ -409,6 +413,8 @@ class ProfitLossReportService
             'waste_cost' => $wasteCost,
             'opname_deficit_cost' => $opnameDeficitCost,
             'opname_surplus_cost' => $opnameSurplusCost,
+            'transit_loss_cost' => $transitLossCost,
+            'opening_equity_adjustment' => $openingEquityAdjustment,
             'net_inventory_loss' => $netInventoryLoss,
             'total_cash_expenses' => $totalCashExpenses,
             'total_operating_expenses' => $totalOperatingExpenses,

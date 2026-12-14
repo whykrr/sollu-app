@@ -9,6 +9,7 @@ use App\Http\Controllers\App\Inventory\StockAdjustmentController;
 use App\Http\Controllers\App\Inventory\StockController;
 use App\Http\Controllers\App\Inventory\StockConversionController;
 use App\Http\Controllers\App\Inventory\StockConversionTemplateController;
+use App\Http\Controllers\App\Inventory\StockOpeningBalanceController;
 use App\Http\Controllers\App\Inventory\StockOpnameController;
 use App\Http\Controllers\App\Inventory\StockPurchasesController;
 use App\Http\Controllers\App\Inventory\StockTransferController;
@@ -101,17 +102,39 @@ Route::prefix('inventories')->group(function () {
                 Route::delete('stock-opnames/{id}', [StockOpnameController::class, 'destroy'])->name('opnames.destroy');
                 Route::post('stock-opnames/{id}/approve', [StockOpnameController::class, 'approve'])->name('opnames.approve');
                 Route::post('stock-opnames/{id}/reject', [StockOpnameController::class, 'reject'])->name('opnames.reject');
+                Route::post('stock-opnames/{id}/void', [StockOpnameController::class, 'void'])->name('opnames.void');
                 Route::get('stock-opnames/{id}/pdf', [StockOpnameController::class, 'exportPdf'])->name('opnames.export.pdf');
                 Route::get('stock-opnames/{id}', [StockOpnameController::class, 'show'])->name('opnames.show');
+            });
+
+            // Opening Balances & Migration Corrections (Non-P&L)
+            Route::prefix('opening-balances')->name('opening-balances.')->group(function () {
+                Route::get('/', [StockOpeningBalanceController::class, 'index'])->name('index');
+                Route::get('search-items', [StockOpeningBalanceController::class, 'searchItems'])->name('search-items');
+                Route::post('preview-affected-sales', [StockOpeningBalanceController::class, 'previewAffectedSales'])->name('preview-affected-sales');
+                Route::get('template', [StockOpeningBalanceController::class, 'downloadTemplate'])->name('template');
+                Route::post('import', [StockOpeningBalanceController::class, 'import'])->name('import');
+                Route::post('outlets/{outlet}/lock', [StockOpeningBalanceController::class, 'lockOutlet'])->name('outlets.lock');
+                Route::post('outlets/{outlet}/unlock', [StockOpeningBalanceController::class, 'unlockOutlet'])->name('outlets.unlock');
+                Route::post('/', [StockOpeningBalanceController::class, 'store'])->name('store');
+                Route::get('{openingBalance}/pdf', [StockOpeningBalanceController::class, 'exportPdf'])->name('export.pdf');
+                Route::get('{openingBalance}', [StockOpeningBalanceController::class, 'show'])->name('show');
+                Route::put('{openingBalance}', [StockOpeningBalanceController::class, 'update'])->name('update');
+                Route::delete('{openingBalance}', [StockOpeningBalanceController::class, 'destroy'])->name('destroy');
+                Route::post('{openingBalance}/approve', [StockOpeningBalanceController::class, 'approve'])->name('approve');
+                Route::post('{openingBalance}/reject', [StockOpeningBalanceController::class, 'reject'])->name('reject');
+                Route::post('{openingBalance}/void', [StockOpeningBalanceController::class, 'void'])->name('void');
             });
 
             // Adjustments
             Route::middleware('plan.feature:'.FeatureEnum::STOCK_ADJUSTMENTS->value)->group(function () {
                 Route::get('adjustments', [StockAdjustmentController::class, 'index'])->name('adjustments.index');
+                Route::post('adjustments/reclassify', [StockAdjustmentController::class, 'reclassify'])->name('adjustments.reclassify');
                 Route::get('adjustments/{id}/pdf', [StockAdjustmentController::class, 'exportPdf'])->name('adjustments.export.pdf');
                 Route::get('adjustments/{id}', [StockAdjustmentController::class, 'show'])->name('adjustments.show');
                 Route::delete('adjustments/{stock_adjustment}', [StockAdjustmentController::class, 'destroy'])->name('adjustments.destroy');
                 Route::post('adjustments/{stock_adjustment}/reject', [StockAdjustmentController::class, 'reject'])->name('adjustments.reject');
+                Route::post('adjustments/{stock_adjustment}/revert-reclassification', [StockAdjustmentController::class, 'revertReclassification'])->name('adjustments.revert-reclassification');
 
                 Route::middleware(['stock.not.frozen'])->group(function () {
                     Route::post('adjustments', [StockAdjustmentController::class, 'store'])->name('adjustments.store');

@@ -1,0 +1,389 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers\App\Inventory;
+
+use App\Constants\FlashDataVariable;
+use App\Enums\OpeningBalanceMode;
+use App\Enums\OpeningBalanceStatus;
+use App\Enums\PermissionEnum;
+use App\Exports\Inventory\OpeningBalanceTemplateExport;
+use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\App\Inventory\OpeningBalance\ImportStockOpeningBalanceRequest;
+use App\Http\Requests\App\Inventory\OpeningBalance\RejectStockOpeningBalanceRequest;
+use App\Http\Requests\App\Inventory\OpeningBalance\StoreStockOpeningBalanceRequest;
+use App\Http\Requests\App\Inventory\OpeningBalance\ToggleOpeningBalanceLockRequest;
+use App\Http\Requests\App\Inventory\OpeningBalance\UpdateStockOpeningBalanceRequest;
+use App\Http\Requests\App\Inventory\OpeningBalance\VoidStockOpeningBalanceRequest;
+use App\Models\Inventory\StockOpeningBalance;
+use App\Models\Outlet;
+use App\Services\App\Inventory\InventoryItemSearchService;
+use App\Services\App\Inventory\InventorySodService;
+use App\Services\App\Inventory\StockCogsRecalculationService;
+use App\Services\App\Inventory\StockOpeningBalanceImportService;
+use App\Services\App\Inventory\StockOpeningBalanceService;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
+use Maatwebsite\Excel\Facades\Excel;
+
+class StockOpeningBalanceController extends Controller
+{
+    public function __construct(
+        protected StockOpeningBalanceService $service,
+        protected InventorySodService $sodService,
+        protected InventoryItemSearchService $itemSearchService,
+        protected StockCogsRecalculationService $cogsRecalcService,
+    ) {}
+
+    public function index(Request $request): Response
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value);
+
+        $user = Auth::user();
+        $business = $user->business;
+        $businessId = $user->business_id;
+
+        $sort = (string) $request->input('sort', 'created_at');
+        $direction = (string) $request->input('direction', 'desc');
+
+        $filterData = $request->only(['search', 'status', 'mode', 'source', 'outlet_id', 'date_from', 'date_to']);
+        $filterData['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId($user, $filterData['outlet_id'] ?? null);
+
+        $documents = StockOpeningBalance::query()
+            ->where('business_id', $businessId)
+            ->select([
+                'id',
+                'business_id',
+                'outlet_id',
+                'document_number',
+                'mode',
+                'source',
+                'effective_date',
+                'status',
+                'requires_approval',
+                'recalculate_retroactive_cogs',
+                'notes',
+                'created_by',
+                'approved_by',
+                'approved_at',
+                'voided_at',
+                'created_at',
+            ])
+            ->with([
+                'outlet:id,name,opening_balance_locked_at',
+                'creator:id,name',
+                'approver:id,name',
+            ])
+            ->withCount('items')
+            ->withSum('items', 'value_delta')
+            ->filters($filterData)
+            ->sortable($sort, $direction)
+            ->paginate(max(1, min(100, (int) $request->input('per_page', 20))))
+            ->withQueryString();
+
+        $outlets = Outlet::query()
+            ->where('business_id', $businessId)
+            ->active()
+            ->orderBy('name')
+            ->get(['id', 'name', 'is_stock_frozen', 'opening_balance_locked_at', 'opening_balance_lock_reason']);
+
+        $params = [
+            ...$filterData,
+            'sort' => $sort,
+            'direction' => $direction,
+        ];
+
+        $requiresSupervision = ! $this->sodService->canBypass($business, $user)
+            && $this->sodService->isSupervisionEnabledFor($business, 'stock_opening_balance');
+
+        $canRetroactiveCogs = (bool) $user->is_root_user || $this->sodService->isOwnerCandidate($business, $user);
+        $canViewCost = $user->is_root_user || $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+
+        return Inertia::render('Inventory/OpeningBalance/Index', [
+            'documents' => $documents,
+            'outlets' => $outlets,
+            'filters' => $params,
+            'requiresSupervision' => $requiresSupervision,
+            'canRetroactiveCogs' => $canRetroactiveCogs,
+            'canViewCost' => $canViewCost,
+        ]);
+    }
+
+    public function show(string $id): JsonResponse
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value);
+
+        $user = Auth::user();
+        $document = StockOpeningBalance::query()
+            ->where('business_id', $user->business_id)
+            ->with([
+                'outlet:id,name,opening_balance_locked_at',
+                'creator:id,name',
+                'approver:id,name',
+                'rejectedBy:id,name',
+                'voidedBy:id,name',
+                'items.inventoryItem:id,name,uom_id,product_item_id',
+                'items.inventoryItem.uom:id,name,code',
+                'items.inventoryItem.productItem:id,sku,barcode',
+            ])
+            ->withCount('cogsRecalculationLogs')
+            ->findOrFail($id);
+
+        return response()->json($document);
+    }
+
+    public function searchItems(Request $request): JsonResponse
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value);
+
+        $user = Auth::user();
+        $outletId = (string) ($request->input('outlet_id') ?: SelectedOutlet::make($user)->currentId() ?: '');
+        if ($outletId === '') {
+            return response()->json([]);
+        }
+
+        // Tenant check on requested outlet
+        Outlet::query()->where('business_id', $user->business_id)->findOrFail($outletId);
+
+        $canViewCost = $user->is_root_user || $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+
+        $items = $this->itemSearchService->searchForOutlet(
+            businessId: (string) $user->business_id,
+            outletId: $outletId,
+            search: (string) $request->input('search', ''),
+            limit: (int) $request->input('limit', 25),
+            includeCost: $canViewCost,
+        );
+
+        return response()->json($items);
+    }
+
+    public function previewAffectedSales(Request $request): JsonResponse
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE->value);
+
+        $user = Auth::user();
+        $validated = $request->validate([
+            'outlet_id' => ['required', 'uuid'],
+            'item_ids' => ['required', 'array', 'min:1'],
+            'item_ids.*' => ['uuid'],
+            'from_date' => ['required', 'date'],
+            'to_date' => ['required', 'date', 'after_or_equal:from_date'],
+        ]);
+
+        Outlet::query()->where('business_id', $user->business_id)->findOrFail($validated['outlet_id']);
+
+        $result = $this->cogsRecalcService->countAffectedSales(
+            businessId: (string) $user->business_id,
+            outletId: $validated['outlet_id'],
+            inventoryItemIds: $validated['item_ids'],
+            fromDate: Carbon::parse($validated['from_date']),
+            toDate: Carbon::parse($validated['to_date']),
+        );
+
+        return response()->json($result);
+    }
+
+    public function store(StoreStockOpeningBalanceRequest $request): RedirectResponse
+    {
+        try {
+            $doc = $this->service->create($request->validated(), Auth::user());
+        } catch (AuthorizationException $e) {
+            abort(403, $e->getMessage());
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            throw ValidationException::withMessages(['items' => $e->getMessage()]);
+        }
+
+        $message = match ($doc->status) {
+            OpeningBalanceStatus::Approved => 'Dokumen saldo awal & koreksi migrasi berhasil diterapkan (Non-P&L).',
+            OpeningBalanceStatus::PendingApproval => 'Dokumen saldo awal & koreksi migrasi berhasil diajukan untuk persetujuan.',
+            default => 'Draf dokumen saldo awal & koreksi migrasi berhasil disimpan.',
+        };
+
+        return redirect()->back()->with(FlashDataVariable::SUCCESS->value, $message);
+    }
+
+    public function update(UpdateStockOpeningBalanceRequest $request, StockOpeningBalance $openingBalance): RedirectResponse
+    {
+        abort_if($openingBalance->business_id !== Auth::user()->business_id, 404);
+
+        try {
+            $doc = $this->service->update($openingBalance, $request->validated(), Auth::user());
+        } catch (AuthorizationException $e) {
+            abort(403, $e->getMessage());
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            throw ValidationException::withMessages(['items' => $e->getMessage()]);
+        }
+
+        $message = match ($doc->status) {
+            OpeningBalanceStatus::Approved => 'Dokumen saldo awal berhasil diperbarui dan diterapkan (Non-P&L).',
+            OpeningBalanceStatus::PendingApproval => 'Dokumen saldo awal berhasil diajukan untuk persetujuan.',
+            default => 'Draf dokumen saldo awal berhasil diperbarui.',
+        };
+
+        return redirect()->back()->with(FlashDataVariable::SUCCESS->value, $message);
+    }
+
+    public function destroy(StockOpeningBalance $openingBalance): RedirectResponse
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_DELETE->value);
+        abort_if($openingBalance->business_id !== Auth::user()->business_id, 404);
+
+        try {
+            $this->service->delete($openingBalance, Auth::user());
+
+            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Draf dokumen saldo awal berhasil dihapus.');
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
+    }
+
+    public function approve(StockOpeningBalance $openingBalance): RedirectResponse
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_VALIDATE->value);
+        abort_if($openingBalance->business_id !== Auth::user()->business_id, 404);
+
+        try {
+            $this->service->approve($openingBalance, Auth::user());
+
+            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Dokumen saldo awal & koreksi migrasi berhasil disetujui dan diterapkan.');
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
+    }
+
+    public function reject(RejectStockOpeningBalanceRequest $request, StockOpeningBalance $openingBalance): RedirectResponse
+    {
+        abort_if($openingBalance->business_id !== Auth::user()->business_id, 404);
+
+        try {
+            $this->service->reject($openingBalance, $request->validated('reason'), Auth::user());
+
+            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Dokumen saldo awal berhasil ditolak.');
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
+    }
+
+    public function void(VoidStockOpeningBalanceRequest $request, StockOpeningBalance $openingBalance): RedirectResponse
+    {
+        abort_if($openingBalance->business_id !== Auth::user()->business_id, 404);
+
+        try {
+            $this->service->void($openingBalance, Auth::user(), $request->validated('reason'));
+
+            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Dokumen saldo awal berhasil dibatalkan (void) dan nilai aset dipulihkan.');
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
+    }
+
+    public function downloadTemplate(Request $request)
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE->value);
+
+        $user = Auth::user();
+        $outletId = (string) ($request->input('outlet_id') ?: SelectedOutlet::make($user)->currentId() ?: '');
+        $outlet = Outlet::query()->where('business_id', $user->business_id)->findOrFail($outletId);
+
+        $filename = 'Template_Saldo_Awal_'.preg_replace('/[^A-Za-z0-9_-]/', '_', $outlet->name).'.xlsx';
+
+        return Excel::download(
+            new OpeningBalanceTemplateExport((string) $user->business_id, (string) $outlet->id),
+            $filename
+        );
+    }
+
+    public function import(ImportStockOpeningBalanceRequest $request, StockOpeningBalanceImportService $importService): RedirectResponse
+    {
+        $validated = $request->validated();
+
+        try {
+            $doc = $importService->import(
+                file: $request->file('file'),
+                outletId: $validated['outlet_id'],
+                mode: OpeningBalanceMode::from($validated['mode']),
+                user: Auth::user(),
+                saveAsDraft: (bool) ($validated['is_draft'] ?? true),
+                effectiveDate: $validated['effective_date'] ?? null,
+                notes: $validated['notes'] ?? null,
+            );
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            throw ValidationException::withMessages(['file' => $e->getMessage()]);
+        }
+
+        return redirect()->back()->with(
+            FlashDataVariable::SUCCESS->value,
+            "Impor berhasil diproses ke dokumen {$doc->document_number} ({$doc->status->label()})."
+        );
+    }
+
+    public function lockOutlet(ToggleOpeningBalanceLockRequest $request, Outlet $outlet): RedirectResponse
+    {
+        abort_if($outlet->business_id !== Auth::user()->business_id, 404);
+
+        $this->service->lockOutlet($outlet, Auth::user(), $request->validated('reason'));
+
+        return redirect()->back()->with(
+            FlashDataVariable::SUCCESS->value,
+            "Saldo awal outlet '{$outlet->name}' berhasil dikunci."
+        );
+    }
+
+    public function unlockOutlet(ToggleOpeningBalanceLockRequest $request, Outlet $outlet): RedirectResponse
+    {
+        abort_if($outlet->business_id !== Auth::user()->business_id, 404);
+
+        $reason = (string) ($request->validated('reason') ?: 'Dibuka kembali oleh pemilik usaha');
+        $this->service->unlockOutlet($outlet, Auth::user(), $reason);
+
+        return redirect()->back()->with(
+            FlashDataVariable::SUCCESS->value,
+            "Kunci saldo awal outlet '{$outlet->name}' berhasil dibuka kembali."
+        );
+    }
+
+    public function exportPdf(string $id)
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value);
+
+        $user = Auth::user();
+        $document = StockOpeningBalance::query()
+            ->where('business_id', $user->business_id)
+            ->with([
+                'outlet:id,name,address',
+                'creator:id,name',
+                'approver:id,name',
+                'items.inventoryItem:id,name,uom_id',
+                'items.inventoryItem.uom:id,name,code',
+            ])
+            ->findOrFail($id);
+
+        $pdf = Pdf::loadView('pdf.inventory.stock-opening-balance', [
+            'document' => $document,
+            'business' => $user->business,
+            'outlet' => $document->outlet,
+            'title' => 'BERITA ACARA SALDO AWAL & KOREKSI MIGRASI',
+            'subtitle' => 'Nomor: '.$document->document_number,
+        ])->setPaper('a4', 'landscape');
+
+        return $pdf->download('Saldo_Awal_'.$document->document_number.'.pdf');
+    }
+}

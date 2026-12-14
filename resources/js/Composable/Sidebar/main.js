@@ -203,6 +203,14 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
             },
             {
                 type: 'item',
+                url: route('inventory.opening-balances.index'),
+                label: 'Saldo Awal & Migrasi',
+                feature: enums.FeatureEnum.INVENTORY_MANAGEMENT,
+                permissions: ['inventory.opening_balance.view'],
+                activeRoute: 'inventory.opening-balances.',
+            },
+            {
+                type: 'item',
                 url: route('inventory.suppliers.index'),
                 label: 'Pemasok / Supplier',
                 feature: enums.FeatureEnum.PURCHASE_SUPPLIER,

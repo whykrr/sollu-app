@@ -46,6 +46,20 @@
                 />
             </div>
 
+            <div v-if="!opname" class="rounded-lg border border-slate-200 bg-slate-50/50 p-3 flex items-center justify-between gap-3">
+                <div>
+                    <div class="text-xs font-bold text-slate-800">Mode Hitung Buta (Blind Count)</div>
+                    <p class="text-[11px] text-slate-500">
+                        Sembunyikan angka stok sistem selama sesi opname berjalan agar petugas wajib menghitung stok fisik riil.
+                    </p>
+                </div>
+                <input
+                    v-model="form.is_blind_count"
+                    type="checkbox"
+                    class="rounded border-slate-300 text-main focus:ring-main/30 h-4 w-4 cursor-pointer"
+                />
+            </div>
+
             <DisclosureSection
                 title="Catatan Sesi"
                 :closed-hint="form.notes ? 'Ada catatan' : 'Opsional'"
@@ -419,6 +433,7 @@ const initialOutletId = props.opname
 const form = useForm({
     outlet_id: initialOutletId,
     notes: props.opname?.notes || '',
+    is_blind_count: Boolean(props.opname?.is_blind_count),
     is_final: true,
     items: [],
 })

@@ -2,6 +2,7 @@
 
 namespace App\Models\Inventory;
 
+use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Models\Business;
 use App\Models\Outlet;
@@ -39,12 +40,14 @@ class InventoryMovement extends Model
         'outlet_id',
         'inventory_item_id',
         'movement_type',
+        'accounting_impact',
         'qty_change',
         'stock_before',
         'stock_after',
         'cost',
         'unit_cost',
         'total_cost',
+        'pnl_effect_amount',
         'balance_value_after',
         'description',
         'reference_id',
@@ -63,15 +66,46 @@ class InventoryMovement extends Model
     {
         return [
             'movement_type' => InventoryMovementType::class,
+            'accounting_impact' => InventoryAccountingImpact::class,
             'qty_change' => 'float',
             'stock_before' => 'float',
             'stock_after' => 'float',
             'cost' => 'float',
             'unit_cost' => 'float',
             'total_cost' => 'float',
+            'pnl_effect_amount' => 'float',
             'balance_value_after' => 'float',
             'created_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Guarantee every movement row carries consistent accounting impact & signed P&L amount
+     * even when created outside InventoryCostingService.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (InventoryMovement $movement): void {
+            $type = $movement->movement_type instanceof InventoryMovementType
+                ? $movement->movement_type
+                : InventoryMovementType::tryFrom((string) $movement->movement_type);
+
+            if ($movement->accounting_impact === null) {
+                $movement->accounting_impact = $type?->defaultAccountingImpact() ?? InventoryAccountingImpact::Neutral;
+            }
+
+            if ($movement->pnl_effect_amount === null) {
+                $impact = $movement->accounting_impact instanceof InventoryAccountingImpact
+                    ? $movement->accounting_impact
+                    : InventoryAccountingImpact::tryFrom((string) $movement->accounting_impact);
+
+                if ($impact === InventoryAccountingImpact::OperatingPnl && $type !== null) {
+                    $movement->pnl_effect_amount = $type->pnlMultiplier() * (float) ($movement->total_cost ?? 0.0);
+                } else {
+                    $movement->pnl_effect_amount = 0.0;
+                }
+            }
+        });
     }
 
     // ── Relationships ────────────────────────────────────────────
@@ -98,11 +132,24 @@ class InventoryMovement extends Model
 
     // ── Scopes ───────────────────────────────────────────────────
 
+    public function scopeOperatingPnl(Builder $builder): Builder
+    {
+        return $builder->where('accounting_impact', InventoryAccountingImpact::OperatingPnl->value);
+    }
+
+    public function scopeOpeningEquity(Builder $builder): Builder
+    {
+        return $builder->where('accounting_impact', InventoryAccountingImpact::OpeningEquity->value);
+    }
+
     public function scopeFilters(Builder $builder, array $filters): Builder
     {
         return $builder->when(
             $filters['movement_type'] ?? false,
             fn (Builder $q, $value) => $q->where('movement_type', $value)
+        )->when(
+            $filters['accounting_impact'] ?? false,
+            fn (Builder $q, $value) => $q->where('accounting_impact', $value)
         )->when(
             $filters['inventory_item_id'] ?? false,
             fn (Builder $q, $value) => $q->where('inventory_item_id', $value)

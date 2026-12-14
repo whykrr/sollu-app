@@ -16,6 +16,12 @@
                           : 'in_progress'
                 "
                 :is-rejected="opname.status === $enums.StockOpnameStatus.Rejected"
+                :is-voided="opname.status === $enums.StockOpnameStatus.Voided"
+                :void-info="{
+                    voided_at: opname.voided_at,
+                    voided_by: opname.voided_by,
+                    void_reason: opname.void_reason,
+                }"
                 :reject-info="{
                     rejected_at: opname.approved_at,
                     rejected_by: opname.approver,
@@ -170,7 +176,7 @@
         </div>
 
         <Teleport v-if="isMounted" to="#popUpFooter">
-            <!-- Left action: Tolak when PendingApproval -->
+            <!-- Left action: Tolak when PendingApproval or Void when Approved -->
             <button
                 v-if="
                     opname &&
@@ -185,6 +191,21 @@
                 @click="promptReject"
             >
                 <FontAwesomeIcon :icon="faTimes" /> Tolak
+            </button>
+            <button
+                v-else-if="
+                    opname &&
+                    opname.status === $enums.StockOpnameStatus.Approved &&
+                    canDelete
+                "
+                type="button"
+                class="btn btn-flat text-danger mr-auto cursor-pointer"
+                title="Batalkan (Void) stock opname ini"
+                aria-label="Void"
+                :disabled="isProcessing"
+                @click="promptVoid"
+            >
+                <FontAwesomeIcon :icon="faBan" /> Void
             </button>
 
             <!-- Tutup Button -->
@@ -223,7 +244,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { router, usePage } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faCheck, faTimes, faFilePdf } from '@fortawesome/free-solid-svg-icons'
+import { faBan, faCheck, faTimes, faFilePdf } from '@fortawesome/free-solid-svg-icons'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import ReasonPromptModal from '@/Components/Modals/ReasonPromptModal.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
@@ -264,6 +285,7 @@ const can = permission => {
 const canApprove = computed(
     () => can('inventory.opname.validate') || can('inventory.opname.approve')
 )
+const canDelete = computed(() => can('inventory.opname.delete'))
 
 const summary = computed(() => {
     let totalItems = 0
@@ -395,5 +417,37 @@ const executeReject = reason => {
             },
         }
     )
+}
+
+const promptVoid = () => {
+    modalStore.open({
+        title: 'Konfirmasi Pembatalan (Void) Stock Opname',
+        component: ReasonPromptModal,
+        showFooter: false,
+        props: {
+            description:
+                'Membatalkan (Void) stock opname akan mengembalikan stok dan dampak Laba Rugi ke kondisi semula.',
+            label: 'Alasan Pembatalan (Void)',
+            placeholder: 'Tulis alasan pembatalan stock opname...',
+            confirmText: 'Batalkan Dokumen',
+            confirmButtonClass: 'btn btn-danger',
+            onConfirm: async reason => {
+                isProcessing.value = true
+                router.post(
+                    route('inventory.opnames.void', props.opname.id),
+                    { reason },
+                    {
+                        preserveScroll: true,
+                        onSuccess: page => {
+                            if (!page.props.app?.flash?.failed) close()
+                        },
+                        onFinish: () => {
+                            isProcessing.value = false
+                        },
+                    }
+                )
+            },
+        },
+    })
 }
 </script>

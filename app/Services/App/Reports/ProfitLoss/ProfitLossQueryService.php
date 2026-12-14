@@ -6,6 +6,7 @@ namespace App\Services\App\Reports\ProfitLoss;
 
 use App\Enums\CashFlowStatusEnum;
 use App\Enums\CashFlowTypeEnum;
+use App\Enums\InventoryAccountingImpact;
 use App\Enums\TransactionStatus;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
@@ -122,7 +123,8 @@ class ProfitLossQueryService
     }
 
     /**
-     * Single-pass conditional aggregation on inventory_movements for waste & opname variance.
+     * Single-pass conditional aggregation on inventory_movements for Operating P&L loss/recovery
+     * and non-P&L Opening Equity memo figures (backed by idx_inv_mov_pnl_agg).
      *
      * @param  array<string>  $outletIds
      * @return array{now: array<string, float>, prev: array<string, float>}
@@ -135,23 +137,40 @@ class ProfitLossQueryService
         Carbon $currentStart
     ): array {
         $currentStartStr = $currentStart->toDateTimeString();
+        $operatingPnl = InventoryAccountingImpact::OperatingPnl->value;
+        $openingEquity = InventoryAccountingImpact::OpeningEquity->value;
 
         $rows = DB::table('inventory_movements')
             ->where('inventory_movements.business_id', $businessId)
             ->when(! empty($outletIds), fn (Builder $q) => $q->whereIn('inventory_movements.outlet_id', $outletIds))
-            ->whereIn('inventory_movements.movement_type', ['adjustment_out', 'opname_deficit', 'opname_surplus'])
+            ->whereIn('inventory_movements.accounting_impact', [$operatingPnl, $openingEquity])
             ->whereBetween('inventory_movements.created_at', [$windowStart->toDateTimeString(), $windowEnd->toDateTimeString()])
             ->selectRaw(
                 "CASE WHEN inventory_movements.created_at >= ? THEN 'now' ELSE 'prev' END as period_bucket, ".
-                "COALESCE(SUM(CASE WHEN inventory_movements.movement_type = 'adjustment_out' THEN COALESCE(inventory_movements.total_cost, 0) ELSE 0 END), 0) as waste_cost, ".
-                "COALESCE(SUM(CASE WHEN inventory_movements.movement_type = 'opname_deficit' THEN COALESCE(inventory_movements.total_cost, 0) ELSE 0 END), 0) as opname_deficit_cost, ".
-                "COALESCE(SUM(CASE WHEN inventory_movements.movement_type = 'opname_surplus' THEN COALESCE(inventory_movements.total_cost, 0) ELSE 0 END), 0) as opname_surplus_cost",
-                [$currentStartStr]
+                "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type IN ('waste', 'adjustment_out', 'adjustment_in', 'adjustment_void_in', 'adjustment_void_out') THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as waste_cost, ".
+                "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type IN ('opname_deficit', 'opname_void_deficit') THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as opname_deficit_cost, ".
+                "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type IN ('opname_surplus', 'opname_void_surplus') THEN -COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as opname_surplus_cost, ".
+                "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type = 'transit_loss' THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as transit_loss_cost, ".
+                "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? THEN (CASE WHEN inventory_movements.movement_type = 'cost_revaluation' THEN COALESCE(inventory_movements.total_cost, 0) WHEN inventory_movements.qty_change >= 0 THEN COALESCE(inventory_movements.total_cost, 0) ELSE -COALESCE(inventory_movements.total_cost, 0) END) ELSE 0 END), 0) as opening_equity_adjustment",
+                [
+                    $currentStartStr,
+                    $operatingPnl,
+                    $operatingPnl,
+                    $operatingPnl,
+                    $operatingPnl,
+                    $openingEquity,
+                ]
             )
             ->groupBy('period_bucket')
             ->get();
 
-        $empty = ['waste_cost' => 0.0, 'opname_deficit_cost' => 0.0, 'opname_surplus_cost' => 0.0];
+        $empty = [
+            'waste_cost' => 0.0,
+            'opname_deficit_cost' => 0.0,
+            'opname_surplus_cost' => 0.0,
+            'transit_loss_cost' => 0.0,
+            'opening_equity_adjustment' => 0.0,
+        ];
         $result = ['now' => $empty, 'prev' => $empty];
 
         foreach ($rows as $row) {
@@ -160,6 +179,8 @@ class ProfitLossQueryService
                 'waste_cost' => (float) $row->waste_cost,
                 'opname_deficit_cost' => (float) $row->opname_deficit_cost,
                 'opname_surplus_cost' => (float) $row->opname_surplus_cost,
+                'transit_loss_cost' => (float) $row->transit_loss_cost,
+                'opening_equity_adjustment' => (float) $row->opening_equity_adjustment,
             ];
         }
 
@@ -269,11 +290,11 @@ class ProfitLossQueryService
         $dailyLosses = DB::table('inventory_movements')
             ->where('inventory_movements.business_id', $businessId)
             ->when(! empty($outletIds), fn (Builder $q) => $q->whereIn('inventory_movements.outlet_id', $outletIds))
-            ->whereIn('inventory_movements.movement_type', ['adjustment_out', 'opname_deficit', 'opname_surplus'])
+            ->where('inventory_movements.accounting_impact', InventoryAccountingImpact::OperatingPnl->value)
             ->whereBetween('inventory_movements.created_at', [$startDate->toDateTimeString(), $endDate->toDateTimeString()])
             ->selectRaw(
                 "{$moveDateExpr} as move_date, ".
-                "COALESCE(SUM(CASE WHEN inventory_movements.movement_type IN ('adjustment_out', 'opname_deficit') THEN COALESCE(inventory_movements.total_cost, 0) WHEN inventory_movements.movement_type = 'opname_surplus' THEN -COALESCE(inventory_movements.total_cost, 0) ELSE 0 END), 0) as net_inv_loss"
+                'COALESCE(SUM(COALESCE(inventory_movements.pnl_effect_amount, 0)), 0) as net_inv_loss'
             )
             ->groupByRaw($moveDateExpr)
             ->get()

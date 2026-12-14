@@ -30,6 +30,9 @@ class StockOpnameItem extends Model
         'system_qty',
         'actual_qty',
         'difference_qty',
+        'live_system_qty_at_approval',
+        'concurrent_movement_delta',
+        'unit_cost_applied',
     ];
 
     protected $appends = [
@@ -44,6 +47,9 @@ class StockOpnameItem extends Model
             'system_qty' => 'float',
             'actual_qty' => 'float',
             'difference_qty' => 'float',
+            'live_system_qty_at_approval' => 'float',
+            'concurrent_movement_delta' => 'float',
+            'unit_cost_applied' => 'float',
         ];
     }
 

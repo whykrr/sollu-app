@@ -13,6 +13,7 @@ use App\Services\App\Inventory\StockOpnameService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 
 class StockOpnameController extends Controller
 {
@@ -62,10 +63,24 @@ class StockOpnameController extends Controller
 
         $opname = StockOpname::query()
             ->currentBusiness()
-            ->with(['outlet', 'creator', 'approver', 'items.inventoryItem.uom'])
+            ->with(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom:id,name,code'])
             ->findOrFail($id);
 
-        return response()->json($opname);
+        $payload = $opname->toArray();
+
+        // Enforce Blind Count server-side while counting is still in progress
+        if ($opname->is_blind_count && $opname->status === StockOpnameStatus::InProgress) {
+            $payload['items'] = collect($payload['items'] ?? [])->map(function (array $item): array {
+                $item['system_qty'] = null;
+                $item['system_qty_formatted'] = null;
+                $item['difference_qty'] = null;
+                $item['difference_qty_formatted'] = null;
+
+                return $item;
+            })->all();
+        }
+
+        return response()->json($payload);
     }
 
     public function store(StoreStockOpnameRequest $request, StockOpnameService $service)
@@ -137,6 +152,26 @@ class StockOpnameController extends Controller
 
             return redirect()->back()->with('success', 'Dokumen stock opname telah ditolak.');
         } catch (\Exception $e) {
+            return redirect()->back()->with('failed', $e->getMessage());
+        }
+    }
+
+    public function void(Request $request, string $id, StockOpnameService $service)
+    {
+        $this->authorize(PermissionEnum::INVENTORY_OPNAME_DELETE->value);
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $opname = StockOpname::query()->currentBusiness()->findOrFail($id);
+
+        try {
+            $service->voidOpname($opname, Auth::user(), $validated['reason'] ?? null);
+
+            return redirect()->back()->with('success', 'Dokumen stock opname berhasil dibatalkan (void) dan saldo dikembalikan.');
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
             return redirect()->back()->with('failed', $e->getMessage());
         }
     }

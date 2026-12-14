@@ -37,6 +37,10 @@ class InventorySettingController extends Controller
         $business = Auth::user()->business;
 
         $activeOutletsCount = $business->outlets()->where('is_active', true)->count();
+        $outlets = $business->outlets()
+            ->active()
+            ->orderBy('name')
+            ->get(['id', 'name', 'opening_balance_locked_at', 'opening_balance_lock_reason']);
 
         return Inertia::render('Settings/Inventory/Index', [
             'stockSettings' => $business->getInventoryStockSettings(),
@@ -44,6 +48,7 @@ class InventorySettingController extends Controller
             'conversionSettings' => $business->getInventoryConversionSettings(),
             'transferSettings' => $business->getInventoryTransferSettings(),
             'activeOutletsCount' => $activeOutletsCount,
+            'outlets' => $outlets,
         ]);
     }
 

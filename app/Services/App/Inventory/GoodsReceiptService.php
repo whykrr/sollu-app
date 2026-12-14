@@ -240,12 +240,13 @@ class GoodsReceiptService
                 $qtyToReverse = (float) $receiptItem->received_inventory_qty;
 
                 if ($qtyToReverse > 0) {
-                    // 1. Catat mutasi stok keluar pembalik bertipe purchase_void
-                    $this->costingService->recordOutgoingStock(
+                    // 1. Catat mutasi stok keluar pembalik bertipe purchase_void dengan exact Moving Average unwind
+                    $this->costingService->reverseIncomingAtOriginalCost(
                         business: $business,
                         outlet: $outlet,
                         item: $receiptItem->inventoryItem,
                         qty: $qtyToReverse,
+                        originalUnitCost: (float) $receiptItem->unit_cost,
                         movementType: InventoryMovementType::PurchaseVoid,
                         reference: $receipt,
                         description: 'Void penerimaan barang '.$receipt->receipt_number.($reason ? ' - Alasan: '.$reason : ''),

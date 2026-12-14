@@ -4,6 +4,7 @@ namespace App\Services\App\Inventory;
 
 use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\GoodsReceiptStatus;
+use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Enums\PurchaseReturnStatus;
 use App\Models\Inventory\GoodsReceipt;
@@ -163,12 +164,17 @@ class PurchaseReturnService
                     'subtotal' => $line['subtotal'],
                 ]);
 
-                // 2. Potong stok keluar persediaan
-                $this->costingService->recordOutgoingStock(
+                // 2. Potong stok keluar persediaan dengan exact Moving Average unwind terhadap harga perolehan asal
+                $inventoryUnitCost = $line['return_inventory_qty'] > 0
+                    ? ((float) $line['subtotal'] / (float) $line['return_inventory_qty'])
+                    : (float) $line['unit_cost'];
+
+                $this->costingService->reverseIncomingAtOriginalCost(
                     business: $business,
                     outlet: $outlet,
                     item: $inventoryItem,
                     qty: $line['return_inventory_qty'],
+                    originalUnitCost: $inventoryUnitCost,
                     movementType: InventoryMovementType::PurchaseReturn,
                     reference: $return,
                     description: 'Retur pembelian ke supplier ('.$return->return_number.')',
@@ -214,10 +220,12 @@ class PurchaseReturnService
                         item: $item->inventoryItem,
                         qty: $qtyToRestore,
                         unitCost: $inventoryUnitCost,
-                        movementType: InventoryMovementType::AdjustmentIn,
+                        movementType: InventoryMovementType::PurchaseReturnVoid,
                         reference: $return,
                         description: 'Void retur pembelian '.$return->return_number.($reason ? ' - Alasan: '.$reason : ''),
-                        user: $voider
+                        user: $voider,
+                        accountingImpact: InventoryAccountingImpact::Neutral,
+                        pnlEffectAmount: 0.0,
                     );
                 }
             }

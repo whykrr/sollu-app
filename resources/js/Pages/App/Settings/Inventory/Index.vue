@@ -118,6 +118,49 @@
                     </label>
                 </div>
 
+                <!-- Opening Balance Lock Status per Outlet -->
+                <div
+                    v-if="outlets.length > 0"
+                    class="bg-white rounded-xl border border-slate-200 p-5 space-y-3"
+                >
+                    <div class="border-b border-slate-100 pb-3">
+                        <h3 class="text-sm font-bold text-slate-800">
+                            Kunci Saldo Awal &amp; Koreksi Migrasi per Outlet
+                        </h3>
+                        <p class="text-xs text-slate-500 mt-0.5">
+                            Kunci outlet setelah proses migrasi stok awal selesai agar tidak ada koreksi Non-P&amp;L maupun reklasifikasi lanjutan yang tidak disengaja.
+                        </p>
+                    </div>
+                    <div class="divide-y divide-slate-100">
+                        <div
+                            v-for="outlet in outlets"
+                            :key="outlet.id"
+                            class="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                            <div>
+                                <div class="font-semibold text-slate-800">{{ outlet.name }}</div>
+                                <div class="text-[11px] text-slate-500">
+                                    {{
+                                        outlet.opening_balance_locked_at
+                                            ? `Terkunci: ${outlet.opening_balance_lock_reason || 'Pasca-migrasi'}`
+                                            : 'Terbuka (koreksi migrasi & reklasifikasi diizinkan)'
+                                    }}
+                                </div>
+                            </div>
+                            <span
+                                class="badge"
+                                :class="
+                                    outlet.opening_balance_locked_at
+                                        ? 'badge-warning'
+                                        : 'badge-success'
+                                "
+                            >
+                                {{ outlet.opening_balance_locked_at ? 'Terkunci' : 'Terbuka' }}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Sticky Bottom Action Bar (Tab Kebijakan Stok) -->
                 <div
                     class="flex items-center justify-between sticky bottom-4 z-10 bg-white/95 backdrop-blur-xs p-4 rounded-xl border border-slate-200"
@@ -1104,6 +1147,10 @@ const props = defineProps({
     activeOutletsCount: {
         type: Number,
         default: 1,
+    },
+    outlets: {
+        type: Array,
+        default: () => [],
     },
 })
 

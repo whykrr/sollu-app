@@ -66,6 +66,36 @@
                     <p class="text-xs text-slate-500">Outlet</p>
                     <p class="text-slate-700">{{ adjustment.outlet?.name || '-' }}</p>
                 </div>
+                <div class="col-span-2 sm:col-span-1">
+                    <p class="text-xs text-slate-500">Dampak Akuntansi</p>
+                    <span
+                        class="badge"
+                        :class="
+                            adjustment.accounting_impact === 'opening_equity'
+                                ? 'badge-info'
+                                : 'badge-gray'
+                        "
+                    >
+                        {{
+                            adjustment.accounting_impact === 'opening_equity'
+                                ? 'Non-P&L (Migrasi)'
+                                : 'Operasional (P&L)'
+                        }}
+                    </span>
+                </div>
+                <div
+                    v-if="adjustment.reclassified_at"
+                    class="col-span-2 border-t border-sky-200 bg-sky-50/70 rounded p-2 text-xs text-sky-900"
+                >
+                    Direklasifikasi ke <strong>Non-P&amp;L (Migrasi)</strong> pada
+                    {{ formatDateTimeSimple(adjustment.reclassified_at) }}
+                    <span v-if="adjustment.reclassified_by?.name">
+                        oleh {{ adjustment.reclassified_by.name }}
+                    </span>
+                    <div v-if="adjustment.reclassification_reason" class="text-[11px] text-sky-700 mt-0.5">
+                        Alasan: {{ adjustment.reclassification_reason }}
+                    </div>
+                </div>
                 <div
                     v-if="adjustment.approver"
                     class="col-span-2 border-t border-slate-200 pt-2 mt-1"
@@ -212,6 +242,39 @@
                 <FontAwesomeIcon :icon="faBan" /> Void
             </button>
 
+            <!-- Reclassify / Undo Non-P&L (Owner / Lock permission only) -->
+            <button
+                v-if="
+                    adjustment &&
+                    adjustment.status === $enums.AdjustmentStatus.Approved &&
+                    canReclassify &&
+                    !adjustment.outlet?.opening_balance_locked_at &&
+                    adjustment.accounting_impact !== 'opening_equity'
+                "
+                type="button"
+                class="btn btn-outline-secondary cursor-pointer inline-flex items-center gap-1.5"
+                :disabled="isProcessing"
+                @click="promptReclassify"
+            >
+                <span>Reklasifikasi Non-P&amp;L</span>
+            </button>
+            <button
+                v-else-if="
+                    adjustment &&
+                    adjustment.status === $enums.AdjustmentStatus.Approved &&
+                    canReclassify &&
+                    !adjustment.outlet?.opening_balance_locked_at &&
+                    adjustment.accounting_impact === 'opening_equity' &&
+                    adjustment.reclassified_at
+                "
+                type="button"
+                class="btn btn-outline-secondary cursor-pointer inline-flex items-center gap-1.5"
+                :disabled="isProcessing"
+                @click="promptRevertReclassification"
+            >
+                <span>Kembalikan ke P&amp;L</span>
+            </button>
+
             <!-- Cetak Berita Acara -->
             <button
                 v-if="adjustment && canExport"
@@ -343,6 +406,12 @@ const canVoid = computed(() =>
 )
 const canExport = computed(() =>
     can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_VIEW || 'inventory.adjust.view')
+)
+const canReclassify = computed(() =>
+    can(
+        enums.value?.PermissionEnum?.INVENTORY_OPENING_BALANCE_LOCK ||
+            'inventory.opening_balance.lock'
+    )
 )
 
 const showProgressStepper = computed(() => {
@@ -511,5 +580,68 @@ const executeVoid = reason => {
             },
         }
     )
+}
+
+const promptReclassify = () => {
+    modalStore.open({
+        title: 'Reklasifikasi ke Saldo Awal (Non-P&L)',
+        component: ReasonPromptModal,
+        showFooter: false,
+        props: {
+            description:
+                'Dokumen ini akan dipindahkan ke Ekuitas Saldo Awal (Non-P&L) tanpa mengubah stok fisik maupun HPP. Dampak pada Laba Rugi langsung dibersihkan.',
+            label: 'Alasan Reklasifikasi (min. 5 karakter)',
+            placeholder: 'Contoh: Koreksi salah input stok awal saat migrasi...',
+            confirmText: 'Reklasifikasi Non-P&L',
+            confirmButtonClass: 'btn btn-main',
+            onConfirm: reason => {
+                isProcessing.value = true
+                router.post(
+                    route('inventory.adjustments.reclassify'),
+                    { adjustment_ids: [props.adjustment.id], reason },
+                    {
+                        preserveScroll: true,
+                        onSuccess: page => {
+                            if (!page.props.app?.flash?.failed) close()
+                        },
+                        onFinish: () => {
+                            isProcessing.value = false
+                        },
+                    }
+                )
+            },
+        },
+    })
+}
+
+const promptRevertReclassification = () => {
+    modalStore.open({
+        title: 'Kembalikan ke Operasional (P&L)',
+        component: ReasonPromptModal,
+        showFooter: false,
+        props: {
+            description:
+                'Dampak finansial dokumen ini akan dikembalikan ke beban/pemulihan operasional di Laporan Laba Rugi tanpa mengubah stok fisik.',
+            label: 'Alasan Pembatalan Reklasifikasi (min. 5 karakter)',
+            confirmText: 'Kembalikan ke P&L',
+            confirmButtonClass: 'btn btn-danger',
+            onConfirm: reason => {
+                isProcessing.value = true
+                router.post(
+                    route('inventory.adjustments.revert-reclassification', props.adjustment.id),
+                    { reason },
+                    {
+                        preserveScroll: true,
+                        onSuccess: page => {
+                            if (!page.props.app?.flash?.failed) close()
+                        },
+                        onFinish: () => {
+                            isProcessing.value = false
+                        },
+                    }
+                )
+            },
+        },
+    })
 }
 </script>

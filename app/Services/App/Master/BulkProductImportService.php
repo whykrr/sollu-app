@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace App\Services\App\Master;
 
-use App\Enums\AdjustmentReason;
 use App\Enums\FeatureEnum;
+use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Models\Business;
-use App\Models\Inventory\StockAdjustment;
+use App\Models\Inventory\StockOpeningBalance;
 use App\Models\Master\Product;
 use App\Models\Outlet;
 use App\Models\User;
-use App\Services\App\Inventory\StockAdjustmentService;
+use App\Services\App\Inventory\StockOpeningBalanceService;
 use App\Services\Pos\PosNudgeQueueService;
 use Carbon\Carbon;
 use Exception;
@@ -27,7 +27,7 @@ class BulkProductImportService
 
     public function __construct(
         protected ProductService $productService,
-        protected StockAdjustmentService $stockAdjustmentService,
+        protected StockOpeningBalanceService $stockOpeningBalanceService,
         protected PosNudgeQueueService $nudgeQueue,
     ) {}
 
@@ -39,7 +39,7 @@ class BulkProductImportService
      * @param  array<string, Product>  $existingProductsCache
      * @param  array<string, Outlet>  $outletsById
      * @param  array<int, string>  $activeOutletIds
-     * @param  array<string, StockAdjustment>  $sessionAdjustmentsByOutlet
+     * @param  array<string, StockOpeningBalance>  $sessionAdjustmentsByOutlet
      * @return array{
      *     success_count: int,
      *     failed_rows: array<int, array<string, mixed>>,
@@ -1520,12 +1520,12 @@ class BulkProductImportService
     }
 
     /**
-     * Consolidate initial stock entries into 1 StockAdjustment document per outlet per import session
-     * and bulk insert stock_adjustment_items + inventory_movements.
+     * Consolidate initial stock entries into 1 StockOpeningBalance document per outlet per import session
+     * and bulk insert stock_opening_balance_items + inventory_movements (non-P&L OpeningEquity).
      *
      * @param  array<int, array{outlet_id: string, inventory_item_id: string, qty: float, cost: float}>  $pendingInitialStocks
      * @param  array<string, Outlet>  $outletsById
-     * @param  array<string, StockAdjustment>  $sessionAdjustmentsByOutlet
+     * @param  array<string, StockOpeningBalance>  $sessionAdjustmentsByOutlet
      * @param  array<string, array<string, bool>>  $nudgeOutlets
      */
     protected function applyBulkInitialStocks(
@@ -1537,7 +1537,7 @@ class BulkProductImportService
         Carbon $now,
         array &$nudgeOutlets
     ): void {
-        $adjustmentItemRows = [];
+        $openingItemRows = [];
         $movementRows = [];
         $actorId = $user?->id ?? User::where('business_id', $business->id)->value('id');
 
@@ -1549,30 +1549,35 @@ class BulkProductImportService
             }
 
             if (! isset($sessionAdjustmentsByOutlet[$outletId])) {
-                $sessionAdjustmentsByOutlet[$outletId] = $this->stockAdjustmentService->createSystemBulkAdjustmentHeader(
+                $sessionAdjustmentsByOutlet[$outletId] = $this->stockOpeningBalanceService->createSystemBulkHeader(
                     business: $business,
                     outlet: $outlet,
                     user: $user,
+                    source: 'product_import',
                     notes: 'Stok awal impor produk'
                 );
             }
 
-            $adjustment = $sessionAdjustmentsByOutlet[$outletId];
+            $openingBalance = $sessionAdjustmentsByOutlet[$outletId];
             $qty = (float) $entry['qty'];
             $cost = (float) $entry['cost'];
             $totalValue = max(0, $qty * $cost);
 
-            $adjustmentItemRows[] = [
+            $openingItemRows[] = [
                 'id' => (string) Str::uuid(),
-                'stock_adjustment_id' => $adjustment->id,
+                'stock_opening_balance_id' => $openingBalance->id,
                 'inventory_item_id' => $entry['inventory_item_id'],
-                'reason' => AdjustmentReason::InitialStock->value,
-                'movement_type' => InventoryMovementType::Adjustment->value,
-                'qty_change' => $qty,
-                'unit_cost' => $cost,
+                'input_mode' => 'target',
+                'system_qty_snapshot' => 0,
+                'target_qty' => $qty,
+                'qty_delta' => $qty,
+                'old_average_cost' => 0,
+                'new_average_cost' => $cost,
+                'effective_unit_cost' => $cost,
+                'value_delta' => $totalValue,
                 'stock_before' => 0,
                 'stock_after' => $qty,
-                'description' => 'Stok awal produk',
+                'notes' => 'Stok awal produk',
             ];
 
             $movementRows[] = [
@@ -1580,16 +1585,18 @@ class BulkProductImportService
                 'business_id' => $business->id,
                 'outlet_id' => $outletId,
                 'inventory_item_id' => $entry['inventory_item_id'],
-                'movement_type' => InventoryMovementType::Adjustment->value,
+                'movement_type' => InventoryMovementType::OpeningStock->value,
+                'accounting_impact' => InventoryAccountingImpact::OpeningEquity->value,
                 'qty_change' => $qty,
                 'stock_before' => 0,
                 'stock_after' => $qty,
                 'cost' => $cost,
                 'unit_cost' => $cost,
                 'total_cost' => $qty * $cost,
+                'pnl_effect_amount' => 0,
                 'balance_value_after' => $totalValue,
-                'reference_id' => $adjustment->id,
-                'reference_type' => StockAdjustment::class,
+                'reference_id' => $openingBalance->id,
+                'reference_type' => StockOpeningBalance::class,
                 'description' => 'Stok awal produk',
                 'created_by' => $actorId,
                 'created_at' => $now,
@@ -1598,7 +1605,7 @@ class BulkProductImportService
             $nudgeOutlets['inventory_balance'][$outletId] = true;
         }
 
-        $this->chunkedInsert('stock_adjustment_items', $adjustmentItemRows);
+        $this->chunkedInsert('stock_opening_balance_items', $openingItemRows);
         $this->chunkedInsert('inventory_movements', $movementRows);
     }
 

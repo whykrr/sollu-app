@@ -16,9 +16,10 @@ class StoreStockOpnameRequest extends FormRequest
         return [
             'outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'notes' => ['nullable', 'string'],
+            'is_blind_count' => ['nullable', 'boolean'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.inventory_item_id' => ['required', 'uuid', 'exists:inventory_items,id'],
-            'items.*.system_qty' => ['required', 'min:0'],
+            'items.*.system_qty' => ['nullable', 'numeric', 'min:0'],
             'items.*.actual_qty' => ['nullable', 'numeric', 'min:0'],
         ];
     }

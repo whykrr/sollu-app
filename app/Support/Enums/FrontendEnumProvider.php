@@ -14,11 +14,14 @@ use App\Enums\DatePresetEnum;
 use App\Enums\DeviceTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\GoodsReceiptStatus;
+use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Enums\InvoiceStatus;
 use App\Enums\NotificationCategoryEnum;
 use App\Enums\NotificationScopeEnum;
 use App\Enums\NotificationTypeEnum;
+use App\Enums\OpeningBalanceMode;
+use App\Enums\OpeningBalanceStatus;
 use App\Enums\PaymentManualValidationStatus;
 use App\Enums\PaymentMethodType;
 use App\Enums\PaymentReferencePolicy;
@@ -83,10 +86,13 @@ class FrontendEnumProvider
         DeviceTypeEnum::class,
         FeatureEnum::class,
         GoodsReceiptStatus::class,
+        InventoryAccountingImpact::class,
         InventoryMovementType::class,
         NotificationCategoryEnum::class,
         NotificationScopeEnum::class,
         NotificationTypeEnum::class,
+        OpeningBalanceMode::class,
+        OpeningBalanceStatus::class,
         PaymentMethodType::class,
         PaymentReferencePolicy::class,
         PaymentTermEnum::class,

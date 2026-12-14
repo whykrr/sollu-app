@@ -24,6 +24,8 @@ class ProductResource extends JsonResource
         $initialMovements = collect();
 
         if (! empty($inventoryItemIds)) {
+            $initialValues = InventoryMovementType::initialStockValues();
+
             $lockedQuery = DB::table('inventory_movements')
                 ->select('inventory_item_id', 'outlet_id')
                 ->selectRaw('1 as is_locked')
@@ -31,17 +33,17 @@ class ProductResource extends JsonResource
                 ->selectRaw('CAST(0 AS DECIMAL(15,4)) as unit_cost')
                 ->where('business_id', $this->business_id)
                 ->whereIn('inventory_item_id', $inventoryItemIds)
-                ->where('movement_type', '!=', InventoryMovementType::Adjustment->value)
+                ->whereNotIn('movement_type', $initialValues)
                 ->groupBy('inventory_item_id', 'outlet_id');
 
             $adjustmentQuery = DB::table('inventory_movements')
                 ->select('inventory_item_id', 'outlet_id')
                 ->selectRaw('0 as is_locked')
-                ->selectRaw('qty_change')
+                ->selectRaw('stock_after as qty_change')
                 ->selectRaw('unit_cost')
                 ->where('business_id', $this->business_id)
                 ->whereIn('inventory_item_id', $inventoryItemIds)
-                ->where('movement_type', InventoryMovementType::Adjustment->value);
+                ->whereIn('movement_type', $initialValues);
 
             $movementRows = $lockedQuery->unionAll($adjustmentQuery)->get();
 

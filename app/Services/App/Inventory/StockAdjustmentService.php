@@ -5,10 +5,12 @@ namespace App\Services\App\Inventory;
 use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\AdjustmentReason;
 use App\Enums\AdjustmentStatus;
+use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
+use App\Models\Inventory\InventoryMovement;
 use App\Models\Inventory\StockAdjustment;
 use App\Models\Outlet;
 use App\Models\User;
@@ -24,6 +26,7 @@ class StockAdjustmentService
         protected InventoryCostingService $costingService,
         protected InventorySodService $inventorySodService,
         protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
+        protected InventoryDocumentNumberService $numberService = new InventoryDocumentNumberService,
     ) {}
 
     /**
@@ -52,8 +55,9 @@ class StockAdjustmentService
             $adjustment = new StockAdjustment([
                 'business_id' => $user->business_id,
                 'outlet_id' => $outlet->id,
-                'adjustment_number' => $this->generateAdjustmentNumber(),
+                'adjustment_number' => $this->generateAdjustmentNumber((string) $user->business_id),
                 'status' => $status,
+                'accounting_impact' => InventoryAccountingImpact::OperatingPnl,
                 'requires_approval' => $requiresSupervision,
                 'notes' => $data['notes'] ?? null,
                 'created_by' => $user->id,
@@ -199,8 +203,9 @@ class StockAdjustmentService
             $adjustment = new StockAdjustment([
                 'business_id' => $business->id,
                 'outlet_id' => $outlet->id,
-                'adjustment_number' => $this->generateAdjustmentNumber(),
+                'adjustment_number' => $this->generateAdjustmentNumber((string) $business->id),
                 'status' => AdjustmentStatus::Approved,
+                'accounting_impact' => InventoryAccountingImpact::OpeningEquity,
                 'requires_approval' => false,
                 'notes' => $description,
                 'created_by' => $actorId,
@@ -217,6 +222,7 @@ class StockAdjustmentService
                 'outlet_id' => $adjustment->outlet_id,
                 'adjustment_number' => $adjustment->adjustment_number,
                 'status' => AdjustmentStatus::Approved->value,
+                'accounting_impact' => InventoryAccountingImpact::OpeningEquity->value,
                 'requires_approval' => false,
                 'notes' => $adjustment->notes,
                 'created_by' => $adjustment->created_by,
@@ -249,8 +255,9 @@ class StockAdjustmentService
             $adjustment = StockAdjustment::create([
                 'business_id' => $business->id,
                 'outlet_id' => $outlet->id,
-                'adjustment_number' => $this->generateAdjustmentNumber(),
+                'adjustment_number' => $this->generateAdjustmentNumber((string) $business->id),
                 'status' => AdjustmentStatus::Approved,
+                'accounting_impact' => InventoryAccountingImpact::OpeningEquity,
                 'requires_approval' => false,
                 'notes' => $description,
                 'created_by' => $actorId,
@@ -261,7 +268,7 @@ class StockAdjustmentService
             $adjustment->items()->create([
                 'inventory_item_id' => $item->id,
                 'reason' => AdjustmentReason::InitialStock,
-                'movement_type' => InventoryMovementType::Adjustment,
+                'movement_type' => InventoryMovementType::OpeningStock,
                 'qty_change' => $qty,
                 'unit_cost' => $unitCost,
                 'stock_before' => 0,
@@ -275,10 +282,12 @@ class StockAdjustmentService
                 item: $item,
                 qty: $qty,
                 unitCost: $unitCost,
-                movementType: InventoryMovementType::Adjustment,
+                movementType: InventoryMovementType::OpeningStock,
                 reference: $adjustment,
                 description: $description,
-                user: $user
+                user: $user,
+                accountingImpact: InventoryAccountingImpact::OpeningEquity,
+                pnlEffectAmount: 0.0,
             );
 
             return $adjustment;
@@ -339,9 +348,21 @@ class StockAdjustmentService
             if ($qtyChange > 0) {
                 $unitCost = (float) ($item->unit_cost ?? $balance?->average_cost ?? $balance?->last_cost ?? 0);
                 $movementType = match (true) {
-                    $item->reason === AdjustmentReason::InitialStock => InventoryMovementType::Adjustment,
+                    $item->reason === AdjustmentReason::InitialStock => InventoryMovementType::OpeningStock,
                     $item->movement_type === InventoryMovementType::Waste => InventoryMovementType::Waste,
                     default => InventoryMovementType::AdjustmentIn,
+                };
+
+                $impact = match ($item->reason) {
+                    AdjustmentReason::InitialStock => InventoryAccountingImpact::OpeningEquity,
+                    AdjustmentReason::Production => InventoryAccountingImpact::Neutral,
+                    default => InventoryAccountingImpact::OperatingPnl,
+                };
+
+                $pnlOverride = match ($impact) {
+                    InventoryAccountingImpact::OpeningEquity,
+                    InventoryAccountingImpact::Neutral => 0.0,
+                    default => -($qtyChange * $unitCost),
                 };
 
                 $defaultDescription = $item->reason === AdjustmentReason::InitialStock
@@ -359,6 +380,8 @@ class StockAdjustmentService
                     description: $item->description ?: $defaultDescription,
                     user: $user,
                     preloadedBalance: $balance,
+                    accountingImpact: $impact,
+                    pnlEffectAmount: $pnlOverride,
                 );
 
                 if ($balance === null && $item->inventory_item_id) {
@@ -376,6 +399,10 @@ class StockAdjustmentService
                     ? ($item->movement_type === InventoryMovementType::Waste ? InventoryMovementType::Waste : InventoryMovementType::AdjustmentOut)
                     : InventoryMovementType::AdjustmentOut;
 
+                $impact = $item->reason === AdjustmentReason::Production
+                    ? InventoryAccountingImpact::Neutral
+                    : InventoryAccountingImpact::OperatingPnl;
+
                 $this->costingService->recordOutgoingStock(
                     business: $business,
                     outlet: $outlet,
@@ -386,6 +413,8 @@ class StockAdjustmentService
                     description: $item->description ?: ('Penyesuaian Keluar ('.$adjustment->adjustment_number.')'),
                     user: $user,
                     preloadedBalance: $balance,
+                    accountingImpact: $impact,
+                    pnlEffectAmount: $impact === InventoryAccountingImpact::Neutral ? 0.0 : null,
                 );
 
                 if ($balance === null && $item->inventory_item_id) {
@@ -496,37 +525,69 @@ class StockAdjustmentService
                 );
             }
 
+            // Preload original movements once for exact P&L symmetry on void
+            $originalMovements = InventoryMovement::query()
+                ->where('business_id', $business->id)
+                ->where('reference_type', StockAdjustment::class)
+                ->where('reference_id', $adjustment->id)
+                ->get(['inventory_item_id', 'unit_cost', 'total_cost', 'accounting_impact', 'pnl_effect_amount'])
+                ->groupBy('inventory_item_id');
+
+            $docIsOpeningEquity = $adjustment->accounting_impact === InventoryAccountingImpact::OpeningEquity;
+
             foreach ($adjustment->items as $item) {
                 $qtyChange = (float) $item->qty_change;
                 $invItem = $item->inventoryItem;
                 $balance = $lockedBalances->get($item->inventory_item_id);
+                $origMov = ($originalMovements->get($item->inventory_item_id) ?? collect())->first();
+                $origImpact = $docIsOpeningEquity
+                    ? InventoryAccountingImpact::OpeningEquity
+                    : ($origMov?->accounting_impact instanceof InventoryAccountingImpact
+                        ? $origMov->accounting_impact
+                        : ($item->reason === AdjustmentReason::Production
+                            ? InventoryAccountingImpact::Neutral
+                            : InventoryAccountingImpact::OperatingPnl));
+                $origPnlEffect = (float) ($origMov?->pnl_effect_amount ?? 0.0);
+                $reversalPnlEffect = $origImpact === InventoryAccountingImpact::OperatingPnl ? -$origPnlEffect : 0.0;
 
-                // Reversal movement: opposite of original qty_change
+                // Reversal movement: opposite of original qty_change with exact P&L cancellation
                 if ($qtyChange > 0) {
+                    $reversalType = $origImpact === InventoryAccountingImpact::OpeningEquity
+                        ? InventoryMovementType::OpeningCorrectionOut
+                        : InventoryMovementType::AdjustmentVoidOut;
+
                     $this->costingService->recordOutgoingStock(
                         business: $business,
                         outlet: $outlet,
                         item: $invItem,
                         qty: $qtyChange,
-                        movementType: InventoryMovementType::AdjustmentOut,
+                        movementType: $reversalType,
                         reference: $adjustment,
                         description: 'Void Penyesuaian Masuk ('.$adjustment->adjustment_number.')'.($reason ? ' - Alasan: '.$reason : ''),
                         user: $user,
                         preloadedBalance: $balance,
+                        accountingImpact: $origImpact,
+                        pnlEffectAmount: $reversalPnlEffect,
                     );
                 } elseif ($qtyChange < 0) {
-                    $unitCost = (float) ($item->unit_cost ?? $balance?->average_cost ?? 0);
+                    $reversalType = $origImpact === InventoryAccountingImpact::OpeningEquity
+                        ? InventoryMovementType::OpeningCorrectionIn
+                        : InventoryMovementType::AdjustmentVoidIn;
+                    $unitCost = (float) ($origMov?->unit_cost ?? $item->unit_cost ?? $balance?->average_cost ?? 0);
+
                     $this->costingService->recordIncomingStock(
                         business: $business,
                         outlet: $outlet,
                         item: $invItem,
                         qty: abs($qtyChange),
                         unitCost: $unitCost,
-                        movementType: InventoryMovementType::AdjustmentIn,
+                        movementType: $reversalType,
                         reference: $adjustment,
                         description: 'Void Penyesuaian Keluar ('.$adjustment->adjustment_number.')'.($reason ? ' - Alasan: '.$reason : ''),
                         user: $user,
                         preloadedBalance: $balance,
+                        accountingImpact: $origImpact,
+                        pnlEffectAmount: $reversalPnlEffect,
                     );
                 }
             }
@@ -545,10 +606,21 @@ class StockAdjustmentService
     }
 
     /**
-     * Generate unique adjustment number.
+     * Generate unique adjustment number via shared lock-safe generator.
      */
-    protected function generateAdjustmentNumber(): string
+    protected function generateAdjustmentNumber(?string $businessId = null): string
     {
+        if ($businessId !== null && $businessId !== '') {
+            return $this->numberService->generate(
+                table: 'stock_adjustments',
+                column: 'adjustment_number',
+                businessId: $businessId,
+                prefix: 'ADJ',
+                dateFormat: 'Ymd',
+                padLength: 3,
+            );
+        }
+
         $prefix = 'ADJ-'.now()->format('Ymd').'-';
         $latest = StockAdjustment::where('adjustment_number', 'like', "{$prefix}%")
             ->lockForUpdate()
@@ -557,7 +629,7 @@ class StockAdjustmentService
 
         if ($latest) {
             $sequence = (int) str_replace($prefix, '', $latest->adjustment_number);
-            $nextSequence = str_pad($sequence + 1, 3, '0', STR_PAD_LEFT);
+            $nextSequence = str_pad((string) ($sequence + 1), 3, '0', STR_PAD_LEFT);
         } else {
             $nextSequence = '001';
         }

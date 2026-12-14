@@ -3,6 +3,7 @@
 namespace App\Services\App\Master;
 
 use App\Enums\FeatureEnum;
+use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Enums\ProductTypeEnum;
 use App\Models\Business;
@@ -11,12 +12,15 @@ use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Inventory\StockAdjustment;
 use App\Models\Inventory\StockAdjustmentItem;
+use App\Models\Inventory\StockOpeningBalance;
+use App\Models\Inventory\StockOpeningBalanceItem;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Outlet;
 use App\Models\User;
 use App\Services\App\Inventory\InventoryCostingService;
 use App\Services\App\Inventory\StockAdjustmentService;
+use App\Services\App\Inventory\StockOpeningBalanceService;
 use App\Services\Core\ImageOptimizerService;
 use App\Services\Pos\PosNudgeQueueService;
 use Illuminate\Http\UploadedFile;
@@ -32,11 +36,13 @@ class ProductService
         protected RecipeService $recipeService,
         protected ?ImageOptimizerService $imageOptimizerService = null,
         protected ?InventoryCostingService $costingService = null,
-        protected ?StockAdjustmentService $stockAdjustmentService = null
+        protected ?StockAdjustmentService $stockAdjustmentService = null,
+        protected ?StockOpeningBalanceService $stockOpeningBalanceService = null
     ) {
         $this->imageOptimizerService = $imageOptimizerService ?? app(ImageOptimizerService::class);
         $this->costingService = $costingService ?? app(InventoryCostingService::class);
         $this->stockAdjustmentService = $stockAdjustmentService ?? app(StockAdjustmentService::class);
+        $this->stockOpeningBalanceService = $stockOpeningBalanceService ?? app(StockOpeningBalanceService::class);
     }
 
     /**
@@ -1300,7 +1306,7 @@ class ProductService
 
         $movementsByOutlet = InventoryMovement::where('inventory_item_id', $invItem->id)
             ->whereIn('outlet_id', $outletIds)
-            ->select(['id', 'outlet_id', 'movement_type', 'reference_type', 'reference_id'])
+            ->select(['id', 'outlet_id', 'movement_type', 'accounting_impact', 'reference_type', 'reference_id'])
             ->get()
             ->groupBy('outlet_id');
 
@@ -1326,14 +1332,15 @@ class ProductService
         ?Collection $outletMovements = null
     ): void {
         if ($isNewInventoryItem) {
-            $this->stockAdjustmentService->recordSystemInitialStockAdjustment(
+            $this->stockOpeningBalanceService->recordSystemInitialStock(
                 business: $business,
                 outlet: $outlet,
                 item: $invItem,
                 qty: $qty,
                 unitCost: $cost,
                 user: $actor,
-                notes: 'Stok awal produk'
+                notes: 'Stok awal produk',
+                source: 'product_wizard',
             );
 
             return;
@@ -1350,23 +1357,49 @@ class ProductService
             }
         }
 
-        $initialMovement = $outletMovements->firstWhere('movement_type', InventoryMovementType::Adjustment);
+        $initialValues = InventoryMovementType::initialStockValues();
+
+        $initialMovement = $outletMovements->first(
+            fn ($m) => in_array($m->movement_type, [InventoryMovementType::OpeningStock, InventoryMovementType::Adjustment], true)
+        );
         $hasOtherMovements = $outletMovements->contains(
-            fn ($m) => $m->movement_type !== InventoryMovementType::Adjustment
+            fn ($m) => ! in_array($m->movement_type->value, $initialValues, true)
+                || ($m->movement_type === InventoryMovementType::Adjustment && $m->accounting_impact === InventoryAccountingImpact::OperatingPnl)
         );
 
         if ($initialMovement) {
             if (! $hasOtherMovements) {
+                $reference = null;
+                if ($initialMovement->reference_type === StockOpeningBalance::class && $initialMovement->reference_id) {
+                    $reference = StockOpeningBalance::find($initialMovement->reference_id);
+                } elseif ($initialMovement->reference_type === StockAdjustment::class && $initialMovement->reference_id) {
+                    $reference = StockAdjustment::find($initialMovement->reference_id);
+                }
+
                 $this->costingService->updateInitialStock(
                     business: $business,
                     outlet: $outlet,
                     item: $invItem,
                     newQty: $qty,
                     newUnitCost: $cost,
-                    user: $actor
+                    user: $actor,
+                    reference: $reference,
                 );
 
-                if ($initialMovement->reference_type === StockAdjustment::class && $initialMovement->reference_id) {
+                if ($initialMovement->reference_type === StockOpeningBalance::class && $initialMovement->reference_id) {
+                    StockOpeningBalanceItem::where('stock_opening_balance_id', $initialMovement->reference_id)
+                        ->where('inventory_item_id', $invItem->id)
+                        ->update([
+                            'target_qty' => $qty,
+                            'qty_delta' => $qty,
+                            'new_average_cost' => $cost,
+                            'effective_unit_cost' => $cost,
+                            'value_delta' => max(0.0, $qty * $cost),
+                            'stock_before' => 0,
+                            'stock_after' => $qty,
+                            'notes' => 'Stok awal produk',
+                        ]);
+                } elseif ($initialMovement->reference_type === StockAdjustment::class && $initialMovement->reference_id) {
                     StockAdjustmentItem::where('stock_adjustment_id', $initialMovement->reference_id)
                         ->where('inventory_item_id', $invItem->id)
                         ->update([
@@ -1379,14 +1412,15 @@ class ProductService
                 }
             }
         } elseif (! $hasOtherMovements) {
-            $this->stockAdjustmentService->recordSystemInitialStockAdjustment(
+            $this->stockOpeningBalanceService->recordSystemInitialStock(
                 business: $business,
                 outlet: $outlet,
                 item: $invItem,
                 qty: $qty,
                 unitCost: $cost,
                 user: $actor,
-                notes: 'Stok awal produk'
+                notes: 'Stok awal produk',
+                source: 'product_wizard',
             );
         }
     }

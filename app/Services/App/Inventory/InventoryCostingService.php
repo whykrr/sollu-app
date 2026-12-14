@@ -2,6 +2,7 @@
 
 namespace App\Services\App\Inventory;
 
+use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
@@ -30,6 +31,8 @@ class InventoryCostingService
         ?string $description = null,
         ?User $user = null,
         ?InventoryBalance $preloadedBalance = null,
+        ?InventoryAccountingImpact $accountingImpact = null,
+        ?float $pnlEffectAmount = null,
     ): InventoryMovement {
         if ($qty <= 0) {
             throw new \InvalidArgumentException('Kuantitas stok masuk harus lebih besar dari 0.');
@@ -45,7 +48,9 @@ class InventoryCostingService
             $reference,
             $description,
             $user,
-            $preloadedBalance
+            $preloadedBalance,
+            $accountingImpact,
+            $pnlEffectAmount
         ) {
             // 1. Ambil atau inisialisasi saldo stok berjalan secara atomik (row-locked)
             $balance = $this->resolveLockedBalance($business, $outlet, $item, $unitCost, $preloadedBalance);
@@ -56,6 +61,14 @@ class InventoryCostingService
             // 2. Hitung Moving Average baru
             $newAverageCost = $this->calculateNewMovingAverage($balance, $qty, $unitCost);
             $totalValueAfter = max(0, $stockAfter * $newAverageCost);
+            $totalCost = $qty * $unitCost;
+
+            $resolvedImpact = $accountingImpact ?? $movementType->defaultAccountingImpact();
+            $resolvedPnlEffect = $pnlEffectAmount !== null
+                ? $pnlEffectAmount
+                : ($resolvedImpact === InventoryAccountingImpact::OperatingPnl
+                    ? ($movementType->pnlMultiplier() * $totalCost)
+                    : 0.0);
 
             // 3. Update Balance
             $balance->current_stock = $stockAfter;
@@ -65,17 +78,19 @@ class InventoryCostingService
             $balance->save();
 
             // 4. Catat Buku Besar Mutasi (Inventory Movement)
-            $movement = InventoryMovement::create([
+            return InventoryMovement::create([
                 'business_id' => $business->id,
                 'outlet_id' => $outlet->id,
                 'inventory_item_id' => $item->id,
                 'movement_type' => $movementType,
+                'accounting_impact' => $resolvedImpact,
                 'qty_change' => +$qty,
                 'stock_before' => $stockBefore,
                 'stock_after' => $stockAfter,
                 'cost' => $unitCost,
                 'unit_cost' => $unitCost,
-                'total_cost' => $qty * $unitCost,
+                'total_cost' => $totalCost,
+                'pnl_effect_amount' => $resolvedPnlEffect,
                 'balance_value_after' => $totalValueAfter,
                 'reference_id' => $reference?->id,
                 'reference_type' => $reference ? get_class($reference) : null,
@@ -83,8 +98,6 @@ class InventoryCostingService
                 'created_by' => $user?->id,
                 'created_at' => now(),
             ]);
-
-            return $movement;
         });
     }
 
@@ -103,6 +116,8 @@ class InventoryCostingService
         ?string $description = null,
         ?User $user = null,
         ?InventoryBalance $preloadedBalance = null,
+        ?InventoryAccountingImpact $accountingImpact = null,
+        ?float $pnlEffectAmount = null,
     ): array {
         if ($qty <= 0) {
             throw new \InvalidArgumentException('Kuantitas stok keluar harus lebih besar dari 0.');
@@ -117,7 +132,9 @@ class InventoryCostingService
             $reference,
             $description,
             $user,
-            $preloadedBalance
+            $preloadedBalance,
+            $accountingImpact,
+            $pnlEffectAmount
         ) {
             $balance = $this->resolveLockedBalance($business, $outlet, $item, 0.0, $preloadedBalance);
 
@@ -132,6 +149,13 @@ class InventoryCostingService
             $unitCogs = $currentAvgCost;
             $totalCogs = $qty * $unitCogs;
 
+            $resolvedImpact = $accountingImpact ?? $movementType->defaultAccountingImpact();
+            $resolvedPnlEffect = $pnlEffectAmount !== null
+                ? $pnlEffectAmount
+                : ($resolvedImpact === InventoryAccountingImpact::OperatingPnl
+                    ? ($movementType->pnlMultiplier() * $totalCogs)
+                    : 0.0);
+
             $totalValueAfter = max(0, $stockAfter * $currentAvgCost);
             $balance->current_stock = $stockAfter;
             $balance->total_value = $totalValueAfter;
@@ -143,12 +167,14 @@ class InventoryCostingService
                 'outlet_id' => $outlet->id,
                 'inventory_item_id' => $item->id,
                 'movement_type' => $movementType,
+                'accounting_impact' => $resolvedImpact,
                 'qty_change' => -$qty,
                 'stock_before' => $stockBefore,
                 'stock_after' => $stockAfter,
                 'cost' => $unitCogs,
                 'unit_cost' => $unitCogs,
                 'total_cost' => $totalCogs,
+                'pnl_effect_amount' => $resolvedPnlEffect,
                 'balance_value_after' => $totalValueAfter,
                 'reference_id' => $reference?->id,
                 'reference_type' => $reference ? get_class($reference) : null,
@@ -166,7 +192,228 @@ class InventoryCostingService
     }
 
     /**
+     * Balik mutasi masuk (Void GR / Retur Pembelian) dengan exact Moving Average unwind
+     * berdasarkan harga perolehan asli penerimaan agar HPP sisa stok tidak terdistorsi.
+     *
+     * @return array{unit_cogs: float, total_cogs: float, movement: InventoryMovement}
+     */
+    public function reverseIncomingAtOriginalCost(
+        Business $business,
+        Outlet $outlet,
+        InventoryItem $item,
+        float $qty,
+        float $originalUnitCost,
+        InventoryMovementType $movementType,
+        ?Model $reference = null,
+        ?string $description = null,
+        ?User $user = null,
+        ?InventoryBalance $preloadedBalance = null,
+    ): array {
+        if ($qty <= 0) {
+            throw new \InvalidArgumentException('Kuantitas pembalikan stok harus lebih besar dari 0.');
+        }
+
+        return DB::transaction(function () use (
+            $business,
+            $outlet,
+            $item,
+            $qty,
+            $originalUnitCost,
+            $movementType,
+            $reference,
+            $description,
+            $user,
+            $preloadedBalance
+        ) {
+            $balance = $this->resolveLockedBalance($business, $outlet, $item, $originalUnitCost, $preloadedBalance);
+
+            $stockBefore = (float) $balance->current_stock;
+            $avgBefore = (float) $balance->average_cost > 0
+                ? (float) $balance->average_cost
+                : (float) $balance->last_cost;
+            $stockAfter = $stockBefore - $qty;
+
+            $unitCost = max(0.0, $originalUnitCost > 0 ? $originalUnitCost : $avgBefore);
+            $totalCost = $qty * $unitCost;
+
+            $valueBefore = $stockBefore > 0 ? ($stockBefore * $avgBefore) : 0.0;
+            $valueAfterRaw = $valueBefore - $totalCost;
+
+            if ($stockAfter > 0.0001) {
+                if ($valueAfterRaw >= 0) {
+                    $newAvgCost = $valueAfterRaw / $stockAfter;
+                    $totalValueAfter = $valueAfterRaw;
+                } else {
+                    // Proteksi agar nilai sisa stok tidak menjadi negatif bila harga asli > nilai sisa
+                    $newAvgCost = $avgBefore;
+                    $totalValueAfter = max(0.0, $stockAfter * $newAvgCost);
+                }
+            } else {
+                $newAvgCost = $avgBefore;
+                $totalValueAfter = 0.0;
+            }
+
+            $balance->current_stock = $stockAfter;
+            $balance->average_cost = $newAvgCost;
+            $balance->total_value = $totalValueAfter;
+            $balance->save();
+
+            $movement = InventoryMovement::create([
+                'business_id' => $business->id,
+                'outlet_id' => $outlet->id,
+                'inventory_item_id' => $item->id,
+                'movement_type' => $movementType,
+                'accounting_impact' => InventoryAccountingImpact::Neutral,
+                'qty_change' => -$qty,
+                'stock_before' => $stockBefore,
+                'stock_after' => $stockAfter,
+                'cost' => $unitCost,
+                'unit_cost' => $unitCost,
+                'total_cost' => $totalCost,
+                'pnl_effect_amount' => 0.0,
+                'balance_value_after' => $totalValueAfter,
+                'reference_id' => $reference?->id,
+                'reference_type' => $reference ? get_class($reference) : null,
+                'description' => $description ?? ($movementType->label().' '.$item->name),
+                'created_by' => $user?->id,
+                'created_at' => now(),
+            ]);
+
+            return [
+                'unit_cogs' => $unitCost,
+                'total_cogs' => $totalCost,
+                'movement' => $movement,
+            ];
+        });
+    }
+
+    /**
+     * Revaluasi HPP (average_cost) tanpa mengubah kuantitas fisik stok (qty_change = 0).
+     */
+    public function recordCostRevaluation(
+        Business $business,
+        Outlet $outlet,
+        InventoryItem $item,
+        float $newAverageCost,
+        InventoryAccountingImpact $accountingImpact = InventoryAccountingImpact::OpeningEquity,
+        ?Model $reference = null,
+        ?string $description = null,
+        ?User $user = null,
+        ?InventoryBalance $preloadedBalance = null,
+        bool $updateLastCost = false,
+    ): InventoryMovement {
+        if ($newAverageCost < 0) {
+            throw new \InvalidArgumentException('HPP baru tidak boleh bernilai negatif.');
+        }
+
+        return DB::transaction(function () use (
+            $business,
+            $outlet,
+            $item,
+            $newAverageCost,
+            $accountingImpact,
+            $reference,
+            $description,
+            $user,
+            $preloadedBalance,
+            $updateLastCost
+        ) {
+            $balance = $this->resolveLockedBalance($business, $outlet, $item, $newAverageCost, $preloadedBalance);
+
+            $currentStock = (float) $balance->current_stock;
+            $oldAvgCost = (float) $balance->average_cost;
+            $oldTotalValue = max(0.0, $currentStock * $oldAvgCost);
+            $newTotalValue = max(0.0, $currentStock * $newAverageCost);
+            $valueDelta = $newTotalValue - $oldTotalValue;
+
+            $balance->average_cost = $newAverageCost;
+            if ($updateLastCost) {
+                $balance->last_cost = $newAverageCost;
+            }
+            $balance->total_value = $newTotalValue;
+            $balance->save();
+
+            $pnlEffect = $accountingImpact === InventoryAccountingImpact::OperatingPnl
+                ? -$valueDelta // Penurunan nilai aset menambah beban (+), kenaikan mengurangi beban (-)
+                : 0.0;
+
+            return InventoryMovement::create([
+                'business_id' => $business->id,
+                'outlet_id' => $outlet->id,
+                'inventory_item_id' => $item->id,
+                'movement_type' => InventoryMovementType::CostRevaluation,
+                'accounting_impact' => $accountingImpact,
+                'qty_change' => 0.0,
+                'stock_before' => $currentStock,
+                'stock_after' => $currentStock,
+                'cost' => $newAverageCost,
+                'unit_cost' => $newAverageCost,
+                'total_cost' => $valueDelta,
+                'pnl_effect_amount' => $pnlEffect,
+                'balance_value_after' => $newTotalValue,
+                'reference_id' => $reference?->id,
+                'reference_type' => $reference ? get_class($reference) : null,
+                'description' => $description ?? ('Revaluasi HPP '.$item->name.' ('.$oldAvgCost.' -> '.$newAverageCost.')'),
+                'created_by' => $user?->id,
+                'created_at' => now(),
+            ]);
+        });
+    }
+
+    /**
+     * Catat kerugian barang hilang/rusak dalam perjalanan transfer 2-langkah.
+     * qty_change bernilai 0 karena pengurangan stok asal sudah tercatat saat TransferOut,
+     * sehingga SUM(qty_change) di kartu stok tetap 100% cocok dengan InventoryBalance.current_stock.
+     */
+    public function recordTransitLoss(
+        Business $business,
+        Outlet $fromOutlet,
+        InventoryItem $item,
+        float $lostQty,
+        float $unitCost,
+        ?Model $reference = null,
+        ?string $description = null,
+        ?User $user = null,
+        bool $isReversal = false,
+        ?InventoryBalance $preloadedBalance = null,
+    ): InventoryMovement {
+        if ($lostQty <= 0) {
+            throw new \InvalidArgumentException('Kuantitas susut transit harus lebih besar dari 0.');
+        }
+
+        $lossCost = max(0.0, $lostQty * $unitCost);
+        $balance = $preloadedBalance ?? InventoryBalance::query()
+            ->where('outlet_id', $fromOutlet->id)
+            ->where('inventory_item_id', $item->id)
+            ->first();
+        $currentStock = (float) ($balance?->current_stock ?? 0.0);
+        $currentValue = (float) ($balance?->total_value ?? 0.0);
+
+        return InventoryMovement::create([
+            'business_id' => $business->id,
+            'outlet_id' => $fromOutlet->id,
+            'inventory_item_id' => $item->id,
+            'movement_type' => InventoryMovementType::TransitLoss,
+            'accounting_impact' => InventoryAccountingImpact::OperatingPnl,
+            'qty_change' => 0.0,
+            'stock_before' => $currentStock,
+            'stock_after' => $currentStock,
+            'cost' => $unitCost,
+            'unit_cost' => $unitCost,
+            'total_cost' => $isReversal ? -$lossCost : $lossCost,
+            'pnl_effect_amount' => $isReversal ? -$lossCost : $lossCost,
+            'balance_value_after' => $currentValue,
+            'reference_id' => $reference?->id,
+            'reference_type' => $reference ? get_class($reference) : null,
+            'description' => $description ?? ($isReversal ? 'Pembalikan Susut Transit' : 'Susut / Hilang Transit').' ('.rtrim(rtrim(number_format($lostQty, 4, '.', ''), '0'), '.').' unit)',
+            'created_by' => $user?->id,
+            'created_at' => now(),
+        ]);
+    }
+
+    /**
      * Memperbarui stok awal untuk barang yang belum memiliki mutasi operasional lanjutan.
+     * Bersifat 100% append-only (immutable ledger): tidak pernah mengubah baris inventory_movements lama.
      */
     public function updateInitialStock(
         Business $business,
@@ -174,7 +421,8 @@ class InventoryCostingService
         InventoryItem $item,
         float $newQty,
         float $newUnitCost,
-        ?User $user = null
+        ?User $user = null,
+        ?Model $reference = null,
     ): InventoryMovement {
         if ($newQty <= 0) {
             throw new \InvalidArgumentException('Kuantitas stok awal harus lebih besar dari 0.');
@@ -189,70 +437,97 @@ class InventoryCostingService
             $item,
             $newQty,
             $newUnitCost,
-            $user
+            $user,
+            $reference
         ) {
-            // Validasi: pastikan tidak ada mutasi selain Adjustment (stok awal)
+            // Validasi: pastikan tidak ada mutasi operasional selain stok awal / koreksi saldo awal
             $hasOtherMovements = InventoryMovement::where('inventory_item_id', $item->id)
                 ->where('outlet_id', $outlet->id)
-                ->where('movement_type', '!=', InventoryMovementType::Adjustment)
+                ->whereNotIn('movement_type', InventoryMovementType::initialStockValues())
                 ->exists();
 
             if ($hasOtherMovements) {
                 throw new \InvalidArgumentException("Stok awal '{$item->name}' tidak dapat diubah karena sudah memiliki riwayat mutasi operasional.");
             }
 
-            $balance = InventoryBalance::firstOrCreate([
-                'business_id' => $business->id,
-                'outlet_id' => $outlet->id,
-                'inventory_item_id' => $item->id,
-            ], [
-                'current_stock' => 0,
-                'average_cost' => $newUnitCost,
-                'last_cost' => $newUnitCost,
-                'total_value' => 0,
-            ]);
+            $balance = $this->resolveLockedBalance($business, $outlet, $item, $newUnitCost);
+            $oldQty = (float) $balance->current_stock;
+            $oldCost = (float) $balance->average_cost;
+            $qtyDelta = $newQty - $oldQty;
 
-            $totalValueAfter = $newQty * $newUnitCost;
-            $balance->current_stock = $newQty;
-            $balance->average_cost = $newUnitCost;
-            $balance->last_cost = $newUnitCost;
-            $balance->total_value = $totalValueAfter;
-            $balance->save();
+            if (abs($qtyDelta) < 0.0001) {
+                if (abs($newUnitCost - $oldCost) < 0.0001) {
+                    $existing = InventoryMovement::where('inventory_item_id', $item->id)
+                        ->where('outlet_id', $outlet->id)
+                        ->orderByDesc('created_at')
+                        ->first();
 
-            // Cari movement awal atau buat baru
-            $movement = InventoryMovement::where('inventory_item_id', $item->id)
-                ->where('outlet_id', $outlet->id)
-                ->where('movement_type', InventoryMovementType::Adjustment)
-                ->first();
+                    if ($existing !== null) {
+                        return $existing;
+                    }
+                }
 
-            if ($movement) {
-                $movement->qty_change = +$newQty;
-                $movement->stock_before = 0;
-                $movement->stock_after = $newQty;
-                $movement->cost = $newUnitCost;
-                $movement->unit_cost = $newUnitCost;
-                $movement->total_cost = $totalValueAfter;
-                $movement->balance_value_after = $totalValueAfter;
-                $movement->description = 'Stok awal produk';
-                $movement->created_by = $user?->id;
-                $movement->save();
+                return $this->recordCostRevaluation(
+                    business: $business,
+                    outlet: $outlet,
+                    item: $item,
+                    newAverageCost: $newUnitCost,
+                    accountingImpact: InventoryAccountingImpact::OpeningEquity,
+                    reference: $reference,
+                    description: 'Pembaruan HPP stok awal produk',
+                    user: $user,
+                    preloadedBalance: $balance,
+                    updateLastCost: true,
+                );
+            }
+
+            if ($qtyDelta > 0) {
+                $movement = $this->recordIncomingStock(
+                    business: $business,
+                    outlet: $outlet,
+                    item: $item,
+                    qty: $qtyDelta,
+                    unitCost: $newUnitCost,
+                    movementType: $oldQty <= 0.0001
+                        ? InventoryMovementType::OpeningStock
+                        : InventoryMovementType::OpeningCorrectionIn,
+                    reference: $reference,
+                    description: 'Pembaruan stok awal produk',
+                    user: $user,
+                    preloadedBalance: $balance,
+                    accountingImpact: InventoryAccountingImpact::OpeningEquity,
+                    pnlEffectAmount: 0.0,
+                );
             } else {
-                $movement = InventoryMovement::create([
-                    'business_id' => $business->id,
-                    'outlet_id' => $outlet->id,
-                    'inventory_item_id' => $item->id,
-                    'movement_type' => InventoryMovementType::Adjustment,
-                    'qty_change' => +$newQty,
-                    'stock_before' => 0,
-                    'stock_after' => $newQty,
-                    'cost' => $newUnitCost,
-                    'unit_cost' => $newUnitCost,
-                    'total_cost' => $totalValueAfter,
-                    'balance_value_after' => $totalValueAfter,
-                    'description' => 'Stok awal produk',
-                    'created_by' => $user?->id,
-                    'created_at' => now(),
-                ]);
+                $movement = $this->recordOutgoingStock(
+                    business: $business,
+                    outlet: $outlet,
+                    item: $item,
+                    qty: abs($qtyDelta),
+                    movementType: InventoryMovementType::OpeningCorrectionOut,
+                    reference: $reference,
+                    description: 'Pembaruan stok awal produk',
+                    user: $user,
+                    preloadedBalance: $balance,
+                    accountingImpact: InventoryAccountingImpact::OpeningEquity,
+                    pnlEffectAmount: 0.0,
+                )['movement'];
+            }
+
+            // Pastikan HPP akhir persis sama dengan $newUnitCost (append-only CostRevaluation jika berbeda)
+            if (abs((float) $balance->average_cost - $newUnitCost) >= 0.0001) {
+                $movement = $this->recordCostRevaluation(
+                    business: $business,
+                    outlet: $outlet,
+                    item: $item,
+                    newAverageCost: $newUnitCost,
+                    accountingImpact: InventoryAccountingImpact::OpeningEquity,
+                    reference: $reference,
+                    description: 'Penyelarasan HPP stok awal produk',
+                    user: $user,
+                    preloadedBalance: $balance,
+                    updateLastCost: true,
+                );
             }
 
             return $movement;

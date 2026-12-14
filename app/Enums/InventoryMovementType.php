@@ -9,20 +9,30 @@ enum InventoryMovementType: string
     case Purchase = 'purchase';
     case PurchaseVoid = 'purchase_void';
     case PurchaseReturn = 'purchase_return';
+    case PurchaseReturnVoid = 'purchase_return_void';
+    case OpeningStock = 'opening_stock';
+    case OpeningCorrectionIn = 'opening_correction_in';
+    case OpeningCorrectionOut = 'opening_correction_out';
+    case CostRevaluation = 'cost_revaluation';
     case Adjustment = 'adjustment';
     case AdjustmentIn = 'adjustment_in';
     case AdjustmentOut = 'adjustment_out';
+    case AdjustmentVoidIn = 'adjustment_void_in';
+    case AdjustmentVoidOut = 'adjustment_void_out';
     case RecipeDeduction = 'recipe_deduction';
     case RecipeReturn = 'recipe_return';
     case BundleDeduction = 'bundle_deduction';
     case TransferIn = 'transfer_in';
     case TransferOut = 'transfer_out';
+    case TransitLoss = 'transit_loss';
     case ConversionIn = 'conversion_in';
     case ConversionOut = 'conversion_out';
     case Waste = 'waste';
     case Opname = 'opname';
     case OpnameSurplus = 'opname_surplus';
     case OpnameDeficit = 'opname_deficit';
+    case OpnameVoidSurplus = 'opname_void_surplus';
+    case OpnameVoidDeficit = 'opname_void_deficit';
 
     /**
      * Get human-readable label in Indonesian.
@@ -35,20 +45,30 @@ enum InventoryMovementType: string
             self::Purchase => 'Pembelian',
             self::PurchaseVoid => 'Void Pembelian',
             self::PurchaseReturn => 'Retur Pembelian',
+            self::PurchaseReturnVoid => 'Void Retur Pembelian',
+            self::OpeningStock => 'Stok Awal',
+            self::OpeningCorrectionIn => 'Koreksi Saldo Awal Masuk',
+            self::OpeningCorrectionOut => 'Koreksi Saldo Awal Keluar',
+            self::CostRevaluation => 'Revaluasi HPP',
             self::Adjustment => 'Penyesuaian Stok',
             self::AdjustmentIn => 'Penyesuaian Masuk',
             self::AdjustmentOut => 'Penyesuaian Keluar',
+            self::AdjustmentVoidIn => 'Void Penyesuaian Keluar',
+            self::AdjustmentVoidOut => 'Void Penyesuaian Masuk',
             self::RecipeDeduction => 'Pemakaian Resep',
             self::RecipeReturn => 'Pembatalan Resep',
             self::BundleDeduction => 'Deduksi Bundle',
             self::TransferIn => 'Transfer Masuk',
             self::TransferOut => 'Transfer Keluar',
+            self::TransitLoss => 'Susut / Hilang Transit',
             self::ConversionIn => 'Konversi Masuk',
             self::ConversionOut => 'Konversi Keluar',
             self::Waste => 'Kerusakan / Waste',
             self::Opname => 'Penyesuaian Opname',
             self::OpnameSurplus => 'Selisih Lebih Opname',
             self::OpnameDeficit => 'Selisih Kurang Opname',
+            self::OpnameVoidSurplus => 'Void Surplus Opname',
+            self::OpnameVoidDeficit => 'Void Defisit Opname',
         };
     }
 
@@ -58,10 +78,10 @@ enum InventoryMovementType: string
     public function color(): string
     {
         return match ($this) {
-            self::Purchase, self::TransferIn, self::ConversionIn, self::AdjustmentIn, self::OpnameSurplus, self::RecipeReturn, self::SaleReturn => 'badge-success',
-            self::Sale, self::RecipeDeduction, self::BundleDeduction => 'badge-info',
-            self::TransferOut, self::ConversionOut, self::PurchaseReturn => 'badge-warning',
-            self::Waste, self::OpnameDeficit, self::PurchaseVoid, self::AdjustmentOut => 'badge-danger',
+            self::Purchase, self::PurchaseReturnVoid, self::OpeningStock, self::OpeningCorrectionIn, self::TransferIn, self::ConversionIn, self::AdjustmentIn, self::AdjustmentVoidIn, self::OpnameSurplus, self::OpnameVoidDeficit, self::RecipeReturn, self::SaleReturn => 'badge-success',
+            self::Sale, self::RecipeDeduction, self::BundleDeduction, self::CostRevaluation => 'badge-info',
+            self::TransferOut, self::ConversionOut, self::PurchaseReturn, self::OpeningCorrectionOut => 'badge-warning',
+            self::Waste, self::OpnameDeficit, self::OpnameVoidSurplus, self::PurchaseVoid, self::AdjustmentOut, self::AdjustmentVoidOut, self::TransitLoss => 'badge-danger',
             self::Adjustment, self::Opname => 'badge-gray',
         };
     }
@@ -72,10 +92,11 @@ enum InventoryMovementType: string
     public function group(): string
     {
         return match ($this) {
-            self::Purchase, self::PurchaseVoid, self::PurchaseReturn => 'purchase',
+            self::OpeningStock, self::OpeningCorrectionIn, self::OpeningCorrectionOut, self::CostRevaluation => 'opening',
+            self::Purchase, self::PurchaseVoid, self::PurchaseReturn, self::PurchaseReturnVoid => 'purchase',
             self::Sale, self::SaleReturn, self::RecipeDeduction, self::RecipeReturn, self::BundleDeduction => 'sales',
-            self::Adjustment, self::AdjustmentIn, self::AdjustmentOut, self::Opname, self::OpnameSurplus, self::OpnameDeficit, self::Waste => 'adjustment',
-            self::TransferIn, self::TransferOut => 'transfer',
+            self::Adjustment, self::AdjustmentIn, self::AdjustmentOut, self::AdjustmentVoidIn, self::AdjustmentVoidOut, self::Opname, self::OpnameSurplus, self::OpnameDeficit, self::OpnameVoidSurplus, self::OpnameVoidDeficit, self::Waste => 'adjustment',
+            self::TransferIn, self::TransferOut, self::TransitLoss => 'transfer',
             self::ConversionIn, self::ConversionOut => 'conversion',
         };
     }
@@ -86,6 +107,7 @@ enum InventoryMovementType: string
     public function groupLabel(): string
     {
         return match ($this->group()) {
+            'opening' => 'Saldo Awal & Revaluasi',
             'purchase' => 'Pembelian & Pengadaan',
             'sales' => 'Penjualan & Resep',
             'adjustment' => 'Penyesuaian & Opname',
@@ -102,10 +124,15 @@ enum InventoryMovementType: string
     {
         return match ($this) {
             self::Purchase,
+            self::PurchaseReturnVoid,
+            self::OpeningStock,
+            self::OpeningCorrectionIn,
             self::TransferIn,
             self::ConversionIn,
             self::AdjustmentIn,
+            self::AdjustmentVoidIn,
             self::OpnameSurplus,
+            self::OpnameVoidDeficit,
             self::RecipeReturn,
             self::SaleReturn => true,
             default => false,
@@ -125,10 +152,61 @@ enum InventoryMovementType: string
             self::ConversionOut,
             self::Waste,
             self::OpnameDeficit,
+            self::OpnameVoidSurplus,
             self::PurchaseVoid,
             self::PurchaseReturn,
-            self::AdjustmentOut => true,
+            self::AdjustmentOut,
+            self::AdjustmentVoidOut,
+            self::OpeningCorrectionOut => true,
             default => false,
+        };
+    }
+
+    /**
+     * Default accounting impact classification for the immutable ledger.
+     */
+    public function defaultAccountingImpact(): InventoryAccountingImpact
+    {
+        return match ($this) {
+            self::OpeningStock,
+            self::OpeningCorrectionIn,
+            self::OpeningCorrectionOut,
+            self::CostRevaluation => InventoryAccountingImpact::OpeningEquity,
+
+            self::Waste,
+            self::AdjustmentOut,
+            self::AdjustmentIn,
+            self::AdjustmentVoidIn,
+            self::AdjustmentVoidOut,
+            self::OpnameDeficit,
+            self::OpnameSurplus,
+            self::OpnameVoidDeficit,
+            self::OpnameVoidSurplus,
+            self::TransitLoss => InventoryAccountingImpact::OperatingPnl,
+
+            default => InventoryAccountingImpact::Neutral,
+        };
+    }
+
+    /**
+     * Signed P&L OPEX multiplier (+1 increases expense/loss, -1 reduces expense/recovery, 0 non-P&L).
+     */
+    public function pnlMultiplier(): int
+    {
+        return match ($this) {
+            self::Waste,
+            self::AdjustmentOut,
+            self::AdjustmentVoidOut,
+            self::OpnameDeficit,
+            self::OpnameVoidSurplus,
+            self::TransitLoss => 1,
+
+            self::AdjustmentIn,
+            self::AdjustmentVoidIn,
+            self::OpnameSurplus,
+            self::OpnameVoidDeficit => -1,
+
+            default => 0,
         };
     }
 
@@ -149,6 +227,22 @@ enum InventoryMovementType: string
         }
 
         return $result;
+    }
+
+    /**
+     * Movement types belonging to initial/opening balance lifecycle (grace period eligible).
+     *
+     * @return array<int, string>
+     */
+    public static function initialStockValues(): array
+    {
+        return [
+            self::OpeningStock->value,
+            self::OpeningCorrectionIn->value,
+            self::OpeningCorrectionOut->value,
+            self::CostRevaluation->value,
+            self::Adjustment->value,
+        ];
     }
 
     public static function values(): array

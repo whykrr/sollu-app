@@ -4,6 +4,7 @@ namespace Tests\Feature\Master;
 
 use App\Constants\FlashDataVariable;
 use App\Enums\FeatureEnum;
+use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
@@ -17,8 +18,8 @@ use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
-use App\Models\Inventory\StockAdjustment;
-use App\Models\Inventory\StockAdjustmentItem;
+use App\Models\Inventory\StockOpeningBalance;
+use App\Models\Inventory\StockOpeningBalanceItem;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Master\ProductPrice;
@@ -652,16 +653,26 @@ class ProductImportExportTest extends TestCase
         $this->assertSame(400, InventoryBalance::where('business_id', $this->business->id)->count());
         $this->assertSame(400, InventoryMovement::where('business_id', $this->business->id)->count());
 
-        // Consolidated into exactly 1 StockAdjustment document per outlet (2 total)
-        $adjustments = StockAdjustment::where('business_id', $this->business->id)->get();
-        $this->assertCount(2, $adjustments);
+        // Consolidated into exactly 1 StockOpeningBalance document per outlet (2 total, non-P&L)
+        $openingDocs = StockOpeningBalance::where('business_id', $this->business->id)->get();
+        $this->assertCount(2, $openingDocs);
 
-        $adjAlpha = $adjustments->firstWhere('outlet_id', $this->outletA->id);
-        $adjBeta = $adjustments->firstWhere('outlet_id', $this->outletB->id);
-        $this->assertNotNull($adjAlpha);
-        $this->assertNotNull($adjBeta);
-        $this->assertSame(200, StockAdjustmentItem::where('stock_adjustment_id', $adjAlpha->id)->count());
-        $this->assertSame(200, StockAdjustmentItem::where('stock_adjustment_id', $adjBeta->id)->count());
+        $obAlpha = $openingDocs->firstWhere('outlet_id', $this->outletA->id);
+        $obBeta = $openingDocs->firstWhere('outlet_id', $this->outletB->id);
+        $this->assertNotNull($obAlpha);
+        $this->assertNotNull($obBeta);
+        $this->assertSame('product_import', $obAlpha->source);
+        $this->assertSame(200, StockOpeningBalanceItem::where('stock_opening_balance_id', $obAlpha->id)->count());
+        $this->assertSame(200, StockOpeningBalanceItem::where('stock_opening_balance_id', $obBeta->id)->count());
+
+        $this->assertSame(
+            400,
+            InventoryMovement::where('business_id', $this->business->id)
+                ->where('movement_type', InventoryMovementType::OpeningStock->value)
+                ->where('accounting_impact', InventoryAccountingImpact::OpeningEquity->value)
+                ->where('pnl_effect_amount', 0)
+                ->count()
+        );
     }
 
     public function test_bulk_reimport_updates_existing_variant_products_and_preserves_pivot_and_stock_invariants(): void

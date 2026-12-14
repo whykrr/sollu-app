@@ -157,6 +157,13 @@ enum PermissionEnum: string
     case INVENTORY_CONVERSION_VALIDATE = 'inventory.conversion.validate';
     case INVENTORY_CONVERSION_RECEIVE = 'inventory.conversion.receive';
 
+    case INVENTORY_OPENING_BALANCE_VIEW = 'inventory.opening_balance.view';
+    case INVENTORY_OPENING_BALANCE_CREATE = 'inventory.opening_balance.create';
+    case INVENTORY_OPENING_BALANCE_UPDATE = 'inventory.opening_balance.update';
+    case INVENTORY_OPENING_BALANCE_VALIDATE = 'inventory.opening_balance.validate';
+    case INVENTORY_OPENING_BALANCE_DELETE = 'inventory.opening_balance.delete';
+    case INVENTORY_OPENING_BALANCE_LOCK = 'inventory.opening_balance.lock';
+
     /*
     |--------------------------------------------------------------------------
     | Supplier & Purchase
@@ -351,6 +358,14 @@ enum PermissionEnum: string
             self::INVENTORY_CONVERSION_VALIDATE => 'Akses Validasi Konversi Stok',
             self::INVENTORY_CONVERSION_RECEIVE => 'Akses Terima Konversi Stok',
 
+            // Inventory Opening Balance & Migration Correction
+            self::INVENTORY_OPENING_BALANCE_VIEW => 'Akses Melihat Saldo Awal & Migrasi',
+            self::INVENTORY_OPENING_BALANCE_CREATE => 'Akses Membuat Saldo Awal & Migrasi',
+            self::INVENTORY_OPENING_BALANCE_UPDATE => 'Akses Memperbarui Saldo Awal & Migrasi',
+            self::INVENTORY_OPENING_BALANCE_VALIDATE => 'Akses Validasi Saldo Awal & Migrasi',
+            self::INVENTORY_OPENING_BALANCE_DELETE => 'Akses Menghapus/Void Saldo Awal & Migrasi',
+            self::INVENTORY_OPENING_BALANCE_LOCK => 'Akses Kunci Saldo Awal & Reklasifikasi Migrasi',
+
             // Supplier
             self::PURCHASE_SUPPLIER_VIEW => 'Akses Melihat Supplier',
             self::PURCHASE_SUPPLIER_CREATE => 'Akses Membuat Supplier',
@@ -476,6 +491,12 @@ enum PermissionEnum: string
             self::INVENTORY_CONVERSION_DELETE,
             self::INVENTORY_CONVERSION_VALIDATE,
             self::INVENTORY_CONVERSION_RECEIVE,
+            self::INVENTORY_OPENING_BALANCE_VIEW,
+            self::INVENTORY_OPENING_BALANCE_CREATE,
+            self::INVENTORY_OPENING_BALANCE_UPDATE,
+            self::INVENTORY_OPENING_BALANCE_VALIDATE,
+            self::INVENTORY_OPENING_BALANCE_DELETE,
+            self::INVENTORY_OPENING_BALANCE_LOCK,
             self::PURCHASE_SUPPLIER_VIEW,
             self::PURCHASE_SUPPLIER_CREATE,
             self::PURCHASE_SUPPLIER_UPDATE,

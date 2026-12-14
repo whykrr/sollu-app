@@ -4,16 +4,19 @@ namespace App\Http\Controllers\App\Inventory;
 
 use App\Constants\FlashDataVariable;
 use App\Enums\AdjustmentStatus;
+use App\Enums\InventoryAccountingImpact;
 use App\Enums\PermissionEnum;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\IndexStockAdjustmentRequest;
+use App\Http\Requests\App\Inventory\ReclassifyStockAdjustmentRequest;
 use App\Http\Requests\App\Inventory\RejectStockAdjustmentRequest;
 use App\Http\Requests\App\Inventory\StoreStockAdjustmentRequest;
 use App\Http\Requests\App\Inventory\UpdateStockAdjustmentRequest;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\StockAdjustment;
 use App\Services\App\Inventory\InventorySodService;
+use App\Services\App\Inventory\StockAdjustmentReclassificationService;
 use App\Services\App\Inventory\StockAdjustmentService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -34,13 +37,16 @@ class StockAdjustmentController extends Controller
         $sort = $request->input('sort', 'created_at');
         $direction = $request->input('direction', 'desc');
 
-        $filterData = $request->only(['search', 'status', 'outlet_id', 'date_from', 'date_to', 'preset']);
+        $filterData = $request->only(['search', 'status', 'accounting_impact', 'outlet_id', 'date_from', 'date_to', 'preset']);
         $filterData['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId($request->user(), $filterData['outlet_id'] ?? null);
 
         $adjustments = StockAdjustment::query()
             ->where('business_id', $businessId)
-            ->with(['outlet', 'creator', 'approver', 'voidedBy'])
+            ->with(['outlet:id,name,opening_balance_locked_at', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'reclassifiedBy:id,name'])
             ->withCount('items')
+            ->withSum([
+                'inventoryMovements as pnl_impact_sum' => fn ($q) => $q->where('accounting_impact', InventoryAccountingImpact::OperatingPnl->value),
+            ], 'pnl_effect_amount')
             ->filters($filterData)
             ->sortable($sort, $direction)
             ->paginate($request->input('per_page', 20))
@@ -55,11 +61,14 @@ class StockAdjustmentController extends Controller
         $requiresSupervision = ! $sodService->canBypass($user->business, $user)
             && $sodService->isSupervisionEnabledFor($user->business, 'adjustment');
 
+        $canReclassify = (bool) $user->is_root_user || $user->can(PermissionEnum::INVENTORY_OPENING_BALANCE_LOCK->value);
+
         return inertia('Inventory/Adjustment/Index', [
             'adjustments' => $adjustments,
             'filters' => $params,
             'params' => $params,
             'requiresSupervision' => $requiresSupervision,
+            'canReclassify' => $canReclassify,
         ]);
     }
 
@@ -94,7 +103,10 @@ class StockAdjustmentController extends Controller
 
         $businessId = Auth::user()->business_id;
 
-        $adjustmentDetail = StockAdjustment::with(['outlet', 'creator', 'approver', 'voidedBy', 'items.inventoryItem.uom'])
+        $adjustmentDetail = StockAdjustment::with(['outlet:id,name,opening_balance_locked_at', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'reclassifiedBy:id,name', 'items.inventoryItem.uom:id,name,code'])
+            ->withSum([
+                'inventoryMovements as pnl_impact_sum' => fn ($q) => $q->where('accounting_impact', InventoryAccountingImpact::OperatingPnl->value),
+            ], 'pnl_effect_amount')
             ->where('business_id', $businessId)
             ->findOrFail($id);
 
@@ -204,6 +216,57 @@ class StockAdjustmentController extends Controller
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Penyesuaian stok berhasil dibatalkan.');
         } catch (ValidationException $e) {
             throw $e;
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
+    }
+
+    /**
+     * Reclassify one or more approved adjustments to Opening Equity (Non-P&L) without changing stock qty.
+     */
+    public function reclassify(ReclassifyStockAdjustmentRequest $request, StockAdjustmentReclassificationService $service)
+    {
+        try {
+            $result = $service->reclassifyAsOpeningEquity(
+                adjustmentIds: $request->validated('adjustment_ids'),
+                reason: $request->validated('reason'),
+                actor: Auth::user(),
+            );
+
+            $formattedCleared = number_format(abs($result['total_pnl_cleared']), 0, ',', '.');
+
+            return redirect()->back()->with(
+                FlashDataVariable::SUCCESS->value,
+                "{$result['reclassified_count']} dokumen berhasil direklasifikasi ke Saldo Awal / Migrasi (Non-P&L). Dampak Laba Rugi dibersihkan: Rp {$formattedCleared}."
+            );
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            throw ValidationException::withMessages(['reason' => $e->getMessage()]);
+        } catch (\Throwable $e) {
+            return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
+        }
+    }
+
+    /**
+     * Undo non-P&L reclassification and restore a StockAdjustment back to Operating P&L.
+     */
+    public function revertReclassification(Request $request, StockAdjustment $stock_adjustment, StockAdjustmentReclassificationService $service)
+    {
+        Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_LOCK->value);
+        abort_if($stock_adjustment->business_id !== Auth::user()->business_id, 404);
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:5', 'max:1000'],
+        ]);
+
+        try {
+            $service->revertToOperatingPnl($stock_adjustment, $validated['reason'], Auth::user());
+
+            return redirect()->back()->with(
+                FlashDataVariable::SUCCESS->value,
+                "Dokumen {$stock_adjustment->adjustment_number} berhasil dikembalikan ke dampak Operasional (P&L)."
+            );
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            throw ValidationException::withMessages(['reason' => $e->getMessage()]);
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }

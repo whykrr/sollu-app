@@ -8,7 +8,41 @@
         </template>
 
         <template #filter>
-            <Filter :filters="filters" @create="openForm()" @freeze="openFreezeModal()" />
+            <div class="space-y-2">
+                <Filter :filters="filters" @create="openForm()" @freeze="openFreezeModal()" />
+
+                <!-- Bulk Reclassify Floating Action Bar (Owner / Lock permission only) -->
+                <div
+                    v-if="canReclassify && selectedIds.length > 0"
+                    class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-sky-200 bg-sky-50/80 text-xs text-sky-900"
+                >
+                    <div class="flex items-center gap-2">
+                        <span>
+                            <strong>{{ selectedIds.length }}</strong> dokumen dipilih
+                        </span>
+                        <span v-if="selectedPnlTotal !== 0" class="text-sky-700">
+                            (Dampak Laba Rugi: <strong>{{ formatIDR(selectedPnlTotal) }}</strong>)
+                        </span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button
+                            type="button"
+                            class="btn btn-flat btn-sm h-[28px] text-xs cursor-pointer"
+                            @click="selectedIds = []"
+                        >
+                            Batal Pilih
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-main btn-sm h-[28px] text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                            @click="promptBulkReclassify"
+                        >
+                            <FontAwesomeIcon :icon="faArrowRightArrowLeft" />
+                            <span>Reklasifikasi Non-P&amp;L (Migrasi)</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
         </template>
 
         <Table
@@ -19,6 +53,32 @@
             :sort-direction="filters.direction"
             @row-click="openDetail"
         >
+            <template #select="{ row }">
+                <div v-if="canReclassify && canRowBeReclassified(row)" @click.stop>
+                    <input
+                        type="checkbox"
+                        class="rounded border-slate-300 text-main focus:ring-main/30 cursor-pointer"
+                        :checked="selectedIds.includes(row.id)"
+                        @change="toggleSelect(row.id)"
+                    />
+                </div>
+            </template>
+            <template #accounting_impact="{ row }">
+                <span
+                    class="badge"
+                    :class="
+                        row.accounting_impact === 'opening_equity'
+                            ? 'badge-info'
+                            : 'badge-gray'
+                    "
+                >
+                    {{
+                        row.accounting_impact === 'opening_equity'
+                            ? 'Non-P&L (Migrasi)'
+                            : 'Operasional (P&L)'
+                    }}
+                </span>
+            </template>
             <template #status="{ row }">
                 <span
                     class="badge"
@@ -86,8 +146,9 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import { faCheck, faPencil } from '@fortawesome/free-solid-svg-icons'
+import { computed, ref } from 'vue'
+import { router } from '@inertiajs/vue3'
+import { faArrowRightArrowLeft, faCheck, faPencil } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import axios from 'axios'
 import MainPage from '@/Components/UI/MainPage.vue'
@@ -98,13 +159,17 @@ import Filter from './Components/Filter.vue'
 import AdjustmentFormPopUp from './Components/AdjustmentFormPopUp.vue'
 import AdjustmentDetailPopUp from './Components/AdjustmentDetailPopUp.vue'
 import FreezeStockPopUp from '@/Components/Inventory/FreezeStockPopUp.vue'
+import ReasonPromptModal from '@/Components/Modals/ReasonPromptModal.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
+import { formatIDR } from '@/Composable/currency-format'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
+import { useModalStore } from '@/store/notification'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
 
 const popUpStore = usePopUpStore()
+const modalStore = useModalStore()
 const { can } = useAuth()
 const { getLabel, getColor } = useEnum()
 
@@ -121,26 +186,98 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    canReclassify: {
+        type: Boolean,
+        default: false,
+    },
 })
 
-const headers = [
-    { label: 'Nomor', field: 'adjustment_number', sortable: true },
-    {
-        label: 'Tanggal',
-        field: 'created_at',
-        slot: 'created_at',
-        sortable: true,
-    },
-    { label: 'Outlet', slot: 'outlet', sortable: false },
-    {
-        label: 'Item',
-        field: 'items_count',
-        slot: 'items_count',
-        sortable: false,
-    },
-    { label: 'Status', field: 'status', slot: 'status', sortable: true },
-    { label: 'Dibuat Oleh', slot: 'creator', sortable: false },
-]
+const selectedIds = ref([])
+
+const headers = computed(() => {
+    const cols = []
+    if (props.canReclassify) {
+        cols.push({ label: '', slot: 'select', sortable: false })
+    }
+    cols.push(
+        { label: 'Nomor', field: 'adjustment_number', sortable: true },
+        {
+            label: 'Tanggal',
+            field: 'created_at',
+            slot: 'created_at',
+            sortable: true,
+        },
+        { label: 'Outlet', slot: 'outlet', sortable: false },
+        {
+            label: 'Item',
+            field: 'items_count',
+            slot: 'items_count',
+            sortable: false,
+        },
+        {
+            label: 'Dampak Akuntansi',
+            field: 'accounting_impact',
+            slot: 'accounting_impact',
+            sortable: false,
+            show: 'md',
+        },
+        { label: 'Status', field: 'status', slot: 'status', sortable: true },
+        { label: 'Dibuat Oleh', slot: 'creator', sortable: false, show: 'lg' }
+    )
+    return cols
+})
+
+const canRowBeReclassified = row =>
+    row.status === 'approved' &&
+    row.accounting_impact !== 'opening_equity' &&
+    !row.outlet?.opening_balance_locked_at
+
+const toggleSelect = id => {
+    if (selectedIds.value.includes(id)) {
+        selectedIds.value = selectedIds.value.filter(x => x !== id)
+    } else {
+        selectedIds.value = [...selectedIds.value, id]
+    }
+}
+
+const selectedPnlTotal = computed(() =>
+    (props.adjustments.data || [])
+        .filter(row => selectedIds.value.includes(row.id))
+        .reduce((sum, row) => sum + Number(row.pnl_impact_sum || 0), 0)
+)
+
+const promptBulkReclassify = () => {
+    if (selectedIds.value.length === 0) return
+    modalStore.open({
+        title: 'Reklasifikasi ke Saldo Awal / Migrasi (Non-P&L)',
+        component: ReasonPromptModal,
+        showFooter: false,
+        props: {
+            description: `${selectedIds.value.length} dokumen akan direklasifikasi ke Non-P&L tanpa mengubah jumlah stok fisik maupun HPP. Dampak Laba Rugi yang dibersihkan: ${formatIDR(selectedPnlTotal.value)}.`,
+            label: 'Alasan Reklasifikasi (wajib, min. 5 karakter)',
+            placeholder: 'Contoh: Koreksi salah input stok awal saat migrasi data...',
+            confirmText: 'Reklasifikasi Non-P&L',
+            confirmButtonClass: 'btn btn-main',
+            onConfirm: reason => {
+                router.post(
+                    route('inventory.adjustments.reclassify'),
+                    {
+                        adjustment_ids: selectedIds.value,
+                        reason,
+                    },
+                    {
+                        preserveScroll: true,
+                        onSuccess: page => {
+                            if (!page.props.app?.flash?.failed) {
+                                selectedIds.value = []
+                            }
+                        },
+                    }
+                )
+            },
+        },
+    })
+}
 
 const isLoadingDetail = ref(false)
 

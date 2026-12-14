@@ -51,6 +51,9 @@ class Outlet extends Model
         'currency_code',
         'logo_url',
         'is_stock_frozen',
+        'opening_balance_locked_at',
+        'opening_balance_locked_by',
+        'opening_balance_lock_reason',
     ];
 
     protected $sortable = [
@@ -65,6 +68,7 @@ class Outlet extends Model
             'is_active' => 'boolean',
             'is_main_outlet' => 'boolean',
             'is_stock_frozen' => 'boolean',
+            'opening_balance_locked_at' => 'datetime',
         ];
     }
 
@@ -123,6 +127,16 @@ class Outlet extends Model
     public function auditLogs(): HasMany
     {
         return $this->hasMany(OutletAuditLog::class);
+    }
+
+    public function openingBalanceLockedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'opening_balance_locked_by');
+    }
+
+    public function isOpeningBalanceLocked(): bool
+    {
+        return $this->opening_balance_locked_at !== null;
     }
 
     public function scopeActive($query, bool $active = true)

@@ -38,9 +38,15 @@ class StockOpname extends Model
         'outlet_id',
         'opname_number',
         'status',
+        'is_blind_count',
+        'snapshot_at',
+        'auto_froze_outlet',
         'notes',
         'created_by',
         'approved_by',
+        'voided_at',
+        'voided_by',
+        'void_reason',
     ];
 
     /**
@@ -61,6 +67,10 @@ class StockOpname extends Model
     {
         return [
             'status' => StockOpnameStatus::class,
+            'is_blind_count' => 'boolean',
+            'snapshot_at' => 'datetime',
+            'auto_froze_outlet' => 'boolean',
+            'voided_at' => 'datetime',
         ];
     }
 
@@ -89,6 +99,11 @@ class StockOpname extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function voidedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'voided_by');
     }
 
     // ── Scopes ───────────────────────────────────────────────────

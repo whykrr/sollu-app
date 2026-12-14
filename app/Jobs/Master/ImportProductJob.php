@@ -6,7 +6,7 @@ use App\Enums\FeatureEnum;
 use App\Exports\Master\AutoSizedArraySheet;
 use App\Jobs\ImportExport\AbstractExcelImportJob;
 use App\Models\Business;
-use App\Models\Inventory\StockAdjustment;
+use App\Models\Inventory\StockOpeningBalance;
 use App\Models\Master\Product;
 use App\Models\Master\ProductCategory;
 use App\Models\Master\ProductItem;
@@ -112,7 +112,7 @@ class ImportProductJob extends AbstractExcelImportJob
     protected array $pendingBatchNames = [];
 
     /**
-     * @var array<string, StockAdjustment>
+     * @var array<string, StockOpeningBalance>
      */
     protected array $sessionAdjustmentsByOutlet = [];
 
