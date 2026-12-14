@@ -35,7 +35,9 @@
 
             <template #item_name="{ item }">
                 <div class="min-w-0 py-0.5 flex flex-wrap items-center gap-1.5">
-                    <span class="font-semibold text-neutral-900 leading-snug truncate max-w-[260px]">
+                    <span
+                        class="font-semibold text-neutral-900 leading-snug truncate max-w-[260px]"
+                    >
                         {{ item.item_name }}
                     </span>
                     <span
@@ -274,14 +276,12 @@ const headers = computed(() => {
                 field: 'last_purchase_cost',
                 slot: 'last_purchase_cost',
                 sortable: true,
-                show: 'lg',
             },
             {
                 label: 'HPP',
                 field: 'average_cost',
                 slot: 'average_cost',
                 sortable: true,
-                show: 'md',
             }
         )
     }
