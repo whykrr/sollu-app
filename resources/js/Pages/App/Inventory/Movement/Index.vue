@@ -8,9 +8,15 @@
 
         <Table :headers="headers" :data="movements.data">
             <template #created_at="{ item }">
-                <span class="text-xs text-neutral-600 font-mono">
-                    {{ formatDateTimeSimple(item.created_at) }}
-                </span>
+                <div class="text-xs text-neutral-600 font-mono">
+                    <div>{{ formatDateTimeSimple(item.effective_at || item.created_at) }}</div>
+                    <div
+                        v-if="isBackdated(item)"
+                        class="text-[10px] text-neutral-400 font-sans"
+                    >
+                        Dicatat: {{ formatDateTimeSimple(item.created_at) }}
+                    </div>
+                </div>
             </template>
             <template #qty_change="{ item }">
                 <span
@@ -76,6 +82,11 @@ defineProps({
 })
 
 const { getLabel, getColor } = useEnum()
+
+const isBackdated = item => {
+    if (!item?.effective_at || !item?.created_at) return false
+    return String(item.effective_at).slice(0, 10) !== String(item.created_at).slice(0, 10)
+}
 
 const headers = [
     {

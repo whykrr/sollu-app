@@ -70,7 +70,7 @@ class StockOpeningBalance extends Model
         return [
             'mode' => OpeningBalanceMode::class,
             'status' => OpeningBalanceStatus::class,
-            'effective_date' => 'date',
+            'effective_date' => 'datetime',
             'requires_approval' => 'boolean',
             'recalculate_retroactive_cogs' => 'boolean',
             'retroactive_from_date' => 'date',

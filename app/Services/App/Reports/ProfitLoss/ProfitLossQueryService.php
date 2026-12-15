@@ -197,9 +197,9 @@ class ProfitLossQueryService
             ->where('inventory_movements.business_id', $businessId)
             ->when(! empty($outletIds), fn (Builder $q) => $q->whereIn('inventory_movements.outlet_id', $outletIds))
             ->whereIn('inventory_movements.accounting_impact', [$operatingPnl, $openingEquity])
-            ->whereBetween('inventory_movements.created_at', [$windowStart->toDateTimeString(), $windowEnd->toDateTimeString()])
+            ->whereBetween('inventory_movements.effective_at', [$windowStart->toDateTimeString(), $windowEnd->toDateTimeString()])
             ->selectRaw(
-                "CASE WHEN inventory_movements.created_at >= ? THEN 'now' ELSE 'prev' END as period_bucket, ".
+                "CASE WHEN inventory_movements.effective_at >= ? THEN 'now' ELSE 'prev' END as period_bucket, ".
                 "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type IN ('waste', 'adjustment_out', 'adjustment_in', 'adjustment_void_in', 'adjustment_void_out') THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as waste_cost, ".
                 "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type IN ('internal_consumption', 'internal_consumption_void') THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as internal_consumption_cost, ".
                 "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type = 'sales_return_scrap' THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as sales_return_scrap_cost, ".
@@ -331,7 +331,7 @@ class ProfitLossQueryService
 
         $txDateExpr = $this->dateGroupExpression($driver, 'transactions.transaction_date');
         $returnDateExpr = $this->dateGroupExpression($driver, 'sales_returns.return_date');
-        $moveDateExpr = $this->dateGroupExpression($driver, 'inventory_movements.created_at');
+        $moveDateExpr = $this->dateGroupExpression($driver, 'inventory_movements.effective_at');
         $cashDateExpr = $this->dateGroupExpression($driver, 'cash_transactions.transaction_date');
 
         $salesQuery = DB::table('transactions');
@@ -358,7 +358,7 @@ class ProfitLossQueryService
             ->where('inventory_movements.business_id', $businessId)
             ->when(! empty($outletIds), fn (Builder $q) => $q->whereIn('inventory_movements.outlet_id', $outletIds))
             ->where('inventory_movements.accounting_impact', InventoryAccountingImpact::OperatingPnl->value)
-            ->whereBetween('inventory_movements.created_at', [$startDate->toDateTimeString(), $endDate->toDateTimeString()])
+            ->whereBetween('inventory_movements.effective_at', [$startDate->toDateTimeString(), $endDate->toDateTimeString()])
             ->selectRaw(
                 "{$moveDateExpr} as move_date, ".
                 "COALESCE(SUM(CASE WHEN inventory_movements.movement_type = 'landed_cost_variance' THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as landed_cost_variance, ".

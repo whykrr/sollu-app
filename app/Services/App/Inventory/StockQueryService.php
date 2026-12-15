@@ -426,6 +426,7 @@ class StockQueryService
             'inventory_movements.reference_type',
             'inventory_movements.created_by',
             'inventory_movements.created_at',
+            'inventory_movements.effective_at',
             'users.name as creator_name',
         ];
 
@@ -440,6 +441,7 @@ class StockQueryService
             ->where('inventory_movements.inventory_item_id', $inventoryItemId)
             ->where('inventory_movements.outlet_id', $outletId)
             ->select($columns)
+            ->orderByDesc('inventory_movements.effective_at')
             ->orderByDesc('inventory_movements.created_at')
             ->orderByDesc('inventory_movements.id')
             ->paginate($perPage);
@@ -448,6 +450,14 @@ class StockQueryService
         $resolvedReferences = $this->referenceResolver->resolve($rows, $businessId, $user);
 
         $formatted = $rows->map(function (object $row) use ($canViewCost, $resolvedReferences): array {
+            $createdCarbon = $row->created_at ? Carbon::parse($row->created_at) : null;
+            $effectiveCarbon = ($row->effective_at ?? $row->created_at)
+                ? Carbon::parse($row->effective_at ?? $row->created_at)
+                : null;
+            $isBackdated = $effectiveCarbon !== null
+                && $createdCarbon !== null
+                && $effectiveCarbon->toDateString() !== $createdCarbon->toDateString();
+
             $item = [
                 'id' => $row->id,
                 'outlet_id' => $row->outlet_id,
@@ -467,9 +477,9 @@ class StockQueryService
                     'id' => $row->created_by,
                     'name' => $row->creator_name,
                 ] : null,
-                'created_at' => $row->created_at
-                    ? Carbon::parse($row->created_at)->toISOString()
-                    : null,
+                'effective_at' => $effectiveCarbon?->toISOString(),
+                'created_at' => $createdCarbon?->toISOString(),
+                'is_backdated' => $isBackdated,
             ];
 
             if ($canViewCost) {

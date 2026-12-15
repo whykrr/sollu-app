@@ -6,13 +6,17 @@ namespace Tests\Feature\Inventory;
 
 use App\Enums\FeatureEnum;
 use App\Enums\InventoryAccountingImpact;
+use App\Enums\InventoryMovementType;
 use App\Enums\OpeningBalanceMode;
 use App\Enums\OpeningBalanceStatus;
+use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
 use App\Enums\RoleEnum;
 use App\Enums\SalesChannelEnum;
 use App\Enums\SubscriptionStatus;
 use App\Enums\TransactionStatus;
+use App\Exceptions\Transaction\InsufficientStockException;
+use App\Exports\Inventory\OpeningBalanceTemplateExport;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\CogsRecalculationLog;
@@ -29,9 +33,13 @@ use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\Uom;
 use App\Models\User;
+use App\Services\App\Inventory\InventoryCostingService;
+use App\Services\App\Inventory\InventoryLedgerReplayService;
 use App\Services\App\Inventory\StockOpeningBalanceImportService;
 use App\Services\App\Inventory\StockOpeningBalanceService;
+use App\Services\App\Inventory\StockQueryService;
 use App\Services\App\Reports\ProfitLossReportService;
+use App\Services\App\Reports\StockAssetReportService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -458,5 +466,490 @@ class StockOpeningBalanceTest extends TestCase
             ->getJson(route('inventory.opening-balances.index'));
 
         $response->assertForbidden();
+    }
+
+    public function test_backdated_opening_balance_replays_stock_card_and_valuation_chronologically(): void
+    {
+        $freshItem = $this->createExtraTrackedItem('Gula Pasir', 'GULA-001');
+        $costing = app(InventoryCostingService::class);
+
+        // 5 days ago: sale of -3 happened before opening balance was entered (stock = -3, cost = 0)
+        $saleDate = now()->subDays(5)->setTime(14, 0, 0);
+        $saleResult = $costing->recordOutgoingStock(
+            business: $this->business,
+            outlet: $this->outlet,
+            item: $freshItem,
+            qty: 3,
+            movementType: InventoryMovementType::Sale,
+            description: 'Penjualan 5 hari lalu',
+            user: $this->owner,
+            effectiveAt: $saleDate,
+        );
+        InventoryMovement::where('id', $saleResult['movement']->id)->update(['created_at' => $saleDate]);
+
+        // Input opening balance effective 10 days ago with target_qty = 10 @ Rp 10,000
+        $obEffectiveDate = now()->subDays(10)->toDateString();
+        $this->service->create([
+            'outlet_id' => $this->outlet->id,
+            'mode' => OpeningBalanceMode::Initial->value,
+            'effective_date' => $obEffectiveDate,
+            'is_draft' => false,
+            'items' => [
+                [
+                    'inventory_item_id' => $freshItem->id,
+                    'input_mode' => 'target',
+                    'target_qty' => 10,
+                    'new_average_cost' => 10000,
+                ],
+            ],
+        ], $this->owner);
+
+        $balance = InventoryBalance::where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $freshItem->id)
+            ->firstOrFail();
+
+        $this->assertEqualsWithDelta(7.0, (float) $balance->current_stock, 0.0001);
+        $this->assertEqualsWithDelta(10000.0, (float) $balance->average_cost, 0.0001);
+        $this->assertEqualsWithDelta(70000.0, (float) $balance->total_value, 0.01);
+
+        $card = app(StockQueryService::class)->paginateMovements(
+            $this->owner,
+            $freshItem->id,
+            $this->outlet->id,
+            canViewCost: true,
+        );
+
+        $rows = $card['data'];
+        $this->assertCount(2, $rows);
+
+        // Descending chronological order: Sale (5 days ago) first, OpeningStock (10 days ago) second
+        $this->assertSame(InventoryMovementType::Sale->value, $rows[0]['movement_type']);
+        $this->assertEqualsWithDelta(10.0, $rows[0]['stock_before'], 0.0001);
+        $this->assertEqualsWithDelta(7.0, $rows[0]['stock_after'], 0.0001);
+        $this->assertEqualsWithDelta(10000.0, $rows[0]['unit_cost'], 0.01);
+        $this->assertEqualsWithDelta(30000.0, $rows[0]['total_cost'], 0.01);
+        $this->assertFalse($rows[0]['is_backdated']);
+
+        $this->assertSame(InventoryMovementType::OpeningStock->value, $rows[1]['movement_type']);
+        $this->assertEqualsWithDelta(0.0, $rows[1]['stock_before'], 0.0001);
+        $this->assertEqualsWithDelta(10.0, $rows[1]['stock_after'], 0.0001);
+        $this->assertTrue($rows[1]['is_backdated']);
+    }
+
+    public function test_backdated_migration_correction_recalculates_moving_average_and_restores_on_void(): void
+    {
+        $freshItem = $this->createExtraTrackedItem('Susu UHT', 'SUSU-001');
+        $costing = app(InventoryCostingService::class);
+
+        $day10 = now()->subDays(10)->startOfDay();
+        $day7 = now()->subDays(7)->setTime(11, 0, 0);
+        $day5 = now()->subDays(5)->setTime(15, 0, 0);
+
+        $costing->recordIncomingStock($this->business, $this->outlet, $freshItem, 10, 10000, InventoryMovementType::OpeningStock, user: $this->owner, effectiveAt: $day10);
+        $purchaseMov = $costing->recordIncomingStock($this->business, $this->outlet, $freshItem, 10, 20000, InventoryMovementType::Purchase, user: $this->owner, effectiveAt: $day7);
+        $saleMov = $costing->recordOutgoingStock($this->business, $this->outlet, $freshItem, 5, InventoryMovementType::Sale, user: $this->owner, effectiveAt: $day5)['movement'];
+
+        // Before correction: stock 15, avg 15,000, value 225,000
+        $doc = $this->service->create([
+            'outlet_id' => $this->outlet->id,
+            'mode' => OpeningBalanceMode::MigrationCorrection->value,
+            'effective_date' => $day10->toDateString(),
+            'is_draft' => false,
+            'items' => [
+                [
+                    'inventory_item_id' => $freshItem->id,
+                    'input_mode' => 'target',
+                    'target_qty' => 20,
+                    'new_average_cost' => 10000,
+                ],
+            ],
+        ], $this->owner);
+
+        $purchaseMov->refresh();
+        $saleMov->refresh();
+        $balance = InventoryBalance::where('outlet_id', $this->outlet->id)->where('inventory_item_id', $freshItem->id)->firstOrFail();
+
+        // Day 7 purchase: (20*10,000 + 10*20,000) / 30 = 13,333.3333
+        $this->assertEqualsWithDelta(20.0, (float) $purchaseMov->stock_before, 0.0001);
+        $this->assertEqualsWithDelta(30.0, (float) $purchaseMov->stock_after, 0.0001);
+        $this->assertEqualsWithDelta(400000.0, (float) $purchaseMov->balance_value_after, 0.5);
+
+        // Day 5 sale: 5 @ 13,333.3333 => 25 left, value 333,333.33
+        $this->assertEqualsWithDelta(30.0, (float) $saleMov->stock_before, 0.0001);
+        $this->assertEqualsWithDelta(25.0, (float) $saleMov->stock_after, 0.0001);
+        $this->assertEqualsWithDelta(13333.3333, (float) $saleMov->unit_cost, 0.01);
+        $this->assertEqualsWithDelta(25.0, (float) $balance->current_stock, 0.0001);
+        $this->assertEqualsWithDelta(13333.3333, (float) $balance->average_cost, 0.01);
+
+        // Voiding must restore day 7, day 5, and live InventoryBalance back to original values
+        $this->service->void($doc, $this->owner, 'Salah koreksi');
+
+        $purchaseMov->refresh();
+        $saleMov->refresh();
+        $balance->refresh();
+
+        $this->assertEqualsWithDelta(10.0, (float) $purchaseMov->stock_before, 0.0001);
+        $this->assertEqualsWithDelta(20.0, (float) $purchaseMov->stock_after, 0.0001);
+        $this->assertEqualsWithDelta(300000.0, (float) $purchaseMov->balance_value_after, 0.5);
+
+        $this->assertEqualsWithDelta(20.0, (float) $saleMov->stock_before, 0.0001);
+        $this->assertEqualsWithDelta(15.0, (float) $saleMov->stock_after, 0.0001);
+        $this->assertEqualsWithDelta(15000.0, (float) $saleMov->unit_cost, 0.01);
+
+        $this->assertEqualsWithDelta(15.0, (float) $balance->current_stock, 0.0001);
+        $this->assertEqualsWithDelta(15000.0, (float) $balance->average_cost, 0.01);
+        $this->assertEqualsWithDelta(225000.0, (float) $balance->total_value, 0.5);
+    }
+
+    public function test_mid_timeline_negative_allowed_when_final_stock_non_negative_and_rejected_when_final_negative(): void
+    {
+        $settings = $this->business->settings ?? [];
+        $settings['inventory']['allow_negative_stock'] = false;
+        $this->business->update(['settings' => $settings]);
+
+        $freshItem = $this->createExtraTrackedItem('Teh Celup', 'TEH-001');
+        $costing = app(InventoryCostingService::class);
+
+        $day10 = now()->subDays(10)->startOfDay();
+        $day7 = now()->subDays(7)->setTime(10, 0, 0);
+        $day4 = now()->subDays(4)->setTime(10, 0, 0);
+
+        $costing->recordIncomingStock($this->business, $this->outlet, $freshItem, 10, 10000, InventoryMovementType::OpeningStock, user: $this->owner, effectiveAt: $day10);
+        $saleMov = $costing->recordOutgoingStock($this->business, $this->outlet, $freshItem, 8, InventoryMovementType::Sale, user: $this->owner, effectiveAt: $day7)['movement'];
+        $costing->recordIncomingStock($this->business, $this->outlet, $freshItem, 10, 12000, InventoryMovementType::Purchase, user: $this->owner, effectiveAt: $day4);
+
+        // Live stock is 12. Reduce day 10 target from 10 to 5 (-5 delta):
+        // Day 7 temporarily dips to 5 - 8 = -3, but Day 4 +10 brings final stock to 7 >= 0 => Allowed!
+        $this->service->create([
+            'outlet_id' => $this->outlet->id,
+            'mode' => OpeningBalanceMode::MigrationCorrection->value,
+            'effective_date' => $day10->toDateString(),
+            'is_draft' => false,
+            'items' => [
+                [
+                    'inventory_item_id' => $freshItem->id,
+                    'input_mode' => 'target',
+                    'target_qty' => 5,
+                ],
+            ],
+        ], $this->owner);
+
+        $this->assertEqualsWithDelta(-3.0, (float) $saleMov->fresh()->stock_after, 0.0001);
+        $this->assertEqualsWithDelta(7.0, (float) InventoryBalance::where('outlet_id', $this->outlet->id)->where('inventory_item_id', $freshItem->id)->value('current_stock'), 0.0001);
+
+        // Now reducing by -10 when final stock is 7 would make final stock -3 < 0 => Must reject 422!
+        $this->expectException(InsufficientStockException::class);
+        $this->service->create([
+            'outlet_id' => $this->outlet->id,
+            'mode' => OpeningBalanceMode::MigrationCorrection->value,
+            'effective_date' => $day10->toDateString(),
+            'is_draft' => false,
+            'items' => [
+                [
+                    'inventory_item_id' => $freshItem->id,
+                    'input_mode' => 'delta',
+                    'qty_delta' => -10,
+                ],
+            ],
+        ], $this->owner);
+    }
+
+    public function test_future_effective_date_is_rejected_and_search_items_returns_historical_snapshot(): void
+    {
+        $this->owner->givePermissionTo(PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE->value);
+        $this->owner->givePermissionTo(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value);
+
+        $response = $this->actingAs($this->owner, 'business')
+            ->postJson(route('inventory.opening-balances.store'), [
+                'outlet_id' => $this->outlet->id,
+                'mode' => OpeningBalanceMode::MigrationCorrection->value,
+                'effective_date' => now()->addDay()->toDateString(),
+                'items' => [
+                    [
+                        'inventory_item_id' => $this->item->id,
+                        'input_mode' => 'target',
+                        'target_qty' => 10,
+                    ],
+                ],
+            ]);
+
+        $response->assertUnprocessable()->assertJsonValidationErrors(['effective_date']);
+
+        $freshItem = $this->createExtraTrackedItem('Krimer Nabati', 'KRM-001');
+        $costing = app(InventoryCostingService::class);
+        $day10 = now()->subDays(10)->startOfDay();
+        $day3 = now()->subDays(3)->setTime(12, 0, 0);
+
+        $costing->recordIncomingStock($this->business, $this->outlet, $freshItem, 12, 5000, InventoryMovementType::OpeningStock, user: $this->owner, effectiveAt: $day10);
+        $costing->recordOutgoingStock($this->business, $this->outlet, $freshItem, 4, InventoryMovementType::Sale, user: $this->owner, effectiveAt: $day3);
+
+        // At 5 days ago: stock should be 12 (before day 3 sale), while live stock is 8
+        $searchRes = $this->actingAs($this->owner, 'business')
+            ->getJson(route('inventory.opening-balances.search-items', [
+                'outlet_id' => $this->outlet->id,
+                'search' => 'KRM-001',
+                'effective_date' => now()->subDays(5)->toDateString(),
+            ]));
+
+        $searchRes->assertOk();
+        $found = collect($searchRes->json())->firstWhere('id', $freshItem->id);
+        $this->assertNotNull($found);
+        $this->assertEqualsWithDelta(8.0, (float) $found['current_stock'], 0.0001);
+        $this->assertEqualsWithDelta(12.0, (float) $found['effective_stock'], 0.0001);
+        $this->assertEqualsWithDelta(5000.0, (float) $found['effective_average_cost'], 0.01);
+
+        // Batch item_ids refresh endpoint
+        $batchRes = $this->actingAs($this->owner, 'business')
+            ->getJson(route('inventory.opening-balances.search-items', [
+                'outlet_id' => $this->outlet->id,
+                'effective_date' => now()->subDays(5)->toDateString(),
+                'item_ids' => [$freshItem->id],
+            ]));
+
+        $batchRes->assertOk();
+        $this->assertEqualsWithDelta(12.0, (float) $batchRes->json('0.effective_stock'), 0.0001);
+    }
+
+    public function test_batch_replay_and_stock_asset_report_use_o1_queries_and_effective_at(): void
+    {
+        $costing = app(InventoryCostingService::class);
+        $day10 = now()->subDays(10)->startOfDay();
+        $day5 = now()->subDays(5)->setTime(14, 0, 0);
+        $day3 = now()->subDays(3)->setTime(16, 0, 0);
+
+        $itemIds = [];
+        for ($i = 1; $i <= 20; $i++) {
+            $inv = $this->createExtraTrackedItem("Batch Item {$i}", sprintf('BAT-%03d', $i));
+            $itemIds[] = $inv->id;
+            $costing->recordIncomingStock($this->business, $this->outlet, $inv, 10, 10000, InventoryMovementType::OpeningStock, user: $this->owner, effectiveAt: $day10);
+            $costing->recordIncomingStock($this->business, $this->outlet, $inv, 10, 20000, InventoryMovementType::Purchase, user: $this->owner, effectiveAt: $day5);
+            $costing->recordOutgoingStock($this->business, $this->outlet, $inv, 5, InventoryMovementType::Sale, user: $this->owner, effectiveAt: $day3);
+        }
+
+        // Verify replayManyFrom uses O(1) queries even for 20 items x 3 movements = 60 rows
+        $lockedBalances = InventoryBalance::query()
+            ->where('outlet_id', $this->outlet->id)
+            ->whereIn('inventory_item_id', $itemIds)
+            ->get()
+            ->keyBy('inventory_item_id');
+
+        $queryCount = 0;
+        DB::listen(function () use (&$queryCount): void {
+            $queryCount++;
+        });
+
+        app(InventoryLedgerReplayService::class)->replayManyFrom(
+            business: $this->business,
+            outlet: $this->outlet,
+            inventoryItemIds: $itemIds,
+            fromEffectiveAt: $day10,
+            lockedBalances: $lockedBalances,
+        );
+
+        DB::flushQueryLog();
+        // 1 anchor query + 1 pre-ledger baseline check + 1 movements fetch = 3 queries (0 dirty updates!)
+        $this->assertLessThanOrEqual(6, $queryCount, "Expected O(1) bounded queries for 20-item replay, got {$queryCount}");
+
+        // Verify StockAssetReportService reflects effective_at period accurately
+        $report = app(StockAssetReportService::class)->getReport(
+            $this->business->id,
+            [$this->outlet->id],
+            $day10->copy()->startOfDay(),
+            $day5->copy()->endOfDay(),
+            ['search' => 'BAT-001'],
+            canViewCost: true,
+        );
+
+        $row = collect($report['items']->items())->firstWhere('item_id', $itemIds[0]);
+        $this->assertNotNull($row);
+        $this->assertEqualsWithDelta(20.0, (float) $row->closing_stock, 0.0001);
+        $this->assertEqualsWithDelta(300000.0, (float) $row->closing_asset_value, 0.5);
+    }
+
+    public function test_excel_template_reflects_effective_date_snapshot_and_backdated_import_replays_chronologically(): void
+    {
+        $this->owner->givePermissionTo(PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE->value);
+
+        $freshItem = $this->createExtraTrackedItem('Maltosa Bulk', 'MLT-001');
+        $costing = app(InventoryCostingService::class);
+
+        $day10 = now()->subDays(10)->startOfDay();
+        $day5 = now()->subDays(5)->startOfDay();
+        $day3 = now()->subDays(3)->setTime(14, 0, 0);
+
+        $costing->recordIncomingStock($this->business, $this->outlet, $freshItem, 10, 10000, InventoryMovementType::OpeningStock, user: $this->owner, effectiveAt: $day10);
+        $saleMov = $costing->recordOutgoingStock($this->business, $this->outlet, $freshItem, 3, InventoryMovementType::Sale, user: $this->owner, effectiveAt: $day3)['movement'];
+
+        // Template at 5 days ago must report stock = 10 & HPP = 10,000 (before day 3 sale)
+        $export = new OpeningBalanceTemplateExport(
+            businessId: (string) $this->business->id,
+            outletId: (string) $this->outlet->id,
+            effectiveAt: $day5,
+        );
+        $exportRows = $export->array();
+        $this->assertSame('Stok per '.$day5->format('d/m/Y H:i'), $exportRows[0][3]);
+        $itemRow = collect($exportRows)->firstWhere(0, 'MLT-001');
+        $this->assertNotNull($itemRow);
+        $this->assertEqualsWithDelta(10.0, (float) $itemRow[3], 0.0001);
+        $this->assertEqualsWithDelta(10000.0, (float) $itemRow[4], 0.01);
+
+        // Future effective_date on template download must be rejected
+        $this->actingAs($this->owner, 'business')
+            ->get(route('inventory.opening-balances.template', [
+                'outlet_id' => $this->outlet->id,
+                'effective_date' => now()->addDay()->toDateString(),
+            ]))
+            ->assertSessionHasErrors('effective_date');
+
+        // Upload backdated Excel import effective at day 10 setting target = 20 @ 10,000
+        $spreadsheet = new Spreadsheet;
+        $spreadsheet->getActiveSheet()->fromArray([
+            ['SKU', 'Nama Barang', 'Satuan', 'Stok', 'HPP', 'Mode Input', 'Nilai', 'HPP Baru', 'Catatan'],
+            ['MLT-001', 'Maltosa Bulk', 'Pcs', 10, 10000, 'target', 20, 10000, 'Koreksi bulk'],
+        ], null, 'A1');
+
+        $path = storage_path('framework/testing/ob_backdated_import_test.xlsx');
+        @mkdir(dirname($path), 0777, true);
+        (new Xlsx($spreadsheet))->save($path);
+        $spreadsheet->disconnectWorksheets();
+        unset($spreadsheet);
+
+        $file = new UploadedFile($path, 'ob_backdated_import_test.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+
+        $this->actingAs($this->owner, 'business')
+            ->post(route('inventory.opening-balances.import'), [
+                'outlet_id' => $this->outlet->id,
+                'mode' => OpeningBalanceMode::MigrationCorrection->value,
+                'effective_date' => $day10->toDateString(),
+                'is_draft' => false,
+                'file' => $file,
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        @unlink($path);
+
+        $saleMov->refresh();
+        $balance = InventoryBalance::where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $freshItem->id)
+            ->firstOrFail();
+
+        // Day 10 became 20, Day 3 sale (-3) replayed to 20 -> 17
+        $this->assertEqualsWithDelta(20.0, (float) $saleMov->stock_before, 0.0001);
+        $this->assertEqualsWithDelta(17.0, (float) $saleMov->stock_after, 0.0001);
+        $this->assertEqualsWithDelta(17.0, (float) $balance->current_stock, 0.0001);
+    }
+
+    public function test_effective_datetime_supports_intraday_search_and_chronological_insertion(): void
+    {
+        $this->owner->givePermissionTo(PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE->value);
+        $this->owner->givePermissionTo(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value);
+
+        $freshItem = $this->createExtraTrackedItem('Kacang Almond', 'ALM-001');
+        $costing = app(InventoryCostingService::class);
+
+        $targetDay = now()->subDays(4);
+        $morning10 = $targetDay->copy()->setTime(10, 0, 0);
+        $afternoon15 = $targetDay->copy()->setTime(15, 0, 0);
+
+        // Morning 10:00 Purchase +10 @ 10,000; Afternoon 15:00 Sale -4
+        $costing->recordIncomingStock($this->business, $this->outlet, $freshItem, 10, 10000, InventoryMovementType::Purchase, user: $this->owner, effectiveAt: $morning10);
+        $afternoonSale = $costing->recordOutgoingStock($this->business, $this->outlet, $freshItem, 4, InventoryMovementType::Sale, user: $this->owner, effectiveAt: $afternoon15)['movement'];
+
+        // 1. Date-only search on targetDay defaults to 23:59:59 -> finds end-of-day stock (6) including 15:00 sale
+        $eodRes = $this->actingAs($this->owner, 'business')
+            ->getJson(route('inventory.opening-balances.search-items', [
+                'outlet_id' => $this->outlet->id,
+                'search' => 'ALM-001',
+                'effective_date' => $targetDay->toDateString(),
+            ]));
+        $eodRes->assertOk();
+        $eodItem = collect($eodRes->json())->firstWhere('id', $freshItem->id);
+        $this->assertEqualsWithDelta(6.0, (float) $eodItem['effective_stock'], 0.0001);
+
+        // 2. Explicit 12:00 search on targetDay -> finds 10:00 purchase (10), excludes 15:00 sale
+        $noonStr = $targetDay->copy()->setTime(12, 0, 0)->format('Y-m-d H:i');
+        $noonRes = $this->actingAs($this->owner, 'business')
+            ->getJson(route('inventory.opening-balances.search-items', [
+                'outlet_id' => $this->outlet->id,
+                'search' => 'ALM-001',
+                'effective_date' => $noonStr,
+            ]));
+        $noonRes->assertOk();
+        $noonItem = collect($noonRes->json())->firstWhere('id', $freshItem->id);
+        $this->assertEqualsWithDelta(10.0, (float) $noonItem['effective_stock'], 0.0001);
+
+        // 3. Submit MigrationCorrection at 12:00 setting target = 15 @ 12,000 -> inserts between 10:00 and 15:00
+        $this->actingAs($this->owner, 'business')
+            ->post(route('inventory.opening-balances.store'), [
+                'outlet_id' => $this->outlet->id,
+                'mode' => OpeningBalanceMode::MigrationCorrection->value,
+                'effective_date' => $noonStr,
+                'is_draft' => false,
+                'items' => [
+                    [
+                        'inventory_item_id' => $freshItem->id,
+                        'input_mode' => 'target',
+                        'target_qty' => 15,
+                        'new_average_cost' => 12000,
+                    ],
+                ],
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $afternoonSale->refresh();
+        $balance = InventoryBalance::where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $freshItem->id)
+            ->firstOrFail();
+
+        $this->assertEqualsWithDelta(15.0, (float) $afternoonSale->stock_before, 0.0001);
+        $this->assertEqualsWithDelta(11.0, (float) $afternoonSale->stock_after, 0.0001);
+        $this->assertEqualsWithDelta(12000.0, (float) $afternoonSale->unit_cost, 0.01);
+        $this->assertEqualsWithDelta(11.0, (float) $balance->current_stock, 0.0001);
+
+        // 4. Future time today must be rejected 422
+        $futureRes = $this->actingAs($this->owner, 'business')
+            ->postJson(route('inventory.opening-balances.store'), [
+                'outlet_id' => $this->outlet->id,
+                'mode' => OpeningBalanceMode::MigrationCorrection->value,
+                'effective_date' => now()->addMinutes(10)->format('Y-m-d H:i'),
+                'items' => [
+                    [
+                        'inventory_item_id' => $freshItem->id,
+                        'input_mode' => 'target',
+                        'target_qty' => 11,
+                    ],
+                ],
+            ]);
+        $futureRes->assertUnprocessable()->assertJsonValidationErrors(['effective_date']);
+    }
+
+    private function createExtraTrackedItem(string $name, string $sku): InventoryItem
+    {
+        $prod = Product::create([
+            'business_id' => $this->business->id,
+            'name' => $name,
+            'product_type' => 'basic',
+            'track_inventory' => true,
+            'is_active' => true,
+        ]);
+        $pi = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $prod->id,
+            'name' => $name,
+            'sku' => $sku,
+            'item_type' => 'variant_sku',
+            'track_inventory' => true,
+            'is_active' => true,
+        ]);
+
+        return InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $pi->id,
+            'name' => $name,
+            'uom_id' => $this->uom->id,
+            'is_active' => true,
+        ]);
     }
 }

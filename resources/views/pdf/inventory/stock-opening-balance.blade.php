@@ -85,7 +85,7 @@
             <td>
                 <strong>Nomor Dokumen:</strong> {{ $document->document_number }}<br>
                 <strong>Mode:</strong> {{ $document->mode?->label() ?? $document->mode }}<br>
-                <strong>Tanggal Efektif:</strong> {{ optional($document->effective_date)->format('d M Y') ?? '-' }}<br>
+                <strong>Tanggal Efektif:</strong> {{ optional($document->effective_date)->format('d M Y H:i') ?? '-' }}<br>
                 <strong>Dampak Akuntansi:</strong> <span class="badge-note">Ekuitas Saldo Awal (Non-P&amp;L)</span>
             </td>
             <td>

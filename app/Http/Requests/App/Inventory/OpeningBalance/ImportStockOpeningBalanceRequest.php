@@ -26,7 +26,7 @@ class ImportStockOpeningBalanceRequest extends BaseInertiaFormRequest
         return [
             'outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'mode' => ['required', 'string', Rule::in(OpeningBalanceMode::values())],
-            'effective_date' => ['nullable', 'date'],
+            'effective_date' => ['nullable', 'date', 'before_or_equal:'.now()->addMinute()->toDateTimeString()],
             'is_draft' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string', 'max:2000'],
             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:10240'],

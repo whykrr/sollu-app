@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Exports\Inventory;
 
+use App\Services\App\Inventory\InventoryLedgerReplayService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
@@ -16,6 +18,8 @@ class OpeningBalanceTemplateExport implements FromArray, ShouldAutoSize, WithSty
     public function __construct(
         private readonly string $businessId,
         private readonly string $outletId,
+        private readonly ?Carbon $effectiveAt = null,
+        private readonly ?InventoryLedgerReplayService $replayService = null,
     ) {}
 
     public function title(): string
@@ -28,12 +32,15 @@ class OpeningBalanceTemplateExport implements FromArray, ShouldAutoSize, WithSty
      */
     public function array(): array
     {
+        $isBackdated = $this->effectiveAt !== null && $this->effectiveAt->lt(now()->subMinute());
+        $dateLabel = $isBackdated ? $this->effectiveAt->format('d/m/Y H:i') : null;
+
         $rows = [[
             'SKU',
             'Nama Barang',
             'Satuan',
-            'Stok Sistem Saat Ini',
-            'HPP Saat Ini',
+            $dateLabel ? "Stok per {$dateLabel}" : 'Stok Sistem Saat Ini',
+            $dateLabel ? "HPP per {$dateLabel}" : 'HPP Saat Ini',
             'Mode Input (target/delta/cost_only)',
             'Nilai Stok Target / Selisih',
             'HPP Baru (Opsional)',
@@ -52,6 +59,7 @@ class OpeningBalanceTemplateExport implements FromArray, ShouldAutoSize, WithSty
             ->where('product_items.track_inventory', true)
             ->orderBy('inventory_items.name')
             ->get([
+                'inventory_items.id',
                 'product_items.sku',
                 'inventory_items.name',
                 'uoms.name as uom_name',
@@ -59,13 +67,34 @@ class OpeningBalanceTemplateExport implements FromArray, ShouldAutoSize, WithSty
                 DB::raw('COALESCE(inventory_balances.average_cost, 0) as average_cost'),
             ]);
 
+        $states = ($isBackdated && $items->isNotEmpty())
+            ? ($this->replayService ?? app(InventoryLedgerReplayService::class))->getStatesAt(
+                $this->businessId,
+                $this->outletId,
+                $items->pluck('id')->all(),
+                $this->effectiveAt,
+                inclusive: true,
+            )
+            : null;
+
         foreach ($items as $item) {
+            $stock = (float) $item->current_stock;
+            $avgCost = (float) $item->average_cost;
+
+            if ($states !== null) {
+                $state = $states[(string) $item->id] ?? null;
+                $stock = $state?->stock ?? 0.0;
+                $avgCost = $state !== null
+                    ? ($state->averageCost > 0.0001 ? $state->averageCost : $state->lastCost)
+                    : 0.0;
+            }
+
             $rows[] = [
                 (string) ($item->sku ?? ''),
                 (string) $item->name,
                 (string) ($item->uom_name ?? 'Pcs'),
-                (float) $item->current_stock,
-                (float) $item->average_cost,
+                $stock,
+                $avgCost,
                 'target',
                 '',
                 '',

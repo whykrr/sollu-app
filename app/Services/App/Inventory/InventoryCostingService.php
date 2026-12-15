@@ -10,6 +10,7 @@ use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
 use App\Models\Outlet;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -33,6 +34,7 @@ class InventoryCostingService
         ?InventoryBalance $preloadedBalance = null,
         ?InventoryAccountingImpact $accountingImpact = null,
         ?float $pnlEffectAmount = null,
+        ?Carbon $effectiveAt = null,
     ): InventoryMovement {
         if ($qty <= 0) {
             throw new \InvalidArgumentException('Kuantitas stok masuk harus lebih besar dari 0.');
@@ -50,7 +52,8 @@ class InventoryCostingService
             $user,
             $preloadedBalance,
             $accountingImpact,
-            $pnlEffectAmount
+            $pnlEffectAmount,
+            $effectiveAt
         ) {
             // 1. Ambil atau inisialisasi saldo stok berjalan secara atomik (row-locked)
             $balance = $this->resolveLockedBalance($business, $outlet, $item, $unitCost, $preloadedBalance);
@@ -64,11 +67,8 @@ class InventoryCostingService
             $totalCost = $qty * $unitCost;
 
             $resolvedImpact = $accountingImpact ?? $movementType->defaultAccountingImpact();
-            $resolvedPnlEffect = $pnlEffectAmount !== null
-                ? $pnlEffectAmount
-                : ($resolvedImpact === InventoryAccountingImpact::OperatingPnl
-                    ? ($movementType->pnlMultiplier() * $totalCost)
-                    : 0.0);
+            $resolvedPnlEffect = $pnlEffectAmount ?? self::computePnlEffect($movementType, $resolvedImpact, $totalCost);
+            $now = now();
 
             // 3. Update Balance
             $balance->current_stock = $stockAfter;
@@ -96,7 +96,8 @@ class InventoryCostingService
                 'reference_type' => $reference ? get_class($reference) : null,
                 'description' => $description ?? ($movementType->label().' '.$item->name),
                 'created_by' => $user?->id,
-                'created_at' => now(),
+                'created_at' => $now,
+                'effective_at' => $effectiveAt ?? $now,
             ]);
         });
     }
@@ -118,6 +119,7 @@ class InventoryCostingService
         ?InventoryBalance $preloadedBalance = null,
         ?InventoryAccountingImpact $accountingImpact = null,
         ?float $pnlEffectAmount = null,
+        ?Carbon $effectiveAt = null,
     ): array {
         if ($qty <= 0) {
             throw new \InvalidArgumentException('Kuantitas stok keluar harus lebih besar dari 0.');
@@ -134,7 +136,8 @@ class InventoryCostingService
             $user,
             $preloadedBalance,
             $accountingImpact,
-            $pnlEffectAmount
+            $pnlEffectAmount,
+            $effectiveAt
         ) {
             $balance = $this->resolveLockedBalance($business, $outlet, $item, 0.0, $preloadedBalance);
 
@@ -150,11 +153,8 @@ class InventoryCostingService
             $totalCogs = $qty * $unitCogs;
 
             $resolvedImpact = $accountingImpact ?? $movementType->defaultAccountingImpact();
-            $resolvedPnlEffect = $pnlEffectAmount !== null
-                ? $pnlEffectAmount
-                : ($resolvedImpact === InventoryAccountingImpact::OperatingPnl
-                    ? ($movementType->pnlMultiplier() * $totalCogs)
-                    : 0.0);
+            $resolvedPnlEffect = $pnlEffectAmount ?? self::computePnlEffect($movementType, $resolvedImpact, $totalCogs);
+            $now = now();
 
             $totalValueAfter = max(0, $stockAfter * $currentAvgCost);
             $balance->current_stock = $stockAfter;
@@ -180,7 +180,8 @@ class InventoryCostingService
                 'reference_type' => $reference ? get_class($reference) : null,
                 'description' => $description ?? ($movementType->label().' '.$item->name),
                 'created_by' => $user?->id,
-                'created_at' => now(),
+                'created_at' => $now,
+                'effective_at' => $effectiveAt ?? $now,
             ]);
 
             return [
@@ -231,27 +232,14 @@ class InventoryCostingService
             $avgBefore = (float) $balance->average_cost > 0
                 ? (float) $balance->average_cost
                 : (float) $balance->last_cost;
-            $stockAfter = $stockBefore - $qty;
 
-            $unitCost = max(0.0, $originalUnitCost > 0 ? $originalUnitCost : $avgBefore);
-            $totalCost = $qty * $unitCost;
-
-            $valueBefore = $stockBefore > 0 ? ($stockBefore * $avgBefore) : 0.0;
-            $valueAfterRaw = $valueBefore - $totalCost;
-
-            if ($stockAfter > 0.0001) {
-                if ($valueAfterRaw >= 0) {
-                    $newAvgCost = $valueAfterRaw / $stockAfter;
-                    $totalValueAfter = $valueAfterRaw;
-                } else {
-                    // Proteksi agar nilai sisa stok tidak menjadi negatif bila harga asli > nilai sisa
-                    $newAvgCost = $avgBefore;
-                    $totalValueAfter = max(0.0, $stockAfter * $newAvgCost);
-                }
-            } else {
-                $newAvgCost = $avgBefore;
-                $totalValueAfter = 0.0;
-            }
+            $unwound = self::computeOriginalCostUnwind($stockBefore, $avgBefore, $qty, $originalUnitCost);
+            $stockAfter = $unwound['stock_after'];
+            $unitCost = $unwound['unit_cost'];
+            $totalCost = $unwound['total_cost'];
+            $newAvgCost = $unwound['new_avg_cost'];
+            $totalValueAfter = $unwound['total_value_after'];
+            $now = now();
 
             $balance->current_stock = $stockAfter;
             $balance->average_cost = $newAvgCost;
@@ -276,7 +264,8 @@ class InventoryCostingService
                 'reference_type' => $reference ? get_class($reference) : null,
                 'description' => $description ?? ($movementType->label().' '.$item->name),
                 'created_by' => $user?->id,
-                'created_at' => now(),
+                'created_at' => $now,
+                'effective_at' => $now,
             ]);
 
             return [
@@ -302,6 +291,7 @@ class InventoryCostingService
         ?InventoryBalance $preloadedBalance = null,
         bool $updateLastCost = false,
         ?InventoryMovementType $movementType = null,
+        ?Carbon $effectiveAt = null,
     ): InventoryMovement {
         if ($newAverageCost < 0) {
             throw new \InvalidArgumentException('HPP baru tidak boleh bernilai negatif.');
@@ -318,7 +308,8 @@ class InventoryCostingService
             $user,
             $preloadedBalance,
             $updateLastCost,
-            $movementType
+            $movementType,
+            $effectiveAt
         ) {
             $balance = $this->resolveLockedBalance($business, $outlet, $item, $newAverageCost, $preloadedBalance);
 
@@ -336,9 +327,8 @@ class InventoryCostingService
             $balance->save();
 
             $resolvedType = $movementType ?? InventoryMovementType::CostRevaluation;
-            $pnlEffect = $accountingImpact === InventoryAccountingImpact::OperatingPnl
-                ? -$valueDelta // Penurunan nilai aset menambah beban (+), kenaikan mengurangi beban (-)
-                : 0.0;
+            $pnlEffect = self::computePnlEffect($resolvedType, $accountingImpact, $valueDelta, $valueDelta);
+            $now = now();
 
             return InventoryMovement::create([
                 'business_id' => $business->id,
@@ -358,7 +348,8 @@ class InventoryCostingService
                 'reference_type' => $reference ? get_class($reference) : null,
                 'description' => $description ?? ($resolvedType->label().' '.$item->name.' ('.$oldAvgCost.' -> '.$newAverageCost.')'),
                 'created_by' => $user?->id,
-                'created_at' => now(),
+                'created_at' => $now,
+                'effective_at' => $effectiveAt ?? $now,
             ]);
         });
     }
@@ -598,22 +589,94 @@ class InventoryCostingService
      */
     public function calculateNewMovingAverage(InventoryBalance $balance, float $incomingQty, float $incomingCost): float
     {
-        $currentStock = (float) $balance->current_stock;
-        $currentAvgCost = (float) $balance->average_cost;
+        return self::computeMovingAverage(
+            (float) $balance->current_stock,
+            (float) $balance->average_cost,
+            $incomingQty,
+            $incomingCost,
+        );
+    }
 
+    /**
+     * Pure SSOT formula for Moving Average after incoming stock (shared by Costing & Replay engines).
+     */
+    public static function computeMovingAverage(
+        float $currentStock,
+        float $currentAvgCost,
+        float $incomingQty,
+        float $incomingCost,
+    ): float {
         if ($currentStock <= 0) {
             return $incomingCost;
         }
 
-        $currentTotalValue = $currentStock * $currentAvgCost;
-        $incomingTotalValue = $incomingQty * $incomingCost;
         $newTotalStock = $currentStock + $incomingQty;
-
         if ($newTotalStock <= 0) {
             return $incomingCost;
         }
 
-        return ($currentTotalValue + $incomingTotalValue) / $newTotalStock;
+        return (($currentStock * $currentAvgCost) + ($incomingQty * $incomingCost)) / $newTotalStock;
+    }
+
+    /**
+     * Pure SSOT formula for unwinding incoming purchase stock at original unit cost.
+     *
+     * @return array{unit_cost: float, total_cost: float, stock_after: float, new_avg_cost: float, total_value_after: float}
+     */
+    public static function computeOriginalCostUnwind(
+        float $stockBefore,
+        float $avgBefore,
+        float $qty,
+        float $originalUnitCost,
+    ): array {
+        $stockAfter = $stockBefore - $qty;
+        $unitCost = max(0.0, $originalUnitCost > 0 ? $originalUnitCost : $avgBefore);
+        $totalCost = $qty * $unitCost;
+
+        $valueBefore = $stockBefore > 0 ? ($stockBefore * $avgBefore) : 0.0;
+        $valueAfterRaw = $valueBefore - $totalCost;
+
+        if ($stockAfter > 0.0001) {
+            if ($valueAfterRaw >= 0) {
+                $newAvgCost = $valueAfterRaw / $stockAfter;
+                $totalValueAfter = $valueAfterRaw;
+            } else {
+                // Proteksi agar nilai sisa stok tidak menjadi negatif bila harga asli > nilai sisa
+                $newAvgCost = $avgBefore;
+                $totalValueAfter = max(0.0, $stockAfter * $newAvgCost);
+            }
+        } else {
+            $newAvgCost = $avgBefore;
+            $totalValueAfter = 0.0;
+        }
+
+        return [
+            'unit_cost' => $unitCost,
+            'total_cost' => $totalCost,
+            'stock_after' => $stockAfter,
+            'new_avg_cost' => $newAvgCost,
+            'total_value_after' => $totalValueAfter,
+        ];
+    }
+
+    /**
+     * Pure SSOT formula for signed P&L effect amount on a ledger movement row.
+     */
+    public static function computePnlEffect(
+        InventoryMovementType $movementType,
+        InventoryAccountingImpact $accountingImpact,
+        float $totalCost,
+        float $valueDelta = 0.0,
+    ): float {
+        if ($accountingImpact !== InventoryAccountingImpact::OperatingPnl) {
+            return 0.0;
+        }
+
+        if ($movementType->isCostRevaluation()) {
+            return -$valueDelta;
+        }
+
+        return $movementType->pnlMultiplier() * $totalCost;
     }
 
     /**

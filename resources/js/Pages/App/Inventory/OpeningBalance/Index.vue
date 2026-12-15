@@ -56,7 +56,7 @@
                 </span>
             </template>
             <template #effective_date="{ row }">
-                <span>{{ formatDateID(row.effective_date) }}</span>
+                <span>{{ formatDateTimeID(row.effective_date) }}</span>
             </template>
             <template #outlet="{ row }">
                 <div class="flex items-center gap-1.5">
@@ -158,7 +158,7 @@ import Filter from './Components/Filter.vue'
 import OpeningBalanceFormPopUp from './Components/OpeningBalanceFormPopUp.vue'
 import OpeningBalanceDetailPopUp from './Components/OpeningBalanceDetailPopUp.vue'
 import OpeningBalanceImportPopUp from './Components/OpeningBalanceImportPopUp.vue'
-import { formatDateID } from '@/Composable/date.js'
+import { formatDateTimeID } from '@/Composable/date.js'
 import { formatIDR } from '@/Composable/currency-format'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'

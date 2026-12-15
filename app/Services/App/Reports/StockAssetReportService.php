@@ -97,7 +97,7 @@ class StockAssetReportService
         $movementsInPeriodSub = DB::table('inventory_movements')
             ->where('inventory_movements.business_id', $businessId)
             ->when(! empty($outletIds), fn ($q) => $q->whereIn('inventory_movements.outlet_id', $outletIds))
-            ->whereBetween('inventory_movements.created_at', [$startDate, $endDate])
+            ->whereBetween('inventory_movements.effective_at', [$startDate, $endDate])
             ->select(
                 'inventory_movements.inventory_item_id',
                 DB::raw('SUM(CASE WHEN inventory_movements.qty_change > 0 THEN inventory_movements.qty_change ELSE 0 END) as qty_in'),
@@ -110,7 +110,7 @@ class StockAssetReportService
         $movementsAfterPeriodSub = DB::table('inventory_movements')
             ->where('inventory_movements.business_id', $businessId)
             ->when(! empty($outletIds), fn ($q) => $q->whereIn('inventory_movements.outlet_id', $outletIds))
-            ->where('inventory_movements.created_at', '>', $endDate)
+            ->where('inventory_movements.effective_at', '>', $endDate)
             ->select(
                 'inventory_movements.inventory_item_id',
                 DB::raw('SUM(inventory_movements.qty_change) as net_change_after')
@@ -211,7 +211,7 @@ class StockAssetReportService
         $movements = DB::table('inventory_movements')
             ->where('inventory_movements.business_id', $businessId)
             ->when(! empty($outletIds), fn ($q) => $q->whereIn('inventory_movements.outlet_id', $outletIds))
-            ->whereBetween('inventory_movements.created_at', [$startDate, $endDate])
+            ->whereBetween('inventory_movements.effective_at', [$startDate, $endDate])
             ->select(
                 DB::raw('SUM(CASE WHEN inventory_movements.qty_change > 0 THEN inventory_movements.qty_change ELSE 0 END) as total_qty_in'),
                 DB::raw('SUM(CASE WHEN inventory_movements.qty_change < 0 THEN ABS(inventory_movements.qty_change) ELSE 0 END) as total_qty_out'),
@@ -253,10 +253,11 @@ class StockAssetReportService
             $latestPerOutletItem = DB::table('inventory_movements')
                 ->where('business_id', $businessId)
                 ->when(! empty($outletIds), fn ($q) => $q->whereIn('outlet_id', $outletIds))
-                ->where('created_at', $operator, $cutoffStr)
+                ->where('effective_at', $operator, $cutoffStr)
                 ->selectRaw('DISTINCT ON (outlet_id, inventory_item_id) inventory_item_id, stock_after, unit_cost, balance_value_after')
                 ->orderBy('outlet_id')
                 ->orderBy('inventory_item_id')
+                ->orderByDesc('effective_at')
                 ->orderByDesc('created_at')
                 ->orderByDesc('id');
 
@@ -279,13 +280,13 @@ class StockAssetReportService
 
         return DB::table('inventory_movements as m1')
             ->whereRaw(
-                "m1.business_id = ?{$outletFilterSql} AND m1.created_at {$operator} ? AND NOT EXISTS (".
+                "m1.business_id = ?{$outletFilterSql} AND m1.effective_at {$operator} ? AND NOT EXISTS (".
                 'SELECT 1 FROM inventory_movements m2 '.
                 'WHERE m2.business_id = m1.business_id '.
                 'AND m2.outlet_id = m1.outlet_id '.
                 'AND m2.inventory_item_id = m1.inventory_item_id '.
-                "AND m2.created_at {$operator} ? ".
-                'AND (m2.created_at > m1.created_at OR (m2.created_at = m1.created_at AND m2.id > m1.id))'.
+                "AND m2.effective_at {$operator} ? ".
+                'AND (m2.effective_at > m1.effective_at OR (m2.effective_at = m1.effective_at AND m2.created_at > m1.created_at) OR (m2.effective_at = m1.effective_at AND m2.created_at = m1.created_at AND m2.id > m1.id))'.
                 ')',
                 $bindings
             )

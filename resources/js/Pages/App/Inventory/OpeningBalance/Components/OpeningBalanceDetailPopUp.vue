@@ -46,7 +46,7 @@
                 </div>
                 <div>
                     <p class="text-slate-500">Tanggal Efektif</p>
-                    <p class="text-slate-700">{{ formatDateID(document.effective_date) }}</p>
+                    <p class="text-slate-700">{{ formatDateTimeID(document.effective_date) }}</p>
                 </div>
                 <div>
                     <p class="text-slate-500">Dampak Akuntansi</p>
@@ -212,7 +212,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import ReasonPromptModal from '@/Components/Modals/ReasonPromptModal.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
-import { formatDateID } from '@/Composable/date.js'
+import { formatDateTimeID } from '@/Composable/date.js'
 import { formatIDR } from '@/Composable/currency-format'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'

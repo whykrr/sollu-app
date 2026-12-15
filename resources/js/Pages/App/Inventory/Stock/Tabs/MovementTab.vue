@@ -54,7 +54,14 @@
                                 class="hover:bg-slate-50/70 transition-colors"
                             >
                                 <td class="py-2 px-3 font-mono text-neutral-600 whitespace-nowrap">
-                                    {{ formatDateTimeSimple(row.created_at) }}
+                                    <div>{{ formatDateTimeSimple(row.effective_at || row.created_at) }}</div>
+                                    <div
+                                        v-if="row.is_backdated"
+                                        class="text-[10px] text-neutral-400 font-sans"
+                                        :title="`Dicatat pada ${formatDateTimeSimple(row.created_at)}`"
+                                    >
+                                        Dicatat: {{ formatDateTimeSimple(row.created_at) }}
+                                    </div>
                                 </td>
                                 <td class="py-2 px-3 whitespace-nowrap">
                                     <span
@@ -150,7 +157,13 @@
                                 {{ getLabel('InventoryMovementType', row.movement_type) }}
                             </span>
                             <span class="text-[11px] font-mono text-neutral-500">
-                                {{ formatDateTimeSimple(row.created_at) }}
+                                {{ formatDateTimeSimple(row.effective_at || row.created_at) }}
+                            </span>
+                            <span
+                                v-if="row.is_backdated"
+                                class="text-[10px] text-neutral-400"
+                            >
+                                (Dicatat: {{ formatDateTimeSimple(row.created_at) }})
                             </span>
                         </div>
                         <div class="text-right shrink-0">

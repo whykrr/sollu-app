@@ -54,6 +54,7 @@ class InventoryMovement extends Model
         'reference_type',
         'created_by',
         'created_at',
+        'effective_at',
     ];
 
     protected $appends = [
@@ -76,6 +77,7 @@ class InventoryMovement extends Model
             'pnl_effect_amount' => 'float',
             'balance_value_after' => 'float',
             'created_at' => 'datetime',
+            'effective_at' => 'datetime',
         ];
     }
 
@@ -104,6 +106,13 @@ class InventoryMovement extends Model
                 } else {
                     $movement->pnl_effect_amount = 0.0;
                 }
+            }
+            if ($movement->created_at === null) {
+                $movement->created_at = now();
+            }
+
+            if ($movement->effective_at === null) {
+                $movement->effective_at = $movement->created_at;
             }
         });
     }
@@ -142,6 +151,16 @@ class InventoryMovement extends Model
         return $builder->where('accounting_impact', InventoryAccountingImpact::OpeningEquity->value);
     }
 
+    public function scopeOrderChronological(Builder $builder, string $direction = 'desc'): Builder
+    {
+        $dir = strtolower($direction) === 'asc' ? 'asc' : 'desc';
+
+        return $builder
+            ->orderBy('inventory_movements.effective_at', $dir)
+            ->orderBy('inventory_movements.created_at', $dir)
+            ->orderBy('inventory_movements.id', $dir);
+    }
+
     public function scopeFilters(Builder $builder, array $filters): Builder
     {
         return $builder->when(
@@ -155,10 +174,10 @@ class InventoryMovement extends Model
             fn (Builder $q, $value) => $q->where('inventory_item_id', $value)
         )->when(
             $filters['date_from'] ?? false,
-            fn (Builder $q, $value) => $q->where('created_at', '>=', $value)
+            fn (Builder $q, $value) => $q->where('effective_at', '>=', $value)
         )->when(
             $filters['date_to'] ?? false,
-            fn (Builder $q, $value) => $q->where('created_at', '<=', $value)
+            fn (Builder $q, $value) => $q->where('effective_at', '<=', $value)
         );
     }
 

@@ -56,8 +56,9 @@ class StockAssetHistoricalValuationTest extends TestCase
         $costing = app(InventoryCostingService::class);
 
         // Last month: 10 units @ 10,000 => historical closing asset value = 100,000
-        $mov1 = $costing->recordIncomingStock($business, $outlet, $item, 10, 10000, InventoryMovementType::Purchase, user: $user);
-        InventoryMovement::where('id', $mov1->id)->update(['created_at' => Carbon::now()->subMonth()->startOfMonth()->addDays(5)]);
+        $lastMonthDate = Carbon::now()->subMonth()->startOfMonth()->addDays(5);
+        $mov1 = $costing->recordIncomingStock($business, $outlet, $item, 10, 10000, InventoryMovementType::Purchase, user: $user, effectiveAt: $lastMonthDate);
+        InventoryMovement::where('id', $mov1->id)->update(['created_at' => $lastMonthDate]);
 
         // This month: 10 units @ 30,000 => current avg cost becomes 20,000
         $costing->recordIncomingStock($business, $outlet, $item, 10, 30000, InventoryMovementType::Purchase, user: $user);

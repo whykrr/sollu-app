@@ -50,7 +50,7 @@ class ExportStockReportPdfJob implements ShouldQueue
             ->when(! empty($this->outletIds), function ($query) {
                 $query->whereIn('inventory_movements.outlet_id', $this->outletIds);
             })
-            ->whereBetween('inventory_movements.created_at', [$this->startDate, $this->endDate])
+            ->whereBetween('inventory_movements.effective_at', [$this->startDate, $this->endDate])
             ->select(
                 'inventory_items.id as item_id',
                 'product_items.name as item_name',

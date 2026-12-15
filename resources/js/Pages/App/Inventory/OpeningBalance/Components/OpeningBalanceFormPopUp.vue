@@ -48,13 +48,27 @@
 
                 <div>
                     <label class="block text-xs font-semibold text-slate-700 mb-1">
-                        Tanggal Efektif
+                        Tanggal &amp; Jam Efektif
                     </label>
-                    <input
-                        v-model="form.effective_date"
-                        type="date"
-                        class="form-input w-full text-xs rounded-lg border border-slate-300 px-3 py-2 bg-white focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
-                    />
+                    <div class="flex items-center gap-1.5">
+                        <input
+                            v-model="effectiveDatePart"
+                            type="date"
+                            :max="today"
+                            class="form-input flex-1 min-w-0 text-xs rounded-lg border border-slate-300 px-2.5 py-2 bg-white focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
+                            @change="onEffectiveDatePartChange"
+                        />
+                        <input
+                            v-model="effectiveTimePart"
+                            type="time"
+                            :max="effectiveDatePart === today ? formatISOTime(new Date()) : undefined"
+                            class="form-input w-24 shrink-0 text-xs rounded-lg border border-slate-300 px-2 py-2 bg-white focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
+                            @change="onEffectiveTimePartChange"
+                        />
+                    </div>
+                    <div v-if="form.errors.effective_date" class="text-xs text-danger mt-1">
+                        {{ form.errors.effective_date }}
+                    </div>
                 </div>
             </div>
 
@@ -101,8 +115,8 @@
                                     </div>
                                 </div>
                                 <div class="text-right shrink-0 text-[11px] text-slate-600 tabular-nums">
-                                    <div>Stok: {{ item.current_stock }}</div>
-                                    <div v-if="canViewCost">HPP: {{ formatIDR(item.average_cost || 0) }}</div>
+                                    <div>Stok: {{ item.effective_stock ?? item.current_stock }}</div>
+                                    <div v-if="canViewCost">HPP: {{ formatIDR(item.effective_average_cost ?? item.average_cost ?? 0) }}</div>
                                 </div>
                             </button>
                         </div>
@@ -125,7 +139,7 @@
                         <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap">
                             <tr>
                                 <th class="px-2.5 py-2 min-w-[180px]">Barang</th>
-                                <th class="px-2.5 py-2 text-right">Stok Saat Ini</th>
+                                <th class="px-2.5 py-2 text-right">Stok per Tgl Efektif</th>
                                 <th v-if="!isCostOnly" class="px-2.5 py-2 text-right w-28">
                                     Stok Target
                                 </th>
@@ -326,6 +340,7 @@ import TextareaField from '@/Components/Form/TextareaField.vue'
 import Switch from '@/Components/Form/Switch.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { formatIDR } from '@/Composable/currency-format'
+import { formatISODate, formatISOTime, resolveDefaultEffectiveTime } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
@@ -347,7 +362,16 @@ const searchResults = ref([])
 const isSearching = ref(false)
 const affectedSalesPreview = ref({ transaction_count: 0, item_line_count: 0 })
 
-const today = new Date().toISOString().slice(0, 10)
+const today = formatISODate(new Date())
+const initialEffectiveDatePart = props.document?.effective_date
+    ? formatISODate(props.document.effective_date)
+    : today
+const initialEffectiveTimePart = props.document?.effective_date
+    ? formatISOTime(props.document.effective_date) || resolveDefaultEffectiveTime(initialEffectiveDatePart, today)
+    : formatISOTime(new Date())
+
+const effectiveDatePart = ref(initialEffectiveDatePart)
+const effectiveTimePart = ref(initialEffectiveTimePart)
 
 const outletOptions = computed(() =>
     (props.outlets || []).map(o => ({ value: String(o.id), label: o.name }))
@@ -360,7 +384,7 @@ const form = useForm({
         selectedOutlet.value?.id ||
         (props.outlets?.length === 1 ? props.outlets[0].id : ''),
     mode: props.document?.mode || 'migration_correction',
-    effective_date: props.document?.effective_date?.slice(0, 10) || today,
+    effective_date: `${initialEffectiveDatePart} ${initialEffectiveTimePart}`,
     is_draft: true,
     recalculate_retroactive_cogs: Boolean(props.document?.recalculate_retroactive_cogs),
     retroactive_from_date: props.document?.retroactive_from_date?.slice(0, 10) || today,
@@ -412,6 +436,24 @@ const onModeChange = () => {
     }
 }
 
+const syncEffectiveDateField = () => {
+    const dateVal = effectiveDatePart.value
+    const timeVal = effectiveTimePart.value || resolveDefaultEffectiveTime(dateVal, today)
+    effectiveTimePart.value = timeVal
+    form.effective_date = dateVal ? `${dateVal} ${timeVal}` : ''
+}
+
+const onEffectiveDatePartChange = () => {
+    effectiveTimePart.value = resolveDefaultEffectiveTime(effectiveDatePart.value, today)
+    syncEffectiveDateField()
+    refreshEffectiveSnapshots()
+}
+
+const onEffectiveTimePartChange = () => {
+    syncEffectiveDateField()
+    refreshEffectiveSnapshots()
+}
+
 const debouncedSearch = debounce(async () => {
     if (!form.outlet_id || searchQuery.value.trim().length < 1) {
         searchResults.value = []
@@ -420,7 +462,11 @@ const debouncedSearch = debounce(async () => {
     isSearching.value = true
     try {
         const res = await axios.get(route('inventory.opening-balances.search-items'), {
-            params: { outlet_id: form.outlet_id, search: searchQuery.value },
+            params: {
+                outlet_id: form.outlet_id,
+                search: searchQuery.value,
+                effective_date: form.effective_date,
+            },
         })
         searchResults.value = res.data || []
     } catch {
@@ -430,22 +476,56 @@ const debouncedSearch = debounce(async () => {
     }
 }, 300)
 
+const refreshEffectiveSnapshots = async () => {
+    if (!form.outlet_id || !form.effective_date || form.items.length === 0) return
+    try {
+        const res = await axios.get(route('inventory.opening-balances.search-items'), {
+            params: {
+                outlet_id: form.outlet_id,
+                effective_date: form.effective_date,
+                item_ids: form.items.map(r => r.inventory_item_id),
+            },
+        })
+        const byId = new Map((res.data || []).map(entry => [entry.id, entry]))
+        form.items.forEach(row => {
+            const snap = byId.get(row.inventory_item_id)
+            if (!snap) return
+            const nextStock = Number(snap.effective_stock ?? 0)
+            row.current_stock = nextStock
+            if (snap.effective_average_cost !== undefined) {
+                row.old_average_cost = Number(snap.effective_average_cost || 0)
+            }
+            if (row.input_mode === 'target') {
+                row.qty_delta = Number((Number(row.target_qty ?? 0) - nextStock).toFixed(4))
+            } else if (row.input_mode === 'delta') {
+                row.target_qty = Number((nextStock + Number(row.qty_delta ?? 0)).toFixed(4))
+            } else {
+                row.target_qty = nextStock
+            }
+        })
+    } catch {
+        // Keep existing snapshot values if request fails
+    }
+}
+
 const addItem = item => {
     if (form.items.some(r => r.inventory_item_id === item.id)) {
         searchResults.value = []
         searchQuery.value = ''
         return
     }
+    const effectiveStock = Number(item.effective_stock ?? item.current_stock ?? 0)
+    const effectiveCost = Number(item.effective_average_cost ?? item.average_cost ?? 0)
     form.items.push({
         inventory_item_id: item.id,
         name: item.name,
         sku: item.sku || '',
         uom_name: item.uom_name || 'Pcs',
         input_mode: isCostOnly.value ? 'cost_only' : 'target',
-        current_stock: Number(item.current_stock || 0),
-        target_qty: Number(item.current_stock || 0),
+        current_stock: effectiveStock,
+        target_qty: effectiveStock,
         qty_delta: 0,
-        old_average_cost: Number(item.average_cost || 0),
+        old_average_cost: effectiveCost,
         new_average_cost: '',
         notes: '',
     })

@@ -26,7 +26,7 @@ class StoreStockOpeningBalanceRequest extends BaseInertiaFormRequest
         return [
             'outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'mode' => ['required', 'string', Rule::in(OpeningBalanceMode::values())],
-            'effective_date' => ['nullable', 'date'],
+            'effective_date' => ['nullable', 'date', 'before_or_equal:'.now()->addMinute()->toDateTimeString()],
             'is_draft' => ['nullable', 'boolean'],
             'recalculate_retroactive_cogs' => ['nullable', 'boolean'],
             'retroactive_from_date' => ['nullable', 'required_if:recalculate_retroactive_cogs,true', 'date'],

@@ -279,4 +279,36 @@ enum InventoryMovementType: string
     {
         return array_column(self::cases(), 'value');
     }
+
+    /**
+     * Whether outgoing reversal unwinds original purchase unit_cost rather than current average_cost.
+     */
+    public function isOriginalCostUnwind(): bool
+    {
+        return match ($this) {
+            self::PurchaseVoid,
+            self::PurchaseReturn => true,
+            default => false,
+        };
+    }
+
+    /**
+     * Whether movement represents non-physical landed cost capitalization/void adjusting asset value.
+     */
+    public function isLandedCostCapitalization(): bool
+    {
+        return match ($this) {
+            self::LandedCostCapitalization,
+            self::LandedCostVoid => true,
+            default => false,
+        };
+    }
+
+    /**
+     * Whether movement explicitly resets running average_cost without changing physical stock.
+     */
+    public function isCostRevaluation(): bool
+    {
+        return $this === self::CostRevaluation;
+    }
 }

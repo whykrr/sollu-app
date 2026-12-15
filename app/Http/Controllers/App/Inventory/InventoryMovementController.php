@@ -20,7 +20,30 @@ class InventoryMovementController extends Controller
 
         $movements = InventoryMovement::query()
             ->where('inventory_movements.business_id', $businessId)
-            ->with(['inventoryItem.uom', 'outlet', 'creator'])
+            ->select([
+                'id',
+                'business_id',
+                'outlet_id',
+                'inventory_item_id',
+                'movement_type',
+                'qty_change',
+                'stock_before',
+                'stock_after',
+                'unit_cost',
+                'total_cost',
+                'description',
+                'reference_id',
+                'reference_type',
+                'created_by',
+                'created_at',
+                'effective_at',
+            ])
+            ->with([
+                'inventoryItem:id,name,uom_id',
+                'inventoryItem.uom:id,name,code',
+                'outlet:id,name',
+                'creator:id,name',
+            ])
             ->when($request->get('search'), function ($q, $search) {
                 $q->whereHas('inventoryItem', function ($itemQ) use ($search) {
                     $itemQ->where(function ($iq) use ($search) {
@@ -39,12 +62,12 @@ class InventoryMovementController extends Controller
                 $q->where('outlet_id', $outletId);
             })
             ->when($request->get('date_from'), function ($q, $date) {
-                $q->whereDate('inventory_movements.created_at', '>=', $date);
+                $q->whereDate('inventory_movements.effective_at', '>=', $date);
             })
             ->when($request->get('date_to'), function ($q, $date) {
-                $q->whereDate('inventory_movements.created_at', '<=', $date);
+                $q->whereDate('inventory_movements.effective_at', '<=', $date);
             })
-            ->latest('inventory_movements.created_at')
+            ->orderChronological('desc')
             ->paginate(25)
             ->withQueryString();
 

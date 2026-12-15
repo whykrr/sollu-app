@@ -3,10 +3,10 @@
         <form class="space-y-4" @submit.prevent="submit(true)">
             <div class="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600 space-y-2">
                 <p>
-                    1. Unduh template Excel sesuai outlet yang dipilih (berisi daftar SKU aktif, stok sistem, dan HPP saat ini).
+                    1. Pilih outlet dan <strong>Tanggal Efektif</strong>, lalu unduh template Excel (berisi daftar SKU aktif beserta snapshot stok &amp; HPP pada tanggal efektif tersebut).
                 </p>
                 <p>
-                    2. Isi kolom <strong>Mode Input</strong> (<code>target</code>, <code>delta</code>, atau <code>cost_only</code>), <strong>Nilai Stok Target / Selisih</strong>, dan/atau <strong>HPP Baru</strong>. Baris yang kosong akan dilewati otomatis.
+                    2. Isi kolom <strong>Mode Input</strong> (<code>target</code>, <code>delta</code>, atau <code>cost_only</code>), <strong>Nilai Stok Target / Selisih</strong>, dan/atau <strong>HPP Baru</strong>. Baris yang kosong akan dilewati otomatis. Jika tanggal efektif mundur ke belakang, mutasi setelahnya akan dihitung ulang secara kronologis.
                 </p>
                 <button
                     type="button"
@@ -19,7 +19,7 @@
                 </button>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <SearchableDropdownField
                     id="imp_outlet_id"
                     v-model="form.outlet_id"
@@ -41,6 +41,31 @@
                             {{ opt.label }}
                         </option>
                     </select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">
+                        Tanggal &amp; Jam Efektif <span class="text-danger">*</span>
+                    </label>
+                    <div class="flex items-center gap-1.5">
+                        <input
+                            v-model="effectiveDatePart"
+                            type="date"
+                            :max="today"
+                            class="flex-1 min-w-0 text-xs rounded-lg border border-slate-300 px-2.5 py-2 bg-white focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
+                            @change="onEffectiveDatePartChange"
+                        />
+                        <input
+                            v-model="effectiveTimePart"
+                            type="time"
+                            :max="effectiveDatePart === today ? formatISOTime(new Date()) : undefined"
+                            class="w-24 shrink-0 text-xs rounded-lg border border-slate-300 px-2 py-2 bg-white focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
+                            @change="onEffectiveTimePartChange"
+                        />
+                    </div>
+                    <div v-if="form.errors.effective_date" class="text-xs text-danger mt-1">
+                        {{ form.errors.effective_date }}
+                    </div>
                 </div>
             </div>
 
@@ -97,6 +122,7 @@ import { faDownload } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
+import { formatISODate, formatISOTime, resolveDefaultEffectiveTime } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
@@ -120,21 +146,45 @@ const outletOptions = computed(() =>
 )
 const modeOptions = computed(() => getOptions('OpeningBalanceMode'))
 
+const today = formatISODate(new Date())
+const effectiveDatePart = ref(today)
+const effectiveTimePart = ref(formatISOTime(new Date()))
+
 const form = useForm({
     outlet_id:
         selectedOutlet.value?.id || (props.outlets?.length === 1 ? props.outlets[0].id : ''),
     mode: 'migration_correction',
+    effective_date: `${today} ${effectiveTimePart.value}`,
     is_draft: true,
     notes: '',
     file: null,
 })
+
+const syncEffectiveDateField = () => {
+    const dateVal = effectiveDatePart.value
+    const timeVal = effectiveTimePart.value || resolveDefaultEffectiveTime(dateVal, today)
+    effectiveTimePart.value = timeVal
+    form.effective_date = dateVal ? `${dateVal} ${timeVal}` : ''
+}
+
+const onEffectiveDatePartChange = () => {
+    effectiveTimePart.value = resolveDefaultEffectiveTime(effectiveDatePart.value, today)
+    syncEffectiveDateField()
+}
+
+const onEffectiveTimePartChange = () => {
+    syncEffectiveDateField()
+}
 
 const close = () => popUpStore.close()
 
 const downloadTemplate = () => {
     if (!form.outlet_id) return
     window.open(
-        route('inventory.opening-balances.template', { outlet_id: form.outlet_id }),
+        route('inventory.opening-balances.template', {
+            outlet_id: form.outlet_id,
+            effective_date: form.effective_date || undefined,
+        }),
         '_blank'
     )
 }

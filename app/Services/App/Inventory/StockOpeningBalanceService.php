@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\App\Inventory;
 
 use App\Contracts\Audit\ActivityLoggerInterface;
+use App\DTOs\Inventory\LedgerState;
 use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\AuditModuleEnum;
 use App\Enums\InventoryAccountingImpact;
@@ -14,6 +15,7 @@ use App\Enums\OpeningBalanceStatus;
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
+use App\Models\Inventory\InventoryMovement;
 use App\Models\Inventory\StockOpeningBalance;
 use App\Models\Outlet;
 use App\Models\User;
@@ -32,6 +34,7 @@ class StockOpeningBalanceService
         protected StockFreezeService $stockFreezeService,
         protected StockCogsRecalculationService $cogsRecalculationService,
         protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
+        protected InventoryLedgerReplayService $ledgerReplayService = new InventoryLedgerReplayService,
     ) {}
 
     /**
@@ -74,6 +77,12 @@ class StockOpeningBalanceService
             }
 
             $timestamp = now();
+            $effectiveAt = $this->resolveEffectiveAt($data['effective_date'] ?? null);
+
+            if ($effectiveAt->gt($timestamp->copy()->addMinute())) {
+                throw new \InvalidArgumentException('Tanggal & jam efektif tidak boleh melebihi waktu saat ini.');
+            }
+
             $docNumber = $this->numberService->generate(
                 table: 'stock_opening_balances',
                 column: 'document_number',
@@ -90,7 +99,7 @@ class StockOpeningBalanceService
                 'document_number' => $docNumber,
                 'mode' => $mode,
                 'source' => $source,
-                'effective_date' => $data['effective_date'] ?? $timestamp->toDateString(),
+                'effective_date' => $effectiveAt,
                 'status' => $status,
                 'requires_approval' => $requiresSupervision,
                 'recalculate_retroactive_cogs' => $recalcRetro,
@@ -160,10 +169,16 @@ class StockOpeningBalanceService
                 $this->stockFreezeService->assertNotFrozen($outlet);
             }
 
+            $effectiveAt = $this->resolveEffectiveAt($data['effective_date'] ?? $doc->effective_date);
+
+            if ($effectiveAt->gt(now()->addMinute())) {
+                throw new \InvalidArgumentException('Tanggal & jam efektif tidak boleh melebihi waktu saat ini.');
+            }
+
             $doc->update([
                 'outlet_id' => $outlet->id,
                 'mode' => $mode,
-                'effective_date' => $data['effective_date'] ?? $doc->effective_date,
+                'effective_date' => $effectiveAt,
                 'status' => $status,
                 'requires_approval' => $requiresSupervision,
                 'recalculate_retroactive_cogs' => $recalcRetro,
@@ -288,6 +303,16 @@ class StockOpeningBalanceService
             $allItemIds = $doc->items->pluck('inventory_item_id')->filter()->values()->all();
             $lockedBalances = $this->stockAvailabilityService->lockBalances($outlet, $allItemIds);
 
+            $minEffectiveAt = InventoryMovement::query()
+                ->where('business_id', $business->id)
+                ->where('outlet_id', $outlet->id)
+                ->where('reference_type', StockOpeningBalance::class)
+                ->where('reference_id', $doc->id)
+                ->min('effective_at');
+            $effectiveAt = $minEffectiveAt
+                ? Carbon::parse($minEffectiveAt)
+                : $this->resolveEffectiveAt($doc->effective_date);
+
             $outgoingDemands = [];
             foreach ($doc->items as $item) {
                 $delta = (float) $item->qty_delta;
@@ -313,6 +338,7 @@ class StockOpeningBalanceService
                 );
             }
 
+            $affectedItemIds = [];
             foreach ($doc->items as $item) {
                 $invItem = $item->inventoryItem;
                 if (! $invItem) {
@@ -322,6 +348,7 @@ class StockOpeningBalanceService
                 $balance = $lockedBalances->get($item->inventory_item_id);
                 $qtyDelta = (float) $item->qty_delta;
                 $oldCost = (float) $item->old_average_cost;
+                $appliedCost = (float) $item->effective_unit_cost;
                 $reasonSuffix = $reason ? ' - Alasan: '.$reason : '';
 
                 if ($qtyDelta > 0.0001) {
@@ -337,6 +364,7 @@ class StockOpeningBalanceService
                         preloadedBalance: $balance,
                         accountingImpact: InventoryAccountingImpact::OpeningEquity,
                         pnlEffectAmount: 0.0,
+                        effectiveAt: $effectiveAt,
                     );
                 } elseif ($qtyDelta < -0.0001) {
                     $this->costingService->recordIncomingStock(
@@ -344,7 +372,7 @@ class StockOpeningBalanceService
                         outlet: $outlet,
                         item: $invItem,
                         qty: abs($qtyDelta),
-                        unitCost: (float) $item->effective_unit_cost,
+                        unitCost: $appliedCost,
                         movementType: InventoryMovementType::OpeningCorrectionIn,
                         reference: $doc,
                         description: 'Void '.$doc->document_number.$reasonSuffix,
@@ -352,17 +380,16 @@ class StockOpeningBalanceService
                         preloadedBalance: $balance,
                         accountingImpact: InventoryAccountingImpact::OpeningEquity,
                         pnlEffectAmount: 0.0,
+                        effectiveAt: $effectiveAt,
                     );
                 }
 
-                // Restore average_cost to old value via append-only CostRevaluation if it changed
-                $balance = $balance?->fresh() ?? InventoryBalance::query()
-                    ->where('outlet_id', $outlet->id)
-                    ->where('inventory_item_id', $invItem->id)
-                    ->lockForUpdate()
-                    ->first();
+                if ($balance === null) {
+                    $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
+                }
 
-                if ($balance !== null && abs((float) $balance->average_cost - $oldCost) >= 0.0001) {
+                // Restore average_cost at effective_at to pre-document value when cost changed
+                if (abs($appliedCost - $oldCost) >= 0.0001 || abs((float) $balance->average_cost - $oldCost) >= 0.0001) {
                     $this->costingService->recordCostRevaluation(
                         business: $business,
                         outlet: $outlet,
@@ -373,8 +400,21 @@ class StockOpeningBalanceService
                         description: 'Pemulihan HPP Void '.$doc->document_number.$reasonSuffix,
                         user: $user,
                         preloadedBalance: $balance,
+                        effectiveAt: $effectiveAt,
                     );
                 }
+
+                $affectedItemIds[] = (string) $invItem->id;
+            }
+
+            if ($affectedItemIds !== []) {
+                $this->ledgerReplayService->replayManyFrom(
+                    business: $business,
+                    outlet: $outlet,
+                    inventoryItemIds: $affectedItemIds,
+                    fromEffectiveAt: $effectiveAt,
+                    lockedBalances: $lockedBalances,
+                );
             }
 
             $restoredCogsCount = $this->cogsRecalculationService->rollbackForOpeningBalance($doc);
@@ -426,7 +466,7 @@ class StockOpeningBalanceService
                 'document_number' => $docNumber,
                 'mode' => OpeningBalanceMode::Initial->value,
                 'source' => $source,
-                'effective_date' => $now->toDateString(),
+                'effective_date' => $now,
                 'status' => OpeningBalanceStatus::Approved->value,
                 'requires_approval' => false,
                 'recalculate_retroactive_cogs' => false,
@@ -483,7 +523,7 @@ class StockOpeningBalanceService
                 'document_number' => $docNumber,
                 'mode' => OpeningBalanceMode::Initial,
                 'source' => $source,
-                'effective_date' => $now->toDateString(),
+                'effective_date' => $now,
                 'status' => OpeningBalanceStatus::Approved,
                 'requires_approval' => false,
                 'notes' => $description,
@@ -583,7 +623,39 @@ class StockOpeningBalanceService
     }
 
     /**
-     * Bulk-preload balances and insert document line items in O(1) SQL queries.
+     * Resolve chronological ledger timestamp from an effective date/datetime input.
+     * - Date + time (e.g. "2026-12-12 14:30"): preserves exact time ("23:59" => "23:59:59").
+     * - Date-only ("2026-12-12"): past date defaults to endOfDay ("23:59:59"), today defaults to now().
+     */
+    public function resolveEffectiveAt(mixed $effectiveDate): Carbon
+    {
+        if ($effectiveDate === null || $effectiveDate === '') {
+            return now();
+        }
+
+        if ($effectiveDate instanceof \DateTimeInterface) {
+            $parsed = Carbon::instance($effectiveDate);
+
+            return $parsed->format('H:i:s') === '23:59:00'
+                ? $parsed->copy()->endOfMinute()
+                : $parsed->copy();
+        }
+
+        $raw = trim((string) $effectiveDate);
+        $hasExplicitTime = (bool) preg_match('/\d{2}:\d{2}/', $raw);
+        $parsed = Carbon::parse($raw);
+
+        if ($hasExplicitTime) {
+            return $parsed->format('H:i:s') === '23:59:00'
+                ? $parsed->copy()->endOfMinute()
+                : $parsed->copy();
+        }
+
+        return $parsed->isToday() ? now() : $parsed->copy()->endOfDay();
+    }
+
+    /**
+     * Bulk-preload historical states at effective_date and insert document line items in O(1) SQL queries.
      *
      * @param  array<int, array<string, mixed>>  $items
      */
@@ -605,18 +677,21 @@ class StockOpeningBalanceService
             ->values()
             ->all();
 
-        $balances = InventoryBalance::query()
-            ->where('outlet_id', $outlet->id)
-            ->whereIn('inventory_item_id', $itemIds)
-            ->get(['inventory_item_id', 'current_stock', 'average_cost', 'last_cost'])
-            ->keyBy('inventory_item_id');
+        $effectiveAt = $this->resolveEffectiveAt($doc->effective_date);
+        $anchorStates = $this->ledgerReplayService->getStatesAt(
+            (string) $outlet->business_id,
+            (string) $outlet->id,
+            $itemIds,
+            $effectiveAt,
+            inclusive: true,
+        );
 
         $rows = [];
         foreach ($items as $itemData) {
             $invItemId = (string) $itemData['inventory_item_id'];
-            $bal = $balances->get($invItemId);
-            $systemQty = (float) ($bal?->current_stock ?? 0.0);
-            $oldCost = (float) ($bal?->average_cost > 0 ? $bal->average_cost : ($bal?->last_cost ?? 0.0));
+            $anchor = $anchorStates[$invItemId] ?? LedgerState::zero();
+            $systemQty = $anchor->stock;
+            $oldCost = $anchor->averageCost > 0.0001 ? $anchor->averageCost : $anchor->lastCost;
 
             $inputMode = $mode === OpeningBalanceMode::CostRevaluation
                 ? 'cost_only'
@@ -670,7 +745,7 @@ class StockOpeningBalanceService
     }
 
     /**
-     * Atomically apply stock & HPP mutations with deterministic row locking (non-P&L / OpeningEquity).
+     * Atomically apply stock & HPP mutations at effective_date, then chronologically replay all subsequent movements.
      */
     protected function applyDocument(
         StockOpeningBalance $doc,
@@ -682,19 +757,29 @@ class StockOpeningBalanceService
 
         $allItemIds = $doc->items->pluck('inventory_item_id')->filter()->values()->all();
         $lockedBalances = $this->stockAvailabilityService->lockBalances($outlet, $allItemIds);
+        $effectiveAt = $this->resolveEffectiveAt($doc->effective_date);
+        $anchorStates = $this->ledgerReplayService->getStatesAt(
+            (string) $business->id,
+            (string) $outlet->id,
+            $allItemIds,
+            $effectiveAt,
+            $lockedBalances,
+            inclusive: true,
+        );
 
-        // Pre-compute effective deltas against live locked stock
+        // Pre-compute effective deltas against anchor state at effective_date,
+        // and validate final live stock >= 0 when allow_negative_stock is disabled.
         $resolvedDeltas = [];
         $outgoingDemands = [];
 
         foreach ($doc->items as $item) {
             $invItemId = (string) $item->inventory_item_id;
-            $balance = $lockedBalances->get($invItemId);
-            $liveStock = (float) ($balance?->current_stock ?? 0.0);
+            $anchor = $anchorStates[$invItemId] ?? LedgerState::zero();
+            $anchorStock = $anchor->stock;
 
             $delta = match ($item->input_mode) {
                 'cost_only' => 0.0,
-                'target' => (float) ($item->target_qty ?? $liveStock) - $liveStock,
+                'target' => (float) ($item->target_qty ?? $anchorStock) - $anchorStock,
                 default => (float) $item->qty_delta,
             };
 
@@ -723,6 +808,9 @@ class StockOpeningBalanceService
         }
 
         $revaluedCostsByItemId = [];
+        $affectedItemIds = [];
+        $lastCostUpdatedItemIds = [];
+        $isInitialMode = $doc->mode === OpeningBalanceMode::Initial;
 
         foreach ($doc->items as $item) {
             $invItem = $item->inventoryItem;
@@ -731,16 +819,18 @@ class StockOpeningBalanceService
             }
 
             $balance = $lockedBalances->get($invItem->id);
-            $stockBefore = (float) ($balance?->current_stock ?? 0.0);
-            $oldCost = (float) ($balance?->average_cost > 0 ? $balance->average_cost : ($balance?->last_cost ?? 0.0));
+            $anchor = $anchorStates[$invItem->id] ?? LedgerState::zero();
+            $stockBefore = $anchor->stock;
+            $oldCost = $anchor->averageCost > 0.0001 ? $anchor->averageCost : $anchor->lastCost;
             $qtyDelta = (float) ($resolvedDeltas[$item->id] ?? 0.0);
             $stockAfter = $stockBefore + $qtyDelta;
             $newCostTarget = $item->new_average_cost !== null ? (float) $item->new_average_cost : null;
             $effectiveUnitCost = $newCostTarget ?? $oldCost;
             $description = $item->notes ?: ($doc->mode->label().' ('.$doc->document_number.')');
+            $finalAvgAtEffective = $oldCost;
 
             if ($qtyDelta > 0.0001) {
-                $movementType = $doc->mode === OpeningBalanceMode::Initial
+                $movementType = $isInitialMode
                     ? InventoryMovementType::OpeningStock
                     : InventoryMovementType::OpeningCorrectionIn;
 
@@ -757,12 +847,23 @@ class StockOpeningBalanceService
                     preloadedBalance: $balance,
                     accountingImpact: InventoryAccountingImpact::OpeningEquity,
                     pnlEffectAmount: 0.0,
+                    effectiveAt: $effectiveAt,
                 );
 
-                $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
+                if ($balance === null) {
+                    $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
+                }
 
-                // If user specified an explicit target HPP different from the resulting weighted average, align it
-                if ($newCostTarget !== null && abs((float) $balance->average_cost - $newCostTarget) >= 0.0001) {
+                $projectedAvgAtEffective = InventoryCostingService::computeMovingAverage(
+                    $stockBefore,
+                    $oldCost,
+                    $qtyDelta,
+                    $effectiveUnitCost,
+                );
+                $finalAvgAtEffective = $projectedAvgAtEffective;
+
+                // If user specified an explicit target HPP different from resulting Moving Average at effective_at, align it
+                if ($newCostTarget !== null && abs($projectedAvgAtEffective - $newCostTarget) >= 0.0001) {
                     $this->costingService->recordCostRevaluation(
                         business: $business,
                         outlet: $outlet,
@@ -773,8 +874,10 @@ class StockOpeningBalanceService
                         description: 'Penyelarasan HPP '.$doc->document_number,
                         user: $user,
                         preloadedBalance: $balance,
-                        updateLastCost: $doc->mode === OpeningBalanceMode::Initial,
+                        updateLastCost: $isInitialMode,
+                        effectiveAt: $effectiveAt,
                     );
+                    $finalAvgAtEffective = $newCostTarget;
                 }
             } elseif ($qtyDelta < -0.0001) {
                 $this->costingService->recordOutgoingStock(
@@ -789,11 +892,14 @@ class StockOpeningBalanceService
                     preloadedBalance: $balance,
                     accountingImpact: InventoryAccountingImpact::OpeningEquity,
                     pnlEffectAmount: 0.0,
+                    effectiveAt: $effectiveAt,
                 );
 
-                $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
+                if ($balance === null) {
+                    $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
+                }
 
-                if ($newCostTarget !== null && abs((float) $balance->average_cost - $newCostTarget) >= 0.0001) {
+                if ($newCostTarget !== null && abs($oldCost - $newCostTarget) >= 0.0001) {
                     $this->costingService->recordCostRevaluation(
                         business: $business,
                         outlet: $outlet,
@@ -804,7 +910,9 @@ class StockOpeningBalanceService
                         description: 'Revaluasi HPP '.$doc->document_number,
                         user: $user,
                         preloadedBalance: $balance,
+                        effectiveAt: $effectiveAt,
                     );
+                    $finalAvgAtEffective = $newCostTarget;
                 }
             } elseif ($newCostTarget !== null && abs($oldCost - $newCostTarget) >= 0.0001) {
                 $this->costingService->recordCostRevaluation(
@@ -817,30 +925,50 @@ class StockOpeningBalanceService
                     description: $description,
                     user: $user,
                     preloadedBalance: $balance,
+                    effectiveAt: $effectiveAt,
                 );
 
-                $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
+                if ($balance === null) {
+                    $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
+                }
+
+                $finalAvgAtEffective = $newCostTarget;
             }
 
-            $finalAvgCost = (float) ($balance?->average_cost ?? $effectiveUnitCost);
             $oldValue = max(0.0, $stockBefore * $oldCost);
-            $newValue = max(0.0, $stockAfter * $finalAvgCost);
+            $newValue = max(0.0, $stockAfter * $finalAvgAtEffective);
 
             $item->update([
                 'qty_delta' => $qtyDelta,
                 'old_average_cost' => $oldCost,
-                'effective_unit_cost' => $finalAvgCost,
+                'effective_unit_cost' => $finalAvgAtEffective,
                 'value_delta' => $newValue - $oldValue,
                 'stock_before' => $stockBefore,
                 'stock_after' => $stockAfter,
             ]);
 
-            if ($newCostTarget !== null && abs($finalAvgCost - $oldCost) >= 0.0001) {
+            if ($newCostTarget !== null && abs($finalAvgAtEffective - $oldCost) >= 0.0001) {
                 $revaluedCostsByItemId[$invItem->id] = [
                     'old_cost' => $oldCost,
-                    'new_cost' => $finalAvgCost,
+                    'new_cost' => $finalAvgAtEffective,
                 ];
             }
+
+            $affectedItemIds[] = (string) $invItem->id;
+            if ($isInitialMode) {
+                $lastCostUpdatedItemIds[] = (string) $invItem->id;
+            }
+        }
+
+        if ($affectedItemIds !== []) {
+            $this->ledgerReplayService->replayManyFrom(
+                business: $business,
+                outlet: $outlet,
+                inventoryItemIds: $affectedItemIds,
+                fromEffectiveAt: $effectiveAt,
+                lockedBalances: $lockedBalances,
+                lastCostUpdatedItemIds: $lastCostUpdatedItemIds,
+            );
         }
 
         if ($doc->recalculate_retroactive_cogs && $revaluedCostsByItemId !== [] && $doc->retroactive_from_date && $doc->retroactive_to_date) {

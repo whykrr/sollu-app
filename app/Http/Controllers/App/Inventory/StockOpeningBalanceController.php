@@ -20,6 +20,7 @@ use App\Http\Requests\App\Inventory\OpeningBalance\VoidStockOpeningBalanceReques
 use App\Models\Inventory\StockOpeningBalance;
 use App\Models\Outlet;
 use App\Services\App\Inventory\InventoryItemSearchService;
+use App\Services\App\Inventory\InventoryLedgerReplayService;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockCogsRecalculationService;
 use App\Services\App\Inventory\StockOpeningBalanceImportService;
@@ -44,6 +45,7 @@ class StockOpeningBalanceController extends Controller
         protected InventorySodService $sodService,
         protected InventoryItemSearchService $itemSearchService,
         protected StockCogsRecalculationService $cogsRecalcService,
+        protected InventoryLedgerReplayService $ledgerReplayService,
     ) {}
 
     public function index(Request $request): Response
@@ -157,6 +159,43 @@ class StockOpeningBalanceController extends Controller
         Outlet::query()->where('business_id', $user->business_id)->findOrFail($outletId);
 
         $canViewCost = $user->is_root_user || $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+        $effectiveDateInput = $request->input('effective_date');
+
+        $requestedItemIds = $request->input('item_ids');
+        if (is_array($requestedItemIds) && $requestedItemIds !== []) {
+            $boundedIds = collect($requestedItemIds)
+                ->filter(fn ($id): bool => is_string($id) && $id !== '')
+                ->unique()
+                ->take(100)
+                ->values()
+                ->all();
+
+            $effectiveAt = $this->service->resolveEffectiveAt($effectiveDateInput);
+            $states = $this->ledgerReplayService->getStatesAt(
+                (string) $user->business_id,
+                $outletId,
+                $boundedIds,
+                $effectiveAt,
+                inclusive: true,
+            );
+
+            $snapshots = collect($boundedIds)->map(function (string $id) use ($states, $canViewCost): array {
+                $state = $states[$id] ?? null;
+                $entry = [
+                    'id' => $id,
+                    'effective_stock' => $state?->stock ?? 0.0,
+                ];
+                if ($canViewCost) {
+                    $entry['effective_average_cost'] = $state !== null
+                        ? ($state->averageCost > 0.0001 ? $state->averageCost : $state->lastCost)
+                        : 0.0;
+                }
+
+                return $entry;
+            })->values();
+
+            return response()->json($snapshots);
+        }
 
         $items = $this->itemSearchService->searchForOutlet(
             businessId: (string) $user->business_id,
@@ -166,7 +205,44 @@ class StockOpeningBalanceController extends Controller
             includeCost: $canViewCost,
         );
 
-        return response()->json($items);
+        if ($items->isEmpty()) {
+            return response()->json($items);
+        }
+
+        $resolvedEffectiveAt = $effectiveDateInput ? $this->service->resolveEffectiveAt($effectiveDateInput) : null;
+        $isBackdated = $resolvedEffectiveAt !== null && $resolvedEffectiveAt->lt(now()->subMinute());
+        $states = $isBackdated
+            ? $this->ledgerReplayService->getStatesAt(
+                (string) $user->business_id,
+                $outletId,
+                $items->pluck('id')->all(),
+                $resolvedEffectiveAt,
+                inclusive: true,
+            )
+            : null;
+
+        $enriched = $items->map(function (array $item) use ($states, $canViewCost): array {
+            if ($states === null) {
+                $item['effective_stock'] = $item['current_stock'];
+                if ($canViewCost) {
+                    $item['effective_average_cost'] = $item['average_cost'] ?? 0.0;
+                }
+
+                return $item;
+            }
+
+            $state = $states[$item['id']] ?? null;
+            $item['effective_stock'] = $state?->stock ?? 0.0;
+            if ($canViewCost) {
+                $item['effective_average_cost'] = $state !== null
+                    ? ($state->averageCost > 0.0001 ? $state->averageCost : $state->lastCost)
+                    : 0.0;
+            }
+
+            return $item;
+        });
+
+        return response()->json($enriched);
     }
 
     public function previewAffectedSales(Request $request): JsonResponse
@@ -297,14 +373,28 @@ class StockOpeningBalanceController extends Controller
     {
         Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE->value);
 
+        $validated = $request->validate([
+            'outlet_id' => ['nullable', 'uuid'],
+            'effective_date' => ['nullable', 'date', 'before_or_equal:'.now()->addMinute()->toDateTimeString()],
+        ]);
+
         $user = Auth::user();
-        $outletId = (string) ($request->input('outlet_id') ?: SelectedOutlet::make($user)->currentId() ?: '');
+        $outletId = (string) (($validated['outlet_id'] ?? null) ?: SelectedOutlet::make($user)->currentId() ?: '');
         $outlet = Outlet::query()->where('business_id', $user->business_id)->findOrFail($outletId);
 
-        $filename = 'Template_Saldo_Awal_'.preg_replace('/[^A-Za-z0-9_-]/', '_', $outlet->name).'.xlsx';
+        $effectiveDate = $validated['effective_date'] ?? null;
+        $effectiveAt = $effectiveDate ? $this->service->resolveEffectiveAt($effectiveDate) : null;
+        $dateSuffix = $effectiveAt ? '_'.$effectiveAt->format('Y-m-d_Hi') : '';
+
+        $filename = 'Template_Saldo_Awal_'.preg_replace('/[^A-Za-z0-9_-]/', '_', $outlet->name).$dateSuffix.'.xlsx';
 
         return Excel::download(
-            new OpeningBalanceTemplateExport((string) $user->business_id, (string) $outlet->id),
+            new OpeningBalanceTemplateExport(
+                businessId: (string) $user->business_id,
+                outletId: (string) $outlet->id,
+                effectiveAt: $effectiveAt,
+                replayService: $this->ledgerReplayService,
+            ),
             $filename
         );
     }

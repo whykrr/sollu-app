@@ -43,7 +43,7 @@ class ExportStockReportJob extends AbstractExcelExportJob
             ->when(! empty($outletIds), function ($query) use ($outletIds) {
                 $query->whereIn('inventory_movements.outlet_id', $outletIds);
             })
-            ->whereBetween('inventory_movements.created_at', [$this->startDate, $this->endDate])
+            ->whereBetween('inventory_movements.effective_at', [$this->startDate, $this->endDate])
             ->select(
                 'inventory_items.id as item_id',
                 'product_items.name as item_name',

@@ -128,3 +128,17 @@ export function formatISODate(dateInput) {
     const day = String(d.getDate()).padStart(2, '0')
     return `${year}-${month}-${day}`
 }
+
+export function formatISOTime(dateInput) {
+    if (!dateInput) return ''
+    const d = new Date(dateInput)
+    if (isNaN(d.getTime())) return ''
+    const hours = String(d.getHours()).padStart(2, '0')
+    const minutes = String(d.getMinutes()).padStart(2, '0')
+    return `${hours}:${minutes}`
+}
+
+export function resolveDefaultEffectiveTime(dateStr, todayStr = formatISODate(new Date())) {
+    if (!dateStr) return formatISOTime(new Date())
+    return dateStr < todayStr ? '23:59' : formatISOTime(new Date())
+}
