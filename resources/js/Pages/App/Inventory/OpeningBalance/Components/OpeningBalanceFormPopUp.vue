@@ -46,30 +46,11 @@
                     </select>
                 </div>
 
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1">
-                        Tanggal &amp; Jam Efektif
-                    </label>
-                    <div class="flex items-center gap-1.5">
-                        <input
-                            v-model="effectiveDatePart"
-                            type="date"
-                            :max="today"
-                            class="form-input flex-1 min-w-0 text-xs rounded-lg border border-slate-300 px-2.5 py-2 bg-white focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
-                            @change="onEffectiveDatePartChange"
-                        />
-                        <input
-                            v-model="effectiveTimePart"
-                            type="time"
-                            :max="effectiveDatePart === today ? formatISOTime(new Date()) : undefined"
-                            class="form-input w-24 shrink-0 text-xs rounded-lg border border-slate-300 px-2 py-2 bg-white focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
-                            @change="onEffectiveTimePartChange"
-                        />
-                    </div>
-                    <div v-if="form.errors.effective_date" class="text-xs text-danger mt-1">
-                        {{ form.errors.effective_date }}
-                    </div>
-                </div>
+                <EffectiveDateTimeField
+                    v-model="form.effective_date"
+                    :error="form.errors.effective_date"
+                    @change="refreshEffectiveSnapshots"
+                />
             </div>
 
             <!-- Cari & Tambah Barang -->
@@ -339,8 +320,9 @@ import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.v
 import TextareaField from '@/Components/Form/TextareaField.vue'
 import Switch from '@/Components/Form/Switch.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
+import EffectiveDateTimeField from './EffectiveDateTimeField.vue'
 import { formatIDR } from '@/Composable/currency-format'
-import { formatISODate, formatISOTime, resolveDefaultEffectiveTime } from '@/Composable/date.js'
+import { formatISODate, formatISOTime } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
@@ -362,16 +344,11 @@ const searchResults = ref([])
 const isSearching = ref(false)
 const affectedSalesPreview = ref({ transaction_count: 0, item_line_count: 0 })
 
-const today = formatISODate(new Date())
-const initialEffectiveDatePart = props.document?.effective_date
-    ? formatISODate(props.document.effective_date)
-    : today
-const initialEffectiveTimePart = props.document?.effective_date
-    ? formatISOTime(props.document.effective_date) || resolveDefaultEffectiveTime(initialEffectiveDatePart, today)
-    : formatISOTime(new Date())
-
-const effectiveDatePart = ref(initialEffectiveDatePart)
-const effectiveTimePart = ref(initialEffectiveTimePart)
+const now = new Date()
+const today = formatISODate(now)
+const initialEffectiveDate = props.document?.effective_date
+    ? `${formatISODate(props.document.effective_date)} ${formatISOTime(props.document.effective_date) || '23:59'}`
+    : `${today} ${formatISOTime(now)}`
 
 const outletOptions = computed(() =>
     (props.outlets || []).map(o => ({ value: String(o.id), label: o.name }))
@@ -384,7 +361,7 @@ const form = useForm({
         selectedOutlet.value?.id ||
         (props.outlets?.length === 1 ? props.outlets[0].id : ''),
     mode: props.document?.mode || 'migration_correction',
-    effective_date: `${initialEffectiveDatePart} ${initialEffectiveTimePart}`,
+    effective_date: initialEffectiveDate,
     is_draft: true,
     recalculate_retroactive_cogs: Boolean(props.document?.recalculate_retroactive_cogs),
     retroactive_from_date: props.document?.retroactive_from_date?.slice(0, 10) || today,
@@ -434,24 +411,6 @@ const onModeChange = () => {
             if (row.input_mode === 'cost_only') row.input_mode = 'target'
         })
     }
-}
-
-const syncEffectiveDateField = () => {
-    const dateVal = effectiveDatePart.value
-    const timeVal = effectiveTimePart.value || resolveDefaultEffectiveTime(dateVal, today)
-    effectiveTimePart.value = timeVal
-    form.effective_date = dateVal ? `${dateVal} ${timeVal}` : ''
-}
-
-const onEffectiveDatePartChange = () => {
-    effectiveTimePart.value = resolveDefaultEffectiveTime(effectiveDatePart.value, today)
-    syncEffectiveDateField()
-    refreshEffectiveSnapshots()
-}
-
-const onEffectiveTimePartChange = () => {
-    syncEffectiveDateField()
-    refreshEffectiveSnapshots()
 }
 
 const debouncedSearch = debounce(async () => {

@@ -48,40 +48,9 @@ class StockOpeningBalanceService
 
             $this->assertOutletNotLocked($outlet);
 
-            $mode = OpeningBalanceMode::from((string) ($data['mode'] ?? OpeningBalanceMode::MigrationCorrection->value));
-            $saveAsDraft = (bool) ($data['is_draft'] ?? true);
-
-            $recalcRetro = (bool) ($data['recalculate_retroactive_cogs'] ?? false);
-            $retroFrom = ! empty($data['retroactive_from_date']) ? Carbon::parse($data['retroactive_from_date']) : null;
-            $retroTo = ! empty($data['retroactive_to_date']) ? Carbon::parse($data['retroactive_to_date']) : null;
-
-            if ($recalcRetro) {
-                if (! $retroFrom || ! $retroTo) {
-                    throw new \InvalidArgumentException('Rentang tanggal mulai dan akhir wajib diisi untuk rekalkulasi COGS retroaktif.');
-                }
-                $this->cogsRecalculationService->assertAuthorizedAndValidRange($business, $user, $retroFrom, $retroTo);
-            }
-
-            $requiresSupervision = ! $saveAsDraft
-                && ! $this->inventorySodService->canBypass($business, $user)
-                && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_opening_balance');
-
-            $status = match (true) {
-                $saveAsDraft => OpeningBalanceStatus::Draft,
-                $requiresSupervision => OpeningBalanceStatus::PendingApproval,
-                default => OpeningBalanceStatus::Approved,
-            };
-
-            if ($status === OpeningBalanceStatus::Approved) {
-                $this->stockFreezeService->assertNotFrozen($outlet);
-            }
-
             $timestamp = now();
-            $effectiveAt = $this->resolveEffectiveAt($data['effective_date'] ?? null);
-
-            if ($effectiveAt->gt($timestamp->copy()->addMinute())) {
-                throw new \InvalidArgumentException('Tanggal & jam efektif tidak boleh melebihi waktu saat ini.');
-            }
+            $mode = OpeningBalanceMode::from((string) ($data['mode'] ?? OpeningBalanceMode::MigrationCorrection->value));
+            $ctx = $this->prepareDocumentWriteContext($business, $outlet, $user, $data, null, $timestamp);
 
             $docNumber = $this->numberService->generate(
                 table: 'stock_opening_balances',
@@ -99,28 +68,20 @@ class StockOpeningBalanceService
                 'document_number' => $docNumber,
                 'mode' => $mode,
                 'source' => $source,
-                'effective_date' => $effectiveAt,
-                'status' => $status,
-                'requires_approval' => $requiresSupervision,
-                'recalculate_retroactive_cogs' => $recalcRetro,
-                'retroactive_from_date' => $recalcRetro ? $retroFrom?->toDateString() : null,
-                'retroactive_to_date' => $recalcRetro ? $retroTo?->toDateString() : null,
+                'effective_date' => $ctx['effective_at'],
+                'status' => $ctx['status'],
+                'requires_approval' => $ctx['requires_supervision'],
+                'recalculate_retroactive_cogs' => $ctx['recalc_retro'],
+                'retroactive_from_date' => $ctx['recalc_retro'] ? $ctx['retro_from']?->toDateString() : null,
+                'retroactive_to_date' => $ctx['recalc_retro'] ? $ctx['retro_to']?->toDateString() : null,
                 'notes' => filled($data['notes'] ?? null) ? $data['notes'] : null,
                 'created_by' => $user->id,
-                'approved_by' => $status === OpeningBalanceStatus::Approved ? $user->id : null,
-                'approved_at' => $status === OpeningBalanceStatus::Approved ? $timestamp : null,
+                'approved_by' => $ctx['status'] === OpeningBalanceStatus::Approved ? $user->id : null,
+                'approved_at' => $ctx['status'] === OpeningBalanceStatus::Approved ? $timestamp : null,
             ]);
 
             $this->syncItems($doc, $outlet, $mode, $data['items']);
-
-            if ($status === OpeningBalanceStatus::Approved) {
-                $this->applyDocument($doc, $outlet, $business, $user);
-                $this->logAudit($doc, 'opening_balance.created_and_approved', 'Dokumen saldo awal/koreksi migrasi dibuat dan langsung diterapkan', $user);
-            } elseif ($status === OpeningBalanceStatus::PendingApproval) {
-                $this->logAudit($doc, 'opening_balance.submitted', 'Dokumen saldo awal/koreksi migrasi diajukan untuk persetujuan', $user);
-            } else {
-                $this->logAudit($doc, 'opening_balance.created', 'Draf dokumen saldo awal/koreksi migrasi disimpan', $user);
-            }
+            $this->finalizeDocumentWrite($doc, $outlet, $business, $user, $ctx['status'], isUpdate: false);
 
             return $doc->fresh(['outlet:id,name', 'creator:id,name', 'approver:id,name']);
         });
@@ -141,66 +102,29 @@ class StockOpeningBalanceService
 
             $this->assertOutletNotLocked($outlet);
 
+            $timestamp = now();
             $mode = OpeningBalanceMode::from((string) ($data['mode'] ?? $doc->mode->value));
-            $saveAsDraft = (bool) ($data['is_draft'] ?? true);
-
-            $recalcRetro = (bool) ($data['recalculate_retroactive_cogs'] ?? false);
-            $retroFrom = ! empty($data['retroactive_from_date']) ? Carbon::parse($data['retroactive_from_date']) : null;
-            $retroTo = ! empty($data['retroactive_to_date']) ? Carbon::parse($data['retroactive_to_date']) : null;
-
-            if ($recalcRetro) {
-                if (! $retroFrom || ! $retroTo) {
-                    throw new \InvalidArgumentException('Rentang tanggal mulai dan akhir wajib diisi untuk rekalkulasi COGS retroaktif.');
-                }
-                $this->cogsRecalculationService->assertAuthorizedAndValidRange($business, $user, $retroFrom, $retroTo);
-            }
-
-            $requiresSupervision = ! $saveAsDraft
-                && ! $this->inventorySodService->canBypass($business, $user)
-                && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_opening_balance');
-
-            $status = match (true) {
-                $saveAsDraft => OpeningBalanceStatus::Draft,
-                $requiresSupervision => OpeningBalanceStatus::PendingApproval,
-                default => OpeningBalanceStatus::Approved,
-            };
-
-            if ($status === OpeningBalanceStatus::Approved) {
-                $this->stockFreezeService->assertNotFrozen($outlet);
-            }
-
-            $effectiveAt = $this->resolveEffectiveAt($data['effective_date'] ?? $doc->effective_date);
-
-            if ($effectiveAt->gt(now()->addMinute())) {
-                throw new \InvalidArgumentException('Tanggal & jam efektif tidak boleh melebihi waktu saat ini.');
-            }
+            $ctx = $this->prepareDocumentWriteContext($business, $outlet, $user, $data, $doc->effective_date, $timestamp);
 
             $doc->update([
                 'outlet_id' => $outlet->id,
                 'mode' => $mode,
-                'effective_date' => $effectiveAt,
-                'status' => $status,
-                'requires_approval' => $requiresSupervision,
-                'recalculate_retroactive_cogs' => $recalcRetro,
-                'retroactive_from_date' => $recalcRetro ? $retroFrom?->toDateString() : null,
-                'retroactive_to_date' => $recalcRetro ? $retroTo?->toDateString() : null,
+                'effective_date' => $ctx['effective_at'],
+                'status' => $ctx['status'],
+                'requires_approval' => $ctx['requires_supervision'],
+                'recalculate_retroactive_cogs' => $ctx['recalc_retro'],
+                'retroactive_from_date' => $ctx['recalc_retro'] ? $ctx['retro_from']?->toDateString() : null,
+                'retroactive_to_date' => $ctx['recalc_retro'] ? $ctx['retro_to']?->toDateString() : null,
                 'notes' => array_key_exists('notes', $data) ? (filled($data['notes']) ? $data['notes'] : null) : $doc->notes,
-                'approved_by' => $status === OpeningBalanceStatus::Approved ? $user->id : null,
-                'approved_at' => $status === OpeningBalanceStatus::Approved ? now() : null,
+                'approved_by' => $ctx['status'] === OpeningBalanceStatus::Approved ? $user->id : null,
+                'approved_at' => $ctx['status'] === OpeningBalanceStatus::Approved ? $timestamp : null,
             ]);
 
             if (isset($data['items'])) {
                 $this->syncItems($doc, $outlet, $mode, $data['items'], replace: true);
             }
 
-            if ($status === OpeningBalanceStatus::Approved) {
-                $this->applyDocument($doc, $outlet, $business, $user);
-                $this->logAudit($doc, 'opening_balance.updated_and_approved', 'Dokumen saldo awal diperbarui dan langsung diterapkan', $user);
-            } elseif ($status === OpeningBalanceStatus::PendingApproval) {
-                $this->logAudit($doc, 'opening_balance.submitted', 'Dokumen saldo awal diperbarui dan diajukan untuk persetujuan', $user);
-            } else {
-                $this->logAudit($doc, 'opening_balance.updated', 'Draf dokumen saldo awal diperbarui', $user);
-            }
+            $this->finalizeDocumentWrite($doc, $outlet, $business, $user, $ctx['status'], isUpdate: true);
 
             return $doc->fresh(['outlet:id,name', 'creator:id,name', 'approver:id,name']);
         });
@@ -634,11 +558,7 @@ class StockOpeningBalanceService
         }
 
         if ($effectiveDate instanceof \DateTimeInterface) {
-            $parsed = Carbon::instance($effectiveDate);
-
-            return $parsed->format('H:i:s') === '23:59:00'
-                ? $parsed->copy()->endOfMinute()
-                : $parsed->copy();
+            return $this->normalizeEndOfMinute(Carbon::instance($effectiveDate));
         }
 
         $raw = trim((string) $effectiveDate);
@@ -646,12 +566,120 @@ class StockOpeningBalanceService
         $parsed = Carbon::parse($raw);
 
         if ($hasExplicitTime) {
-            return $parsed->format('H:i:s') === '23:59:00'
-                ? $parsed->copy()->endOfMinute()
-                : $parsed->copy();
+            return $this->normalizeEndOfMinute($parsed);
         }
 
         return $parsed->isToday() ? now() : $parsed->copy()->endOfDay();
+    }
+
+    protected function normalizeEndOfMinute(Carbon $dt): Carbon
+    {
+        return $dt->format('H:i:s') === '23:59:00'
+            ? $dt->copy()->endOfMinute()
+            : $dt->copy();
+    }
+
+    /**
+     * Validate effective timestamp, retroactive COGS authorization/range, and SoD supervision status.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{
+     *     status: OpeningBalanceStatus,
+     *     requires_supervision: bool,
+     *     effective_at: Carbon,
+     *     recalc_retro: bool,
+     *     retro_from: ?Carbon,
+     *     retro_to: ?Carbon
+     * }
+     */
+    protected function prepareDocumentWriteContext(
+        Business $business,
+        Outlet $outlet,
+        User $user,
+        array $data,
+        mixed $fallbackEffectiveDate,
+        Carbon $timestamp,
+    ): array {
+        $saveAsDraft = (bool) ($data['is_draft'] ?? true);
+        $recalcRetro = (bool) ($data['recalculate_retroactive_cogs'] ?? false);
+        $retroFrom = ! empty($data['retroactive_from_date']) ? Carbon::parse($data['retroactive_from_date']) : null;
+        $retroTo = ! empty($data['retroactive_to_date']) ? Carbon::parse($data['retroactive_to_date']) : null;
+
+        if ($recalcRetro) {
+            if (! $retroFrom || ! $retroTo) {
+                throw new \InvalidArgumentException('Rentang tanggal mulai dan akhir wajib diisi untuk rekalkulasi COGS retroaktif.');
+            }
+            $this->cogsRecalculationService->assertAuthorizedAndValidRange($business, $user, $retroFrom, $retroTo);
+        }
+
+        $requiresSupervision = ! $saveAsDraft
+            && ! $this->inventorySodService->canBypass($business, $user)
+            && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_opening_balance');
+
+        $status = match (true) {
+            $saveAsDraft => OpeningBalanceStatus::Draft,
+            $requiresSupervision => OpeningBalanceStatus::PendingApproval,
+            default => OpeningBalanceStatus::Approved,
+        };
+
+        if ($status === OpeningBalanceStatus::Approved) {
+            $this->stockFreezeService->assertNotFrozen($outlet);
+        }
+
+        $effectiveAt = $this->resolveEffectiveAt($data['effective_date'] ?? $fallbackEffectiveDate);
+        if ($effectiveAt->gt($timestamp->copy()->addMinute())) {
+            throw new \InvalidArgumentException('Tanggal & jam efektif tidak boleh melebihi waktu saat ini.');
+        }
+
+        return [
+            'status' => $status,
+            'requires_supervision' => $requiresSupervision,
+            'effective_at' => $effectiveAt,
+            'recalc_retro' => $recalcRetro,
+            'retro_from' => $retroFrom,
+            'retro_to' => $retroTo,
+        ];
+    }
+
+    protected function finalizeDocumentWrite(
+        StockOpeningBalance $doc,
+        Outlet $outlet,
+        Business $business,
+        User $user,
+        OpeningBalanceStatus $status,
+        bool $isUpdate,
+    ): void {
+        $prefix = $isUpdate ? 'updated' : 'created';
+
+        if ($status === OpeningBalanceStatus::Approved) {
+            $this->applyDocument($doc, $outlet, $business, $user);
+            $this->logAudit(
+                $doc,
+                "opening_balance.{$prefix}_and_approved",
+                $isUpdate
+                    ? 'Dokumen saldo awal diperbarui dan langsung diterapkan'
+                    : 'Dokumen saldo awal/koreksi migrasi dibuat dan langsung diterapkan',
+                $user
+            );
+        } elseif ($status === OpeningBalanceStatus::PendingApproval) {
+            $this->logAudit(
+                $doc,
+                'opening_balance.submitted',
+                $isUpdate
+                    ? 'Dokumen saldo awal diperbarui dan diajukan untuk persetujuan'
+                    : 'Dokumen saldo awal/koreksi migrasi diajukan untuk persetujuan',
+                $user
+            );
+        } else {
+            $this->logAudit(
+                $doc,
+                "opening_balance.{$prefix}",
+                $isUpdate
+                    ? 'Draf dokumen saldo awal diperbarui'
+                    : 'Draf dokumen saldo awal/koreksi migrasi disimpan',
+                $user
+            );
+        }
     }
 
     /**
@@ -691,7 +719,7 @@ class StockOpeningBalanceService
             $invItemId = (string) $itemData['inventory_item_id'];
             $anchor = $anchorStates[$invItemId] ?? LedgerState::zero();
             $systemQty = $anchor->stock;
-            $oldCost = $anchor->averageCost > 0.0001 ? $anchor->averageCost : $anchor->lastCost;
+            $oldCost = $anchor->effectiveUnitCost();
 
             $inputMode = $mode === OpeningBalanceMode::CostRevaluation
                 ? 'cost_only'
@@ -810,6 +838,7 @@ class StockOpeningBalanceService
         $revaluedCostsByItemId = [];
         $affectedItemIds = [];
         $lastCostUpdatedItemIds = [];
+        $itemSnapshotUpdates = [];
         $isInitialMode = $doc->mode === OpeningBalanceMode::Initial;
 
         foreach ($doc->items as $item) {
@@ -821,7 +850,7 @@ class StockOpeningBalanceService
             $balance = $lockedBalances->get($invItem->id);
             $anchor = $anchorStates[$invItem->id] ?? LedgerState::zero();
             $stockBefore = $anchor->stock;
-            $oldCost = $anchor->averageCost > 0.0001 ? $anchor->averageCost : $anchor->lastCost;
+            $oldCost = $anchor->effectiveUnitCost();
             $qtyDelta = (float) ($resolvedDeltas[$item->id] ?? 0.0);
             $stockAfter = $stockBefore + $qtyDelta;
             $newCostTarget = $item->new_average_cost !== null ? (float) $item->new_average_cost : null;
@@ -862,7 +891,6 @@ class StockOpeningBalanceService
                 );
                 $finalAvgAtEffective = $projectedAvgAtEffective;
 
-                // If user specified an explicit target HPP different from resulting Moving Average at effective_at, align it
                 if ($newCostTarget !== null && abs($projectedAvgAtEffective - $newCostTarget) >= 0.0001) {
                     $this->costingService->recordCostRevaluation(
                         business: $business,
@@ -938,14 +966,15 @@ class StockOpeningBalanceService
             $oldValue = max(0.0, $stockBefore * $oldCost);
             $newValue = max(0.0, $stockAfter * $finalAvgAtEffective);
 
-            $item->update([
+            $itemSnapshotUpdates[] = [
+                'id' => (string) $item->id,
                 'qty_delta' => $qtyDelta,
                 'old_average_cost' => $oldCost,
                 'effective_unit_cost' => $finalAvgAtEffective,
                 'value_delta' => $newValue - $oldValue,
                 'stock_before' => $stockBefore,
                 'stock_after' => $stockAfter,
-            ]);
+            ];
 
             if ($newCostTarget !== null && abs($finalAvgAtEffective - $oldCost) >= 0.0001) {
                 $revaluedCostsByItemId[$invItem->id] = [
@@ -959,6 +988,19 @@ class StockOpeningBalanceService
                 $lastCostUpdatedItemIds[] = (string) $invItem->id;
             }
         }
+
+        InventoryLedgerReplayService::batchUpdateNumericColumns(
+            table: 'stock_opening_balance_items',
+            columns: [
+                'qty_delta',
+                'old_average_cost',
+                'effective_unit_cost',
+                'value_delta',
+                'stock_before',
+                'stock_after',
+            ],
+            rows: $itemSnapshotUpdates,
+        );
 
         if ($affectedItemIds !== []) {
             $this->ledgerReplayService->replayManyFrom(

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\App\Inventory;
 
 use App\Constants\FlashDataVariable;
+use App\DTOs\Inventory\LedgerState;
 use App\Enums\OpeningBalanceMode;
 use App\Enums\OpeningBalanceStatus;
 use App\Enums\PermissionEnum;
@@ -179,20 +180,10 @@ class StockOpeningBalanceController extends Controller
                 inclusive: true,
             );
 
-            $snapshots = collect($boundedIds)->map(function (string $id) use ($states, $canViewCost): array {
-                $state = $states[$id] ?? null;
-                $entry = [
-                    'id' => $id,
-                    'effective_stock' => $state?->stock ?? 0.0,
-                ];
-                if ($canViewCost) {
-                    $entry['effective_average_cost'] = $state !== null
-                        ? ($state->averageCost > 0.0001 ? $state->averageCost : $state->lastCost)
-                        : 0.0;
-                }
-
-                return $entry;
-            })->values();
+            $snapshots = collect($boundedIds)->map(fn (string $id): array => [
+                'id' => $id,
+                ...$this->formatEffectiveSnapshot($states[$id] ?? null, $canViewCost),
+            ])->values();
 
             return response()->json($snapshots);
         }
@@ -231,18 +222,26 @@ class StockOpeningBalanceController extends Controller
                 return $item;
             }
 
-            $state = $states[$item['id']] ?? null;
-            $item['effective_stock'] = $state?->stock ?? 0.0;
-            if ($canViewCost) {
-                $item['effective_average_cost'] = $state !== null
-                    ? ($state->averageCost > 0.0001 ? $state->averageCost : $state->lastCost)
-                    : 0.0;
-            }
-
-            return $item;
+            return array_merge($item, $this->formatEffectiveSnapshot($states[$item['id']] ?? null, $canViewCost));
         });
 
         return response()->json($enriched);
+    }
+
+    /**
+     * @return array<string, float>
+     */
+    protected function formatEffectiveSnapshot(?LedgerState $state, bool $canViewCost): array
+    {
+        $snapshot = [
+            'effective_stock' => $state?->stock ?? 0.0,
+        ];
+
+        if ($canViewCost) {
+            $snapshot['effective_average_cost'] = $state?->effectiveUnitCost() ?? 0.0;
+        }
+
+        return $snapshot;
     }
 
     public function previewAffectedSales(Request $request): JsonResponse

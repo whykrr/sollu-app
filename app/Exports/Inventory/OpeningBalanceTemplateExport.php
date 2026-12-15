@@ -84,9 +84,7 @@ class OpeningBalanceTemplateExport implements FromArray, ShouldAutoSize, WithSty
             if ($states !== null) {
                 $state = $states[(string) $item->id] ?? null;
                 $stock = $state?->stock ?? 0.0;
-                $avgCost = $state !== null
-                    ? ($state->averageCost > 0.0001 ? $state->averageCost : $state->lastCost)
-                    : 0.0;
+                $avgCost = $state?->effectiveUnitCost() ?? 0.0;
             }
 
             $rows[] = [

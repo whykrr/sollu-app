@@ -22,6 +22,14 @@ final readonly class LedgerState
     }
 
     /**
+     * Resolve effective unit cost (average_cost with fallback to last_cost).
+     */
+    public function effectiveUnitCost(): float
+    {
+        return $this->averageCost > 0.0001 ? $this->averageCost : $this->lastCost;
+    }
+
+    /**
      * Reconstruct state immediately after an existing inventory_movements row.
      */
     public static function fromMovementRow(object $row): self

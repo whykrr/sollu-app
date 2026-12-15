@@ -433,37 +433,62 @@ class InventoryLedgerReplayService
      */
     protected function batchUpdateMovements(array $updates): void
     {
-        $isPgsql = DB::connection()->getDriverName() === 'pgsql';
+        self::batchUpdateNumericColumns(
+            table: 'inventory_movements',
+            columns: [
+                'stock_before',
+                'stock_after',
+                'cost',
+                'unit_cost',
+                'total_cost',
+                'pnl_effect_amount',
+                'balance_value_after',
+            ],
+            rows: $updates,
+            chunkSize: self::UPDATE_CHUNK_SIZE,
+        );
+    }
 
-        foreach (array_chunk($updates, self::UPDATE_CHUNK_SIZE) as $chunk) {
+    /**
+     * Generic, SQL-injection-safe batch numeric UPDATE using PostgreSQL VALUES or SQLite fallback.
+     *
+     * @param  array<int, string>  $columns
+     * @param  array<int, array<string, mixed>>  $rows  Each row must contain 'id' plus all $columns.
+     */
+    public static function batchUpdateNumericColumns(
+        string $table,
+        array $columns,
+        array $rows,
+        int $chunkSize = self::UPDATE_CHUNK_SIZE,
+    ): void {
+        if ($rows === [] || $columns === []) {
+            return;
+        }
+
+        $isPgsql = DB::connection()->getDriverName() === 'pgsql';
+        $setSql = implode(', ', array_map(
+            static fn (string $col): string => "{$col} = v.{$col}::numeric",
+            $columns
+        ));
+        $colList = implode(', ', ['id', ...$columns]);
+        $rowPlaceholder = '('.implode(', ', array_fill(0, count($columns) + 1, '?')).')';
+
+        foreach (array_chunk($rows, $chunkSize) as $chunk) {
             if ($isPgsql) {
                 $placeholders = [];
                 $bindings = [];
 
                 foreach ($chunk as $row) {
-                    $placeholders[] = '(?, ?, ?, ?, ?, ?, ?, ?)';
+                    $placeholders[] = $rowPlaceholder;
                     $bindings[] = $row['id'];
-                    $bindings[] = $row['stock_before'];
-                    $bindings[] = $row['stock_after'];
-                    $bindings[] = $row['cost'];
-                    $bindings[] = $row['unit_cost'];
-                    $bindings[] = $row['total_cost'];
-                    $bindings[] = $row['pnl_effect_amount'];
-                    $bindings[] = $row['balance_value_after'];
+                    foreach ($columns as $col) {
+                        $bindings[] = $row[$col];
+                    }
                 }
 
                 $valuesSql = implode(', ', $placeholders);
                 DB::update(
-                    'UPDATE inventory_movements AS m SET '
-                    .'stock_before = v.stock_before::numeric, '
-                    .'stock_after = v.stock_after::numeric, '
-                    .'cost = v.cost::numeric, '
-                    .'unit_cost = v.unit_cost::numeric, '
-                    .'total_cost = v.total_cost::numeric, '
-                    .'pnl_effect_amount = v.pnl_effect_amount::numeric, '
-                    .'balance_value_after = v.balance_value_after::numeric '
-                    ."FROM (VALUES {$valuesSql}) AS v(id, stock_before, stock_after, cost, unit_cost, total_cost, pnl_effect_amount, balance_value_after) "
-                    .'WHERE m.id = v.id::uuid',
+                    "UPDATE {$table} AS t SET {$setSql} FROM (VALUES {$valuesSql}) AS v({$colList}) WHERE t.id = v.id::uuid",
                     $bindings
                 );
 
@@ -471,17 +496,11 @@ class InventoryLedgerReplayService
             }
 
             foreach ($chunk as $row) {
-                DB::table('inventory_movements')
-                    ->where('id', $row['id'])
-                    ->update([
-                        'stock_before' => $row['stock_before'],
-                        'stock_after' => $row['stock_after'],
-                        'cost' => $row['cost'],
-                        'unit_cost' => $row['unit_cost'],
-                        'total_cost' => $row['total_cost'],
-                        'pnl_effect_amount' => $row['pnl_effect_amount'],
-                        'balance_value_after' => $row['balance_value_after'],
-                    ]);
+                $payload = [];
+                foreach ($columns as $col) {
+                    $payload[$col] = $row[$col];
+                }
+                DB::table($table)->where('id', $row['id'])->update($payload);
             }
         }
     }
