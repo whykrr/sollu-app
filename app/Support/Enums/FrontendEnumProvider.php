@@ -17,6 +17,9 @@ use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Enums\InvoiceStatus;
+use App\Enums\LandedCostAllocationMethod;
+use App\Enums\LandedCostChargeType;
+use App\Enums\LandedCostStatus;
 use App\Enums\NotificationCategoryEnum;
 use App\Enums\NotificationScopeEnum;
 use App\Enums\NotificationTypeEnum;
@@ -42,8 +45,13 @@ use App\Enums\RoleEnum;
 use App\Enums\RoleTemplateEnum;
 use App\Enums\SalesChannelEnum;
 use App\Enums\SalesInvoiceTaxModeEnum;
+use App\Enums\SalesReturnDisposition;
+use App\Enums\SalesReturnRefundMethod;
+use App\Enums\SalesReturnStatus;
 use App\Enums\ShiftCashLogType;
 use App\Enums\ShiftStatus;
+use App\Enums\StockConsumptionCategory;
+use App\Enums\StockConsumptionStatus;
 use App\Enums\StockConversionAllocationMethod;
 use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
@@ -88,6 +96,9 @@ class FrontendEnumProvider
         GoodsReceiptStatus::class,
         InventoryAccountingImpact::class,
         InventoryMovementType::class,
+        LandedCostAllocationMethod::class,
+        LandedCostChargeType::class,
+        LandedCostStatus::class,
         NotificationCategoryEnum::class,
         NotificationScopeEnum::class,
         NotificationTypeEnum::class,
@@ -112,8 +123,13 @@ class FrontendEnumProvider
         RoleTemplateEnum::class,
         SalesChannelEnum::class,
         SalesInvoiceTaxModeEnum::class,
+        SalesReturnDisposition::class,
+        SalesReturnRefundMethod::class,
+        SalesReturnStatus::class,
         ShiftStatus::class,
         ShiftCashLogType::class,
+        StockConsumptionCategory::class,
+        StockConsumptionStatus::class,
         StockConversionAllocationMethod::class,
         StockConversionLineRole::class,
         StockConversionMode::class,

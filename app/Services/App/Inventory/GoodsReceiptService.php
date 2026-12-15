@@ -5,10 +5,12 @@ namespace App\Services\App\Inventory;
 use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryMovementType;
+use App\Enums\LandedCostStatus;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\PurchaseReturnStatus;
 use App\Models\Inventory\GoodsReceipt;
 use App\Models\Inventory\InventoryBalance;
+use App\Models\Inventory\LandedCostReceipt;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\User;
 use App\Services\App\Master\ActivityLogService;
@@ -211,6 +213,17 @@ class GoodsReceiptService
                         throw new \DomainException("Penerimaan barang ini memiliki riwayat retur aktif ({$pr->return_number}). Silakan batalkan (void) retur terlebih dahulu sebelum membatalkan penerimaan.");
                     }
                 }
+            }
+
+            // 1b. Validasi dependensi Landed Cost aktif (1 query index-backed)
+            $activeLandedCostNumber = LandedCostReceipt::query()
+                ->join('landed_costs', 'landed_cost_receipts.landed_cost_id', '=', 'landed_costs.id')
+                ->where('landed_cost_receipts.goods_receipt_id', $receipt->id)
+                ->whereIn('landed_costs.status', [LandedCostStatus::PendingApproval->value, LandedCostStatus::Approved->value])
+                ->value('landed_costs.landed_cost_number');
+
+            if ($activeLandedCostNumber) {
+                throw new \DomainException("Penerimaan barang ini masih terikat dokumen Biaya Tambahan Pembelian aktif ({$activeLandedCostNumber}). Batalkan (Void) dokumen tersebut terlebih dahulu.");
             }
 
             // 2. Validasi ketersediaan stok fisik & row locking di outlet (Anti-Negative Stock Guard)

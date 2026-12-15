@@ -3,9 +3,11 @@
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Http\Controllers\App\Inventory\InventoryMovementController;
+use App\Http\Controllers\App\Inventory\LandedCostController;
 use App\Http\Controllers\App\Inventory\OutletFreezeController;
 use App\Http\Controllers\App\Inventory\RawMaterialController;
 use App\Http\Controllers\App\Inventory\StockAdjustmentController;
+use App\Http\Controllers\App\Inventory\StockConsumptionController;
 use App\Http\Controllers\App\Inventory\StockController;
 use App\Http\Controllers\App\Inventory\StockConversionController;
 use App\Http\Controllers\App\Inventory\StockConversionTemplateController;
@@ -93,6 +95,47 @@ Route::prefix('inventories')->group(function () {
                 Route::get('purchases/receipts/{id}/pdf', [StockPurchasesController::class, 'receiptPdf'])->name('purchases.receipts.pdf');
                 Route::get('purchases/returns/{id}/pdf', [StockPurchasesController::class, 'returnPdf'])->name('purchases.returns.pdf');
             });
+
+            // Landed Costs (Biaya Tambahan Pembelian)
+            Route::prefix('landed-costs')
+                ->name('landed-costs.')
+                ->middleware('plan.feature:'.FeatureEnum::LANDED_COST->value)
+                ->group(function () {
+                    Route::get('/', [LandedCostController::class, 'index'])->name('index');
+                    Route::get('search-receipts', [LandedCostController::class, 'searchReceipts'])->name('search-receipts');
+                    Route::post('preview', [LandedCostController::class, 'previewAllocation'])->name('preview');
+                    Route::get('{landedCost}/pdf', [LandedCostController::class, 'exportPdf'])->name('export.pdf');
+                    Route::get('{landedCost}', [LandedCostController::class, 'show'])->name('show');
+                    Route::delete('{landedCost}', [LandedCostController::class, 'destroy'])->name('destroy');
+                    Route::post('{landedCost}/reject', [LandedCostController::class, 'reject'])->name('reject');
+
+                    Route::middleware(['stock.not.frozen'])->group(function () {
+                        Route::post('/', [LandedCostController::class, 'store'])->name('store');
+                        Route::put('{landedCost}', [LandedCostController::class, 'update'])->name('update');
+                        Route::post('{landedCost}/approve', [LandedCostController::class, 'approve'])->name('approve');
+                        Route::post('{landedCost}/void', [LandedCostController::class, 'void'])->name('void');
+                    });
+                });
+
+            // Internal Consumptions (Pemakaian Internal)
+            Route::prefix('consumptions')
+                ->name('consumptions.')
+                ->middleware('plan.feature:'.FeatureEnum::INTERNAL_CONSUMPTION->value)
+                ->group(function () {
+                    Route::get('/', [StockConsumptionController::class, 'index'])->name('index');
+                    Route::get('search-items', [StockConsumptionController::class, 'searchItems'])->name('search-items');
+                    Route::get('{consumption}/pdf', [StockConsumptionController::class, 'exportPdf'])->name('export.pdf');
+                    Route::get('{consumption}', [StockConsumptionController::class, 'show'])->name('show');
+                    Route::delete('{consumption}', [StockConsumptionController::class, 'destroy'])->name('destroy');
+                    Route::post('{consumption}/reject', [StockConsumptionController::class, 'reject'])->name('reject');
+
+                    Route::middleware(['stock.not.frozen'])->group(function () {
+                        Route::post('/', [StockConsumptionController::class, 'store'])->name('store');
+                        Route::put('{consumption}', [StockConsumptionController::class, 'update'])->name('update');
+                        Route::post('{consumption}/approve', [StockConsumptionController::class, 'approve'])->name('approve');
+                        Route::post('{consumption}/void', [StockConsumptionController::class, 'void'])->name('void');
+                    });
+                });
 
             // Stock Opnames
             Route::middleware('plan.feature:'.FeatureEnum::STOCK_OPNAME->value)->group(function () {

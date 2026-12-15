@@ -6,6 +6,7 @@ use App\Http\Controllers\App\Sales\ShiftController;
 use App\Http\Controllers\App\Transactions\CashCategoryController;
 use App\Http\Controllers\App\Transactions\CashFlowController;
 use App\Http\Controllers\App\Transactions\SalesInvoiceController;
+use App\Http\Controllers\App\Transactions\SalesReturnController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('transactions')->name('transactions.')->group(function () {
@@ -91,6 +92,56 @@ Route::prefix('transactions')->name('transactions.')->group(function () {
             Route::get('/{transaction}/payments/{payment}/pdf/receipt', [SalesInvoiceController::class, 'downloadPaymentReceiptPdf'])
                 ->middleware('permission:sales_invoice.view')
                 ->name('pdf.receipt');
+        });
+
+    // 2b. Retur Penjualan & Nota Kredit (Sales Return / Credit Note)
+    Route::prefix('sales-returns')
+        ->name('sales-returns.')
+        ->middleware(['plan.feature:'.FeatureEnum::SALES_RETURN->value])
+        ->group(function () {
+            Route::get('/', [SalesReturnController::class, 'index'])
+                ->middleware('permission:sales_return.view')
+                ->name('index');
+
+            Route::get('/search-transactions', [SalesReturnController::class, 'searchTransactions'])
+                ->middleware('permission:sales_return.create')
+                ->name('search-transactions');
+
+            Route::get('/transactions/{transaction}/preview', [SalesReturnController::class, 'transactionDetail'])
+                ->middleware('permission:sales_return.create')
+                ->name('transactions.preview');
+
+            Route::post('/', [SalesReturnController::class, 'store'])
+                ->middleware('permission:sales_return.create')
+                ->name('store');
+
+            Route::get('/{salesReturn}/pdf', [SalesReturnController::class, 'exportPdf'])
+                ->middleware('permission:sales_return.view')
+                ->name('export.pdf');
+
+            Route::get('/{salesReturn}', [SalesReturnController::class, 'show'])
+                ->middleware('permission:sales_return.view')
+                ->name('show');
+
+            Route::put('/{salesReturn}', [SalesReturnController::class, 'update'])
+                ->middleware('permission:sales_return.update')
+                ->name('update');
+
+            Route::delete('/{salesReturn}', [SalesReturnController::class, 'destroy'])
+                ->middleware('permission:sales_return.delete')
+                ->name('destroy');
+
+            Route::post('/{salesReturn}/approve', [SalesReturnController::class, 'approve'])
+                ->middleware('permission:sales_return.validate')
+                ->name('approve');
+
+            Route::post('/{salesReturn}/reject', [SalesReturnController::class, 'reject'])
+                ->middleware('permission:sales_return.validate')
+                ->name('reject');
+
+            Route::post('/{salesReturn}/void', [SalesReturnController::class, 'void'])
+                ->middleware('permission:sales_return.void')
+                ->name('void');
         });
 
     // 3. Shift Kasir

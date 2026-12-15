@@ -78,6 +78,19 @@ enum PermissionEnum: string
 
     /*
     |--------------------------------------------------------------------------
+    | Sales Return / Credit Note (Retur Penjualan)
+    |--------------------------------------------------------------------------
+    */
+
+    case SALES_RETURN_VIEW = 'sales_return.view';
+    case SALES_RETURN_CREATE = 'sales_return.create';
+    case SALES_RETURN_UPDATE = 'sales_return.update';
+    case SALES_RETURN_VALIDATE = 'sales_return.validate';
+    case SALES_RETURN_DELETE = 'sales_return.delete';
+    case SALES_RETURN_VOID = 'sales_return.void';
+
+    /*
+    |--------------------------------------------------------------------------
     | Cash Flow (Kas & Arus Kas)
     |--------------------------------------------------------------------------
     */
@@ -164,6 +177,12 @@ enum PermissionEnum: string
     case INVENTORY_OPENING_BALANCE_DELETE = 'inventory.opening_balance.delete';
     case INVENTORY_OPENING_BALANCE_LOCK = 'inventory.opening_balance.lock';
 
+    case INVENTORY_CONSUMPTION_VIEW = 'inventory.consumption.view';
+    case INVENTORY_CONSUMPTION_CREATE = 'inventory.consumption.create';
+    case INVENTORY_CONSUMPTION_UPDATE = 'inventory.consumption.update';
+    case INVENTORY_CONSUMPTION_VALIDATE = 'inventory.consumption.validate';
+    case INVENTORY_CONSUMPTION_DELETE = 'inventory.consumption.delete';
+
     /*
     |--------------------------------------------------------------------------
     | Supplier & Purchase
@@ -181,6 +200,12 @@ enum PermissionEnum: string
     case PURCHASE_UPDATE = 'purchase.update';
     case PURCHASE_VALIDATE = 'purchase.validate';
     case PURCHASE_DELETE = 'purchase.delete';
+
+    case PURCHASE_LANDED_COST_VIEW = 'purchase.landed_cost.view';
+    case PURCHASE_LANDED_COST_CREATE = 'purchase.landed_cost.create';
+    case PURCHASE_LANDED_COST_UPDATE = 'purchase.landed_cost.update';
+    case PURCHASE_LANDED_COST_VALIDATE = 'purchase.landed_cost.validate';
+    case PURCHASE_LANDED_COST_DELETE = 'purchase.landed_cost.delete';
 
     /*
     |--------------------------------------------------------------------------
@@ -284,6 +309,14 @@ enum PermissionEnum: string
             self::SALES_INVOICE_APPROVE => 'Akses Persetujuan Faktur Penjualan',
             self::SALES_INVOICE_VOID => 'Akses Membatalkan (Void) Faktur',
 
+            // Sales Return
+            self::SALES_RETURN_VIEW => 'Akses Melihat Retur Penjualan',
+            self::SALES_RETURN_CREATE => 'Akses Membuat Retur Penjualan',
+            self::SALES_RETURN_UPDATE => 'Akses Mengubah Draf Retur Penjualan',
+            self::SALES_RETURN_VALIDATE => 'Akses Persetujuan Retur Penjualan',
+            self::SALES_RETURN_DELETE => 'Akses Menghapus Draf Retur Penjualan',
+            self::SALES_RETURN_VOID => 'Akses Membatalkan (Void) Retur Penjualan',
+
             // Cash Flow
             self::CASH_FLOW_VIEW => 'Akses Melihat Kas & Arus Kas',
             self::CASH_FLOW_CREATE => 'Akses Mencatat Kas Masuk/Keluar',
@@ -366,6 +399,13 @@ enum PermissionEnum: string
             self::INVENTORY_OPENING_BALANCE_DELETE => 'Akses Menghapus/Void Saldo Awal & Migrasi',
             self::INVENTORY_OPENING_BALANCE_LOCK => 'Akses Kunci Saldo Awal & Reklasifikasi Migrasi',
 
+            // Inventory Internal Consumption
+            self::INVENTORY_CONSUMPTION_VIEW => 'Akses Melihat Pemakaian Internal',
+            self::INVENTORY_CONSUMPTION_CREATE => 'Akses Membuat Pemakaian Internal',
+            self::INVENTORY_CONSUMPTION_UPDATE => 'Akses Mengubah Draf Pemakaian Internal',
+            self::INVENTORY_CONSUMPTION_VALIDATE => 'Akses Validasi Pemakaian Internal',
+            self::INVENTORY_CONSUMPTION_DELETE => 'Akses Menghapus/Void Pemakaian Internal',
+
             // Supplier
             self::PURCHASE_SUPPLIER_VIEW => 'Akses Melihat Supplier',
             self::PURCHASE_SUPPLIER_CREATE => 'Akses Membuat Supplier',
@@ -379,6 +419,13 @@ enum PermissionEnum: string
             self::PURCHASE_UPDATE => 'Akses Memperbarui, Terima Barang & Retur Pembelian',
             self::PURCHASE_VALIDATE => 'Akses Validasi & Persetujuan Pembelian',
             self::PURCHASE_DELETE => 'Akses Menghapus/Membatalkan Pembelian',
+
+            // Landed Cost
+            self::PURCHASE_LANDED_COST_VIEW => 'Akses Melihat Biaya Tambahan Pembelian',
+            self::PURCHASE_LANDED_COST_CREATE => 'Akses Membuat Biaya Tambahan Pembelian',
+            self::PURCHASE_LANDED_COST_UPDATE => 'Akses Mengubah Draf Biaya Tambahan',
+            self::PURCHASE_LANDED_COST_VALIDATE => 'Akses Validasi Biaya Tambahan Pembelian',
+            self::PURCHASE_LANDED_COST_DELETE => 'Akses Menghapus/Void Biaya Tambahan Pembelian',
 
             // Promo
             self::PROMO_VIEW => 'Akses Melihat Promo',
@@ -437,6 +484,12 @@ enum PermissionEnum: string
             self::SALES_INVOICE_OVERRIDE_PRICE,
             self::SALES_INVOICE_APPROVE,
             self::SALES_INVOICE_VOID,
+            self::SALES_RETURN_VIEW,
+            self::SALES_RETURN_CREATE,
+            self::SALES_RETURN_UPDATE,
+            self::SALES_RETURN_VALIDATE,
+            self::SALES_RETURN_DELETE,
+            self::SALES_RETURN_VOID,
             self::CASH_FLOW_VIEW,
             self::CASH_FLOW_CREATE,
             self::CASH_FLOW_UPDATE,
@@ -497,6 +550,11 @@ enum PermissionEnum: string
             self::INVENTORY_OPENING_BALANCE_VALIDATE,
             self::INVENTORY_OPENING_BALANCE_DELETE,
             self::INVENTORY_OPENING_BALANCE_LOCK,
+            self::INVENTORY_CONSUMPTION_VIEW,
+            self::INVENTORY_CONSUMPTION_CREATE,
+            self::INVENTORY_CONSUMPTION_UPDATE,
+            self::INVENTORY_CONSUMPTION_VALIDATE,
+            self::INVENTORY_CONSUMPTION_DELETE,
             self::PURCHASE_SUPPLIER_VIEW,
             self::PURCHASE_SUPPLIER_CREATE,
             self::PURCHASE_SUPPLIER_UPDATE,
@@ -506,7 +564,12 @@ enum PermissionEnum: string
             self::PURCHASE_CREATE_DIRECT,
             self::PURCHASE_UPDATE,
             self::PURCHASE_VALIDATE,
-            self::PURCHASE_DELETE => 'inventory_and_supply',
+            self::PURCHASE_DELETE,
+            self::PURCHASE_LANDED_COST_VIEW,
+            self::PURCHASE_LANDED_COST_CREATE,
+            self::PURCHASE_LANDED_COST_UPDATE,
+            self::PURCHASE_LANDED_COST_VALIDATE,
+            self::PURCHASE_LANDED_COST_DELETE => 'inventory_and_supply',
 
             self::PROMO_VIEW,
             self::PROMO_CREATE,

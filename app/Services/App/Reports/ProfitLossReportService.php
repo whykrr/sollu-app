@@ -230,13 +230,14 @@ class ProfitLossReportService
         $queries = $this->queries();
         $txMetrics = $queries->queryPeriodTransactionMetrics($businessId, $outletIds, $prevStartDate, $endDate, $startDate, $channel);
         $cogsMetrics = $queries->queryPeriodCogsMetrics($businessId, $outletIds, $prevStartDate, $endDate, $startDate, $channel);
+        $returnMetrics = $queries->queryPeriodSalesReturnMetrics($businessId, $outletIds, $prevStartDate, $endDate, $startDate, $channel);
         $invMetrics = $queries->queryPeriodInventoryLossMetrics($businessId, $outletIds, $prevStartDate, $endDate, $startDate);
         $cashMetrics = $includeCashFlow
             ? $queries->queryPeriodCashFlowMetrics($businessId, $outletIds, $prevStartDate, $endDate, $startDate)
             : ['now' => ['cash_out' => [], 'cash_in' => []], 'prev' => ['cash_out' => [], 'cash_in' => []]];
 
-        $now = $this->computePeriodFigures($txMetrics['now'], $cogsMetrics['now'], $invMetrics['now'], $cashMetrics['now']);
-        $prev = $this->computePeriodFigures($txMetrics['prev'], $cogsMetrics['prev'], $invMetrics['prev'], $cashMetrics['prev']);
+        $now = $this->computePeriodFigures($txMetrics['now'], $cogsMetrics['now'], $invMetrics['now'], $cashMetrics['now'], $returnMetrics['now']);
+        $prev = $this->computePeriodFigures($txMetrics['prev'], $cogsMetrics['prev'], $invMetrics['prev'], $cashMetrics['prev'], $returnMetrics['prev']);
 
         $baseRevenue = $now['total_operating_revenue'];
         $makeRow = fn (
@@ -261,6 +262,7 @@ class ProfitLossReportService
         $revenueRows = [
             $makeRow('gross_sales', 'Penjualan Kotor (Gross Sales)', 'item', $now['gross_sales'], $prev['gross_sales'], 1),
             $makeRow('total_discounts', 'Diskon Penjualan', 'deduction', $now['total_discounts'], $prev['total_discounts'], 1),
+            $makeRow('sales_returns', 'Retur Penjualan (Nota Kredit)', 'deduction', $now['sales_returns'], $prev['sales_returns'], 1),
         ];
 
         if ($now['inclusive_tax_adjustment'] > 0.01 || $prev['inclusive_tax_adjustment'] > 0.01) {
@@ -280,12 +282,18 @@ class ProfitLossReportService
         $revenueRows[] = $makeRow('total_operating_revenue', 'Total Pendapatan Usaha', 'total', $now['total_operating_revenue'], $prev['total_operating_revenue'], 0);
 
         $cogsRows = [
-            $makeRow('total_cogs', 'Harga Pokok Penjualan (HPP)', 'deduction', $now['total_cogs'], $prev['total_cogs'], 1),
-            $makeRow('gross_profit', 'Laba Kotor (Gross Profit)', 'subtotal', $now['gross_profit'], $prev['gross_profit'], 0),
+            $makeRow('total_cogs', 'Harga Pokok Penjualan (HPP)', 'deduction', $now['gross_cogs'], $prev['gross_cogs'], 1),
         ];
+        if ($now['cogs_return_reversal'] > 0.0001 || $prev['cogs_return_reversal'] > 0.0001) {
+            $cogsRows[] = $makeRow('cogs_return_reversal', 'Pembalikan HPP Retur Penjualan', 'addition', $now['cogs_return_reversal'], $prev['cogs_return_reversal'], 1);
+        }
+        $cogsRows[] = $makeRow('landed_cost_variance', 'Penyesuaian HPP — Varians Biaya Tambahan', 'deduction', $now['landed_cost_variance'], $prev['landed_cost_variance'], 1);
+        $cogsRows[] = $makeRow('gross_profit', 'Laba Kotor (Gross Profit)', 'subtotal', $now['gross_profit'], $prev['gross_profit'], 0);
 
         $opexRows = [
             $makeRow('waste_cost', 'Beban Barang Rusak / Penyesuaian Stok', 'item', $now['waste_cost'], $prev['waste_cost'], 1),
+            $makeRow('internal_consumption_cost', 'Beban Pemakaian Internal', 'item', $now['internal_consumption_cost'], $prev['internal_consumption_cost'], 1),
+            $makeRow('sales_return_scrap_cost', 'Beban Barang Retur Rusak / Scrap', 'item', $now['sales_return_scrap_cost'], $prev['sales_return_scrap_cost'], 1),
             $makeRow('opname_deficit_cost', 'Selisih Kurang Stock Opname', 'item', $now['opname_deficit_cost'], $prev['opname_deficit_cost'], 1),
             $makeRow('opname_surplus_cost', 'Pemulihan / Surplus Stock Opname', 'deduction', $now['opname_surplus_cost'], $prev['opname_surplus_cost'], 1),
             $makeRow('transit_loss_cost', 'Beban Susut / Hilang Transit Transfer', 'item', $now['transit_loss_cost'], $prev['transit_loss_cost'], 1),
@@ -362,28 +370,35 @@ class ProfitLossReportService
      * @param  array{cash_out: array<string, array{key: string, name: string, sort_order: int, amount: float}>, cash_in: array<string, array{key: string, name: string, sort_order: int, amount: float}>}  $cash
      * @return array<string, float|int>
      */
-    protected function computePeriodFigures(array $tx, array $cogs, array $inv, array $cash): array
+    protected function computePeriodFigures(array $tx, array $cogs, array $inv, array $cash, array $returns = []): array
     {
         $grossSales = (float) ($tx['gross_sales'] ?? 0.0);
         $totalDiscounts = (float) ($tx['total_discounts'] ?? 0.0);
-        $netSales = (float) ($tx['net_sales'] ?? 0.0);
-        $inclusiveTaxAdjustment = max(0.0, ($grossSales - $totalDiscounts) - $netSales);
+        $rawNetSales = (float) ($tx['net_sales'] ?? 0.0);
+        $inclusiveTaxAdjustment = max(0.0, ($grossSales - $totalDiscounts) - $rawNetSales);
+        $salesReturns = max(0.0, (float) ($returns['sales_returns_net'] ?? 0.0));
+        $netSales = max(0.0, $rawNetSales - $salesReturns);
 
         $totalServiceCharge = (float) ($tx['total_service_charge'] ?? 0.0);
         $totalShippingFee = (float) ($tx['total_shipping_fee'] ?? 0.0);
         $otherOperatingRevenue = $totalServiceCharge + $totalShippingFee;
         $totalOperatingRevenue = $netSales + $otherOperatingRevenue;
 
-        $totalCogs = (float) ($cogs['total_cogs'] ?? 0.0);
+        $grossCogs = (float) ($cogs['total_cogs'] ?? 0.0);
+        $cogsReturnReversal = max(0.0, (float) ($returns['sales_returns_cogs_reversed'] ?? 0.0));
+        $landedCostVariance = (float) ($inv['landed_cost_variance'] ?? 0.0);
+        $totalCogs = $grossCogs - $cogsReturnReversal + $landedCostVariance;
         $grossProfit = $totalOperatingRevenue - $totalCogs;
         $grossMargin = $totalOperatingRevenue > 0 ? round(($grossProfit / $totalOperatingRevenue) * 100, 2) : 0.0;
 
         $wasteCost = (float) ($inv['waste_cost'] ?? 0.0);
+        $internalConsumptionCost = (float) ($inv['internal_consumption_cost'] ?? 0.0);
+        $salesReturnScrapCost = (float) ($inv['sales_return_scrap_cost'] ?? 0.0);
         $opnameDeficitCost = (float) ($inv['opname_deficit_cost'] ?? 0.0);
         $opnameSurplusCost = (float) ($inv['opname_surplus_cost'] ?? 0.0);
         $transitLossCost = (float) ($inv['transit_loss_cost'] ?? 0.0);
         $openingEquityAdjustment = (float) ($inv['opening_equity_adjustment'] ?? 0.0);
-        $netInventoryLoss = ($wasteCost + $opnameDeficitCost + $transitLossCost) - $opnameSurplusCost;
+        $netInventoryLoss = ($wasteCost + $internalConsumptionCost + $salesReturnScrapCost + $opnameDeficitCost + $transitLossCost) - $opnameSurplusCost;
 
         $totalCashExpenses = (float) array_sum(array_column($cash['cash_out'], 'amount'));
         $totalOperatingExpenses = $netInventoryLoss + $totalCashExpenses;
@@ -398,6 +413,8 @@ class ProfitLossReportService
         return [
             'gross_sales' => $grossSales,
             'total_discounts' => $totalDiscounts,
+            'sales_returns' => $salesReturns,
+            'sales_returns_count' => (int) ($returns['sales_returns_count'] ?? 0),
             'inclusive_tax_adjustment' => $inclusiveTaxAdjustment,
             'net_sales' => $netSales,
             'total_service_charge' => $totalServiceCharge,
@@ -407,10 +424,15 @@ class ProfitLossReportService
             'total_tax' => (float) ($tx['total_tax'] ?? 0.0),
             'transaction_count' => (int) ($tx['transaction_count'] ?? 0),
             'total_items_sold' => (float) ($cogs['total_items_sold'] ?? 0.0),
+            'gross_cogs' => $grossCogs,
             'total_cogs' => $totalCogs,
+            'cogs_return_reversal' => $cogsReturnReversal,
+            'landed_cost_variance' => $landedCostVariance,
             'gross_profit' => $grossProfit,
             'gross_profit_margin_pct' => $grossMargin,
             'waste_cost' => $wasteCost,
+            'internal_consumption_cost' => $internalConsumptionCost,
+            'sales_return_scrap_cost' => $salesReturnScrapCost,
             'opname_deficit_cost' => $opnameDeficitCost,
             'opname_surplus_cost' => $opnameSurplusCost,
             'transit_loss_cost' => $transitLossCost,

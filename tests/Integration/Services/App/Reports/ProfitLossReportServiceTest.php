@@ -398,7 +398,7 @@ class ProfitLossReportServiceTest extends TestCase
         $queries = DB::getQueryLog();
         DB::disableQueryLog();
 
-        // Statement tab runs strictly 4 O(1) aggregate queries (transactions, items, inventory_movements, cash_transactions)
-        $this->assertCount(4, $queries);
+        // Statement tab runs strictly 5 O(1) aggregate queries (transactions, items, sales_returns, inventory_movements, cash_transactions)
+        $this->assertCount(5, $queries);
     }
 }

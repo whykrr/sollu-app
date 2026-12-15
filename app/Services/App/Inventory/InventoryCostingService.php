@@ -301,6 +301,7 @@ class InventoryCostingService
         ?User $user = null,
         ?InventoryBalance $preloadedBalance = null,
         bool $updateLastCost = false,
+        ?InventoryMovementType $movementType = null,
     ): InventoryMovement {
         if ($newAverageCost < 0) {
             throw new \InvalidArgumentException('HPP baru tidak boleh bernilai negatif.');
@@ -316,7 +317,8 @@ class InventoryCostingService
             $description,
             $user,
             $preloadedBalance,
-            $updateLastCost
+            $updateLastCost,
+            $movementType
         ) {
             $balance = $this->resolveLockedBalance($business, $outlet, $item, $newAverageCost, $preloadedBalance);
 
@@ -333,6 +335,7 @@ class InventoryCostingService
             $balance->total_value = $newTotalValue;
             $balance->save();
 
+            $resolvedType = $movementType ?? InventoryMovementType::CostRevaluation;
             $pnlEffect = $accountingImpact === InventoryAccountingImpact::OperatingPnl
                 ? -$valueDelta // Penurunan nilai aset menambah beban (+), kenaikan mengurangi beban (-)
                 : 0.0;
@@ -341,7 +344,7 @@ class InventoryCostingService
                 'business_id' => $business->id,
                 'outlet_id' => $outlet->id,
                 'inventory_item_id' => $item->id,
-                'movement_type' => InventoryMovementType::CostRevaluation,
+                'movement_type' => $resolvedType,
                 'accounting_impact' => $accountingImpact,
                 'qty_change' => 0.0,
                 'stock_before' => $currentStock,
@@ -353,11 +356,67 @@ class InventoryCostingService
                 'balance_value_after' => $newTotalValue,
                 'reference_id' => $reference?->id,
                 'reference_type' => $reference ? get_class($reference) : null,
-                'description' => $description ?? ('Revaluasi HPP '.$item->name.' ('.$oldAvgCost.' -> '.$newAverageCost.')'),
+                'description' => $description ?? ($resolvedType->label().' '.$item->name.' ('.$oldAvgCost.' -> '.$newAverageCost.')'),
                 'created_by' => $user?->id,
                 'created_at' => now(),
             ]);
         });
+    }
+
+    /**
+     * Catat mutasi non-fisik berdampak Laba Rugi (qty_change = 0) seperti Susut Transit,
+     * Retur Penjualan Rusak (Scrap), atau Varians HPP Biaya Tambahan (Landed Cost Variance).
+     * Menjaga invarian SUM(qty_change) == InventoryBalance.current_stock.
+     */
+    public function recordNonPhysicalPnlMovement(
+        Business $business,
+        Outlet $outlet,
+        InventoryItem $item,
+        float $amount,
+        InventoryMovementType $movementType,
+        float $referenceQty = 0.0,
+        float $unitCost = 0.0,
+        ?Model $reference = null,
+        ?string $description = null,
+        ?User $user = null,
+        bool $isReversal = false,
+        ?InventoryBalance $preloadedBalance = null,
+    ): InventoryMovement {
+        if ($amount < 0) {
+            throw new \InvalidArgumentException('Nominal dampak Laba Rugi tidak boleh negatif.');
+        }
+
+        $balance = $preloadedBalance ?? InventoryBalance::query()
+            ->where('outlet_id', $outlet->id)
+            ->where('inventory_item_id', $item->id)
+            ->first();
+        $currentStock = (float) ($balance?->current_stock ?? 0.0);
+        $currentValue = (float) ($balance?->total_value ?? 0.0);
+        $signedAmount = $isReversal ? -$amount : $amount;
+        $resolvedUnitCost = $unitCost > 0
+            ? $unitCost
+            : ($referenceQty > 0 ? ($amount / $referenceQty) : (float) ($balance?->average_cost ?? 0.0));
+
+        return InventoryMovement::create([
+            'business_id' => $business->id,
+            'outlet_id' => $outlet->id,
+            'inventory_item_id' => $item->id,
+            'movement_type' => $movementType,
+            'accounting_impact' => InventoryAccountingImpact::OperatingPnl,
+            'qty_change' => 0.0,
+            'stock_before' => $currentStock,
+            'stock_after' => $currentStock,
+            'cost' => $resolvedUnitCost,
+            'unit_cost' => $resolvedUnitCost,
+            'total_cost' => $signedAmount,
+            'pnl_effect_amount' => $signedAmount,
+            'balance_value_after' => $currentValue,
+            'reference_id' => $reference?->id,
+            'reference_type' => $reference ? get_class($reference) : null,
+            'description' => $description ?? ($isReversal ? 'Pembalikan '.$movementType->label() : $movementType->label()),
+            'created_by' => $user?->id,
+            'created_at' => now(),
+        ]);
     }
 
     /**

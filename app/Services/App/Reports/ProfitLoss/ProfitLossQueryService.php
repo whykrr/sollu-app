@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\App\Reports\ProfitLoss;
 
+use App\Enums\CashFlowSourceEnum;
 use App\Enums\CashFlowStatusEnum;
 use App\Enums\CashFlowTypeEnum;
 use App\Enums\InventoryAccountingImpact;
+use App\Enums\SalesReturnStatus;
 use App\Enums\TransactionStatus;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
@@ -123,6 +125,57 @@ class ProfitLossQueryService
     }
 
     /**
+     * Single-pass conditional aggregation on approved sales_returns (backed by idx_sales_ret_pnl).
+     *
+     * @param  array<string>  $outletIds
+     * @return array{now: array<string, float|int>, prev: array<string, float|int>}
+     */
+    public function queryPeriodSalesReturnMetrics(
+        string $businessId,
+        array $outletIds,
+        Carbon $windowStart,
+        Carbon $windowEnd,
+        Carbon $currentStart,
+        string $channel
+    ): array {
+        $currentStartStr = $currentStart->toDateTimeString();
+
+        $rows = DB::table('sales_returns')
+            ->where('sales_returns.business_id', $businessId)
+            ->when(! empty($outletIds), fn (Builder $q) => $q->whereIn('sales_returns.outlet_id', $outletIds))
+            ->when($channel !== '', fn (Builder $q) => $q->where('sales_returns.channel', $channel))
+            ->where('sales_returns.status', SalesReturnStatus::Approved->value)
+            ->whereBetween('sales_returns.return_date', [$windowStart->toDateTimeString(), $windowEnd->toDateTimeString()])
+            ->selectRaw(
+                "CASE WHEN sales_returns.return_date >= ? THEN 'now' ELSE 'prev' END as period_bucket, ".
+                'COALESCE(SUM(COALESCE(sales_returns.subtotal_returned, 0) - COALESCE(sales_returns.discount_returned, 0)), 0) as sales_returns_net, '.
+                'COALESCE(SUM(COALESCE(sales_returns.total_cogs_reversed, 0)), 0) as sales_returns_cogs_reversed, '.
+                'COUNT(sales_returns.id) as sales_returns_count',
+                [$currentStartStr]
+            )
+            ->groupBy('period_bucket')
+            ->get();
+
+        $empty = [
+            'sales_returns_net' => 0.0,
+            'sales_returns_cogs_reversed' => 0.0,
+            'sales_returns_count' => 0,
+        ];
+        $result = ['now' => $empty, 'prev' => $empty];
+
+        foreach ($rows as $row) {
+            $bucket = $row->period_bucket === 'prev' ? 'prev' : 'now';
+            $result[$bucket] = [
+                'sales_returns_net' => max(0.0, (float) $row->sales_returns_net),
+                'sales_returns_cogs_reversed' => max(0.0, (float) $row->sales_returns_cogs_reversed),
+                'sales_returns_count' => (int) $row->sales_returns_count,
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
      * Single-pass conditional aggregation on inventory_movements for Operating P&L loss/recovery
      * and non-P&L Opening Equity memo figures (backed by idx_inv_mov_pnl_agg).
      *
@@ -148,12 +201,18 @@ class ProfitLossQueryService
             ->selectRaw(
                 "CASE WHEN inventory_movements.created_at >= ? THEN 'now' ELSE 'prev' END as period_bucket, ".
                 "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type IN ('waste', 'adjustment_out', 'adjustment_in', 'adjustment_void_in', 'adjustment_void_out') THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as waste_cost, ".
+                "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type IN ('internal_consumption', 'internal_consumption_void') THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as internal_consumption_cost, ".
+                "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type = 'sales_return_scrap' THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as sales_return_scrap_cost, ".
+                "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type = 'landed_cost_variance' THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as landed_cost_variance, ".
                 "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type IN ('opname_deficit', 'opname_void_deficit') THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as opname_deficit_cost, ".
                 "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type IN ('opname_surplus', 'opname_void_surplus') THEN -COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as opname_surplus_cost, ".
                 "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? AND inventory_movements.movement_type = 'transit_loss' THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as transit_loss_cost, ".
                 "COALESCE(SUM(CASE WHEN inventory_movements.accounting_impact = ? THEN (CASE WHEN inventory_movements.movement_type = 'cost_revaluation' THEN COALESCE(inventory_movements.total_cost, 0) WHEN inventory_movements.qty_change >= 0 THEN COALESCE(inventory_movements.total_cost, 0) ELSE -COALESCE(inventory_movements.total_cost, 0) END) ELSE 0 END), 0) as opening_equity_adjustment",
                 [
                     $currentStartStr,
+                    $operatingPnl,
+                    $operatingPnl,
+                    $operatingPnl,
                     $operatingPnl,
                     $operatingPnl,
                     $operatingPnl,
@@ -166,6 +225,9 @@ class ProfitLossQueryService
 
         $empty = [
             'waste_cost' => 0.0,
+            'internal_consumption_cost' => 0.0,
+            'sales_return_scrap_cost' => 0.0,
+            'landed_cost_variance' => 0.0,
             'opname_deficit_cost' => 0.0,
             'opname_surplus_cost' => 0.0,
             'transit_loss_cost' => 0.0,
@@ -177,6 +239,9 @@ class ProfitLossQueryService
             $bucket = $row->period_bucket === 'prev' ? 'prev' : 'now';
             $result[$bucket] = [
                 'waste_cost' => (float) $row->waste_cost,
+                'internal_consumption_cost' => (float) $row->internal_consumption_cost,
+                'sales_return_scrap_cost' => (float) $row->sales_return_scrap_cost,
+                'landed_cost_variance' => (float) $row->landed_cost_variance,
                 'opname_deficit_cost' => (float) $row->opname_deficit_cost,
                 'opname_surplus_cost' => (float) $row->opname_surplus_cost,
                 'transit_loss_cost' => (float) $row->transit_loss_cost,
@@ -209,6 +274,7 @@ class ProfitLossQueryService
             ->where('cash_transactions.status', CashFlowStatusEnum::Posted->value)
             ->whereBetween('cash_transactions.transaction_date', [$windowStart->toDateTimeString(), $windowEnd->toDateTimeString()])
             ->whereRaw("UPPER(COALESCE(cash_categories.code, '')) != 'CAPITAL'")
+            ->whereRaw("COALESCE(cash_transactions.source, '') != ?", [CashFlowSourceEnum::SalesReturn->value])
             ->selectRaw(
                 "CASE WHEN cash_transactions.transaction_date >= ? THEN 'now' ELSE 'prev' END as period_bucket, ".
                 'cash_transactions.type, '.
@@ -264,6 +330,7 @@ class ProfitLossQueryService
         $isPgsql = $driver === 'pgsql';
 
         $txDateExpr = $this->dateGroupExpression($driver, 'transactions.transaction_date');
+        $returnDateExpr = $this->dateGroupExpression($driver, 'sales_returns.return_date');
         $moveDateExpr = $this->dateGroupExpression($driver, 'inventory_movements.created_at');
         $cashDateExpr = $this->dateGroupExpression($driver, 'cash_transactions.transaction_date');
 
@@ -294,11 +361,27 @@ class ProfitLossQueryService
             ->whereBetween('inventory_movements.created_at', [$startDate->toDateTimeString(), $endDate->toDateTimeString()])
             ->selectRaw(
                 "{$moveDateExpr} as move_date, ".
-                'COALESCE(SUM(COALESCE(inventory_movements.pnl_effect_amount, 0)), 0) as net_inv_loss'
+                "COALESCE(SUM(CASE WHEN inventory_movements.movement_type = 'landed_cost_variance' THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as landed_cost_variance, ".
+                "COALESCE(SUM(CASE WHEN inventory_movements.movement_type != 'landed_cost_variance' THEN COALESCE(inventory_movements.pnl_effect_amount, 0) ELSE 0 END), 0) as net_inv_loss"
             )
             ->groupByRaw($moveDateExpr)
             ->get()
             ->keyBy('move_date');
+
+        $dailyReturns = DB::table('sales_returns')
+            ->where('sales_returns.business_id', $businessId)
+            ->when(! empty($outletIds), fn (Builder $q) => $q->whereIn('sales_returns.outlet_id', $outletIds))
+            ->when($channel !== '', fn (Builder $q) => $q->where('sales_returns.channel', $channel))
+            ->where('sales_returns.status', SalesReturnStatus::Approved->value)
+            ->whereBetween('sales_returns.return_date', [$startDate->toDateTimeString(), $endDate->toDateTimeString()])
+            ->selectRaw(
+                "{$returnDateExpr} as return_date, ".
+                'COALESCE(SUM(COALESCE(sales_returns.subtotal_returned, 0) - COALESCE(sales_returns.discount_returned, 0)), 0) as sales_returns_net, '.
+                'COALESCE(SUM(COALESCE(sales_returns.total_cogs_reversed, 0)), 0) as sales_returns_cogs_reversed'
+            )
+            ->groupByRaw($returnDateExpr)
+            ->get()
+            ->keyBy('return_date');
 
         $dailyCash = collect();
         if ($includeCashFlow) {
@@ -309,6 +392,7 @@ class ProfitLossQueryService
                 ->where('cash_transactions.status', CashFlowStatusEnum::Posted->value)
                 ->whereBetween('cash_transactions.transaction_date', [$startDate->toDateTimeString(), $endDate->toDateTimeString()])
                 ->whereRaw("UPPER(COALESCE(cash_categories.code, '')) != 'CAPITAL'")
+                ->whereRaw("COALESCE(cash_transactions.source, '') != ?", [CashFlowSourceEnum::SalesReturn->value])
                 ->selectRaw(
                     "{$cashDateExpr} as cash_date, ".
                     'COALESCE(SUM(CASE WHEN cash_transactions.type = ? THEN COALESCE(cash_transactions.amount, 0) ELSE 0 END), 0) as cash_expenses, '.
@@ -322,19 +406,25 @@ class ProfitLossQueryService
 
         $allDates = $dailySales->keys()
             ->merge($dailyCogs->keys())
+            ->merge($dailyReturns->keys())
             ->merge($dailyLosses->keys())
             ->merge($dailyCash->keys())
             ->unique();
 
-        $rows = $allDates->map(function ($date) use ($dailySales, $dailyCogs, $dailyLosses, $dailyCash): array {
+        $rows = $allDates->map(function ($date) use ($dailySales, $dailyCogs, $dailyReturns, $dailyLosses, $dailyCash): array {
             $sale = $dailySales[$date] ?? null;
             $cogs = $dailyCogs[$date] ?? null;
+            $ret = $dailyReturns[$date] ?? null;
             $loss = $dailyLosses[$date] ?? null;
             $cash = $dailyCash[$date] ?? null;
 
-            $netSales = max(0.0, (float) ($sale?->net_sales ?? 0.0));
+            $returnsNet = max(0.0, (float) ($ret?->sales_returns_net ?? 0.0));
+            $returnsCogs = max(0.0, (float) ($ret?->sales_returns_cogs_reversed ?? 0.0));
+            $landedVar = (float) ($loss?->landed_cost_variance ?? 0.0);
+
+            $netSales = max(0.0, (float) ($sale?->net_sales ?? 0.0) - $returnsNet);
             $opRev = $netSales + (float) ($sale?->other_operating_revenue ?? 0.0);
-            $cogsAmount = (float) ($cogs?->cogs_amount ?? 0.0);
+            $cogsAmount = (float) ($cogs?->cogs_amount ?? 0.0) - $returnsCogs + $landedVar;
             $grossProfit = $opRev - $cogsAmount;
             $grossMargin = $opRev > 0 ? round(($grossProfit / $opRev) * 100, 2) : 0.0;
 

@@ -54,7 +54,7 @@
             </template>
 
             <template #outlet_distribution="{ item }">
-                <div class="flex flex-wrap items-center gap-1">
+                <div class="flex flex-row items-center gap-1">
                     <span
                         class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-neutral-100 text-neutral-700 border border-neutral-200/70 whitespace-nowrap"
                     >
@@ -237,7 +237,7 @@ const headers = computed(() => {
     if (props.isMultiOutletMode) {
         base.push(
             {
-                label: 'Sebaran Cabang',
+                label: 'Sebaran Lokasi',
                 field: 'outlet_count',
                 slot: 'outlet_distribution',
                 sortable: false,

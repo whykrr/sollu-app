@@ -277,7 +277,18 @@
 
         <!-- Teleport Actions to Footer -->
         <Teleport v-if="isMounted" to="#popUpFooter">
-            <div class="flex items-center justify-end w-full">
+            <div class="flex items-center justify-end gap-2 w-full">
+                <button
+                    v-if="transaction.status === 'completed'"
+                    v-feature.hide="$enums.FeatureEnum.SALES_RETURN"
+                    v-can="$enums.PermissionEnum.SALES_RETURN_CREATE"
+                    type="button"
+                    class="btn btn-outline-primary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    @click="openSalesReturn"
+                >
+                    <FontAwesomeIcon :icon="faRotateLeft" class="text-[11px]" />
+                    <span>Buat Retur Penjualan</span>
+                </button>
                 <button
                     type="button"
                     class="btn btn-outline-secondary btn-sm h-[30px]"
@@ -298,7 +309,10 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { router } from '@inertiajs/vue3'
 import axios from 'axios'
+import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import { faRotateLeft } from '@fortawesome/free-solid-svg-icons'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification.js'
@@ -345,6 +359,13 @@ const fetchDetail = async () => {
         })
         popUpStore.close()
     }
+}
+
+const openSalesReturn = () => {
+    const id = transaction.value?.id
+    if (!id) return
+    popUpStore.close()
+    router.visit(route('transactions.sales-returns.index', { transaction_id: id }))
 }
 
 onMounted(() => {

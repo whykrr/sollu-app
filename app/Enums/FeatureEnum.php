@@ -15,6 +15,7 @@ enum FeatureEnum: string
     case CASH_DRAWER = 'cash_drawer';
     case SPLIT_PAYMENT = 'split_payment';
     case SALES_INVOICE = 'sales_invoice';
+    case SALES_RETURN = 'sales_return';
     case CASH_FLOW = 'cash_flow';
 
     /*
@@ -40,11 +41,13 @@ enum FeatureEnum: string
     case RAW_MATERIALS = 'raw_materials';
     case STOCK_MOVEMENTS = 'stock_movements';
     case STOCK_ADJUSTMENTS = 'stock_adjustments';
+    case INTERNAL_CONSUMPTION = 'internal_consumption';
     case STOCK_OPNAME = 'stock_opname';
     case STOCK_TRANSFERS = 'stock_transfers';
     case STOCK_CONVERSIONS = 'stock_conversions';
     case PURCHASE_SUPPLIER = 'purchase_supplier';
     case PURCHASE_ORDER = 'purchase_order';
+    case LANDED_COST = 'landed_cost';
 
     /*
     |--------------------------------------------------------------------------

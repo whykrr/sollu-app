@@ -8,13 +8,16 @@ use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\SalesChannelEnum;
 use App\Models\Inventory\GoodsReceipt;
+use App\Models\Inventory\LandedCost;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\Inventory\PurchaseReturn;
 use App\Models\Inventory\StockAdjustment;
+use App\Models\Inventory\StockConsumption;
 use App\Models\Inventory\StockConversion;
 use App\Models\Inventory\StockOpeningBalance;
 use App\Models\Inventory\StockOpname;
 use App\Models\Inventory\StockTransfer;
+use App\Models\Sales\SalesReturn;
 use App\Models\Sales\Transaction;
 use App\Models\User;
 use Illuminate\Support\Collection;
@@ -96,6 +99,12 @@ class MovementReferenceResolver
                 && $user->can(PermissionEnum::INVENTORY_CONVERSION_VIEW->value),
             StockOpeningBalance::class => $hasFeature(FeatureEnum::INVENTORY_MANAGEMENT)
                 && $user->can(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value),
+            StockConsumption::class => $hasFeature(FeatureEnum::INTERNAL_CONSUMPTION)
+                && $user->can(PermissionEnum::INVENTORY_CONSUMPTION_VIEW->value),
+            LandedCost::class => $hasFeature(FeatureEnum::LANDED_COST)
+                && $user->can(PermissionEnum::PURCHASE_LANDED_COST_VIEW->value),
+            SalesReturn::class => $hasFeature(FeatureEnum::SALES_RETURN)
+                && $user->can(PermissionEnum::SALES_RETURN_VIEW->value),
             'purchase' => $hasFeature(FeatureEnum::PURCHASE_ORDER)
                 && $user->can(PermissionEnum::PURCHASE_VIEW->value),
             'sales_invoice' => $hasFeature(FeatureEnum::SALES_INVOICE)
@@ -146,6 +155,27 @@ class MovementReferenceResolver
                 ->where('business_id', $businessId)
                 ->whereIn('id', $ids)
                 ->get(['id', 'document_number'])
+                ->keyBy('id')
+                ->all(),
+
+            StockConsumption::class => DB::table('stock_consumptions')
+                ->where('business_id', $businessId)
+                ->whereIn('id', $ids)
+                ->get(['id', 'consumption_number'])
+                ->keyBy('id')
+                ->all(),
+
+            LandedCost::class => DB::table('landed_costs')
+                ->where('business_id', $businessId)
+                ->whereIn('id', $ids)
+                ->get(['id', 'landed_cost_number'])
+                ->keyBy('id')
+                ->all(),
+
+            SalesReturn::class => DB::table('sales_returns')
+                ->where('business_id', $businessId)
+                ->whereIn('id', $ids)
+                ->get(['id', 'return_number'])
                 ->keyBy('id')
                 ->all(),
 
@@ -233,6 +263,30 @@ class MovementReferenceResolver
                 'type_label' => 'Saldo Awal & Migrasi',
                 'url' => $record && ($accessCache[StockOpeningBalance::class] ?? false)
                     ? route('inventory.opening-balances.index', ['open' => $record->id], false)
+                    : null,
+            ],
+
+            StockConsumption::class => [
+                'label' => $record?->consumption_number,
+                'type_label' => 'Pemakaian Internal',
+                'url' => $record && ($accessCache[StockConsumption::class] ?? false)
+                    ? route('inventory.consumptions.index', ['open' => $record->id], false)
+                    : null,
+            ],
+
+            LandedCost::class => [
+                'label' => $record?->landed_cost_number,
+                'type_label' => 'Biaya Tambahan Pembelian',
+                'url' => $record && ($accessCache[LandedCost::class] ?? false)
+                    ? route('inventory.landed-costs.index', ['open' => $record->id], false)
+                    : null,
+            ],
+
+            SalesReturn::class => [
+                'label' => $record?->return_number,
+                'type_label' => 'Retur Penjualan',
+                'url' => $record && ($accessCache[SalesReturn::class] ?? false)
+                    ? route('transactions.sales-returns.index', ['open' => $record->id], false)
                     : null,
             ],
 

@@ -40,7 +40,9 @@ class CreateCashTransactionService
         array $data,
         User $actor,
         ?UploadedFile $attachment = null,
-        bool $loadRelations = true
+        bool $loadRelations = true,
+        CashFlowSourceEnum $source = CashFlowSourceEnum::Manual,
+        bool $autoPostFromSystem = false,
     ): CashTransaction {
         $outlet = Outlet::where('business_id', $actor->business_id)
             ->select(['id', 'business_id', 'name', 'slug', 'is_stock_frozen'])
@@ -81,7 +83,7 @@ class CreateCashTransactionService
             && ($attachmentThreshold <= 0 || $amount >= $attachmentThreshold);
 
         $action = (string) ($data['action'] ?? 'post'); // draft | submit_approval | post
-        if ($action !== 'draft' && $attachmentRequired && ! $attachment) {
+        if (! $autoPostFromSystem && $action !== 'draft' && $attachmentRequired && ! $attachment) {
             throw ValidationException::withMessages([
                 'attachment' => 'Lampiran bukti transaksi wajib diunggah sesuai pengaturan outlet.',
             ]);
@@ -138,10 +140,13 @@ class CreateCashTransactionService
             && $settings['require_approval']
             && ($approvalThreshold <= 0 || $amount >= $approvalThreshold);
 
-        $requiresApproval = $action === 'submit_approval'
-            || ($action === 'post' && $needsApproval && ! $canApprove);
+        $requiresApproval = ! $autoPostFromSystem && (
+            $action === 'submit_approval'
+            || ($action === 'post' && $needsApproval && ! $canApprove)
+        );
 
         $status = match (true) {
+            $autoPostFromSystem => CashFlowStatusEnum::Posted,
             $action === 'draft' => CashFlowStatusEnum::Draft,
             $requiresApproval => CashFlowStatusEnum::PendingApproval,
             default => CashFlowStatusEnum::Posted,
@@ -164,7 +169,8 @@ class CreateCashTransactionService
             $status,
             $requiresApproval,
             $attachmentPath,
-            $loadRelations
+            $loadRelations,
+            $source
         ): CashTransaction {
             $transactionDate = ! empty($data['transaction_date'])
                 ? Carbon::parse((string) $data['transaction_date'])
@@ -196,7 +202,7 @@ class CreateCashTransactionService
                 'shift_cash_log_id' => $shiftCashLogId,
                 'reference_number' => $referenceNumber,
                 'type' => $type,
-                'source' => CashFlowSourceEnum::Manual,
+                'source' => $source,
                 'transaction_date' => $transactionDate,
                 'amount' => $amount,
                 'counterparty_name' => $data['counterparty_name'] ?? null,

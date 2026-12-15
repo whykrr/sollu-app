@@ -284,6 +284,17 @@
                 Catat Pembayaran
             </button>
             <button
+                v-if="transaction.status === 'completed'"
+                v-feature.hide="$enums.FeatureEnum.SALES_RETURN"
+                v-can="$enums.PermissionEnum?.SALES_RETURN_CREATE"
+                type="button"
+                class="btn btn-outline-primary btn-sm inline-flex items-center gap-1.5 cursor-pointer"
+                @click="openSalesReturn"
+            >
+                <FontAwesomeIcon :icon="faRotateLeft" class="text-[11px]" />
+                <span>Buat Retur</span>
+            </button>
+            <button
                 v-if="transaction.status === 'completed' && can($enums.PermissionEnum?.SALES_INVOICE_VOID)"
                 type="button"
                 class="btn btn-danger btn-sm"
@@ -300,7 +311,7 @@ import { computed, onMounted, ref } from 'vue'
 import { router } from '@inertiajs/vue3'
 import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faFilePdf, faReceipt, faTruck } from '@fortawesome/free-solid-svg-icons'
+import { faFilePdf, faReceipt, faRotateLeft, faTruck } from '@fortawesome/free-solid-svg-icons'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import { formatIDR as formatCurrency } from '@/Composable/currency-format.js'
@@ -320,7 +331,7 @@ const props = defineProps({
 })
 
 const { can } = useAuth()
-const { getLabel, getColor } = useEnum()
+const { getLabel, getColor, enums } = useEnum()
 const modalStore = useModalStore()
 const popUpStore = usePopUpStore()
 
@@ -406,6 +417,13 @@ const editDraft = () => {
     })
 }
 
+const openSalesReturn = () => {
+    const id = transaction.value?.id
+    if (!id) return
+    popUpStore.close()
+    router.visit(route('transactions.sales-returns.index', { transaction_id: id }))
+}
+
 const openRecordPayment = () => {
     popUpStore.open({
         title: 'Catat Pembayaran Faktur',
@@ -454,7 +472,7 @@ const issueDraft = () => {
                         if (
                             transaction.value?.invoice?.payment_term === 'cash' &&
                             transaction.value?.payment_status !== 'paid' &&
-                            can('sales_invoice.record_payment')
+                            can(enums.value?.PermissionEnum?.SALES_INVOICE_RECORD_PAYMENT)
                         ) {
                             openRecordPayment()
                         }
@@ -488,7 +506,7 @@ const approveInvoice = () => {
                         if (
                             transaction.value?.invoice?.payment_term === 'cash' &&
                             transaction.value?.payment_status !== 'paid' &&
-                            can('sales_invoice.record_payment')
+                            can(enums.value?.PermissionEnum?.SALES_INVOICE_RECORD_PAYMENT)
                         ) {
                             openRecordPayment()
                         }

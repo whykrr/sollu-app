@@ -13,6 +13,7 @@ use App\DTOs\Transaction\CreateTransactionItemDTO;
 use App\Enums\AuditModuleEnum;
 use App\Enums\InventoryMovementType;
 use App\Enums\SalesChannelEnum;
+use App\Enums\SalesReturnStatus;
 use App\Enums\TransactionPaymentStatus;
 use App\Enums\TransactionStatus;
 use App\Enums\TransactionTypeEnum;
@@ -28,6 +29,7 @@ use App\Models\Master\ProductItem;
 use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Models\Promotion\Promotion;
+use App\Models\Sales\SalesReturn;
 use App\Models\Sales\Shift;
 use App\Models\Sales\Transaction;
 use App\Models\User;
@@ -1024,6 +1026,16 @@ class TransactionService
 
             if ($tx->status === TransactionStatus::Void || ! empty($tx->voided_at)) {
                 throw new InvalidArgumentException('Transaksi sudah dibatalkan sebelumnya.');
+            }
+
+            $activeReturnNumber = SalesReturn::query()
+                ->where('business_id', $tx->business_id)
+                ->where('transaction_id', $tx->id)
+                ->whereIn('status', [SalesReturnStatus::PendingApproval->value, SalesReturnStatus::Approved->value])
+                ->value('return_number');
+
+            if ($activeReturnNumber) {
+                throw new InvalidArgumentException("Transaksi tidak dapat di-Void karena masih memiliki retur penjualan aktif ({$activeReturnNumber}). Batalkan (Void) retur terlebih dahulu.");
             }
 
             // Validasi otorisasi SoD (Maker-Checker, permissions, supervisor PIN, root bypass)

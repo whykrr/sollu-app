@@ -104,6 +104,14 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
             },
             {
                 type: 'item',
+                url: route('transactions.sales-returns.index'),
+                label: 'Retur Penjualan',
+                feature: enums.FeatureEnum.SALES_RETURN,
+                permissions: ['sales_return.view'],
+                activeRoute: 'transactions.sales-returns.',
+            },
+            {
+                type: 'item',
                 url: route('transactions.shifts.index'),
                 label: 'Shift Kasir',
                 feature: enums.FeatureEnum.SHIFT_CASHIER,
@@ -227,11 +235,27 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
             },
             {
                 type: 'item',
+                url: route('inventory.landed-costs.index'),
+                label: 'Biaya Tambahan Pembelian',
+                feature: enums.FeatureEnum.LANDED_COST,
+                permissions: ['purchase.landed_cost.view'],
+                activeRoute: 'inventory.landed-costs.',
+            },
+            {
+                type: 'item',
                 url: route('inventory.adjustments.index'),
                 label: 'Penyesuaian Stok',
                 feature: enums.FeatureEnum.STOCK_ADJUSTMENTS,
                 permissions: ['inventory.adjust.view'],
                 activeRoute: 'inventory.adjustments.',
+            },
+            {
+                type: 'item',
+                url: route('inventory.consumptions.index'),
+                label: 'Pemakaian Internal',
+                feature: enums.FeatureEnum.INTERNAL_CONSUMPTION,
+                permissions: ['inventory.consumption.view'],
+                activeRoute: 'inventory.consumptions.',
             },
             {
                 type: 'item',

@@ -1,0 +1,461 @@
+<template>
+    <div class="space-y-3">
+        <div
+            v-if="errorMessage"
+            class="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700"
+        >
+            {{ errorMessage }}
+        </div>
+
+        <form class="space-y-3" @submit.prevent="submit(false)">
+            <!-- Outlet hanya tampil jika buat baru, multi-outlet, & tidak ada selectedOutlet aktif -->
+            <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
+                <SearchableDropdownField
+                    id="consumption_outlet_id"
+                    v-model="form.outlet_id"
+                    label="Pilih Outlet"
+                    placeholder="Pilih outlet..."
+                    search-placeholder="Cari outlet..."
+                    size="sm"
+                    :options="outletOptions"
+                    :error="form.errors.outlet_id"
+                    required
+                />
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <DropdownField
+                    id="consumption_category"
+                    v-model="form.category"
+                    label="Kategori Tujuan"
+                    size="sm"
+                    placeholder="Pilih kategori..."
+                    :options="categoryOptions"
+                    :error="form.errors.category"
+                    required
+                />
+
+                <TextField
+                    id="consumption_date"
+                    v-model="form.consumption_date"
+                    type="datetime-local"
+                    label="Tanggal Pemakaian"
+                    size="sm"
+                    :error="form.errors.consumption_date"
+                />
+            </div>
+
+            <DisclosureSection
+                title="Penerima, Departemen & Catatan"
+                :closed-hint="optionalHint"
+                :default-open="Boolean(form.recipient_name || form.department_name || form.notes)"
+                :error="Boolean(form.errors.recipient_name || form.errors.department_name || form.errors.notes)"
+            >
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    <TextField
+                        id="recipient_name"
+                        v-model="form.recipient_name"
+                        label="Penerima / PIC"
+                        size="sm"
+                        placeholder="Nama penerima atau penanggung jawab"
+                        :error="form.errors.recipient_name"
+                    />
+                    <TextField
+                        id="department_name"
+                        v-model="form.department_name"
+                        label="Departemen / Divisi"
+                        size="sm"
+                        placeholder="Marketing, HR, Dapur, dll."
+                        :error="form.errors.department_name"
+                    />
+                </div>
+                <TextareaField
+                    id="consumption_notes"
+                    v-model="form.notes"
+                    label="Catatan Dokumen"
+                    placeholder="Keterangan tambahan penggunaan barang..."
+                    :error="form.errors.notes"
+                    rows="2"
+                />
+            </DisclosureSection>
+
+            <!-- Daftar Item -->
+            <div class="border-t border-slate-200 pt-3 space-y-2">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <h3 class="text-sm font-bold text-slate-800">Daftar Barang Dipakai</h3>
+                        <p class="text-xs text-slate-500">
+                            Pilih barang non-penjualan yang dikeluarkan untuk kebutuhan internal
+                            atau operasional.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                        :disabled="!form.outlet_id"
+                        :title="
+                            !form.outlet_id
+                                ? 'Pilih outlet terlebih dahulu'
+                                : 'Buka daftar barang inventori'
+                        "
+                        @click="showItemPicker = true"
+                    >
+                        <FontAwesomeIcon :icon="faPlus" />
+                        <span>Item</span>
+                    </button>
+                </div>
+
+                <div v-if="form.errors.items" class="text-danger text-xs">
+                    {{ form.errors.items }}
+                </div>
+
+                <div
+                    v-if="!form.outlet_id"
+                    class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50"
+                >
+                    Pilih outlet terlebih dahulu untuk mencari barang inventori.
+                </div>
+
+                <div
+                    v-else-if="form.items.length === 0"
+                    class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50 space-y-2"
+                >
+                    <p>Belum ada barang ditambahkan untuk pemakaian internal.</p>
+                    <button
+                        type="button"
+                        class="btn btn-outline-secondary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                        @click="showItemPicker = true"
+                    >
+                        <FontAwesomeIcon :icon="faPlus" />
+                        <span>Tambah Barang</span>
+                    </button>
+                </div>
+
+                <DrawerTableContainer v-else aria-label="Daftar barang pemakaian internal">
+                    <table class="w-full text-xs text-left min-w-[680px] border-collapse">
+                        <thead
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                        >
+                            <tr>
+                                <th class="px-2.5 py-2 w-10 text-center">#</th>
+                                <th class="px-2.5 py-2 min-w-[200px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[115px] text-right">
+                                    Qty <span class="text-danger">*</span>
+                                </th>
+                                <th v-if="canViewCost" class="px-2.5 py-2 min-w-[115px] text-right">
+                                    Est. HPP
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[175px]">Keterangan</th>
+                                <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 bg-white">
+                            <tr
+                                v-for="(row, index) in form.items"
+                                :key="row.inventory_item_id"
+                                class="align-top hover:bg-slate-50/60"
+                            >
+                                <td
+                                    class="px-2.5 py-2.5 text-center font-semibold text-slate-400 whitespace-nowrap"
+                                >
+                                    {{ index + 1 }}
+                                </td>
+                                <td class="px-2.5 py-2 whitespace-nowrap">
+                                    <div
+                                        class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                        :title="row.name"
+                                    >
+                                        {{ row.name }}
+                                    </div>
+                                    <div class="text-[11px] text-slate-400">
+                                        {{ row.sku || '-' }} • {{ row.uom_name || 'Pcs' }}
+                                    </div>
+                                </td>
+                                <td class="px-2 py-2">
+                                    <NumberField
+                                        :id="'cons_qty_' + index"
+                                        v-model="row.qty"
+                                        size="sm"
+                                        placeholder="1"
+                                        min="0.01"
+                                        step="any"
+                                        :error="form.errors[`items.${index}.qty`]"
+                                        required
+                                    />
+                                </td>
+                                <td
+                                    v-if="canViewCost"
+                                    class="px-2.5 py-2.5 text-right tabular-nums text-slate-700 whitespace-nowrap"
+                                >
+                                    {{ formatIDR(Number(row.qty || 0) * Number(row.unit_cost || 0)) }}
+                                </td>
+                                <td class="px-2 py-2">
+                                    <TextField
+                                        :id="'cons_note_' + index"
+                                        v-model="row.notes"
+                                        size="sm"
+                                        placeholder="Opsional"
+                                        :error="form.errors[`items.${index}.notes`]"
+                                    />
+                                </td>
+                                <td class="px-2 py-2 text-center whitespace-nowrap">
+                                    <button
+                                        type="button"
+                                        class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
+                                        title="Hapus barang"
+                                        @click="removeItem(index)"
+                                    >
+                                        <FontAwesomeIcon :icon="faTrash" />
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </DrawerTableContainer>
+
+                <!-- Ringkasan Total -->
+                <div
+                    v-if="form.items.length > 0"
+                    class="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                >
+                    <div>
+                        <div class="text-slate-500">Total Barang</div>
+                        <div class="font-bold text-slate-800">{{ form.items.length }} Item</div>
+                    </div>
+                    <div v-if="canViewCost" class="text-right">
+                        <div class="text-slate-500">Estimasi Beban (OPEX)</div>
+                        <div class="font-bold text-danger tabular-nums">
+                            {{ formatIDR(estimatedTotalCost) }}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </form>
+
+        <ItemPickerModal
+            :show="showItemPicker"
+            :outlet-id="form.outlet_id"
+            :api-url="route('inventory.consumptions.search-items')"
+            :already-selected-ids="form.items.map(i => i.inventory_item_id)"
+            title="Pilih Barang Pemakaian Internal"
+            @close="showItemPicker = false"
+            @selected="onItemsSelected"
+        />
+
+        <Teleport v-if="isMounted" to="#popUpFooter">
+            <button
+                type="button"
+                class="btn btn-outline-secondary mr-auto cursor-pointer"
+                :disabled="isSubmitDisabled"
+                @click="submit(true)"
+            >
+                Simpan Draf
+            </button>
+            <button
+                type="button"
+                class="btn btn-flat cursor-pointer"
+                :disabled="form.processing"
+                @click="handleCancel"
+            >
+                Batal
+            </button>
+            <button
+                type="button"
+                class="btn btn-main cursor-pointer"
+                :disabled="isSubmitDisabled"
+                @click="submit(false)"
+            >
+                {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
+            </button>
+        </Teleport>
+    </div>
+</template>
+
+<script setup>
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useForm } from '@inertiajs/vue3'
+import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import { faPlus, faTrash } from '@fortawesome/free-solid-svg-icons'
+import { formatIDR } from '@/Composable/currency-format'
+import { useAuth } from '@/Composable/useAuth'
+import { useEnum } from '@/Composable/useEnum'
+import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
+import DropdownField from '@/Components/Form/DropdownField.vue'
+import NumberField from '@/Components/Form/NumberField.vue'
+import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
+import TextareaField from '@/Components/Form/TextareaField.vue'
+import TextField from '@/Components/Form/TextField.vue'
+import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
+import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
+
+const props = defineProps({
+    document: { type: Object, default: null },
+    outlets: { type: Array, default: () => [] },
+    requiresSupervision: { type: Boolean, default: false },
+    canViewCost: { type: Boolean, default: true },
+})
+
+const { selectedOutlet } = useAuth()
+const { getOptions, enums } = useEnum()
+
+const isMounted = ref(false)
+const isReady = ref(false)
+const showItemPicker = ref(false)
+const errorMessage = ref('')
+
+const isEditMode = computed(() => Boolean(props.document?.id))
+
+const toDateTimeLocal = value => {
+    if (!value) return ''
+    const d = new Date(value)
+    if (Number.isNaN(d.getTime())) {
+        return String(value).slice(0, 16).replace(' ', 'T')
+    }
+    const pad = n => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+const outletOptions = computed(() =>
+    (props.outlets || []).map(o => ({
+        value: String(o.id),
+        label: o.name,
+    }))
+)
+
+const categoryOptions = computed(() => getOptions('StockConsumptionCategory') || [])
+const defaultCategory = computed(
+    () => props.document?.category || enums.value?.StockConsumptionCategory?.Operational || ''
+)
+
+const defaultOutletId = computed(() => {
+    if (props.document?.outlet_id) return String(props.document.outlet_id)
+    if (selectedOutlet.value?.id) return String(selectedOutlet.value.id)
+    if (props.outlets?.length === 1) return String(props.outlets[0].id)
+    return ''
+})
+
+const form = useForm({
+    outlet_id: defaultOutletId.value,
+    category: defaultCategory.value,
+    consumption_date: toDateTimeLocal(props.document?.consumption_date),
+    recipient_name: props.document?.recipient_name || '',
+    department_name: props.document?.department_name || '',
+    notes: props.document?.notes || '',
+    is_draft: true,
+    items: (props.document?.items || []).map(i => ({
+        inventory_item_id: String(i.inventory_item_id),
+        name: i.inventory_item?.name || 'Item',
+        sku: i.inventory_item?.product_item?.sku || '-',
+        uom_name: i.inventory_item?.uom?.name || 'Pcs',
+        qty: Number(i.qty),
+        unit_cost: Number(i.unit_cost || 0),
+        notes: i.notes || '',
+    })),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+
+const optionalHint = computed(() => {
+    const filled = [form.recipient_name, form.department_name, form.notes].filter(Boolean).length
+    return filled > 0 ? `${filled} terisi` : 'Opsional'
+})
+
+const estimatedTotalCost = computed(() =>
+    form.items.reduce(
+        (sum, row) => sum + Math.max(0, Number(row.qty || 0)) * Number(row.unit_cost || 0),
+        0
+    )
+)
+
+const isSubmitDisabled = computed(
+    () =>
+        form.processing ||
+        !isReady.value ||
+        !form.outlet_id ||
+        form.items.length === 0 ||
+        !form.isDirty
+)
+
+watch(
+    () => form.outlet_id,
+    (newVal, oldVal) => {
+        if (!isEditMode.value && isReady.value && oldVal && newVal !== oldVal) {
+            form.items = []
+        }
+    }
+)
+
+const onItemsSelected = newItems => {
+    newItems.forEach(item => {
+        const exists = form.items.some(r => String(r.inventory_item_id) === String(item.id))
+        if (!exists) {
+            form.items.push({
+                inventory_item_id: String(item.id),
+                name: item.name,
+                sku: item.sku || '-',
+                uom_name: item.uom?.name || item.uom_name || 'Pcs',
+                qty: 1,
+                unit_cost: Number(item.average_cost || 0),
+                notes: '',
+            })
+        }
+    })
+}
+
+const removeItem = index => {
+    form.items.splice(index, 1)
+}
+
+const submit = isDraft => {
+    errorMessage.value = ''
+    if (form.items.length === 0) {
+        errorMessage.value = 'Tambahkan minimal 1 barang terlebih dahulu.'
+        return
+    }
+
+    form.transform(data => ({
+        outlet_id: data.outlet_id,
+        category: data.category,
+        consumption_date: data.consumption_date || null,
+        recipient_name: data.recipient_name || null,
+        department_name: data.department_name || null,
+        notes: data.notes || null,
+        is_draft: Boolean(isDraft),
+        items: data.items.map(r => ({
+            inventory_item_id: r.inventory_item_id,
+            qty: Number(r.qty),
+            notes: r.notes || null,
+        })),
+    }))
+
+    const options = {
+        preserveScroll: true,
+        preserveState: true,
+        onSuccess: page => {
+            if (!page.props.app?.flash?.failed) {
+                forceClose()
+            }
+        },
+        onError: errs => {
+            errorMessage.value = Object.values(errs).flat().join(' ')
+        },
+    }
+
+    if (isEditMode.value) {
+        form.put(route('inventory.consumptions.update', props.document.id), options)
+    } else {
+        form.post(route('inventory.consumptions.store'), options)
+    }
+}
+
+onMounted(async () => {
+    isMounted.value = true
+    if (!form.category && enums.value?.StockConsumptionCategory?.Operational) {
+        form.category = enums.value.StockConsumptionCategory.Operational
+    }
+    await nextTick()
+    form.defaults()
+    isReady.value = true
+})
+</script>

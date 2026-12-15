@@ -337,6 +337,23 @@
                                 <FontAwesomeIcon :icon="faFilePdf" />
                             </a>
 
+                            <!-- Tombol Tambah Biaya Tambahan (Landed Cost) -->
+                            <button
+                                v-if="
+                                    receipt.status === $enums.GoodsReceiptStatus.Completed &&
+                                    purchase.status !== $enums.PurchaseOrderStatus.Cancelled
+                                "
+                                v-feature.hide="$enums.FeatureEnum.LANDED_COST"
+                                v-can="$enums.PermissionEnum?.PURCHASE_LANDED_COST_CREATE"
+                                type="button"
+                                class="btn btn-flat btn-sm text-primary hover:text-main h-7 w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
+                                title="Tambah biaya tambahan (ongkir/bea) ke surat jalan ini"
+                                aria-label="Tambah biaya tambahan ke surat jalan ini"
+                                @click="openLandedCost(receipt)"
+                            >
+                                <FontAwesomeIcon :icon="faCoins" />
+                            </button>
+
                             <!-- Tombol Retur Barang dari Surat Jalan ini (Icon Only) -->
                             <button
                                 v-if="
@@ -717,6 +734,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
     faFilePdf,
     faBoxOpen,
+    faCoins,
     faReply,
     faTrashCan,
     faBan,
@@ -755,6 +773,12 @@ const props = defineProps({
 
 const isMounted = ref(false)
 const activeTab = ref('items')
+
+const openLandedCost = receipt => {
+    if (!receipt?.id) return
+    popUpStore.close()
+    router.visit(route('inventory.landed-costs.index', { receipt_id: receipt.id }))
+}
 
 onMounted(() => {
     isMounted.value = true

@@ -221,8 +221,12 @@ const varianceClass = row => {
     const isCostRow =
         row.row_type === 'deduction' ||
         row.code === 'total_cogs' ||
+        row.code === 'landed_cost_variance' ||
         row.code === 'total_operating_expenses' ||
         row.code === 'waste_cost' ||
+        row.code === 'internal_consumption_cost' ||
+        row.code === 'sales_return_scrap_cost' ||
+        row.code === 'transit_loss_cost' ||
         row.code === 'opname_deficit_cost' ||
         String(row.code || '').startsWith('opex_cat_')
 

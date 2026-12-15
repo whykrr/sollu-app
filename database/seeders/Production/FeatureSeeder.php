@@ -60,6 +60,15 @@ class FeatureSeeder extends Seeder
                 'sort_order' => 40,
             ],
             [
+                'code' => 'sales_return',
+                'name' => 'Retur Penjualan & Nota Kredit',
+                'description' => 'Retur parsial maupun penuh atas Penjualan Langsung & Faktur Penjualan dengan disposisi Restock/Scrap, potongan piutang AR, dan opsi sinkron kas keluar.',
+                'module' => 'transactions',
+                'group' => 'pos_and_transactions',
+                'group_label' => 'Transaksi & Kasir',
+                'sort_order' => 42,
+            ],
+            [
                 'code' => 'cash_flow',
                 'name' => 'Kas & Arus Kas Operasional',
                 'description' => 'Pencatatan pemasukan dan pengeluaran kas di luar penjualan berbasis kategori, lampiran bukti, voucher PDF, dan sinkronisasi shift kasir.',
@@ -163,6 +172,15 @@ class FeatureSeeder extends Seeder
                 'sort_order' => 140,
             ],
             [
+                'code' => 'internal_consumption',
+                'name' => 'Pemakaian Internal (Stock Issue)',
+                'description' => 'Pengeluaran stok non-penjualan untuk sampel, promosi, konsumsi staf, dan operasional dengan pos OPEX terpisah dari waste.',
+                'module' => 'inventory',
+                'group' => 'inventory_and_supply_chain',
+                'group_label' => 'Inventori & Rantai Pasok',
+                'sort_order' => 145,
+            ],
+            [
                 'code' => 'stock_opname',
                 'name' => 'Stock Opname',
                 'description' => 'Audit fisik stok berkala dengan alur draf penghitungan, approval manajer, dan rekonsiliasi otomatis.',
@@ -206,6 +224,15 @@ class FeatureSeeder extends Seeder
                 'group' => 'inventory_and_supply_chain',
                 'group_label' => 'Inventori & Rantai Pasok',
                 'sort_order' => 180,
+            ],
+            [
+                'code' => 'landed_cost',
+                'name' => 'Biaya Tambahan Pembelian (Landed Cost)',
+                'description' => 'Alokasi ongkos kirim, bea cukai, asuransi, dan bongkar muat lintas GR ke HPP sisa stok serta varians HPP stok terjual.',
+                'module' => 'inventory',
+                'group' => 'inventory_and_supply_chain',
+                'group_label' => 'Inventori & Rantai Pasok',
+                'sort_order' => 185,
             ],
 
             // Promosi & Pemasaran

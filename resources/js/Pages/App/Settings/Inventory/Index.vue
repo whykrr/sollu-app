@@ -467,7 +467,7 @@
                         </div>
 
                         <div
-                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-3 space-y-1 md:col-span-2"
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-3 space-y-1"
                         >
                             <div class="text-xs font-bold text-slate-800 flex items-center gap-2">
                                 <FontAwesomeIcon
@@ -481,6 +481,66 @@
                                     formSod.enabled
                                         ? 'Pengajuan konversi stok wajib disetujui supervisor terlebih dulu (pembuat ≠ penyetuju). Pada alur Konfirmasi Terima, penerima juga harus berbeda dari pembuat.'
                                         : 'Staf bisa langsung menerapkan konversi stok tanpa menunggu persetujuan supervisor.'
+                                }}
+                            </p>
+                        </div>
+
+                        <div
+                            v-feature.hide="$enums.FeatureEnum.SALES_RETURN"
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-3 space-y-1"
+                        >
+                            <div class="text-xs font-bold text-slate-800 flex items-center gap-2">
+                                <FontAwesomeIcon
+                                    :icon="faRotateLeft"
+                                    class="text-slate-500 text-xs"
+                                />
+                                <span>Retur Penjualan (Nota Kredit)</span>
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                {{
+                                    formSod.enabled
+                                        ? 'Pengajuan retur penjualan wajib diperiksa dan disetujui supervisor yang berbeda dari pembuat sebelum stok, piutang, atau kas berubah.'
+                                        : 'Staf berwenang dapat langsung memproses retur penjualan dan nota kredit tanpa antrean persetujuan.'
+                                }}
+                            </p>
+                        </div>
+
+                        <div
+                            v-feature.hide="$enums.FeatureEnum.INTERNAL_CONSUMPTION"
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-3 space-y-1"
+                        >
+                            <div class="text-xs font-bold text-slate-800 flex items-center gap-2">
+                                <FontAwesomeIcon
+                                    :icon="faBoxOpen"
+                                    class="text-slate-500 text-xs"
+                                />
+                                <span>Pemakaian Internal</span>
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                {{
+                                    formSod.enabled
+                                        ? 'Pengajuan pengeluaran stok internal (sampel, promosi, konsumsi staf) wajib disetujui supervisor sebelum saldo dipotong.'
+                                        : 'Staf berwenang dapat langsung mencatat dan memotong stok pemakaian internal tanpa antrean persetujuan.'
+                                }}
+                            </p>
+                        </div>
+
+                        <div
+                            v-feature.hide="$enums.FeatureEnum.LANDED_COST"
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-3 space-y-1"
+                        >
+                            <div class="text-xs font-bold text-slate-800 flex items-center gap-2">
+                                <FontAwesomeIcon
+                                    :icon="faCoins"
+                                    class="text-slate-500 text-xs"
+                                />
+                                <span>Biaya Tambahan Pembelian (Landed Cost)</span>
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                {{
+                                    formSod.enabled
+                                        ? 'Alokasi ongkos kirim, bea cukai, atau bongkar muat wajib disetujui supervisor sebelum HPP dan varians diperbarui.'
+                                        : 'Staf berwenang dapat langsung menerapkan alokasi biaya tambahan pembelian ke Surat Jalan terkait.'
                                 }}
                             </p>
                         </div>
@@ -1109,7 +1169,10 @@ import {
     faKey,
     faShieldHalved,
     faArrowsRotate,
+    faBoxOpen,
+    faCoins,
     faEye,
+    faRotateLeft,
     faTruckArrowRight,
 } from '@fortawesome/free-solid-svg-icons'
 import { useToastStore } from '@/store/toast'

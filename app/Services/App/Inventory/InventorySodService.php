@@ -5,12 +5,15 @@ namespace App\Services\App\Inventory;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Models\Business;
+use App\Models\Inventory\LandedCost;
 use App\Models\Inventory\PurchaseOrder;
 use App\Models\Inventory\StockAdjustment;
+use App\Models\Inventory\StockConsumption;
 use App\Models\Inventory\StockConversion;
 use App\Models\Inventory\StockOpeningBalance;
 use App\Models\Inventory\StockOpname;
 use App\Models\Inventory\StockTransfer;
+use App\Models\Sales\SalesReturn;
 use App\Models\User;
 
 class InventorySodService
@@ -28,6 +31,7 @@ class InventorySodService
             'rules' => [
                 'stock_adjustment' => true,
                 'stock_opening_balance' => true,
+                'stock_consumption' => true,
                 'stock_opname' => true,
                 'stock_transfer_approval' => true,
                 'stock_transfer_receive' => true,
@@ -35,6 +39,8 @@ class InventorySodService
                 'stock_conversion_receive' => true,
                 'purchase_order_approval' => true,
                 'purchase_order_receive' => true,
+                'landed_cost' => true,
+                'sales_return' => true,
                 'direct_purchase_allowed' => true,
             ],
         ];
@@ -126,6 +132,9 @@ class InventorySodService
         $ruleKey = match ($module) {
             'adjustment', 'stock_adjustment' => 'stock_adjustment',
             'opening_balance', 'stock_opening_balance' => 'stock_opening_balance',
+            'consumption', 'stock_consumption' => 'stock_consumption',
+            'landed_cost' => 'landed_cost',
+            'sales_return' => 'sales_return',
             'opname', 'stock_opname' => 'stock_opname',
             'transfer', 'stock_transfer' => 'stock_transfer_approval',
             'conversion', 'stock_conversion', 'stock_conversion_approval' => 'stock_conversion_approval',
@@ -395,6 +404,72 @@ class InventorySodService
 
         if ($conversion->created_by === $user->id) {
             throw new \Exception('Pemisahan tugas aktif: Pembuat dokumen konversi stok dilarang merangkap sebagai penerima barang.');
+        }
+    }
+
+    /**
+     * Validasi apakah pengguna diizinkan menyetujui retur penjualan.
+     *
+     * @throws \Exception
+     */
+    public function assertCanApproveSalesReturn(SalesReturn $salesReturn, User $user): void
+    {
+        $business = $salesReturn->business ?? $salesReturn->outlet?->business ?? $user->business;
+
+        if (! $this->isRuleEnabled($business, 'sales_return')) {
+            return;
+        }
+
+        if ($this->canBypass($business, $user)) {
+            return;
+        }
+
+        if ($salesReturn->created_by === $user->id) {
+            throw new \Exception('Pemisahan tugas aktif: Kamu tidak dapat menyetujui retur penjualan yang kamu buat sendiri. Silakan minta supervisormu untuk memeriksa dan menyetujuinya.');
+        }
+    }
+
+    /**
+     * Validasi apakah pengguna diizinkan menyetujui pemakaian internal.
+     *
+     * @throws \Exception
+     */
+    public function assertCanApproveStockConsumption(StockConsumption $consumption, User $user): void
+    {
+        $business = $consumption->business ?? $consumption->outlet?->business ?? $user->business;
+
+        if (! $this->isRuleEnabled($business, 'stock_consumption')) {
+            return;
+        }
+
+        if ($this->canBypass($business, $user)) {
+            return;
+        }
+
+        if ($consumption->created_by === $user->id) {
+            throw new \Exception('Pemisahan tugas aktif: Kamu tidak dapat menyetujui dokumen pemakaian internal yang kamu buat sendiri. Silakan minta supervisormu untuk memeriksa dan menyetujuinya.');
+        }
+    }
+
+    /**
+     * Validasi apakah pengguna diizinkan menyetujui alokasi biaya tambahan pembelian (Landed Cost).
+     *
+     * @throws \Exception
+     */
+    public function assertCanApproveLandedCost(LandedCost $landedCost, User $user): void
+    {
+        $business = $landedCost->business ?? $landedCost->outlet?->business ?? $user->business;
+
+        if (! $this->isRuleEnabled($business, 'landed_cost')) {
+            return;
+        }
+
+        if ($this->canBypass($business, $user)) {
+            return;
+        }
+
+        if ($landedCost->created_by === $user->id) {
+            throw new \Exception('Pemisahan tugas aktif: Kamu tidak dapat menyetujui dokumen biaya tambahan pembelian yang kamu buat sendiri. Silakan minta supervisormu untuk memeriksa dan menyetujuinya.');
         }
     }
 }
