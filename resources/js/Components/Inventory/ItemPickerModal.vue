@@ -173,7 +173,9 @@
                                 <span>
                                     Satuan:
                                     <strong class="font-medium text-slate-600">{{
-                                        item.uom?.name || item.uom_name || '-'
+                                        item.uom?.name ||
+                                        item.uom_name ||
+                                        (typeof item.uom === 'string' ? item.uom : '-')
                                     }}</strong>
                                 </span>
                                 <template v-if="item.barcode">
@@ -192,9 +194,20 @@
                         <template v-if="!hideStock">
                             <div class="text-[10px] text-slate-400">Stok Saat Ini</div>
                             <div class="font-bold text-xs text-slate-700">
-                                {{ formatStock(item.current_stock) }}
+                                {{
+                                    formatStock(
+                                        item.effective_stock ??
+                                            item.current_stock ??
+                                            item.available_stock ??
+                                            0
+                                    )
+                                }}
                                 <span class="text-[11px] font-normal text-slate-500">
-                                    {{ item.uom?.name || item.uom_name || '' }}
+                                    {{
+                                        item.uom?.name ||
+                                        item.uom_name ||
+                                        (typeof item.uom === 'string' ? item.uom : '')
+                                    }}
                                 </span>
                             </div>
                         </template>
@@ -377,6 +390,10 @@ const props = defineProps({
         type: String,
         default: '',
     },
+    extraParams: {
+        type: Object,
+        default: () => ({}),
+    },
 })
 
 const emit = defineEmits(['close', 'selected'])
@@ -429,6 +446,7 @@ const fetchItems = async () => {
     isLoading.value = true
     try {
         const params = {
+            ...props.extraParams,
             limit: 100,
         }
 

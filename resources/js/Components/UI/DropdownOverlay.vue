@@ -11,6 +11,7 @@
         >
             <div
                 v-if="isOpen && isMobile"
+                data-dropdown-overlay
                 class="fixed inset-0 z-[9998] bg-slate-900/45"
                 aria-hidden="true"
                 @click="emit('close')"
@@ -45,6 +46,7 @@
             <div
                 v-if="isOpen"
                 :ref="setMenuEl"
+                data-dropdown-overlay
                 :class="[
                     isMobile
                         ? 'fixed inset-x-0 z-[9999] bg-white rounded-t-2xl shadow-2xl border-t border-slate-200 flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)] focus:outline-none'

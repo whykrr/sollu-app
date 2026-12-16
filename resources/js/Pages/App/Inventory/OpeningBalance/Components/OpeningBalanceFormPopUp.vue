@@ -8,8 +8,8 @@
                 <FontAwesomeIcon :icon="faCircleInfo" class="mt-0.5 text-sky-600 shrink-0" />
                 <div>
                     Seluruh mutasi pada dokumen ini dicatat ke
-                    <strong>Ekuitas Saldo Awal (Non-P&amp;L)</strong> —
-                    tidak memengaruhi Laba Kotor maupun Laba Bersih operasional.
+                    <strong>Ekuitas Saldo Awal (Non-P&amp;L)</strong> — tidak memengaruhi Laba Kotor
+                    maupun Laba Bersih operasional.
                 </div>
             </div>
 
@@ -27,24 +27,16 @@
                     required
                 />
 
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1">
-                        Tipe Dokumen <span class="text-danger">*</span>
-                    </label>
-                    <select
-                        v-model="form.mode"
-                        class="form-select w-full text-xs rounded-lg border border-slate-300 px-3 py-2 bg-white focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
-                        @change="onModeChange"
-                    >
-                        <option
-                            v-for="opt in modeOptions"
-                            :key="opt.value"
-                            :value="opt.value"
-                        >
-                            {{ opt.label }}
-                        </option>
-                    </select>
-                </div>
+                <DropdownField
+                    id="ob_mode"
+                    v-model="form.mode"
+                    label="Tipe Dokumen"
+                    :options="modeOptions"
+                    :error="form.errors.mode"
+                    size="sm"
+                    required
+                    @change="onModeChange"
+                />
 
                 <EffectiveDateTimeField
                     v-model="form.effective_date"
@@ -53,55 +45,26 @@
                 />
             </div>
 
-            <!-- Cari & Tambah Barang -->
+            <!-- Cari & Tambah Barang (Hybrid Inline Entry) -->
             <div class="space-y-2 border-t border-slate-200 pt-3">
-                <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                         <h4 class="text-xs font-bold text-slate-800">Daftar Barang</h4>
                         <p class="text-[11px] text-slate-500">
-                            Ubah <strong>Stok Target</strong> atau <strong>Selisih (Delta)</strong> secara sinkron. Kosongkan <strong>HPP Baru</strong> jika tidak ingin mengubah harga modal.
+                            Ubah <strong>Stok Target</strong> atau
+                            <strong>Selisih (Delta)</strong> secara sinkron. Kosongkan
+                            <strong>HPP Baru</strong> jika tidak ingin mengubah harga modal.
                         </p>
                     </div>
-                    <div class="relative w-full sm:w-72">
-                        <input
-                            v-model="searchQuery"
-                            type="text"
-                            placeholder="Cari nama barang / SKU / barcode..."
-                            class="w-full text-xs rounded-lg border border-slate-300 pl-3 pr-8 py-1.5 bg-white focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
-                            :disabled="!form.outlet_id"
-                            @input="debouncedSearch"
-                        />
-                        <FontAwesomeIcon
-                            v-if="isSearching"
-                            :icon="faSpinner"
-                            class="animate-spin text-slate-400 text-xs absolute right-2.5 top-2.5"
-                        />
-                        <div
-                            v-if="searchResults.length > 0"
-                            class="absolute z-30 left-0 right-0 mt-1 max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-lg divide-y divide-slate-100"
-                        >
-                            <button
-                                v-for="item in searchResults"
-                                :key="item.id"
-                                type="button"
-                                class="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
-                                @click="addItem(item)"
-                            >
-                                <div class="min-w-0">
-                                    <div class="font-semibold text-slate-800 truncate">
-                                        {{ item.name }}
-                                    </div>
-                                    <div class="text-[11px] text-slate-400">
-                                        SKU: {{ item.sku || '-' }} • {{ item.uom_name }}
-                                    </div>
-                                </div>
-                                <div class="text-right shrink-0 text-[11px] text-slate-600 tabular-nums">
-                                    <div>Stok: {{ item.effective_stock ?? item.current_stock }}</div>
-                                    <div v-if="canViewCost">HPP: {{ formatIDR(item.effective_average_cost ?? item.average_cost ?? 0) }}</div>
-                                </div>
-                            </button>
-                        </div>
-                    </div>
+                    <button
+                        type="button"
+                        class="btn btn-outline-secondary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                        :disabled="!form.outlet_id"
+                        @click="showItemPicker = true"
+                    >
+                        <FontAwesomeIcon :icon="faListCheck" />
+                        <span>Pilih Banyak</span>
+                    </button>
                 </div>
 
                 <div v-if="form.errors.items" class="text-xs text-danger">
@@ -109,17 +72,23 @@
                 </div>
 
                 <div
-                    v-if="form.items.length === 0"
-                    class="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50"
+                    v-if="!form.outlet_id"
+                    class="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50"
                 >
-                    Belum ada barang ditambahkan. Gunakan kolom pencarian di atas untuk memilih barang.
+                    Pilih outlet terlebih dahulu untuk mulai mencari barang.
                 </div>
 
-                <DrawerTableContainer v-else aria-label="Daftar item saldo awal">
-                    <table class="w-full text-xs text-left min-w-[760px] border-collapse">
-                        <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap">
+                <DrawerTableContainer
+                    v-else
+                    aria-label="Daftar item saldo awal"
+                    :active-row-context="activeRowContext"
+                >
+                    <table class="w-full text-xs text-left min-w-[780px] border-collapse">
+                        <thead
+                            class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                        >
                             <tr>
-                                <th class="px-2.5 py-2 min-w-[180px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Barang</th>
                                 <th class="px-2.5 py-2 text-right">Stok per Tgl Efektif</th>
                                 <th v-if="!isCostOnly" class="px-2.5 py-2 text-right w-28">
                                     Stok Target
@@ -127,9 +96,7 @@
                                 <th v-if="!isCostOnly" class="px-2.5 py-2 text-right w-28">
                                     Selisih (Delta)
                                 </th>
-                                <th v-if="canViewCost" class="px-2.5 py-2 text-right">
-                                    HPP Lama
-                                </th>
+                                <th v-if="canViewCost" class="px-2.5 py-2 text-right">HPP Lama</th>
                                 <th v-if="canViewCost" class="px-2.5 py-2 text-right w-32">
                                     HPP Baru (Opsional)
                                 </th>
@@ -139,52 +106,67 @@
                                 <th class="px-2.5 py-2 w-10"></th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100 bg-white">
-                            <tr v-for="(row, idx) in form.items" :key="row.inventory_item_id">
-                                <td class="px-2.5 py-2 align-top">
-                                    <div class="font-semibold text-slate-800">{{ row.name }}</div>
+                        <tbody ref="tableBodyRef" class="divide-y divide-slate-100 bg-white">
+                            <tr
+                                v-for="(row, idx) in form.items"
+                                :key="row.inventory_item_id"
+                                :data-nav-row="idx"
+                                :class="rowNavClass(idx)"
+                            >
+                                <td class="px-2.5 py-2 align-top table-sticky-col">
+                                    <div
+                                        class="font-semibold text-slate-800 max-w-[220px] truncate"
+                                        :title="row.name"
+                                    >
+                                        {{ row.name }}
+                                    </div>
                                     <div class="text-[11px] text-slate-400">
                                         {{ row.sku || '-' }} • {{ row.uom_name }}
                                     </div>
                                 </td>
-                                <td class="px-2.5 py-2 text-right tabular-nums text-slate-600 align-top pt-3">
+                                <td
+                                    class="px-2.5 py-2 text-right tabular-nums text-slate-600 align-top pt-3 whitespace-nowrap"
+                                >
                                     {{ row.current_stock }}
                                 </td>
-                                <td v-if="!isCostOnly" class="px-2.5 py-2 align-top">
-                                    <input
-                                        type="number"
-                                        step="any"
-                                        min="0"
-                                        class="w-full text-right text-xs rounded border border-slate-300 px-2 py-1 tabular-nums focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
-                                        :value="row.target_qty"
-                                        @input="onTargetInput(idx, $event.target.value)"
+                                <td v-if="!isCostOnly" class="px-2 py-2 align-top">
+                                    <NumberField
+                                        :id="'ob_target_' + idx"
+                                        :model-value="row.target_qty"
+                                        size="sm"
+                                        :select-on-focus="true"
+                                        class="text-right"
+                                        @update:model-value="val => onTargetInput(idx, val)"
                                     />
                                 </td>
-                                <td v-if="!isCostOnly" class="px-2.5 py-2 align-top">
-                                    <input
-                                        type="number"
-                                        step="any"
-                                        class="w-full text-right text-xs rounded border border-slate-300 px-2 py-1 tabular-nums focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
-                                        :value="row.qty_delta"
-                                        @input="onDeltaInput(idx, $event.target.value)"
-                                    />
-                                </td>
-                                <td v-if="canViewCost" class="px-2.5 py-2 text-right tabular-nums text-slate-500 align-top pt-3">
-                                    {{ formatIDR(row.old_average_cost || 0) }}
-                                </td>
-                                <td v-if="canViewCost" class="px-2.5 py-2 align-top">
-                                    <input
-                                        v-model="row.new_average_cost"
-                                        type="number"
-                                        step="any"
-                                        min="0"
-                                        placeholder="Tetap"
-                                        class="w-full text-right text-xs rounded border border-slate-300 px-2 py-1 tabular-nums focus:border-main focus:ring-1 focus:ring-inset focus:ring-main/30"
+                                <td v-if="!isCostOnly" class="px-2 py-2 align-top">
+                                    <NumberField
+                                        :id="'ob_delta_' + idx"
+                                        :model-value="row.qty_delta"
+                                        size="sm"
+                                        :select-on-focus="true"
+                                        class="text-right"
+                                        @update:model-value="val => onDeltaInput(idx, val)"
                                     />
                                 </td>
                                 <td
                                     v-if="canViewCost"
-                                    class="px-2.5 py-2 text-right tabular-nums font-semibold align-top pt-3"
+                                    class="px-2.5 py-2 text-right tabular-nums text-slate-500 align-top pt-3 whitespace-nowrap"
+                                >
+                                    {{ formatIDR(row.old_average_cost || 0) }}
+                                </td>
+                                <td v-if="canViewCost" class="px-2 py-2 align-top">
+                                    <NumberField
+                                        :id="'ob_cost_' + idx"
+                                        v-model="row.new_average_cost"
+                                        size="sm"
+                                        :select-on-focus="true"
+                                        placeholder="Tetap"
+                                    />
+                                </td>
+                                <td
+                                    v-if="canViewCost"
+                                    class="px-2.5 py-2 text-right tabular-nums font-semibold align-top pt-3 whitespace-nowrap"
                                     :class="
                                         rowValueDelta(row) > 0
                                             ? 'text-emerald-700'
@@ -193,35 +175,111 @@
                                               : 'text-slate-400'
                                     "
                                 >
-                                    {{ rowValueDelta(row) > 0 ? '+' : '' }}{{ formatIDR(rowValueDelta(row)) }}
+                                    {{ rowValueDelta(row) > 0 ? '+' : ''
+                                    }}{{ formatIDR(rowValueDelta(row)) }}
                                 </td>
-                                <td class="px-2.5 py-2 text-center align-top pt-2.5">
+                                <td class="px-2 py-2 text-center align-top pt-2.5">
                                     <button
                                         type="button"
+                                        tabindex="-1"
                                         class="text-slate-400 hover:text-danger cursor-pointer"
+                                        title="Hapus baris"
                                         @click="removeItem(idx)"
                                     >
                                         <FontAwesomeIcon :icon="faTrash" />
                                     </button>
                                 </td>
                             </tr>
+
+                            <InlineItemAddRow
+                                id="ob_inline_add_item"
+                                :has-index-column="false"
+                                :trailing-colspan="inlineTrailingColspan"
+                                :api-url="route('inventory.opening-balances.search-items')"
+                                :api-params="{
+                                    outlet_id: form.outlet_id,
+                                    effective_date: form.effective_date,
+                                }"
+                                search-param-name="search"
+                                :limit="25"
+                                :min-dropdown-width="340"
+                                :disabled-ids="form.items.map(i => i.inventory_item_id)"
+                                :allow-select-disabled="true"
+                                placeholder="+ Ketik / pilih barang..."
+                                search-placeholder="Cari nama barang / SKU / barcode..."
+                                @select="item => addItem(item, { focusNew: true })"
+                                @duplicate="item => addItem(item, { focusNew: true })"
+                            >
+                                <template #option="{ item }">
+                                    <div class="flex items-center justify-between gap-2 w-full">
+                                        <div class="min-w-0">
+                                            <div
+                                                class="font-semibold text-slate-800 truncate text-xs"
+                                            >
+                                                {{ item.name }}
+                                            </div>
+                                            <div class="text-[11px] text-slate-400">
+                                                SKU: {{ item.sku || '-' }} • {{ item.uom_name }}
+                                            </div>
+                                        </div>
+                                        <div
+                                            class="text-right shrink-0 text-[11px] text-slate-600 tabular-nums"
+                                        >
+                                            <div>
+                                                Stok:
+                                                {{ item.effective_stock ?? item.current_stock }}
+                                            </div>
+                                            <div v-if="canViewCost">
+                                                HPP:
+                                                {{
+                                                    formatIDR(
+                                                        item.effective_average_cost ??
+                                                            item.average_cost ??
+                                                            0
+                                                    )
+                                                }}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </template>
+                            </InlineItemAddRow>
                         </tbody>
-                        <tfoot v-if="canViewCost" class="bg-slate-50 border-t border-slate-200">
+                        <tfoot
+                            v-if="canViewCost && form.items.length > 0"
+                            class="bg-slate-50 border-t border-slate-200"
+                        >
                             <tr>
-                                <td :colspan="isCostOnly ? 4 : 6" class="px-2.5 py-2 text-right font-bold text-slate-700">
+                                <td
+                                    :colspan="isCostOnly ? 3 : 5"
+                                    class="px-2.5 py-2 text-right font-bold text-slate-700"
+                                >
                                     Total Perubahan Nilai Aset (Non-P&amp;L)
                                 </td>
                                 <td
                                     class="px-2.5 py-2 text-right font-bold tabular-nums"
-                                    :class="totalValueDelta >= 0 ? 'text-emerald-700' : 'text-danger'"
+                                    :class="
+                                        totalValueDelta >= 0 ? 'text-emerald-700' : 'text-danger'
+                                    "
                                 >
-                                    {{ totalValueDelta > 0 ? '+' : '' }}{{ formatIDR(totalValueDelta) }}
+                                    {{ totalValueDelta > 0 ? '+' : ''
+                                    }}{{ formatIDR(totalValueDelta) }}
                                 </td>
                                 <td></td>
                             </tr>
                         </tfoot>
                     </table>
                 </DrawerTableContainer>
+
+                <ItemPickerModal
+                    :show="showItemPicker"
+                    :outlet-id="form.outlet_id"
+                    :api-url="route('inventory.opening-balances.search-items')"
+                    :extra-params="{ effective_date: form.effective_date }"
+                    :already-selected-ids="form.items.map(i => i.inventory_item_id)"
+                    title="Pilih Banyak Barang Saldo Awal"
+                    @close="showItemPicker = false"
+                    @selected="onBulkItemsSelected"
+                />
             </div>
 
             <!-- Owner-only Retroactive COGS Recalculation -->
@@ -235,36 +293,44 @@
                             Rekalkulasi COGS Penjualan Retroaktif (Khusus Pemilik)
                         </div>
                         <p class="text-[11px] text-amber-800 leading-relaxed">
-                            Default perubahan HPP bersifat <strong>prospektif</strong> (hanya berlaku untuk penjualan berikutnya). Aktifkan opsi ini hanya jika HPP awal sebelumnya salah input (mis. Rp 0) dan kamu ingin menghitung ulang HPP transaksi penjualan yang sudah lewat tanpa mengubah nominal struk pelanggan.
+                            Default perubahan HPP bersifat <strong>prospektif</strong> (hanya
+                            berlaku untuk penjualan berikutnya). Aktifkan opsi ini hanya jika HPP
+                            awal sebelumnya salah input (mis. Rp 0) dan kamu ingin menghitung ulang
+                            HPP transaksi penjualan yang sudah lewat tanpa mengubah nominal struk
+                            pelanggan.
                         </p>
                     </div>
                     <Switch v-model="form.recalculate_retroactive_cogs" size="sm" />
                 </label>
 
-                <div v-if="form.recalculate_retroactive_cogs" class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-amber-200/80">
-                    <div>
-                        <label class="block text-[11px] font-semibold text-amber-900 mb-1">Dari Tanggal</label>
-                        <input
-                            v-model="form.retroactive_from_date"
-                            type="date"
-                            class="w-full text-xs rounded border border-amber-300 bg-white px-2.5 py-1.5"
-                            @change="previewSales"
-                        />
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-amber-900 mb-1">Sampai Tanggal</label>
-                        <input
-                            v-model="form.retroactive_to_date"
-                            type="date"
-                            class="w-full text-xs rounded border border-amber-300 bg-white px-2.5 py-1.5"
-                            @change="previewSales"
-                        />
-                    </div>
+                <div
+                    v-if="form.recalculate_retroactive_cogs"
+                    class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-amber-200/80"
+                >
+                    <TextField
+                        id="ob_retro_from"
+                        v-model="form.retroactive_from_date"
+                        type="date"
+                        label="Dari Tanggal"
+                        size="sm"
+                        @update:model-value="previewSales"
+                    />
+                    <TextField
+                        id="ob_retro_to"
+                        v-model="form.retroactive_to_date"
+                        type="date"
+                        label="Sampai Tanggal"
+                        size="sm"
+                        @update:model-value="previewSales"
+                    />
                     <div class="flex items-end">
-                        <div class="text-[11px] text-amber-900 bg-white border border-amber-200 rounded px-2.5 py-1.5 w-full">
-                            Terdampak:
-                            <strong>{{ affectedSalesPreview.transaction_count }}</strong> transaksi
-                            ({{ affectedSalesPreview.item_line_count }} baris item)
+                        <div
+                            class="text-[11px] text-amber-900 bg-white border border-amber-200 rounded px-2.5 py-1.5 w-full h-[30px] flex items-center"
+                        >
+                            Terdampak:&nbsp;<strong>{{
+                                affectedSalesPreview.transaction_count
+                            }}</strong
+                            >&nbsp;transaksi ({{ affectedSalesPreview.item_line_count }} baris item)
                         </div>
                     </div>
                 </div>
@@ -313,19 +379,24 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import axios from 'axios'
-import { debounce } from 'lodash'
-import { faCircleInfo, faSpinner, faTrash } from '@fortawesome/free-solid-svg-icons'
+import { faCircleInfo, faListCheck, faTrash } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import DropdownField from '@/Components/Form/DropdownField.vue'
+import NumberField from '@/Components/Form/NumberField.vue'
 import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
+import TextField from '@/Components/Form/TextField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
 import Switch from '@/Components/Form/Switch.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
+import InlineItemAddRow from '@/Components/Tables/InlineItemAddRow.vue'
+import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
 import EffectiveDateTimeField from './EffectiveDateTimeField.vue'
 import { formatIDR } from '@/Composable/currency-format'
 import { formatISODate, formatISOTime } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 
 const props = defineProps({
     document: { type: Object, default: null },
@@ -339,9 +410,7 @@ const { selectedOutlet } = useAuth()
 const { getOptions } = useEnum()
 
 const isMounted = ref(false)
-const searchQuery = ref('')
-const searchResults = ref([])
-const isSearching = ref(false)
+const showItemPicker = ref(false)
 const affectedSalesPreview = ref({ transaction_count: 0, item_line_count: 0 })
 
 const now = new Date()
@@ -374,7 +443,8 @@ const form = useForm({
         uom_name: i.inventory_item?.uom?.name || 'Pcs',
         input_mode: i.input_mode || 'target',
         current_stock: Number(i.system_qty_snapshot ?? 0),
-        target_qty: i.target_qty !== null ? Number(i.target_qty) : Number(i.system_qty_snapshot ?? 0),
+        target_qty:
+            i.target_qty !== null ? Number(i.target_qty) : Number(i.system_qty_snapshot ?? 0),
         qty_delta: Number(i.qty_delta ?? 0),
         old_average_cost: Number(i.old_average_cost ?? 0),
         new_average_cost: i.new_average_cost !== null ? Number(i.new_average_cost) : '',
@@ -384,7 +454,27 @@ const form = useForm({
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 
+const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate, rowNavClass } =
+    useTableKeyboardNav({
+        getRowContext: idx => {
+            const row = form.items[idx]
+            if (!row) return null
+            return {
+                index: idx,
+                title: row.name,
+                subtitle: row.sku || row.uom_name || '',
+            }
+        },
+    })
+
 const isCostOnly = computed(() => form.mode === 'cost_revaluation')
+
+const inlineTrailingColspan = computed(() => {
+    let cols = 2 // Stok per Tgl Efektif + Aksi
+    if (!isCostOnly.value) cols += 2 // Stok Target + Delta
+    if (props.canViewCost) cols += 3 // HPP Lama + HPP Baru + Delta Nilai
+    return cols
+})
 
 const hasCostChanges = computed(() =>
     form.items.some(
@@ -399,12 +489,9 @@ onMounted(() => {
     isMounted.value = true
 })
 
-let searchAbortController = null
 let snapshotAbortController = null
 
 onBeforeUnmount(() => {
-    debouncedSearch.cancel()
-    searchAbortController?.abort()
     snapshotAbortController?.abort()
 })
 
@@ -421,39 +508,6 @@ const onModeChange = () => {
         })
     }
 }
-
-const debouncedSearch = debounce(async () => {
-    searchAbortController?.abort()
-    if (!form.outlet_id || searchQuery.value.trim().length < 1) {
-        searchResults.value = []
-        isSearching.value = false
-        return
-    }
-    const controller = new AbortController()
-    searchAbortController = controller
-    isSearching.value = true
-    try {
-        const res = await axios.get(route('inventory.opening-balances.search-items'), {
-            params: {
-                outlet_id: form.outlet_id,
-                search: searchQuery.value,
-                effective_date: form.effective_date,
-            },
-            signal: controller.signal,
-        })
-        if (searchAbortController === controller) {
-            searchResults.value = res.data || []
-        }
-    } catch (err) {
-        if (!axios.isCancel(err) && searchAbortController === controller) {
-            searchResults.value = []
-        }
-    } finally {
-        if (searchAbortController === controller) {
-            isSearching.value = false
-        }
-    }
-}, 300)
 
 const refreshEffectiveSnapshots = async () => {
     snapshotAbortController?.abort()
@@ -494,10 +548,12 @@ const refreshEffectiveSnapshots = async () => {
     }
 }
 
-const addItem = item => {
-    if (form.items.some(r => r.inventory_item_id === item.id)) {
-        searchResults.value = []
-        searchQuery.value = ''
+const addItem = (item, { focusNew = false } = {}) => {
+    const existingIdx = form.items.findIndex(r => String(r.inventory_item_id) === String(item.id))
+    if (existingIdx !== -1) {
+        if (focusNew) {
+            focusRowByDuplicate(existingIdx, 0)
+        }
         return
     }
     const effectiveStock = Number(item.effective_stock ?? item.current_stock ?? 0)
@@ -506,7 +562,7 @@ const addItem = item => {
         inventory_item_id: item.id,
         name: item.name,
         sku: item.sku || '',
-        uom_name: item.uom_name || 'Pcs',
+        uom_name: item.uom_name || item.uom?.name || 'Pcs',
         input_mode: isCostOnly.value ? 'cost_only' : 'target',
         current_stock: effectiveStock,
         target_qty: effectiveStock,
@@ -515,8 +571,18 @@ const addItem = item => {
         new_average_cost: '',
         notes: '',
     })
-    searchResults.value = []
-    searchQuery.value = ''
+    if (focusNew) {
+        focusRowFirstInput(form.items.length - 1)
+    }
+}
+
+const onBulkItemsSelected = newItems => {
+    if (!Array.isArray(newItems) || newItems.length === 0) return
+    const firstNewIdx = form.items.length
+    newItems.forEach(item => addItem(item, { focusNew: false }))
+    if (form.items.length > firstNewIdx) {
+        focusRowFirstInput(firstNewIdx)
+    }
 }
 
 const removeItem = idx => {
@@ -525,18 +591,30 @@ const removeItem = idx => {
 
 const onTargetInput = (idx, raw) => {
     const row = form.items[idx]
-    const target = Number(raw || 0)
     row.input_mode = 'target'
-    row.target_qty = target
-    row.qty_delta = Number((target - row.current_stock).toFixed(4))
+    row.target_qty = raw
+    if (raw === '' || raw === '-' || raw === '.' || raw === '-.') {
+        row.qty_delta = Number((0 - Number(row.current_stock || 0)).toFixed(4))
+        return
+    }
+    const target = Number(raw)
+    if (!Number.isNaN(target)) {
+        row.qty_delta = Number((target - Number(row.current_stock || 0)).toFixed(4))
+    }
 }
 
 const onDeltaInput = (idx, raw) => {
     const row = form.items[idx]
-    const delta = Number(raw || 0)
     row.input_mode = 'delta'
-    row.qty_delta = delta
-    row.target_qty = Number((row.current_stock + delta).toFixed(4))
+    row.qty_delta = raw
+    if (raw === '' || raw === '-' || raw === '.' || raw === '-.') {
+        row.target_qty = Number(row.current_stock || 0)
+        return
+    }
+    const delta = Number(raw)
+    if (!Number.isNaN(delta)) {
+        row.target_qty = Number((Number(row.current_stock || 0) + delta).toFixed(4))
+    }
 }
 
 const rowValueDelta = row => {
@@ -549,9 +627,7 @@ const rowValueDelta = row => {
     return newQty * newCost - oldVal
 }
 
-const totalValueDelta = computed(() =>
-    form.items.reduce((sum, r) => sum + rowValueDelta(r), 0)
-)
+const totalValueDelta = computed(() => form.items.reduce((sum, r) => sum + rowValueDelta(r), 0))
 
 const previewSales = async () => {
     if (!form.outlet_id || !form.recalculate_retroactive_cogs || form.items.length === 0) return
@@ -575,8 +651,8 @@ const submit = isDraft => {
         items: data.items.map(r => ({
             inventory_item_id: r.inventory_item_id,
             input_mode: isCostOnly.value ? 'cost_only' : r.input_mode,
-            target_qty: isCostOnly.value ? null : r.target_qty,
-            qty_delta: isCostOnly.value ? 0 : r.qty_delta,
+            target_qty: isCostOnly.value ? null : Number(r.target_qty || 0),
+            qty_delta: isCostOnly.value ? 0 : Number(r.qty_delta || 0),
             new_average_cost:
                 r.new_average_cost !== '' && r.new_average_cost !== null
                     ? Number(r.new_average_cost)
@@ -600,10 +676,7 @@ const submit = isDraft => {
             options
         )
     } else {
-        form.transform(payloadTransform).post(
-            route('inventory.opening-balances.store'),
-            options
-        )
+        form.transform(payloadTransform).post(route('inventory.opening-balances.store'), options)
     }
 }
 </script>

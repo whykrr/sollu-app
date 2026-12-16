@@ -9,7 +9,10 @@
             {{ label }}
         </label>
         <input
+            ref="inputRef"
             type="text"
+            :inputmode="$attrs.inputmode ?? 'decimal'"
+            data-nav-vertical
             class="form"
             :class="[
                 { sm: size === 'sm', lg: size === 'lg', adaptive: size === 'adaptive' },
@@ -19,6 +22,8 @@
             v-bind="$attrs"
             @input="onInput"
             @keydown="onKeydown"
+            @focus="onFocus"
+            @mouseup="onMouseUp"
         />
         <span v-if="error" class="form-feedback text-danger">{{ error }}</span>
         <span v-else-if="success" class="form-feedback text-success">{{ success }}</span>
@@ -26,6 +31,8 @@
     </div>
 </template>
 <script setup>
+import { ref } from 'vue'
+
 defineOptions({
     inheritAttrs: false,
 })
@@ -36,6 +43,10 @@ const props = defineProps({
     error: String,
     success: String,
     modelValue: [String, Number],
+    selectOnFocus: {
+        type: Boolean,
+        default: false,
+    },
     size: {
         type: String,
         default: 'base',
@@ -43,6 +54,30 @@ const props = defineProps({
     },
 })
 const emit = defineEmits(['update:modelValue'])
+
+const inputRef = ref(null)
+let suppressNextMouseUp = false
+
+function onFocus(e) {
+    if (!props.selectOnFocus || !e.target) return
+    suppressNextMouseUp = true
+    requestAnimationFrame(() => {
+        if (document.activeElement === e.target && typeof e.target.select === 'function') {
+            try {
+                e.target.select()
+            } catch {
+                // Ignore inputs that disallow select()
+            }
+        }
+    })
+}
+
+function onMouseUp(e) {
+    if (suppressNextMouseUp) {
+        suppressNextMouseUp = false
+        e.preventDefault()
+    }
+}
 
 function onInput(e) {
     let val = e.target.value
@@ -70,10 +105,19 @@ function onInput(e) {
 }
 
 function onKeydown(e) {
+    // Allow modifier shortcuts (Ctrl/Cmd/Alt + A/C/V/X/Z, Alt+Backspace, etc.)
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+        return
+    }
+
     const allowedKeys = [
         'Backspace',
         'Delete',
         'Tab',
+        'Enter',
+        'Escape',
+        'Home',
+        'End',
         'ArrowLeft',
         'ArrowRight',
         'ArrowUp',
@@ -88,4 +132,10 @@ function onKeydown(e) {
         e.preventDefault()
     }
 }
+
+const focus = () => {
+    inputRef.value?.focus?.()
+}
+
+defineExpose({ focus })
 </script>

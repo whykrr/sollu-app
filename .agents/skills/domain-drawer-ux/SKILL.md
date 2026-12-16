@@ -10,6 +10,8 @@ description: >-
 
 # Domain Drawer UX & Overlay History Reference (Sollu App)
 
+> Untuk tabel editable/read-only, Hybrid Inline Entry (`InlineItemAddRow`), navigasi keyboard & `Tab` lintas semua form, serta dropdown `@floating-ui/dom` di dalam `<PopUpPage>`, lihat skill `domain-table-form-ux`.
+
 ## 1. File Map
 | Layer | File | Responsibility |
 | :--- | :--- | :--- |

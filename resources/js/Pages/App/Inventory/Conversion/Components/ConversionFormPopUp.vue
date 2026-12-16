@@ -94,7 +94,8 @@
                     >
                         <div class="font-bold">Lintas Outlet (Ke Cabang Lain)</div>
                         <p class="text-[11px] text-slate-500 mt-0.5">
-                            Potong stok sumber di outlet asal, masukkan barang hasil di cabang tujuan.
+                            Potong stok sumber di outlet asal, masukkan barang hasil di cabang
+                            tujuan.
                         </p>
                     </button>
                 </div>
@@ -162,7 +163,9 @@
             >
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                        <h3 class="text-sm font-bold text-slate-800">Daftar Barang Konversi (1:1)</h3>
+                        <h3 class="text-sm font-bold text-slate-800">
+                            Daftar Barang Konversi (1:1)
+                        </h3>
                         <p class="text-xs text-slate-500">
                             Pilih template rasio atau cari pasangan barang sumber dan barang tujuan.
                         </p>
@@ -196,7 +199,11 @@
                     </button>
                 </div>
 
-                <DrawerTableContainer v-else aria-label="Daftar baris konversi stok 1-ke-1">
+                <DrawerTableContainer
+                    v-else
+                    aria-label="Daftar baris konversi stok 1-ke-1"
+                    :active-row-context="oneToOneNav.activeRowContext.value"
+                >
                     <table
                         class="w-full text-xs text-left border-collapse"
                         :class="canViewHpp ? 'min-w-[1080px]' : 'min-w-[920px]'"
@@ -207,7 +214,7 @@
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
                                 <th class="px-2.5 py-2 min-w-[200px]">Template (Opsional)</th>
-                                <th class="px-2.5 py-2 min-w-[230px]">
+                                <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">
                                     Barang Sumber <span class="text-danger">*</span>
                                 </th>
                                 <th class="px-2.5 py-2 min-w-[105px]">
@@ -226,11 +233,16 @@
                                 <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100 bg-white">
+                        <tbody
+                            :ref="el => (oneToOneNav.tableBodyRef.value = el)"
+                            class="divide-y divide-slate-100 bg-white"
+                        >
                             <tr
                                 v-for="(row, index) in form.items"
                                 :key="row._key"
-                                class="align-top hover:bg-slate-50/60"
+                                :data-nav-row="index"
+                                class="align-top"
+                                :class="oneToOneNav.rowNavClass(index)"
                             >
                                 <td
                                     class="px-2.5 py-2.5 text-center font-semibold text-slate-400 whitespace-nowrap"
@@ -339,7 +351,7 @@
                                     </div>
                                 </td>
 
-                                <td class="px-2 py-2">
+                                <td class="px-2 py-2 table-sticky-col">
                                     <AsyncSelectField
                                         :id="'source_' + row._key"
                                         v-model="row.source_inventory_item_id"
@@ -410,6 +422,7 @@
                                         :id="'source_qty_' + row._key"
                                         v-model="row.source_qty"
                                         size="sm"
+                                        :select-on-focus="true"
                                         :min="0.0001"
                                         placeholder="1"
                                         :error="form.errors[`items.${index}.source_qty`]"
@@ -486,6 +499,7 @@
                                         :id="'target_qty_' + row._key"
                                         v-model="row.target_qty"
                                         size="sm"
+                                        :select-on-focus="true"
                                         :min="0.0001"
                                         placeholder="24"
                                         :error="form.errors[`items.${index}.target_qty`]"
@@ -517,6 +531,7 @@
                                 <td class="px-2 py-2 text-center">
                                     <button
                                         type="button"
+                                        tabindex="-1"
                                         class="btn btn-flat btn-sm h-[30px] text-slate-400 hover:text-danger cursor-pointer"
                                         title="Hapus baris"
                                         @click="removeRow(index)"
@@ -610,7 +625,10 @@
                         {{ form.errors.sources }}
                     </div>
 
-                    <DrawerTableContainer aria-label="Daftar barang sumber perakitan">
+                    <DrawerTableContainer
+                        aria-label="Daftar barang sumber perakitan"
+                        :active-row-context="manyToOneNav.activeRowContext.value"
+                    >
                         <table
                             class="w-full text-xs text-left border-collapse"
                             :class="canViewHpp ? 'min-w-[660px]' : 'min-w-[460px]'"
@@ -620,7 +638,7 @@
                             >
                                 <tr>
                                     <th class="px-2.5 py-2 w-10 text-center">#</th>
-                                    <th class="px-2.5 py-2 min-w-[240px]">
+                                    <th class="px-2.5 py-2 min-w-[240px] table-sticky-col">
                                         Barang Sumber <span class="text-danger">*</span>
                                     </th>
                                     <th class="px-2.5 py-2 min-w-[120px]">
@@ -635,18 +653,23 @@
                                     <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-slate-100 bg-white">
+                            <tbody
+                                :ref="el => (manyToOneNav.tableBodyRef.value = el)"
+                                class="divide-y divide-slate-100 bg-white"
+                            >
                                 <tr
                                     v-for="(line, idx) in form.sources"
                                     :key="line._key"
-                                    class="align-top hover:bg-slate-50/60"
+                                    :data-nav-row="idx"
+                                    class="align-top"
+                                    :class="manyToOneNav.rowNavClass(idx)"
                                 >
                                     <td
                                         class="px-2.5 py-2.5 text-center font-semibold text-slate-400"
                                     >
                                         {{ idx + 1 }}
                                     </td>
-                                    <td class="px-2 py-2">
+                                    <td class="px-2 py-2 table-sticky-col">
                                         <AsyncSelectField
                                             :id="'m2o_src_' + line._key"
                                             v-model="line.inventory_item_id"
@@ -658,16 +681,15 @@
                                             :api-params="{
                                                 outlet_id: form.from_outlet_id,
                                                 role: 'source',
-                                                exclude_id: form.targets[0]?.inventory_item_id || '',
+                                                exclude_id:
+                                                    form.targets[0]?.inventory_item_id || '',
                                             }"
                                             :limit="15"
                                             :min-dropdown-width="320"
                                             option-value="id"
                                             option-label="name"
                                             :clearable="false"
-                                            :error="
-                                                form.errors[`sources.${idx}.inventory_item_id`]
-                                            "
+                                            :error="form.errors[`sources.${idx}.inventory_item_id`]"
                                             required
                                             @select="item => (line._meta = item)"
                                         >
@@ -688,7 +710,9 @@
                                                             {{ item.uom || 'Pcs' }}
                                                         </span>
                                                     </div>
-                                                    <div class="text-[10px] text-slate-400 truncate">
+                                                    <div
+                                                        class="text-[10px] text-slate-400 truncate"
+                                                    >
                                                         Kode: {{ getItemCode(item) }}
                                                     </div>
                                                 </div>
@@ -714,6 +738,7 @@
                                             :id="'m2o_src_qty_' + line._key"
                                             v-model="line.qty"
                                             size="sm"
+                                            :select-on-focus="true"
                                             :min="0.0001"
                                             :error="form.errors[`sources.${idx}.qty`]"
                                             required
@@ -733,6 +758,7 @@
                                     <td class="px-2 py-2 text-center">
                                         <button
                                             type="button"
+                                            tabindex="-1"
                                             class="btn btn-flat btn-sm h-[30px] text-slate-400 hover:text-danger cursor-pointer"
                                             :disabled="form.sources.length <= 2"
                                             title="Hapus sumber"
@@ -1057,7 +1083,10 @@
                         {{ form.errors.targets }}
                     </div>
 
-                    <DrawerTableContainer aria-label="Daftar barang tujuan pemecahan">
+                    <DrawerTableContainer
+                        aria-label="Daftar barang tujuan pemecahan"
+                        :active-row-context="oneToManyNav.activeRowContext.value"
+                    >
                         <table
                             class="w-full text-xs text-left border-collapse"
                             :class="canViewHpp ? 'min-w-[820px]' : 'min-w-[660px]'"
@@ -1067,7 +1096,7 @@
                             >
                                 <tr>
                                     <th class="px-2.5 py-2 w-10 text-center">#</th>
-                                    <th class="px-2.5 py-2 min-w-[230px]">
+                                    <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">
                                         Barang Tujuan <span class="text-danger">*</span>
                                     </th>
                                     <th
@@ -1089,18 +1118,23 @@
                                     <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-slate-100 bg-white">
+                            <tbody
+                                :ref="el => (oneToManyNav.tableBodyRef.value = el)"
+                                class="divide-y divide-slate-100 bg-white"
+                            >
                                 <tr
                                     v-for="(line, idx) in form.targets"
                                     :key="line._key"
-                                    class="align-top hover:bg-slate-50/60"
+                                    :data-nav-row="idx"
+                                    class="align-top"
+                                    :class="oneToManyNav.rowNavClass(idx)"
                                 >
                                     <td
                                         class="px-2.5 py-2.5 text-center font-semibold text-slate-400"
                                     >
                                         {{ idx + 1 }}
                                     </td>
-                                    <td class="px-2 py-2">
+                                    <td class="px-2 py-2 table-sticky-col">
                                         <AsyncSelectField
                                             :id="'o2m_tgt_' + line._key"
                                             v-model="line.inventory_item_id"
@@ -1112,16 +1146,15 @@
                                             :api-params="{
                                                 outlet_id: effectiveToOutletId,
                                                 role: 'target',
-                                                exclude_id: form.sources[0]?.inventory_item_id || '',
+                                                exclude_id:
+                                                    form.sources[0]?.inventory_item_id || '',
                                             }"
                                             :limit="15"
                                             :min-dropdown-width="320"
                                             option-value="id"
                                             option-label="name"
                                             :clearable="false"
-                                            :error="
-                                                form.errors[`targets.${idx}.inventory_item_id`]
-                                            "
+                                            :error="form.errors[`targets.${idx}.inventory_item_id`]"
                                             required
                                             @select="item => onOneToManyTargetSelected(idx, item)"
                                         >
@@ -1142,7 +1175,9 @@
                                                             {{ item.uom || 'Pcs' }}
                                                         </span>
                                                     </div>
-                                                    <div class="text-[10px] text-slate-400 truncate">
+                                                    <div
+                                                        class="text-[10px] text-slate-400 truncate"
+                                                    >
                                                         Kode: {{ getItemCode(item) }}
                                                     </div>
                                                 </div>
@@ -1184,11 +1219,10 @@
                                             :id="'o2m_tgt_factor_' + line._key"
                                             v-model="line.conversion_factor"
                                             size="sm"
+                                            :select-on-focus="true"
                                             :min="0.0001"
                                             placeholder="25"
-                                            :error="
-                                                form.errors[`targets.${idx}.conversion_factor`]
-                                            "
+                                            :error="form.errors[`targets.${idx}.conversion_factor`]"
                                             required
                                             @update:model-value="line._auto_factor = false"
                                         />
@@ -1198,6 +1232,7 @@
                                             :id="'o2m_tgt_qty_' + line._key"
                                             v-model="line.qty"
                                             size="sm"
+                                            :select-on-focus="true"
                                             :min="0.0001"
                                             placeholder="1"
                                             :error="form.errors[`targets.${idx}.qty`]"
@@ -1219,9 +1254,7 @@
                                     >
                                         <div class="font-semibold text-slate-800">
                                             {{
-                                                formatCurrency(
-                                                    oneToManyPreview[idx]?.unitCost ?? 0
-                                                )
+                                                formatCurrency(oneToManyPreview[idx]?.unitCost ?? 0)
                                             }}
                                         </div>
                                         <div class="text-[11px] text-slate-400">
@@ -1236,6 +1269,7 @@
                                     <td class="px-2 py-2 text-center">
                                         <button
                                             type="button"
+                                            tabindex="-1"
                                             class="btn btn-flat btn-sm h-[30px] text-slate-400 hover:text-danger cursor-pointer"
                                             :disabled="form.targets.length <= 2"
                                             title="Hapus hasil"
@@ -1334,6 +1368,7 @@ import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { useAuth } from '@/Composable/useAuth'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 import { useToastStore } from '@/store/toast'
 
 const props = defineProps({
@@ -1413,7 +1448,8 @@ const outletOptions = computed(() =>
 )
 
 const destinationOutletCandidates = computed(() => {
-    const source = props.businessOutlets?.length > 0 ? props.businessOutlets : userOutlets.value || []
+    const source =
+        props.businessOutlets?.length > 0 ? props.businessOutlets : userOutlets.value || []
     return source.map(o => ({
         value: String(o.id),
         label: o.name,
@@ -1599,10 +1635,7 @@ const oneToManyTotalSourceCost = computed(() => {
 })
 
 const smartYieldStatus = computed(() => {
-    if (
-        form.conversion_type !== 'one_to_many' ||
-        form.allocation_method !== 'conversion_factor'
-    ) {
+    if (form.conversion_type !== 'one_to_many' || form.allocation_method !== 'conversion_factor') {
         return null
     }
     const src = form.sources[0]
@@ -1798,6 +1831,54 @@ const removeRow = index => {
 const addMultiLine = key => {
     form[key].push(makeMultiLine(1, key === 'targets' ? 1 : null))
 }
+
+const oneToOneNav = useTableKeyboardNav({
+    getRowContext: idx => {
+        const row = form.items[idx]
+        if (!row) return null
+        return {
+            index: idx,
+            title: row._source_meta?.name || 'Pilih barang sumber...',
+            subtitle: row._target_meta?.name ? `→ ${row._target_meta.name}` : '',
+        }
+    },
+    onLastRowEnter: () => {
+        addRow()
+        oneToOneNav.focusRowFirstInput(form.items.length - 1)
+    },
+})
+
+const manyToOneNav = useTableKeyboardNav({
+    getRowContext: idx => {
+        const line = form.sources[idx]
+        if (!line) return null
+        return {
+            index: idx,
+            title: line._meta?.name || 'Pilih barang sumber...',
+            subtitle: line._meta?.sku || '',
+        }
+    },
+    onLastRowEnter: () => {
+        addMultiLine('sources')
+        manyToOneNav.focusRowFirstInput(form.sources.length - 1)
+    },
+})
+
+const oneToManyNav = useTableKeyboardNav({
+    getRowContext: idx => {
+        const line = form.targets[idx]
+        if (!line) return null
+        return {
+            index: idx,
+            title: line._meta?.name || 'Pilih barang tujuan...',
+            subtitle: line._meta?.sku || '',
+        }
+    },
+    onLastRowEnter: () => {
+        addMultiLine('targets')
+        oneToManyNav.focusRowFirstInput(form.targets.length - 1)
+    },
+})
 
 const applyMultiTemplate = tpl => {
     if (!tpl) {
@@ -2146,9 +2227,7 @@ onMounted(async () => {
                     _key: ++rowKeyCounter,
                     inventory_item_id: l.inventory_item_id,
                     qty: Number(l.qty),
-                    conversion_factor: l.conversion_factor
-                        ? Number(l.conversion_factor)
-                        : null,
+                    conversion_factor: l.conversion_factor ? Number(l.conversion_factor) : null,
                     _base_qty: Number(l.qty),
                     _auto_factor: false,
                     _meta: buildItemMetaFromRelation(
@@ -2159,12 +2238,8 @@ onMounted(async () => {
                     ),
                     notes: l.notes || '',
                 })
-                form.sources = (data.lines || [])
-                    .filter(l => l.role === 'source')
-                    .map(mapLine)
-                form.targets = (data.lines || [])
-                    .filter(l => l.role === 'target')
-                    .map(mapLine)
+                form.sources = (data.lines || []).filter(l => l.role === 'source').map(mapLine)
+                form.targets = (data.lines || []).filter(l => l.role === 'target').map(mapLine)
             }
         }
     }

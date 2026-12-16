@@ -15,17 +15,27 @@
                 :id="inputId"
                 ref="triggerRef"
                 type="button"
-                class="form w-full text-left flex items-center justify-between transition cursor-pointer select-none"
+                data-dropdown-trigger
+                role="combobox"
+                :aria-expanded="isOpen ? 'true' : 'false'"
+                aria-haspopup="listbox"
+                :aria-controls="isOpen ? listboxId : undefined"
+                :aria-activedescendant="activeDescendantId"
+                class="form w-full text-left flex items-center justify-between outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out cursor-pointer select-none"
                 :class="[
-                    { sm: size === 'sm', lg: size === 'lg', adaptive: size === 'adaptive' },
+                    {
+                        'sm h-[30px]': size === 'sm',
+                        lg: size === 'lg',
+                        adaptive: size === 'adaptive',
+                    },
                     { 'is-invalid': error, 'is-valid': success },
                     { 'opacity-60 cursor-not-allowed bg-slate-50': disabled },
                     { 'text-slate-400': !hasActiveValue },
+                    { 'pr-12': clearable && hasActiveValue && !disabled },
                 ]"
                 :disabled="disabled"
                 @click="toggle"
-                @keydown.down.prevent="openAndFocus"
-                @keydown.esc.prevent="close"
+                @keydown="onTriggerKeydown"
             >
                 <!-- Display Section -->
                 <div class="flex items-center gap-1.5 min-w-0 flex-1 truncate">
@@ -57,15 +67,16 @@
                                 class="inline-flex items-center gap-1 px-1.5 py-0.5 bg-slate-100 text-slate-800 text-[11px] font-medium rounded border border-slate-200 max-w-[130px] truncate"
                             >
                                 <span class="truncate">{{ chip.label }}</span>
-                                <button
+                                <span
                                     v-if="!disabled"
-                                    type="button"
+                                    role="button"
+                                    tabindex="-1"
                                     class="text-neutral-400 hover:text-danger cursor-pointer shrink-0"
                                     title="Hapus item"
                                     @click.stop="removeChip(chip.value)"
                                 >
                                     ✕
-                                </button>
+                                </span>
                             </span>
                             <span
                                 v-if="overflowCount > 0"
@@ -80,23 +91,24 @@
                     </template>
                 </div>
 
-                <!-- Right Actions: Clear button & Chevron -->
-                <div class="flex items-center gap-1.5 shrink-0 ml-2">
-                    <button
-                        v-if="clearable && hasActiveValue && !disabled"
-                        type="button"
-                        class="text-neutral-400 hover:text-danger text-xs p-0.5 rounded transition cursor-pointer"
-                        title="Hapus pilihan"
-                        @click.stop="clearSelection"
-                    >
-                        ✕
-                    </button>
-                    <FontAwesomeIcon
-                        :icon="faChevronDown"
-                        class="text-[10px] text-neutral-400 transition-transform duration-200"
-                        :class="{ 'rotate-180': isOpen }"
-                    />
-                </div>
+                <!-- Right Chevron -->
+                <FontAwesomeIcon
+                    :icon="faChevronDown"
+                    class="text-[10px] text-neutral-400 shrink-0 transition-transform duration-200"
+                    :class="{ 'rotate-180': isOpen }"
+                />
+            </button>
+
+            <button
+                v-if="clearable && hasActiveValue && !disabled"
+                type="button"
+                tabindex="-1"
+                class="absolute right-7 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-danger text-xs p-0.5 rounded transition-colors duration-150 cursor-pointer"
+                title="Hapus pilihan"
+                aria-label="Hapus pilihan"
+                @click.stop="clearSelection"
+            >
+                ✕
             </button>
         </div>
 
@@ -117,7 +129,7 @@
             :menu-class="dropdownClass"
             :show-done-button="multiple"
             :done-label="selectedChips.length > 0 ? `Selesai (${selectedChips.length})` : 'Selesai'"
-            @close="close"
+            @close="close({ restoreFocus: true })"
         >
             <template #search>
                 <div class="relative flex items-center">
@@ -127,9 +139,10 @@
                         type="text"
                         class="form w-full pr-8 text-base sm:text-xs sm:h-[30px]"
                         :placeholder="searchPlaceholder"
+                        :aria-activedescendant="activeDescendantId"
                         autocomplete="off"
                         @input="debouncedSearch"
-                        @keydown.esc.stop="close"
+                        @keydown="onSearchKeydown"
                     />
                     <div
                         v-if="isLoading"
@@ -140,7 +153,9 @@
                     <button
                         v-else-if="searchQuery"
                         type="button"
+                        tabindex="-1"
                         class="absolute right-2 text-neutral-400 hover:text-neutral-600 text-xs p-1 cursor-pointer"
+                        aria-label="Hapus pencarian"
                         @click="clearSearch"
                     >
                         ✕
@@ -158,23 +173,44 @@
             </div>
 
             <!-- Results List -->
-            <template v-else-if="results.length > 0">
+            <div v-else-if="results.length > 0" :id="listboxId" role="listbox" class="space-y-0.5">
                 <button
                     v-for="(item, index) in results"
+                    :id="getOptionId(index)"
                     :key="getItemKey(item, index)"
                     type="button"
-                    class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors cursor-pointer"
+                    role="option"
+                    :data-option-index="index"
+                    :aria-selected="isItemSelected(item) ? 'true' : 'false'"
+                    class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors duration-150 cursor-pointer"
                     :class="[
                         isItemSelected(item)
                             ? 'bg-primary-50 text-primary-700 font-semibold'
-                            : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100',
-                        { 'opacity-50 cursor-not-allowed': item.disabled },
+                            : isItemAlreadyDisabled(item)
+                              ? 'bg-slate-50 text-slate-500'
+                              : activeIndex === index
+                                ? 'bg-slate-100 text-slate-900'
+                                : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100',
+                        {
+                            'ring-1 ring-inset ring-primary-200':
+                                activeIndex === index &&
+                                (isItemSelected(item) || isItemAlreadyDisabled(item)),
+                        },
+                        {
+                            'opacity-60 cursor-not-allowed': isItemHardDisabled(item),
+                        },
                     ]"
-                    :disabled="item.disabled"
-                    @click="selectItem(item)"
+                    :disabled="isItemHardDisabled(item)"
+                    @mouseenter="setActiveIndex(index)"
+                    @click="selectItem(item, { viaKeyboard: false })"
                 >
                     <div class="min-w-0 flex-1">
-                        <slot name="option" :item="item" :selected="isItemSelected(item)">
+                        <slot
+                            name="option"
+                            :item="item"
+                            :selected="isItemSelected(item)"
+                            :disabled="isItemAlreadyDisabled(item)"
+                        >
                             <div class="truncate">{{ getOptionLabel(item) }}</div>
                             <div
                                 v-if="item.description"
@@ -186,14 +222,20 @@
                     </div>
 
                     <div class="flex items-center gap-1.5 shrink-0 ml-2">
+                        <span
+                            v-if="isItemAlreadyDisabled(item)"
+                            class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200/80 text-slate-600 whitespace-nowrap"
+                        >
+                            {{ disabledBadgeText }}
+                        </span>
                         <FontAwesomeIcon
-                            v-if="isItemSelected(item)"
+                            v-else-if="isItemSelected(item)"
                             :icon="faCheck"
                             class="text-xs text-primary-600"
                         />
                     </div>
                 </button>
-            </template>
+            </div>
 
             <!-- Empty State -->
             <div v-else-if="!isLoading" class="px-3 py-4 text-center text-xs text-neutral-400">
@@ -210,6 +252,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faChevronDown, faCheck, faSpinner } from '@fortawesome/free-solid-svg-icons'
 import DropdownOverlay from '@/Components/UI/DropdownOverlay.vue'
 import { useFloatingDropdown } from '@/Composable/useFloatingDropdown.js'
+import { useDropdownKeyboard } from '@/Composable/useDropdownKeyboard.js'
 
 defineOptions({
     inheritAttrs: false,
@@ -280,6 +323,26 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    autoFocusTriggerOnClose: {
+        type: Boolean,
+        default: true,
+    },
+    emitCellAdvance: {
+        type: Boolean,
+        default: true,
+    },
+    disabledIds: {
+        type: Array,
+        default: () => [],
+    },
+    disabledBadgeText: {
+        type: String,
+        default: 'Sudah di Form',
+    },
+    allowSelectDisabled: {
+        type: Boolean,
+        default: false,
+    },
     dropdownClass: {
         type: String,
         default: '',
@@ -339,12 +402,14 @@ const emit = defineEmits([
     'update:modelValue',
     'update:selectedLabel',
     'select',
+    'duplicate',
     'remove',
     'change',
     'clear',
 ])
 
 const inputId = computed(() => props.id)
+const listboxId = computed(() => `${props.id}-listbox`)
 const searchQuery = ref('')
 const results = ref([])
 const initialResults = ref([])
@@ -353,11 +418,13 @@ const isLoading = ref(false)
 
 const containerRef = ref(null)
 const searchInputRef = ref(null)
+let searchAbortController = null
 
 const {
     isOpen,
     isMobile,
     triggerRef,
+    menuRef,
     registerMenu,
     floatingStyle,
     mobileSheetStyle,
@@ -380,6 +447,8 @@ let searchTimeout = null
 const internalSelectedMap = ref(new Map())
 
 const feedbackMessage = computed(() => props.feedback || '')
+
+const disabledIdSet = computed(() => new Set((props.disabledIds || []).map(id => String(id))))
 
 const getOptionValue = item => {
     if (typeof props.optionValue === 'function') {
@@ -410,6 +479,18 @@ const getOptionLabel = item => {
 const getItemKey = (item, index) => {
     const val = getOptionValue(item)
     return val !== undefined && val !== null ? String(val) : index
+}
+
+const isItemAlreadyDisabled = item => {
+    if (disabledIdSet.value.size === 0) return false
+    const val = getOptionValue(item)
+    return val !== undefined && val !== null && disabledIdSet.value.has(String(val))
+}
+
+const isItemHardDisabled = item => {
+    if (item?.disabled) return true
+    if (isItemAlreadyDisabled(item) && !props.allowSelectDisabled) return true
+    return false
 }
 
 // Check whether an item is selected
@@ -505,8 +586,18 @@ const parseResponseData = data => {
     return []
 }
 
-// Fetch Initial 10 Latest Items
+const cancelPendingSearch = () => {
+    if (searchAbortController) {
+        searchAbortController.abort()
+        searchAbortController = null
+    }
+}
+
+// Fetch Initial Latest Items
 const fetchInitial = async () => {
+    cancelPendingSearch()
+    const controller = new AbortController()
+    searchAbortController = controller
     isLoading.value = true
     try {
         const params = {
@@ -514,27 +605,33 @@ const fetchInitial = async () => {
             [props.searchParamName]: '',
             [props.limitParamName]: props.limit,
         }
-        const res = await axios.get(props.apiUrl, { params })
+        const res = await axios.get(props.apiUrl, { params, signal: controller.signal })
+        if (searchAbortController !== controller) return
         const parsed = parseResponseData(res.data)
         initialResults.value = parsed
         results.value = parsed
         isInitialLoaded.value = true
 
-        // Cache any item that matches current modelValue
         parsed.forEach(item => {
             const v = String(getOptionValue(item))
             internalSelectedMap.value.set(v, getOptionLabel(item))
         })
     } catch (e) {
+        if (axios.isCancel(e) || searchAbortController !== controller) return
         console.error('AsyncSelectField initial load error:', e)
         results.value = []
     } finally {
-        isLoading.value = false
+        if (searchAbortController === controller) {
+            isLoading.value = false
+        }
     }
 }
 
-// Fetch Search Results (Debounced)
+// Fetch Search Results (Debounced + Cancellable)
 const fetchSearch = async query => {
+    cancelPendingSearch()
+    const controller = new AbortController()
+    searchAbortController = controller
     isLoading.value = true
     try {
         const params = {
@@ -542,7 +639,8 @@ const fetchSearch = async query => {
             [props.searchParamName]: query,
             [props.limitParamName]: props.limit,
         }
-        const res = await axios.get(props.apiUrl, { params })
+        const res = await axios.get(props.apiUrl, { params, signal: controller.signal })
+        if (searchAbortController !== controller) return
         results.value = parseResponseData(res.data)
 
         results.value.forEach(item => {
@@ -550,10 +648,13 @@ const fetchSearch = async query => {
             internalSelectedMap.value.set(v, getOptionLabel(item))
         })
     } catch (e) {
+        if (axios.isCancel(e) || searchAbortController !== controller) return
         console.error('AsyncSelectField search error:', e)
         results.value = []
     } finally {
-        isLoading.value = false
+        if (searchAbortController === controller) {
+            isLoading.value = false
+        }
     }
 }
 
@@ -562,7 +663,7 @@ const debouncedSearch = () => {
 
     const query = searchQuery.value.trim()
     if (!query) {
-        // Instant restore to initial latest 10 items
+        cancelPendingSearch()
         results.value = initialResults.value
         isLoading.value = false
         return
@@ -575,9 +676,22 @@ const debouncedSearch = () => {
 }
 
 const clearSearch = () => {
+    cancelPendingSearch()
     searchQuery.value = ''
     results.value = initialResults.value
     isLoading.value = false
+}
+
+const dispatchCellAdvance = delta => {
+    const el = triggerRef.value
+    if (!el) return
+    el.dispatchEvent(
+        new CustomEvent('sollu-cell-advance', {
+            bubbles: true,
+            cancelable: true,
+            detail: { delta },
+        })
+    )
 }
 
 const open = () => {
@@ -598,8 +712,8 @@ const open = () => {
     })
 }
 
-const close = () => {
-    closeFloating()
+const close = opts => {
+    closeFloating(opts)
 }
 
 const toggle = () => {
@@ -610,14 +724,18 @@ const toggle = () => {
     }
 }
 
-const openAndFocus = () => {
-    if (!isOpen.value) {
-        open()
-    }
-}
-
 // Select / Deselect Items
-const selectItem = item => {
+const selectItem = (item, { viaKeyboard = false } = {}) => {
+    if (item?.disabled) return
+
+    if (isItemAlreadyDisabled(item)) {
+        if (props.allowSelectDisabled) {
+            close({ restoreFocus: false })
+            emit('duplicate', item)
+        }
+        return
+    }
+
     const val = getOptionValue(item)
     const lbl = getOptionLabel(item)
 
@@ -648,7 +766,7 @@ const selectItem = item => {
 
         const shouldClose = props.closeOnSelect !== null ? props.closeOnSelect : false
         if (shouldClose) {
-            close()
+            close({ restoreFocus: viaKeyboard && props.autoFocusTriggerOnClose })
         }
     } else {
         emit('update:modelValue', val)
@@ -663,9 +781,72 @@ const selectItem = item => {
 
         const shouldClose = props.closeOnSelect !== null ? props.closeOnSelect : true
         if (shouldClose) {
-            close()
+            const restoreFocus =
+                viaKeyboard && props.autoFocusTriggerOnClose && !props.resetOnSelect
+            close({ restoreFocus })
+            if (viaKeyboard && props.emitCellAdvance && !props.resetOnSelect) {
+                nextTick(() => {
+                    dispatchCellAdvance(1)
+                })
+            }
         }
     }
+}
+
+const {
+    activeIndex,
+    activeDescendantId,
+    getOptionId,
+    setActiveIndex,
+    handleKeydown: handleKeyboardNav,
+} = useDropdownKeyboard({
+    isOpen,
+    items: results,
+    getMenuEl: () => menuRef.value,
+    isItemDisabled: item => isItemHardDisabled(item),
+    isItemSelected: item => isItemSelected(item),
+    getItemLabel: item => getOptionLabel(item),
+    idPrefix: props.id,
+    allowSelectDisabled: props.allowSelectDisabled,
+    onSelect: (item, _idx, meta) => selectItem(item, meta),
+    onClose: opts => close(opts),
+})
+
+const onTriggerKeydown = event => {
+    if (props.disabled) return
+
+    if (!isOpen.value) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === ' ') {
+            event.preventDefault()
+            event.stopPropagation()
+            open()
+        } else if (event.key === 'Enter' && !hasActiveValue.value) {
+            event.preventDefault()
+            event.stopPropagation()
+            open()
+        }
+        return
+    }
+
+    if (event.key === 'Tab') {
+        close()
+        return
+    }
+
+    handleKeyboardNav(event)
+}
+
+const onSearchKeydown = event => {
+    if (event.key === 'Tab') {
+        event.preventDefault()
+        const delta = event.shiftKey ? -1 : 1
+        close({ restoreFocus: true })
+        nextTick(() => {
+            dispatchCellAdvance(delta)
+        })
+        return
+    }
+    handleKeyboardNav(event)
 }
 
 const removeChip = val => {
@@ -695,6 +876,7 @@ const clearSelection = () => {
 watch(
     () => JSON.stringify(props.apiParams),
     () => {
+        cancelPendingSearch()
         isInitialLoaded.value = false
         initialResults.value = []
         results.value = []
@@ -729,5 +911,12 @@ watch(
 
 onBeforeUnmount(() => {
     clearTimeout(searchTimeout)
+    cancelPendingSearch()
 })
+
+const focus = () => {
+    triggerRef.value?.focus?.()
+}
+
+defineExpose({ focus, open, close })
 </script>

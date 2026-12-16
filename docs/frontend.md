@@ -157,7 +157,7 @@ Sollu App membedakan dengan tegas fungsi antara drawer samping dan modal tengah:
     >
         <!-- Zero outer padding (modal-body sudah memiliki padding bawaan) -->
         <form class="space-y-2" @submit.prevent="submit">
-            <TextField v-model="form.name" label="Nama Barang" :feedback="form.errors.name" />
+            <TextField v-model="form.name" label="Nama Barang" :error="form.errors.name" />
             <DropdownField v-model="form.uom_id" :options="uomOptions" label="Satuan" />
             <NumberField v-model="form.min_stock" label="Minimum Stok" />
 
@@ -230,22 +230,18 @@ Untuk mencegah pengguna mengalami _cognitive overload_ pada formulir dengan bany
         <TextField
             v-model="form.name"
             label="Nama Bahan Baku"
-            :feedback="form.errors.name"
+            :error="form.errors.name"
             required
         />
         <DropdownField v-model="form.uom_id" :options="uomOptions" label="Satuan" required />
 
         <!-- 2. Conditional Trigger (Hanya muncul jika diaktifkan) -->
-        <label
-            class="flex items-center justify-between border border-slate-200 p-2.5 rounded-xl cursor-pointer"
+        <div
+            class="flex items-center justify-between border border-slate-200 p-2.5 rounded-xl"
         >
             <span class="text-xs font-semibold text-slate-700">Lacak Stok Otomatis</span>
-            <input
-                v-model="form.track_inventory"
-                type="checkbox"
-                class="rounded h-4 w-4 text-main"
-            />
-        </label>
+            <Switch v-model="form.track_inventory" size="sm" />
+        </div>
         <NumberField
             v-if="form.track_inventory"
             v-model="form.min_stock"
@@ -259,11 +255,11 @@ Untuk mencegah pengguna mengalami _cognitive overload_ pada formulir dengan bany
             :badge="advancedOptionsCount"
             :error="Boolean(form.errors.sku || form.errors.barcode)"
         >
-            <TextField v-model="form.sku" label="SKU / Kode Barang" :feedback="form.errors.sku" />
+            <TextField v-model="form.sku" label="SKU / Kode Barang" :error="form.errors.sku" />
             <TextField
                 v-model="form.barcode"
                 label="Barcode Scanner"
-                :feedback="form.errors.barcode"
+                :error="form.errors.barcode"
             />
             <TextareaField v-model="form.notes" label="Catatan Internal" rows="2" />
         </DisclosureSection>
@@ -271,7 +267,7 @@ Untuk mencegah pengguna mengalami _cognitive overload_ pada formulir dengan bany
         <!-- Sticky Footer Teleport -->
         <Teleport v-if="isMounted" to="#popUpFooter">
             <div class="flex justify-end gap-2 w-full">
-                <button type="button" class="btn btn-flat" @click="close">Batal</button>
+                <button type="button" class="btn btn-flat" @click="handleCancel">Batal</button>
                 <button type="submit" class="btn btn-main" :disabled="form.processing">
                     Simpan
                 </button>
@@ -328,7 +324,7 @@ Untuk mencegah pengguna mengalami _cognitive overload_ pada formulir dengan bany
                     </button>
                 </template>
                 <template v-else>
-                    <button type="button" class="btn btn-flat" @click="close">Batal</button>
+                    <button type="button" class="btn btn-flat" @click="handleCancel">Batal</button>
                     <button
                         type="button"
                         class="btn btn-main"
@@ -346,15 +342,20 @@ Untuk mencegah pengguna mengalami _cognitive overload_ pada formulir dengan bany
 
 ---
 
-### 4.3. Standarisasi Komponen Dropdown Formulir
+### 4.3. Standarisasi Komponen Dropdown & Navigasi Keyboard Formulir
 
-Untuk memastikan UX pengisian data tetap cepat dan efisien, pemilihan komponen dropdown wajib mengikuti aturan berikut:
+Seluruh dropdown formulir dan filter (`DropdownField`, `SearchableDropdownField`, `AsyncSelectField`, `FilterDropdown`) wajib memakai stack tunggal **`useFloatingDropdown` (`@floating-ui/dom`) + `DropdownOverlay` (Popover desktop / Bottom Sheet mobile `< 640px`) + `useDropdownKeyboard`**. Dilarang memakai `<select>` native atau popover `position: absolute` manual.
 
 | Kriteria Data Dropdown                           | Komponen Standar Wajib                      | Karakteristik & Contoh Penggunaan                                                                                                                                                                       |
 | :----------------------------------------------- | :------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Enum / Status Ringkas ($\le 5$ opsi)**         | `<DropdownField>` / `<SelectionGroupField>` | Pilihan statis tanpa pencarian (contoh: Status Pesanan, Tipe Diskon, Segmentasi Arsip).                                                                                                                 |
-| **Master Data Lokal / Banyak Data ($> 5$ opsi)** | `<SearchableDropdownField>`                 | **Standar Wajib** untuk data yang dimuat dari master props (Satuan UOM, Pemasok/Supplier, Kategori, Outlet, Akun Akuntansi). Dilengkapi input pencarian cepat, navigasi keyboard, dan floating popover. |
-| **Data Dinamis Masif / Server-Side Search**      | `<AsyncSelectField>`                        | Opsi ribuan baris berbasis pencarian AJAX/server-side (contoh: pencarian katalog produk, SKU inventori, pencarian pelanggan dinamis).                                                                   |
+| **Enum / Status Ringkas**                        | `<DropdownField>` / `<SelectionGroupField>` | Berbasis `DropdownOverlay` + `useDropdownKeyboard` (backward-compatible `String\|Number\|Boolean`, auto-search bila opsi `> 6`, typeahead bila non-searchable). |
+| **Master Data Lokal / Inline Quick-Create**      | `<SearchableDropdownField>`                 | Untuk data master props (Satuan UOM, Supplier, Kategori, Outlet) dan inline quick-create (`:searchable="true"`, `:creatable`, `useQuickCreate`). |
+| **Data Dinamis Masif / Server-Side Search**      | `<AsyncSelectField>`                        | Pencarian server-side debounce 300ms + `AbortController` anti-race (Single/Multiple, `:selected-label`, serta `disabledIds`/`allowSelectDisabled`/`@duplicate` untuk inline add). |
+
+**Disiplin Fokus & Portal Dropdown (Semua Form):**
+- Tombol clear (`✕`) wajib berupa sibling di dalam `<div class="relative">` dengan `tabindex="-1"` (dilarang nested `<button>` di dalam trigger).
+- `Escape` hanya menutup dropdown (`stopImmediatePropagation` capture phase) dan mengembalikan fokus ke trigger.
+- `Tab`/`Shift+Tab` di `#search` portal menutup dropdown, mengembalikan fokus ke trigger (tidak kabur ke `<body>`), dan memancarkan `sollu-cell-advance` (diterima `useTableKeyboardNav` di tabel).
 
 ```vue
 <!-- Contoh SearchableDropdownField pada Baris Item / Drawer -->
@@ -373,7 +374,19 @@ Untuk memastikan UX pengisian data tetap cepat dan efisien, pemilihan komponen d
 
 ---
 
-### 4.4. Standarisasi Form Lifecycle & Dirty State Confirmation (`useFormDirtyGuard`)
+### 4.4. Tabel Editable Side Drawer, Hybrid Inline Entry & Universal Tab Focus
+
+Standar lengkap (file map, contoh kode, dan peta 13 form) terdokumentasi di `.agents/skills/domain-table-form-ux/SKILL.md`:
+
+- **Universal Tab & Keyboard Focus (Semua Form Tier 1/2/3 & Tabel):** Urutan DOM = visual = `Tab` linear (dilarang `tabindex > 0` atau `tabindex="0"` pada wrapper non-interaktif). Tombol sekunder (clear `✕`, hapus baris, tooltip, link `"Pakai terakhir"`) wajib `tabindex="-1"`. Auto-focus awal hanya di desktop non-coarse pointer (`shouldAutoFocusSearch()`). Collapsed `<DisclosureSection>` tidak ikut urutan `Tab`. Error `422` membuka section terkait dan memfokuskan field invalid pertama (desktop); `Tab` setelah field terakhir mengalir ke `#popUpFooter`.
+- **Error Validasi:** Wajib meneruskan error ke `:error="form.errors.field"` (bukan `:feedback` yang berwarna netral).
+- **Hybrid Inline Entry (`<DrawerTableContainer>` + `<InlineItemAddRow>`):** Form pilih-item langsung merender tabel berisi `<InlineItemAddRow>` di bawah `<tbody>` (tambah via `push()`), sementara `<ItemPickerModal>` (`extraParams`) menjadi tombol sekunder **`Pilih Banyak`**.
+- **ERP Keyboard Flow (`useTableKeyboardNav`):** `Enter`/`Shift+Enter` berpindah sel/baris, `ArrowUp`/`ArrowDown` berpindah vertikal antar `NumberField` (`data-nav-vertical`, `inputmode="decimal"`, `:select-on-focus="true"`, shortcut `Ctrl/Cmd/Alt` aktif), serta `:ref="el => (nav.tableBodyRef.value = el)"` untuk multi-tabel.
+- **Hybrid Breakpoint:** Ponsel `< 640px` non-sticky + Active-Row Context Bar (`sm:hidden`) + input `min-h-[38px]`/`1rem`; Tablet `>= 640px` `.table-sticky-col` sticky opaque + divider `[data-scrolled-x="true"]` + input `h-[30px]`/`text-xs`.
+
+---
+
+### 4.5. Standarisasi Form Lifecycle & Dirty State Confirmation (`useFormDirtyGuard`)
 
 Setiap formulir Create / Edit di dalam Drawer `<PopUpPage>` atau dialog modal **WAJIB** menerapkan proteksi *dirty state* melalui composable `@/Composable/useFormDirtyGuard`.
 

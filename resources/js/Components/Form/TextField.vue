@@ -9,6 +9,7 @@
             {{ label }}
         </label>
         <input
+            ref="inputRef"
             type="text"
             class="form"
             :class="[
@@ -25,11 +26,13 @@
     </div>
 </template>
 <script setup>
+import { ref } from 'vue'
+
 defineOptions({
     inheritAttrs: false,
 })
 
-const props = defineProps({
+defineProps({
     label: String,
     feedback: String,
     error: String,
@@ -42,4 +45,12 @@ const props = defineProps({
     },
 })
 const emit = defineEmits(['update:modelValue'])
+
+const inputRef = ref(null)
+
+const focus = () => {
+    inputRef.value?.focus?.()
+}
+
+defineExpose({ focus })
 </script>

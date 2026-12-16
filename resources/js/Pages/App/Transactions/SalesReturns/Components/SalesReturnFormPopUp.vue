@@ -176,13 +176,16 @@
                     {{ form.errors.items }}
                 </div>
 
-                <DrawerTableContainer aria-label="Daftar barang retur penjualan">
+                <DrawerTableContainer
+                    aria-label="Daftar barang retur penjualan"
+                    :active-row-context="activeRowContext"
+                >
                     <table class="w-full text-xs text-left min-w-[780px] border-collapse">
                         <thead
                             class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
-                                <th class="px-2.5 py-2 min-w-[200px]">Produk</th>
+                                <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Produk</th>
                                 <th class="px-2.5 py-2 text-right min-w-[95px]">Sisa Retur</th>
                                 <th class="px-2.5 py-2 text-right min-w-[115px]">Qty Retur</th>
                                 <th class="px-2.5 py-2 min-w-[170px]">Disposisi Stok</th>
@@ -190,13 +193,15 @@
                                 <th class="px-2.5 py-2 text-right min-w-[125px]">Est. Refund</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100 bg-white">
+                        <tbody ref="tableBodyRef" class="divide-y divide-slate-100 bg-white">
                             <tr
                                 v-for="(row, index) in form.items"
                                 :key="row.transaction_item_id"
-                                class="align-top hover:bg-slate-50/60"
+                                :data-nav-row="index"
+                                class="align-top"
+                                :class="rowNavClass(index)"
                             >
-                                <td class="px-2.5 py-2 whitespace-nowrap">
+                                <td class="px-2.5 py-2 whitespace-nowrap table-sticky-col">
                                     <div
                                         class="font-semibold text-slate-800 max-w-[220px] truncate"
                                         :title="row.product_name"
@@ -220,6 +225,7 @@
                                         :id="'qty_returned_' + index"
                                         v-model="row.qty_returned"
                                         size="sm"
+                                        :select-on-focus="true"
                                         placeholder="0"
                                         min="0"
                                         :max="row.remaining_returnable_qty"
@@ -334,6 +340,7 @@ import { faRotateLeft, faSpinner } from '@fortawesome/free-solid-svg-icons'
 import { formatIDR } from '@/Composable/currency-format'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 import AsyncSelectField from '@/Components/Form/AsyncSelectField.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import DropdownField from '@/Components/Form/DropdownField.vue'
@@ -389,7 +396,9 @@ const paymentMethodOptions = computed(() =>
 const form = useForm({
     transaction_id: props.document?.transaction_id || props.initialTransactionId || '',
     refund_method: props.document?.refund_method || '',
-    payment_method_id: props.document?.payment_method_id ? String(props.document.payment_method_id) : '',
+    payment_method_id: props.document?.payment_method_id
+        ? String(props.document.payment_method_id)
+        : '',
     post_to_cash_flow: Boolean(props.document?.post_to_cash_flow),
     return_date: toDateTimeLocal(props.document?.return_date),
     reason: props.document?.reason || '',
@@ -400,12 +409,21 @@ const form = useForm({
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 
+const { tableBodyRef, activeRowContext, rowNavClass } = useTableKeyboardNav({
+    getRowContext: idx => {
+        const row = form.items[idx]
+        if (!row) return null
+        return {
+            index: idx,
+            title: row.product_name,
+            subtitle: `Sisa retur: ${row.remaining_returnable_qty}`,
+        }
+    },
+})
+
 const showPaymentMethodField = computed(() => {
     const method = form.refund_method
-    return (
-        method === refundMethodEnum.value.Cash ||
-        method === refundMethodEnum.value.BankTransfer
-    )
+    return method === refundMethodEnum.value.Cash || method === refundMethodEnum.value.BankTransfer
 })
 
 const dispositionOptionsFor = row => {
@@ -486,8 +504,7 @@ const previewCalculation = computed(() => {
                 : 0
         const discountReturned = Math.min(lineSubtotal, round4(itemDiscountShare + txDiscountShare))
         const netLine = Math.max(0, lineSubtotal - discountReturned)
-        const taxReturned =
-            txTax > 0 && txNetBase > 0 ? round4(txTax * (netLine / txNetBase)) : 0
+        const taxReturned = txTax > 0 && txNetBase > 0 ? round4(txTax * (netLine / txNetBase)) : 0
         const subtotalRefund = round4(netLine + taxReturned)
 
         byItem[row.transaction_item_id] = subtotalRefund

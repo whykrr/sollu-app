@@ -1,97 +1,222 @@
 <template>
     <div class="space-y-3">
         <!-- Banner Error Validasi / Terbit Faktur -->
-            <div
-                v-if="topLevelError"
-                class="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl px-3 py-2 text-xs flex items-start justify-between gap-2"
-            >
-                <span>{{ topLevelError }}</span>
-            </div>
+        <div
+            v-if="topLevelError"
+            class="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl px-3 py-2 text-xs flex items-start justify-between gap-2"
+        >
+            <span>{{ topLevelError }}</span>
+        </div>
 
-            <!-- Section 1: Outlet, Pelanggan & Tanggal -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-slate-50/70 border border-slate-200 rounded-xl p-3">
-                <AsyncOutletDropdown
-                    v-model="form.outlet_id"
-                    label="Outlet Penjualan"
-                    :disabled="isEdit"
-                    :error="form.errors.outlet_id"
-                    size="sm"
-                />
+        <!-- Section 1: Outlet, Pelanggan & Tanggal -->
+        <div
+            class="grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-slate-50/70 border border-slate-200 rounded-xl p-3"
+        >
+            <AsyncOutletDropdown
+                v-model="form.outlet_id"
+                label="Outlet Penjualan"
+                :disabled="isEdit"
+                :error="form.errors.outlet_id"
+                size="sm"
+            />
 
-                <AsyncSelectField
-                    v-model="form.customer_id"
-                    v-model:selected-label="selectedCustomerLabel"
-                    label="Pelanggan"
-                    placeholder="Pilih pelanggan..."
-                    search-placeholder="Cari nama atau nomor HP..."
-                    :api-url="route('api.internal.customers.search')"
-                    option-value="id"
-                    option-label="label"
-                    :required="outletSettings.require_customer"
-                    :error="form.errors.customer_id"
-                    size="sm"
-                />
+            <AsyncSelectField
+                v-model="form.customer_id"
+                v-model:selected-label="selectedCustomerLabel"
+                label="Pelanggan"
+                placeholder="Pilih pelanggan..."
+                search-placeholder="Cari nama atau nomor HP..."
+                :api-url="route('api.internal.customers.search')"
+                option-value="id"
+                option-label="label"
+                :required="outletSettings.require_customer"
+                :error="form.errors.customer_id"
+                size="sm"
+            />
 
-                <TextField
-                    id="inv_date"
-                    v-model="form.invoice_date"
-                    type="date"
-                    label="Tanggal Faktur"
-                    :error="form.errors.invoice_date"
-                    size="sm"
-                />
+            <TextField
+                id="inv_date"
+                v-model="form.invoice_date"
+                type="date"
+                label="Tanggal Faktur"
+                :error="form.errors.invoice_date"
+                size="sm"
+            />
 
-                <div class="grid grid-cols-2 gap-2">
-                    <DropdownField
-                        id="inv_term_preset"
-                        v-model="selectedTermPreset"
-                        label="Termin Pembayaran"
-                        :options="termPresetOptions"
-                        size="sm"
-                    />
-                    <TextField
-                        id="inv_due_date"
-                        v-model="form.due_date"
-                        type="date"
-                        label="Jatuh Tempo"
-                        :error="form.errors.due_date"
-                        size="sm"
-                    />
-                </div>
-
-                <TextField
-                    id="inv_customer_po"
-                    v-model="form.customer_po_number"
-                    label="No. PO Pelanggan (Opsional)"
-                    placeholder="PO/2026/001"
-                    size="sm"
-                />
-
+            <div class="grid grid-cols-2 gap-2">
                 <DropdownField
-                    id="inv_tax_mode"
-                    v-model="form.tax_mode"
-                    label="Mode Pajak (PPN)"
-                    :options="taxModeOptions"
+                    id="inv_term_preset"
+                    v-model="selectedTermPreset"
+                    label="Termin Pembayaran"
+                    :options="termPresetOptions"
+                    size="sm"
+                />
+                <TextField
+                    id="inv_due_date"
+                    v-model="form.due_date"
+                    type="date"
+                    label="Jatuh Tempo"
+                    :error="form.errors.due_date"
                     size="sm"
                 />
             </div>
 
-            <!-- Section 2: Tambah Item Produk / Layanan -->
-            <div class="border border-slate-200 rounded-xl p-3 space-y-2.5 bg-white">
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-700">
-                            Daftar Barang / Layanan
-                        </h4>
-                        <p class="text-[11px] text-slate-400">
-                            Cari dan pilih produk atau jasa untuk ditambahkan ke faktur.
-                        </p>
-                    </div>
-                    <div class="w-full sm:w-96">
-                        <AsyncSelectField
-                            v-model="pickerValue"
-                            placeholder="+ Tambah Produk / Jasa..."
-                            search-placeholder="Ketik nama, kode, atau SKU..."
+            <TextField
+                id="inv_customer_po"
+                v-model="form.customer_po_number"
+                label="No. PO Pelanggan (Opsional)"
+                placeholder="PO/2026/001"
+                size="sm"
+            />
+
+            <DropdownField
+                id="inv_tax_mode"
+                v-model="form.tax_mode"
+                label="Mode Pajak (PPN)"
+                :options="taxModeOptions"
+                size="sm"
+            />
+        </div>
+
+        <!-- Section 2: Tambah Item Produk / Layanan -->
+        <div class="border border-slate-200 rounded-xl p-3 space-y-2.5 bg-white">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-700">
+                        Daftar Barang / Layanan
+                    </h4>
+                    <p class="text-[11px] text-slate-400">
+                        Ketik langsung pada baris tambah di bawah tabel, lalu tekan Enter untuk
+                        berpindah kolom.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                    :disabled="!form.outlet_id"
+                    @click="showItemPicker = true"
+                >
+                    <FontAwesomeIcon :icon="faListCheck" />
+                    <span>Pilih Banyak</span>
+                </button>
+            </div>
+
+            <div v-if="form.errors.items" class="text-xs text-danger font-medium">
+                {{ form.errors.items }}
+            </div>
+
+            <DrawerTableContainer
+                aria-label="Daftar item faktur penjualan"
+                :active-row-context="activeRowContext"
+            >
+                <table class="w-full text-xs min-w-[820px] border-collapse">
+                    <thead
+                        class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
+                    >
+                        <tr>
+                            <th class="px-2.5 py-2 text-left min-w-[230px] table-sticky-col">
+                                Produk / Jasa
+                            </th>
+                            <th class="px-2 py-2 text-right w-24">Qty</th>
+                            <th class="px-2 py-2 text-center w-20">Satuan</th>
+                            <th class="px-2 py-2 text-right w-36">Harga Satuan (Rp)</th>
+                            <th class="px-2 py-2 text-right w-32">Diskon (Rp)</th>
+                            <th class="px-2 py-2 text-right w-36">Subtotal</th>
+                            <th class="px-2 py-2 text-center w-12">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody ref="tableBodyRef" class="divide-y divide-slate-100 bg-white">
+                        <tr
+                            v-for="(item, idx) in form.items"
+                            :key="item.product_item_id || item.product_id || idx"
+                            :data-nav-row="idx"
+                            class="align-top whitespace-nowrap"
+                            :class="rowNavClass(idx)"
+                        >
+                            <td class="px-2.5 py-2 table-sticky-col">
+                                <div
+                                    class="font-medium text-slate-800 max-w-[220px] truncate"
+                                    :title="item.product_name"
+                                >
+                                    {{ item.product_name }}
+                                </div>
+                                <div
+                                    class="flex items-center gap-1.5 text-[10px] text-slate-400 mt-0.5"
+                                >
+                                    <span class="font-mono">{{ item.sku || '-' }}</span>
+                                    <template
+                                        v-if="
+                                            item.track_inventory &&
+                                            item.available_stock !== null &&
+                                            item.available_stock !== undefined
+                                        "
+                                    >
+                                        <span>•</span>
+                                        <span
+                                            :class="
+                                                !outletSettings.allow_negative_stock &&
+                                                Number(item.qty || 0) >
+                                                    Number(item.available_stock ?? 0)
+                                                    ? 'text-rose-600 font-semibold'
+                                                    : 'text-emerald-700 font-medium'
+                                            "
+                                        >
+                                            Stok: {{ formatStockQty(item.available_stock) }}
+                                        </span>
+                                    </template>
+                                </div>
+                            </td>
+                            <td class="px-2 py-2">
+                                <NumberField
+                                    v-model="item.qty"
+                                    size="sm"
+                                    :select-on-focus="true"
+                                    :error="form.errors[`items.${idx}.qty`]"
+                                />
+                            </td>
+                            <td class="px-2 py-2 text-center text-slate-600 pt-3">
+                                {{ item.uom_name || 'Pcs' }}
+                            </td>
+                            <td class="px-2 py-2">
+                                <NumberField
+                                    v-model="item.price"
+                                    size="sm"
+                                    :select-on-focus="true"
+                                    :disabled="!canEditPrice"
+                                    :error="form.errors[`items.${idx}.price`]"
+                                />
+                            </td>
+                            <td class="px-2 py-2">
+                                <NumberField
+                                    v-model="item.discount_value"
+                                    size="sm"
+                                    :select-on-focus="true"
+                                    :error="form.errors[`items.${idx}.discount_value`]"
+                                />
+                            </td>
+                            <td
+                                class="px-2 py-2 text-right font-semibold text-slate-800 pt-3 font-mono"
+                            >
+                                {{ formatCurrency(computeLineSubtotal(item)) }}
+                            </td>
+                            <td class="px-2 py-2 text-center pt-2">
+                                <button
+                                    type="button"
+                                    tabindex="-1"
+                                    class="text-slate-400 hover:text-danger p-1.5 cursor-pointer"
+                                    title="Hapus baris"
+                                    @click="removeItem(idx)"
+                                >
+                                    <FontAwesomeIcon :icon="faTrash" />
+                                </button>
+                            </td>
+                        </tr>
+
+                        <InlineItemAddRow
+                            id="inv_inline_add_item"
+                            :has-index-column="false"
+                            :trailing-colspan="6"
+                            :disabled="!form.outlet_id"
                             :api-url="route('api.internal.products.items')"
                             :api-params="{
                                 outlet_id: form.outlet_id,
@@ -99,13 +224,21 @@
                                 check_promo: 0,
                                 with_stock: 1,
                             }"
+                            search-param-name="query"
                             :limit="15"
                             :min-dropdown-width="380"
-                            option-value="id"
+                            :option-value="
+                                item => item.product_item_id || item.product_id || item.id
+                            "
                             option-label="name"
-                            :reset-on-select="true"
-                            size="sm"
-                            @select="onAddItem"
+                            :disabled-ids="existingOptionIds"
+                            disabled-badge-text="Sudah (+1)"
+                            :allow-select-disabled="true"
+                            placeholder="+ Ketik / pilih produk atau jasa..."
+                            search-placeholder="Ketik nama, kode, atau SKU..."
+                            hint="Enter di kolom terakhir otomatis lompat ke sini."
+                            @select="item => onAddItem(item, { focusNew: true })"
+                            @duplicate="item => onAddItem(item, { focusNew: true })"
                         >
                             <template #option="{ item }">
                                 <div class="flex items-center justify-between gap-2 w-full">
@@ -113,8 +246,12 @@
                                         <div class="font-medium text-slate-800 truncate text-xs">
                                             {{ item.name }}
                                         </div>
-                                        <div class="flex items-center gap-1.5 text-[10px] text-slate-500 mt-0.5">
-                                            <span class="font-mono bg-slate-100 text-slate-700 px-1 py-0.5 rounded">
+                                        <div
+                                            class="flex items-center gap-1.5 text-[10px] text-slate-500 mt-0.5"
+                                        >
+                                            <span
+                                                class="font-mono bg-slate-100 text-slate-700 px-1 py-0.5 rounded"
+                                            >
                                                 {{ item.sku || item.code || '-' }}
                                             </span>
                                             <span>•</span>
@@ -133,7 +270,8 @@
                                                     : 'bg-rose-50 text-rose-700 border border-rose-200/70'
                                             "
                                         >
-                                            Stok: {{ formatStockQty(item.available_stock ?? 0) }} {{ item.uom || 'Pcs' }}
+                                            Stok: {{ formatStockQty(item.available_stock ?? 0) }}
+                                            {{ item.uom || 'Pcs' }}
                                         </span>
                                         <span
                                             v-else
@@ -144,262 +282,203 @@
                                     </div>
                                 </div>
                             </template>
-                        </AsyncSelectField>
-                    </div>
-                </div>
+                        </InlineItemAddRow>
+                    </tbody>
+                </table>
+            </DrawerTableContainer>
 
-                <div v-if="form.errors.items" class="text-xs text-danger font-medium">
-                    {{ form.errors.items }}
-                </div>
+            <ItemPickerModal
+                :show="showItemPicker"
+                :outlet-id="form.outlet_id"
+                :api-url="route('api.internal.products.items')"
+                :extra-params="{ channel: 'wholesale', check_promo: 0, with_stock: 1 }"
+                :already-selected-ids="form.items.map(i => i.product_item_id || i.product_id)"
+                title="Pilih Banyak Produk / Jasa"
+                @close="showItemPicker = false"
+                @selected="onBulkItemsSelected"
+            />
+        </div>
 
-                <DrawerTableContainer aria-label="Daftar item faktur penjualan">
-                    <table class="w-full text-xs min-w-[820px]">
-                        <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap">
-                            <tr>
-                                <th class="px-2.5 py-2 text-left min-w-[210px]">Produk / Jasa</th>
-                                <th class="px-2 py-2 text-right w-24">Qty</th>
-                                <th class="px-2 py-2 text-center w-20">Satuan</th>
-                                <th class="px-2 py-2 text-right w-36">Harga Satuan (Rp)</th>
-                                <th class="px-2 py-2 text-right w-32">Diskon (Rp)</th>
-                                <th class="px-2 py-2 text-right w-36">Subtotal</th>
-                                <th class="px-2 py-2 text-center w-12">Aksi</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            <tr
-                                v-for="(item, idx) in form.items"
-                                :key="idx"
-                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
-                            >
-                                <td class="px-2.5 py-2">
-                                    <div class="font-medium text-slate-800 max-w-[220px] truncate" :title="item.product_name">
-                                        {{ item.product_name }}
-                                    </div>
-                                    <div class="flex items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
-                                        <span class="font-mono">{{ item.sku || '-' }}</span>
-                                        <template v-if="item.track_inventory && item.available_stock !== null && item.available_stock !== undefined">
-                                            <span>•</span>
-                                            <span
-                                                :class="
-                                                    !outletSettings.allow_negative_stock &&
-                                                    Number(item.qty || 0) > Number(item.available_stock ?? 0)
-                                                        ? 'text-rose-600 font-semibold'
-                                                        : 'text-emerald-700 font-medium'
-                                                "
-                                            >
-                                                Stok: {{ formatStockQty(item.available_stock) }}
-                                            </span>
-                                        </template>
-                                    </div>
-                                </td>
-                                <td class="px-2 py-2">
-                                    <NumberField
-                                        v-model="item.qty"
-                                        size="sm"
-                                        :error="form.errors[`items.${idx}.qty`]"
-                                    />
-                                </td>
-                                <td class="px-2 py-2 text-center text-slate-600 pt-3">
-                                    {{ item.uom_name || 'Pcs' }}
-                                </td>
-                                <td class="px-2 py-2">
-                                    <NumberField
-                                        v-model="item.price"
-                                        size="sm"
-                                        :disabled="!canEditPrice"
-                                        :error="form.errors[`items.${idx}.price`]"
-                                    />
-                                </td>
-                                <td class="px-2 py-2">
-                                    <NumberField
-                                        v-model="item.discount_value"
-                                        size="sm"
-                                        :error="form.errors[`items.${idx}.discount_value`]"
-                                    />
-                                </td>
-                                <td class="px-2 py-2 text-right font-semibold text-slate-800 pt-3 font-mono">
-                                    {{ formatCurrency(computeLineSubtotal(item)) }}
-                                </td>
-                                <td class="px-2 py-2 text-center pt-2">
-                                    <button
-                                        type="button"
-                                        class="text-slate-400 hover:text-danger p-1.5 cursor-pointer"
-                                        title="Hapus baris"
-                                        @click="removeItem(idx)"
-                                    >
-                                        <FontAwesomeIcon :icon="faTrash" />
-                                    </button>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </DrawerTableContainer>
-
-                <div
-                    v-if="form.items.length === 0"
-                    class="text-center py-6 text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg"
+        <!-- Section 3: Ringkasan Biaya, Pajak, Diskon & Opsi Tambahan -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <div class="lg:col-span-6 space-y-2.5">
+                <DisclosureSection
+                    title="Detail Alamat, Rekening &amp; Catatan"
+                    :default-open="false"
                 >
-                    Belum ada produk/layanan dipilih. Gunakan kolom pencarian di atas untuk menambahkan baris item.
-                </div>
-            </div>
+                    <div class="space-y-2">
+                        <TextareaField
+                            id="inv_shipping_addr"
+                            v-model="form.shipping_address"
+                            label="Alamat Pengiriman"
+                            rows="2"
+                            size="sm"
+                        />
+                        <TextareaField
+                            id="inv_bank_info"
+                            v-model="form.bank_info_snapshot"
+                            label="Info Rekening Pembayaran (PDF)"
+                            rows="2"
+                            size="sm"
+                        />
+                        <TextareaField
+                            id="inv_tnc"
+                            v-model="form.terms_and_conditions"
+                            label="Syarat &amp; Ketentuan (PDF)"
+                            rows="2"
+                            size="sm"
+                        />
+                        <TextareaField
+                            id="inv_notes"
+                            v-model="form.notes"
+                            label="Catatan Internal / Faktur"
+                            rows="2"
+                            size="sm"
+                        />
+                    </div>
+                </DisclosureSection>
 
-            <!-- Section 3: Ringkasan Biaya, Pajak, Diskon & Opsi Tambahan -->
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                <div class="lg:col-span-6 space-y-2.5">
-                    <DisclosureSection title="Detail Alamat, Rekening &amp; Catatan" :default-open="false">
-                        <div class="space-y-2">
-                            <TextareaField
-                                id="inv_shipping_addr"
-                                v-model="form.shipping_address"
-                                label="Alamat Pengiriman"
-                                rows="2"
-                                size="sm"
-                            />
-                            <TextareaField
-                                id="inv_bank_info"
-                                v-model="form.bank_info_snapshot"
-                                label="Info Rekening Pembayaran (PDF)"
-                                rows="2"
-                                size="sm"
-                            />
-                            <TextareaField
-                                id="inv_tnc"
-                                v-model="form.terms_and_conditions"
-                                label="Syarat &amp; Ketentuan (PDF)"
-                                rows="2"
-                                size="sm"
-                            />
-                            <TextareaField
-                                id="inv_notes"
-                                v-model="form.notes"
-                                label="Catatan Internal / Faktur"
-                                rows="2"
-                                size="sm"
-                            />
-                        </div>
-                    </DisclosureSection>
-
-                    <!-- Opsi DP / Pelunasan Awal Saat Terbit (Tampil pada Buat Baru maupun Edit Draf) -->
-                    <div
-                        v-if="
-                            can($enums.PermissionEnum?.SALES_INVOICE_ISSUE) ||
-                            can($enums.PermissionEnum?.SALES_INVOICE_CREATE) ||
-                            can($enums.PermissionEnum?.SALES_INVOICE_UPDATE)
-                        "
-                        class="border border-slate-200 rounded-xl p-3 space-y-2 bg-slate-50/50"
-                        :class="{ 'ring-1 ring-main/30 bg-main/[0.02]': selectedTermPreset === '0' }"
-                    >
-                        <label class="flex items-center justify-between cursor-pointer select-none">
-                            <div>
-                                <div class="text-xs font-semibold text-slate-700">
-                                    Catat Pembayaran / Uang Muka (DP) Saat Terbit
-                                </div>
-                                <div class="text-[11px] text-slate-400">
-                                    <template v-if="selectedTermPreset === '0'">
-                                        Otomatis aktif untuk termin Tunai (0 Hari) — hanya dicatat saat klik Terbitkan Faktur.
-                                    </template>
-                                    <template v-else>
-                                        Opsional jika pelanggan langsung membayar sebagian atau penuh saat faktur diterbitkan.
-                                    </template>
-                                </div>
+                <!-- Opsi DP / Pelunasan Awal Saat Terbit (Tampil pada Buat Baru maupun Edit Draf) -->
+                <div
+                    v-if="
+                        can($enums.PermissionEnum?.SALES_INVOICE_ISSUE) ||
+                        can($enums.PermissionEnum?.SALES_INVOICE_CREATE) ||
+                        can($enums.PermissionEnum?.SALES_INVOICE_UPDATE)
+                    "
+                    class="border border-slate-200 rounded-xl p-3 space-y-2 bg-slate-50/50"
+                    :class="{ 'ring-1 ring-main/30 bg-main/[0.02]': selectedTermPreset === '0' }"
+                >
+                    <label class="flex items-center justify-between cursor-pointer select-none">
+                        <div>
+                            <div class="text-xs font-semibold text-slate-700">
+                                Catat Pembayaran / Uang Muka (DP) Saat Terbit
                             </div>
-                            <Switch v-model="withInitialPayment" size="sm" />
-                        </label>
-
-                        <div v-if="withInitialPayment" class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                            <DropdownField
-                                id="dp_method"
-                                v-model="form.payment.payment_method_id"
-                                label="Metode Pembayaran"
-                                placeholder="Pilih metode..."
-                                :options="paymentMethodOptions"
-                                :error="form.errors['payment.payment_method_id']"
-                                size="sm"
-                            />
-                            <NumberField
-                                id="dp_amount"
-                                v-model="form.payment.amount"
-                                label="Nominal DP / Bayar (Rp)"
-                                :error="form.errors['payment.amount']"
-                                size="sm"
-                                @update:model-value="onPaymentAmountManualChange"
-                            />
-                            <TextField
-                                id="dp_ref"
-                                v-model="form.payment.payment_reference"
-                                label="No. Referensi"
-                                placeholder="TRF-..."
-                                :error="form.errors['payment.payment_reference']"
-                                size="sm"
-                            />
+                            <div class="text-[11px] text-slate-400">
+                                <template v-if="selectedTermPreset === '0'">
+                                    Otomatis aktif untuk termin Tunai (0 Hari) — hanya dicatat saat
+                                    klik Terbitkan Faktur.
+                                </template>
+                                <template v-else>
+                                    Opsional jika pelanggan langsung membayar sebagian atau penuh
+                                    saat faktur diterbitkan.
+                                </template>
+                            </div>
                         </div>
-                    </div>
-                </div>
+                        <Switch v-model="withInitialPayment" size="sm" />
+                    </label>
 
-                <div class="lg:col-span-6 bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
-                    <div class="grid grid-cols-2 gap-2">
+                    <div
+                        v-if="withInitialPayment"
+                        class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1"
+                    >
                         <DropdownField
-                            id="inv_disc_type"
-                            v-model="form.discount_type"
-                            label="Diskon Faktur"
-                            :options="discountTypeOptions"
+                            id="dp_method"
+                            v-model="form.payment.payment_method_id"
+                            label="Metode Pembayaran"
+                            placeholder="Pilih metode..."
+                            :options="paymentMethodOptions"
+                            :error="form.errors['payment.payment_method_id']"
                             size="sm"
                         />
                         <NumberField
-                            id="inv_disc_val"
-                            v-model="form.discount_value"
-                            label="Nilai Diskon"
-                            :disabled="form.discount_type === 'none'"
+                            id="dp_amount"
+                            v-model="form.payment.amount"
+                            label="Nominal DP / Bayar (Rp)"
+                            :error="form.errors['payment.amount']"
+                            size="sm"
+                            @update:model-value="onPaymentAmountManualChange"
+                        />
+                        <TextField
+                            id="dp_ref"
+                            v-model="form.payment.payment_reference"
+                            label="No. Referensi"
+                            placeholder="TRF-..."
+                            :error="form.errors['payment.payment_reference']"
                             size="sm"
                         />
-                        <NumberField
-                            id="inv_tax_rate"
-                            v-model="form.tax_rate"
-                            label="Tarif PPN (%)"
-                            size="sm"
-                        />
-                        <NumberField
-                            id="inv_shipping_fee"
-                            v-model="form.shipping_fee"
-                            label="Ongkos Kirim (Rp)"
-                            size="sm"
-                        />
-                        <NumberField
-                            id="inv_other_fee"
-                            v-model="form.other_fee"
-                            label="Biaya Lainnya (Rp)"
-                            size="sm"
-                        />
-                    </div>
-
-                    <div class="border-t border-slate-200 pt-2 space-y-1">
-                        <div class="flex justify-between text-slate-600">
-                            <span>Subtotal Item</span>
-                            <span class="font-mono">{{ formatCurrency(totals.subtotal) }}</span>
-                        </div>
-                        <div v-if="totals.discount > 0" class="flex justify-between text-rose-600">
-                            <span>Diskon Faktur</span>
-                            <span class="font-mono">- {{ formatCurrency(totals.discount) }}</span>
-                        </div>
-                        <div v-if="totals.tax > 0" class="flex justify-between text-slate-600">
-                            <span>PPN ({{ form.tax_rate }}% {{ form.tax_mode === 'inclusive' ? 'Inklusif' : 'Eksklusif' }})</span>
-                            <span class="font-mono">{{ formatCurrency(totals.tax) }}</span>
-                        </div>
-                        <div v-if="Number(form.shipping_fee) > 0" class="flex justify-between text-slate-600">
-                            <span>Ongkos Kirim</span>
-                            <span class="font-mono">{{ formatCurrency(form.shipping_fee) }}</span>
-                        </div>
-                        <div v-if="Number(form.other_fee) > 0" class="flex justify-between text-slate-600">
-                            <span>Biaya Lainnya</span>
-                            <span class="font-mono">{{ formatCurrency(form.other_fee) }}</span>
-                        </div>
-                        <div class="flex justify-between text-sm font-bold text-slate-900 border-t border-slate-200 pt-1.5">
-                            <span>Grand Total</span>
-                            <span class="font-mono text-main">{{ formatCurrency(totals.grandTotal) }}</span>
-                        </div>
                     </div>
                 </div>
             </div>
+
+            <div
+                class="lg:col-span-6 bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs"
+            >
+                <div class="grid grid-cols-2 gap-2">
+                    <DropdownField
+                        id="inv_disc_type"
+                        v-model="form.discount_type"
+                        label="Diskon Faktur"
+                        :options="discountTypeOptions"
+                        size="sm"
+                    />
+                    <NumberField
+                        id="inv_disc_val"
+                        v-model="form.discount_value"
+                        label="Nilai Diskon"
+                        :disabled="form.discount_type === 'none'"
+                        size="sm"
+                    />
+                    <NumberField
+                        id="inv_tax_rate"
+                        v-model="form.tax_rate"
+                        label="Tarif PPN (%)"
+                        size="sm"
+                    />
+                    <NumberField
+                        id="inv_shipping_fee"
+                        v-model="form.shipping_fee"
+                        label="Ongkos Kirim (Rp)"
+                        size="sm"
+                    />
+                    <NumberField
+                        id="inv_other_fee"
+                        v-model="form.other_fee"
+                        label="Biaya Lainnya (Rp)"
+                        size="sm"
+                    />
+                </div>
+
+                <div class="border-t border-slate-200 pt-2 space-y-1">
+                    <div class="flex justify-between text-slate-600">
+                        <span>Subtotal Item</span>
+                        <span class="font-mono">{{ formatCurrency(totals.subtotal) }}</span>
+                    </div>
+                    <div v-if="totals.discount > 0" class="flex justify-between text-rose-600">
+                        <span>Diskon Faktur</span>
+                        <span class="font-mono">- {{ formatCurrency(totals.discount) }}</span>
+                    </div>
+                    <div v-if="totals.tax > 0" class="flex justify-between text-slate-600">
+                        <span
+                            >PPN ({{ form.tax_rate }}%
+                            {{ form.tax_mode === 'inclusive' ? 'Inklusif' : 'Eksklusif' }})</span
+                        >
+                        <span class="font-mono">{{ formatCurrency(totals.tax) }}</span>
+                    </div>
+                    <div
+                        v-if="Number(form.shipping_fee) > 0"
+                        class="flex justify-between text-slate-600"
+                    >
+                        <span>Ongkos Kirim</span>
+                        <span class="font-mono">{{ formatCurrency(form.shipping_fee) }}</span>
+                    </div>
+                    <div
+                        v-if="Number(form.other_fee) > 0"
+                        class="flex justify-between text-slate-600"
+                    >
+                        <span>Biaya Lainnya</span>
+                        <span class="font-mono">{{ formatCurrency(form.other_fee) }}</span>
+                    </div>
+                    <div
+                        class="flex justify-between text-sm font-bold text-slate-900 border-t border-slate-200 pt-1.5"
+                    >
+                        <span>Grand Total</span>
+                        <span class="font-mono text-main">{{
+                            formatCurrency(totals.grandTotal)
+                        }}</span>
+                    </div>
+                </div>
+            </div>
+        </div>
 
         <Teleport to="#popUpFooter">
             <button
@@ -419,7 +498,10 @@
                 Simpan Draf
             </button>
             <button
-                v-if="outletSettings.require_approval && !can($enums.PermissionEnum?.SALES_INVOICE_APPROVE)"
+                v-if="
+                    outletSettings.require_approval &&
+                    !can($enums.PermissionEnum?.SALES_INVOICE_APPROVE)
+                "
                 type="button"
                 class="btn btn-main btn-sm"
                 :disabled="form.processing || form.items.length === 0"
@@ -445,7 +527,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faTrash } from '@fortawesome/free-solid-svg-icons'
+import { faTrash, faListCheck } from '@fortawesome/free-solid-svg-icons'
 import AsyncOutletDropdown from '@/Components/Form/AsyncOutletDropdown.vue'
 import AsyncSelectField from '@/Components/Form/AsyncSelectField.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
@@ -455,10 +537,13 @@ import Switch from '@/Components/Form/Switch.vue'
 import TextField from '@/Components/Form/TextField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
+import InlineItemAddRow from '@/Components/Tables/InlineItemAddRow.vue'
+import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
 import { formatIDR as formatCurrency } from '@/Composable/currency-format.js'
 import { useAuth } from '@/Composable/useAuth.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard.js'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav.js'
 
 const props = defineProps({
     transactionId: {
@@ -481,7 +566,7 @@ const { enums } = useEnum()
 const isEdit = computed(() => Boolean(props.transactionId))
 const isReady = ref(false)
 const isHydrating = ref(true)
-const pickerValue = ref(null)
+const showItemPicker = ref(false)
 const selectedCustomerLabel = ref('')
 const paymentMethods = ref([])
 const withInitialPayment = ref(false)
@@ -535,6 +620,23 @@ const form = useForm({
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+
+const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate, rowNavClass } =
+    useTableKeyboardNav({
+        getRowContext: idx => {
+            const row = form.items[idx]
+            if (!row) return null
+            return {
+                index: idx,
+                title: row.product_name,
+                subtitle: row.sku || row.uom_name || '',
+            }
+        },
+    })
+
+const existingOptionIds = computed(() =>
+    form.items.map(r => r.product_item_id || r.product_id).filter(Boolean)
+)
 
 const selectedTermPreset = ref('14')
 const termPresetOptions = [
@@ -593,19 +695,29 @@ const totals = computed(() => {
               : (taxableBase * rate) / 100
 
     const extra = Number(form.shipping_fee || 0) + Number(form.other_fee || 0)
-    const grandTotal = form.tax_mode === 'inclusive' ? taxableBase + extra : taxableBase + tax + extra
+    const grandTotal =
+        form.tax_mode === 'inclusive' ? taxableBase + extra : taxableBase + tax + extra
 
     return { subtotal, discount, tax, grandTotal }
 })
 
 const formatStockQty = qty => {
     const num = Number(qty || 0)
-    return Number.isInteger(num) ? num.toLocaleString('id-ID') : num.toLocaleString('id-ID', { maximumFractionDigits: 2 })
+    return Number.isInteger(num)
+        ? num.toLocaleString('id-ID')
+        : num.toLocaleString('id-ID', { maximumFractionDigits: 2 })
 }
 
 const topLevelError = computed(() => {
     const e = form.errors || {}
-    return e.status || e.items || e.payment || e['payment.payment_method_id'] || e['payment.amount'] || ''
+    return (
+        e.status ||
+        e.items ||
+        e.payment ||
+        e['payment.payment_method_id'] ||
+        e['payment.amount'] ||
+        ''
+    )
 })
 
 const onPaymentAmountManualChange = () => {
@@ -697,30 +809,38 @@ watch([selectedTermPreset, () => form.invoice_date], ([preset, invDate], [prevPr
 watch(
     () => totals.value.grandTotal,
     newTotal => {
-        if (selectedTermPreset.value === '0' && withInitialPayment.value && !isPaymentAmountManual.value) {
+        if (
+            selectedTermPreset.value === '0' &&
+            withInitialPayment.value &&
+            !isPaymentAmountManual.value
+        ) {
             form.payment.amount = newTotal
         }
     }
 )
 
-const onAddItem = item => {
+const onAddItem = (item, { focusNew = false } = {}) => {
     if (!item) return
 
     const targetItemId = item.product_item_id ? String(item.product_item_id) : null
     const targetProductId = item.product_id ? String(item.product_id) : null
 
-    const existing = form.items.find(row => {
+    const existingIdx = form.items.findIndex(row => {
         if (targetItemId) {
             return row.product_item_id && String(row.product_item_id) === targetItemId
         }
         return !row.product_item_id && targetProductId && String(row.product_id) === targetProductId
     })
 
-    if (existing) {
+    if (existingIdx !== -1) {
+        const existing = form.items[existingIdx]
         existing.qty = Number(existing.qty || 0) + 1
         existing.track_inventory = Boolean(item.track_inventory)
         if (item.available_stock !== undefined) {
             existing.available_stock = item.available_stock ?? null
+        }
+        if (focusNew) {
+            focusRowByDuplicate(existingIdx, 0)
         }
         return
     }
@@ -740,6 +860,19 @@ const onAddItem = item => {
         discount_value: 0,
         notes: '',
     })
+
+    if (focusNew) {
+        focusRowFirstInput(form.items.length - 1)
+    }
+}
+
+const onBulkItemsSelected = newItems => {
+    if (!Array.isArray(newItems) || newItems.length === 0) return
+    const firstNewIdx = form.items.length
+    newItems.forEach(item => onAddItem(item, { focusNew: false }))
+    if (form.items.length > firstNewIdx) {
+        focusRowFirstInput(firstNewIdx)
+    }
 }
 
 const removeItem = idx => {
@@ -752,7 +885,9 @@ onMounted(async () => {
         if (isEdit.value) {
             let tx = props.initialData
             if (!tx) {
-                const res = await axios.get(route('transactions.invoices.show', props.transactionId))
+                const res = await axios.get(
+                    route('transactions.invoices.show', props.transactionId)
+                )
                 tx = res.data?.data
             }
             if (tx) {
@@ -772,7 +907,10 @@ onMounted(async () => {
                 const code = tx.invoice?.payment_term_code || ''
                 if (form.payment_term === 'cash' || code === 'cash') {
                     selectedTermPreset.value = '0'
-                } else if (code.startsWith('net_') && ['7', '14', '30', '45', '60'].includes(code.slice(4))) {
+                } else if (
+                    code.startsWith('net_') &&
+                    ['7', '14', '30', '45', '60'].includes(code.slice(4))
+                ) {
                     selectedTermPreset.value = code.slice(4)
                 } else {
                     selectedTermPreset.value = 'custom'
@@ -842,7 +980,10 @@ const submit = actionType => {
     }
 
     if (isEdit.value) {
-        form.transform(payloadTransform).put(route('transactions.invoices.update', props.transactionId), options)
+        form.transform(payloadTransform).put(
+            route('transactions.invoices.update', props.transactionId),
+            options
+        )
     } else {
         form.transform(payloadTransform).post(route('transactions.invoices.store'), options)
     }

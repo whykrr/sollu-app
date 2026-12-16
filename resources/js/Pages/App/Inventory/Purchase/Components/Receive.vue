@@ -85,14 +85,17 @@
             </div>
 
             <div v-else class="space-y-2">
-                <DrawerTableContainer aria-label="Daftar barang penerimaan pembelian">
+                <DrawerTableContainer
+                    aria-label="Daftar barang penerimaan pembelian"
+                    :active-row-context="activeRowContext"
+                >
                     <table class="w-full text-xs text-left min-w-[920px] border-collapse">
                         <thead
                             class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
-                                <th class="px-2.5 py-2 min-w-[210px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Barang</th>
                                 <th class="px-2.5 py-2 min-w-[100px] text-right">Dipesan</th>
                                 <th class="px-2.5 py-2 min-w-[105px] text-right">Belum Tiba</th>
                                 <th class="px-2.5 py-2 min-w-[140px]">
@@ -112,17 +115,19 @@
                                 </th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100 bg-white">
+                        <tbody ref="tableBodyRef" class="divide-y divide-slate-100 bg-white">
                             <tr
                                 v-for="(item, index) in form.items"
                                 :key="item.purchase_order_item_id || index"
-                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                                :data-nav-row="index"
+                                class="align-top whitespace-nowrap"
+                                :class="rowNavClass(index)"
                             >
                                 <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
                                     {{ index + 1 }}
                                 </td>
 
-                                <td class="px-2.5 py-2">
+                                <td class="px-2.5 py-2 table-sticky-col">
                                     <div
                                         class="font-semibold text-slate-800 max-w-[220px] truncate"
                                         :title="item.name"
@@ -160,6 +165,7 @@
                                         :id="'qty_rcv_' + index"
                                         v-model="item.qty_received"
                                         size="sm"
+                                        :select-on-focus="true"
                                         min="0.0001"
                                         :max="Number(item.outstanding_qty)"
                                         step="any"
@@ -173,6 +179,7 @@
                                         :id="'conv_' + index"
                                         v-model="item.conversion_factor"
                                         size="sm"
+                                        :select-on-focus="true"
                                         min="0.0001"
                                         step="any"
                                         :error="form.errors[`items.${index}.conversion_factor`]"
@@ -207,6 +214,7 @@
                                 <td v-if="form.items.length > 1" class="px-2 py-2 text-center">
                                     <button
                                         type="button"
+                                        tabindex="-1"
                                         class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
                                         title="Jangan terima barang ini sekarang"
                                         @click="removeItem(index)"
@@ -266,6 +274,7 @@ import { useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faTrash, faExclamationTriangle } from '@fortawesome/free-solid-svg-icons'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import TextField from '@/Components/Form/TextField.vue'
@@ -292,6 +301,18 @@ const form = useForm({
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+
+const { tableBodyRef, activeRowContext, rowNavClass } = useTableKeyboardNav({
+    getRowContext: idx => {
+        const row = form.items[idx]
+        if (!row) return null
+        return {
+            index: idx,
+            title: row.name,
+            subtitle: `Sisa: ${formatQuantity(row.outstanding_qty)} ${row.uom_name}`,
+        }
+    },
+})
 
 const hasConversionMismatch = computed(() => {
     return form.items.some(

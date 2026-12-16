@@ -98,14 +98,18 @@
                 berakhir.
             </div>
 
-            <DrawerTableContainer v-else aria-label="Daftar barang retur pembelian">
+            <DrawerTableContainer
+                v-else
+                aria-label="Daftar barang retur pembelian"
+                :active-row-context="activeRowContext"
+            >
                 <table class="w-full text-xs text-left min-w-[980px] border-collapse">
                     <thead
                         class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                     >
                         <tr>
                             <th class="px-2.5 py-2 w-10 text-center">#</th>
-                            <th class="px-2.5 py-2 min-w-[210px]">Barang</th>
+                            <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Barang</th>
                             <th class="px-2.5 py-2 min-w-[140px]">Surat Jalan / Batas</th>
                             <th class="px-2.5 py-2 min-w-[100px] text-right">Maks. Retur</th>
                             <th class="px-2.5 py-2 min-w-[145px]">
@@ -121,17 +125,19 @@
                             </th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-100 bg-white">
+                    <tbody ref="tableBodyRef" class="divide-y divide-slate-100 bg-white">
                         <tr
                             v-for="(item, index) in form.items"
                             :key="item.goods_receipt_item_id || item.inventory_item_id || index"
-                            class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                            :data-nav-row="index"
+                            class="align-top whitespace-nowrap"
+                            :class="rowNavClass(index)"
                         >
                             <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
                                 {{ index + 1 }}
                             </td>
 
-                            <td class="px-2.5 py-2">
+                            <td class="px-2.5 py-2 table-sticky-col">
                                 <div
                                     class="font-semibold text-slate-800 max-w-[220px] truncate"
                                     :title="item.name"
@@ -176,6 +182,7 @@
                                     :id="'qty_ret_' + index"
                                     v-model="item.return_purchase_qty"
                                     size="sm"
+                                    :select-on-focus="true"
                                     min="0.0001"
                                     :max="item.max_returnable_qty || undefined"
                                     step="any"
@@ -189,6 +196,7 @@
                                     :id="'cost_' + index"
                                     v-model="item.unit_cost"
                                     size="sm"
+                                    :select-on-focus="true"
                                     min="0"
                                     step="any"
                                     :error="form.errors[`items.${index}.unit_cost`]"
@@ -220,6 +228,7 @@
                             <td v-if="form.items.length > 1" class="px-2 py-2 text-center">
                                 <button
                                     type="button"
+                                    tabindex="-1"
                                     class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
                                     title="Hapus dari daftar retur"
                                     @click="removeItem(index)"
@@ -291,6 +300,7 @@ import { faTrash } from '@fortawesome/free-solid-svg-icons'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 import TextField from '@/Components/Form/TextField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import DropdownField from '@/Components/Form/DropdownField.vue'
@@ -334,6 +344,18 @@ const form = useForm({
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+
+const { tableBodyRef, activeRowContext, rowNavClass } = useTableKeyboardNav({
+    getRowContext: idx => {
+        const row = form.items[idx]
+        if (!row) return null
+        return {
+            index: idx,
+            title: row.name,
+            subtitle: row.receipt_number || row.sku || '',
+        }
+    },
+})
 
 const hasExpiredReceipts = ref(false)
 

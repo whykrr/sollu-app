@@ -15,17 +15,27 @@
                 :id="inputId"
                 ref="triggerRef"
                 type="button"
-                class="form w-full text-left flex items-center justify-between transition cursor-pointer select-none"
+                data-dropdown-trigger
+                role="combobox"
+                :aria-expanded="isOpen ? 'true' : 'false'"
+                aria-haspopup="listbox"
+                :aria-controls="isOpen ? listboxId : undefined"
+                :aria-activedescendant="activeDescendantId"
+                class="form w-full text-left flex items-center justify-between outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out cursor-pointer select-none"
                 :class="[
-                    { sm: size === 'sm', lg: size === 'lg', adaptive: size === 'adaptive' },
+                    {
+                        'sm h-[30px]': size === 'sm',
+                        lg: size === 'lg',
+                        adaptive: size === 'adaptive',
+                    },
                     { 'is-invalid': error, 'is-valid': success },
                     { 'opacity-60 cursor-not-allowed bg-slate-50': disabled },
                     { 'text-slate-400': !hasActiveValue },
+                    { 'pr-12': clearable && hasActiveValue && !disabled },
                 ]"
                 :disabled="disabled"
                 @click="toggle"
-                @keydown.down.prevent="openAndFocus"
-                @keydown.esc.prevent="close"
+                @keydown="onTriggerKeydown"
             >
                 <div class="flex items-center gap-2 min-w-0 flex-1 truncate">
                     <FontAwesomeIcon
@@ -41,22 +51,23 @@
                     </span>
                 </div>
 
-                <div class="flex items-center gap-1.5 shrink-0 ml-2">
-                    <button
-                        v-if="clearable && hasActiveValue && !disabled"
-                        type="button"
-                        class="text-neutral-400 hover:text-danger text-xs p-0.5 rounded transition cursor-pointer"
-                        title="Hapus pilihan"
-                        @click.stop="clearSelection"
-                    >
-                        ✕
-                    </button>
-                    <FontAwesomeIcon
-                        :icon="faChevronDown"
-                        class="text-[10px] text-neutral-400 transition-transform duration-200"
-                        :class="{ 'rotate-180': isOpen }"
-                    />
-                </div>
+                <FontAwesomeIcon
+                    :icon="faChevronDown"
+                    class="text-[10px] text-neutral-400 shrink-0 transition-transform duration-200"
+                    :class="{ 'rotate-180': isOpen }"
+                />
+            </button>
+
+            <button
+                v-if="clearable && hasActiveValue && !disabled"
+                type="button"
+                tabindex="-1"
+                class="absolute right-7 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-danger text-xs p-0.5 rounded transition-colors duration-150 cursor-pointer"
+                title="Hapus pilihan"
+                aria-label="Hapus pilihan"
+                @click.stop="clearSelection"
+            >
+                ✕
             </button>
         </div>
 
@@ -73,7 +84,7 @@
             :register-menu="registerMenu"
             :title="label || placeholder"
             :menu-class="dropdownClass"
-            @close="close"
+            @close="close({ restoreFocus: true })"
         >
             <template v-if="isSearchable" #search>
                 <div class="relative flex items-center">
@@ -83,13 +94,16 @@
                         type="text"
                         class="form w-full pr-8 text-base sm:text-xs sm:h-[30px]"
                         :placeholder="searchPlaceholder"
-                        @keydown.esc.stop="close"
-                        @keydown.enter.prevent="handleEnterKey"
+                        :aria-activedescendant="activeDescendantId"
+                        autocomplete="off"
+                        @keydown="onSearchKeydown"
                     />
                     <button
                         v-if="searchQuery"
                         type="button"
+                        tabindex="-1"
                         class="absolute right-2 text-neutral-400 hover:text-neutral-600 text-xs p-1 cursor-pointer"
+                        aria-label="Hapus pencarian"
                         @click="searchQuery = ''"
                     >
                         ✕
@@ -97,69 +111,84 @@
                 </div>
             </template>
 
-            <button
-                v-if="showAllOption"
-                type="button"
-                class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors cursor-pointer"
-                :class="
-                    !hasActiveValue
-                        ? 'bg-primary-50 text-primary-700 font-semibold'
-                        : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100'
-                "
-                @click="selectOption('')"
-            >
-                <span>{{ allOptionLabel }}</span>
-                <FontAwesomeIcon
-                    v-if="!hasActiveValue"
-                    :icon="faCheck"
-                    class="text-xs text-primary-600"
-                />
-            </button>
-
-            <button
-                v-for="option in filteredOptions"
-                :key="option.value"
-                type="button"
-                class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors cursor-pointer"
-                :class="[
-                    isSelected(option.value)
-                        ? 'bg-primary-50 text-primary-700 font-semibold'
-                        : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100',
-                    { 'opacity-50 cursor-not-allowed': option.disabled },
-                ]"
-                :disabled="option.disabled"
-                @click="selectOption(option.value)"
-            >
-                <div class="flex items-center gap-2 min-w-0 flex-1">
+            <div :id="listboxId" role="listbox" class="space-y-0.5">
+                <button
+                    v-if="showAllOption"
+                    type="button"
+                    role="option"
+                    :aria-selected="!hasActiveValue ? 'true' : 'false'"
+                    class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors duration-150 cursor-pointer"
+                    :class="
+                        !hasActiveValue
+                            ? 'bg-primary-50 text-primary-700 font-semibold'
+                            : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100'
+                    "
+                    @click="selectOption('')"
+                >
+                    <span>{{ allOptionLabel }}</span>
                     <FontAwesomeIcon
-                        v-if="option.icon"
-                        :icon="option.icon"
-                        class="text-xs text-neutral-400 shrink-0"
-                    />
-                    <div class="min-w-0 flex-1">
-                        <div class="truncate">{{ option.label }}</div>
-                        <div
-                            v-if="option.description"
-                            class="text-[11px] text-neutral-400 truncate"
-                        >
-                            {{ option.description }}
-                        </div>
-                    </div>
-                </div>
-                <div class="flex items-center gap-1.5 shrink-0 ml-2">
-                    <span
-                        v-if="option.count !== undefined"
-                        class="text-[10px] text-neutral-400 font-normal"
-                    >
-                        {{ option.count }}
-                    </span>
-                    <FontAwesomeIcon
-                        v-if="isSelected(option.value)"
+                        v-if="!hasActiveValue"
                         :icon="faCheck"
                         class="text-xs text-primary-600"
                     />
-                </div>
-            </button>
+                </button>
+
+                <button
+                    v-for="(option, index) in filteredOptions"
+                    :id="getOptionId(index)"
+                    :key="option.value"
+                    type="button"
+                    role="option"
+                    :data-option-index="index"
+                    :aria-selected="isSelected(option.value) ? 'true' : 'false'"
+                    class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 min-h-[44px] sm:min-h-0 sm:px-2.5 sm:py-1.5 text-left transition-colors duration-150 cursor-pointer"
+                    :class="[
+                        isSelected(option.value)
+                            ? 'bg-primary-50 text-primary-700 font-semibold'
+                            : activeIndex === index
+                              ? 'bg-slate-100 text-slate-900'
+                              : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100',
+                        {
+                            'ring-1 ring-inset ring-primary-200':
+                                activeIndex === index && isSelected(option.value),
+                        },
+                        { 'opacity-50 cursor-not-allowed': option.disabled },
+                    ]"
+                    :disabled="option.disabled"
+                    @mouseenter="setActiveIndex(index)"
+                    @click="selectOption(option.value, { viaKeyboard: false })"
+                >
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                        <FontAwesomeIcon
+                            v-if="option.icon"
+                            :icon="option.icon"
+                            class="text-xs text-neutral-400 shrink-0"
+                        />
+                        <div class="min-w-0 flex-1">
+                            <div class="truncate">{{ option.label }}</div>
+                            <div
+                                v-if="option.description"
+                                class="text-[11px] text-neutral-400 truncate"
+                            >
+                                {{ option.description }}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0 ml-2">
+                        <span
+                            v-if="option.count !== undefined"
+                            class="text-[10px] text-neutral-400 font-normal"
+                        >
+                            {{ option.count }}
+                        </span>
+                        <FontAwesomeIcon
+                            v-if="isSelected(option.value)"
+                            :icon="faCheck"
+                            class="text-xs text-primary-600"
+                        />
+                    </div>
+                </button>
+            </div>
 
             <div
                 v-if="filteredOptions.length === 0"
@@ -191,6 +220,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faChevronDown, faCheck, faPlus, faSpinner } from '@fortawesome/free-solid-svg-icons'
 import DropdownOverlay from '@/Components/UI/DropdownOverlay.vue'
 import { useFloatingDropdown } from '@/Composable/useFloatingDropdown.js'
+import { useDropdownKeyboard } from '@/Composable/useDropdownKeyboard.js'
 
 defineOptions({
     inheritAttrs: false,
@@ -287,6 +317,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'change', 'clear', 'create'])
 
 const inputId = computed(() => props.id)
+const listboxId = computed(() => `${props.id}-listbox`)
 const searchQuery = ref('')
 const containerRef = ref(null)
 const searchInputRef = ref(null)
@@ -295,6 +326,7 @@ const {
     isOpen,
     isMobile,
     triggerRef,
+    menuRef,
     registerMenu,
     floatingStyle,
     mobileSheetStyle,
@@ -370,6 +402,60 @@ const isSelected = val => {
     return String(props.modelValue ?? '') === String(val ?? '')
 }
 
+const dispatchCellAdvance = delta => {
+    const el = triggerRef.value
+    if (!el) return
+    el.dispatchEvent(
+        new CustomEvent('sollu-cell-advance', {
+            bubbles: true,
+            cancelable: true,
+            detail: { delta },
+        })
+    )
+}
+
+const selectOption = (val, { viaKeyboard = false } = {}) => {
+    emit('update:modelValue', val)
+    emit('change', val)
+    close({ restoreFocus: viaKeyboard })
+    if (viaKeyboard) {
+        nextTick(() => {
+            dispatchCellAdvance(1)
+        })
+    }
+}
+
+const handleCreate = () => {
+    if (!canShowCreate.value || props.creating) return
+    emit('create', searchQuery.value.trim())
+}
+
+const {
+    activeIndex,
+    activeDescendantId,
+    getOptionId,
+    setActiveIndex,
+    handleKeydown: handleKeyboardNav,
+} = useDropdownKeyboard({
+    isOpen,
+    items: filteredOptions,
+    getMenuEl: () => menuRef.value,
+    isItemDisabled: opt => Boolean(opt.disabled),
+    isItemSelected: opt => isSelected(opt.value),
+    getItemLabel: opt => opt.label,
+    idPrefix: props.id,
+    typeahead: !isSearchable.value,
+    onSelect: (opt, _idx, meta) => selectOption(opt.value, meta),
+    onClose: opts => close(opts),
+    onEnterFallback: () => {
+        if (canShowCreate.value) {
+            handleCreate()
+            return true
+        }
+        return false
+    },
+})
+
 const open = () => {
     if (props.disabled) return
     searchQuery.value = ''
@@ -389,16 +475,41 @@ const toggle = () => {
     }
 }
 
-const openAndFocus = () => {
+const onTriggerKeydown = event => {
+    if (props.disabled) return
+
     if (!isOpen.value) {
-        open()
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === ' ') {
+            event.preventDefault()
+            event.stopPropagation()
+            open()
+        } else if (event.key === 'Enter' && !hasActiveValue.value) {
+            event.preventDefault()
+            event.stopPropagation()
+            open()
+        }
+        return
     }
+
+    if (event.key === 'Tab') {
+        close()
+        return
+    }
+
+    handleKeyboardNav(event)
 }
 
-const selectOption = val => {
-    emit('update:modelValue', val)
-    emit('change', val)
-    close()
+const onSearchKeydown = event => {
+    if (event.key === 'Tab') {
+        event.preventDefault()
+        const delta = event.shiftKey ? -1 : 1
+        close({ restoreFocus: true })
+        nextTick(() => {
+            dispatchCellAdvance(delta)
+        })
+        return
+    }
+    handleKeyboardNav(event)
 }
 
 const clearSelection = () => {
@@ -407,23 +518,18 @@ const clearSelection = () => {
     emit('clear')
 }
 
-const handleCreate = () => {
-    if (!canShowCreate.value || props.creating) return
-    emit('create', searchQuery.value.trim())
-}
-
-const handleEnterKey = () => {
-    if (canShowCreate.value) {
-        handleCreate()
-    }
-}
-
 watch(
     () => props.creating,
     (newVal, oldVal) => {
         if (oldVal === true && newVal === false && isOpen.value) {
-            close()
+            close({ restoreFocus: true })
         }
     }
 )
+
+const focus = () => {
+    triggerRef.value?.focus?.()
+}
+
+defineExpose({ focus, open, close })
 </script>

@@ -46,11 +46,17 @@
                 />
             </div>
 
-            <div v-if="!opname" class="rounded-lg border border-slate-200 bg-slate-50/50 p-3 flex items-center justify-between gap-3">
+            <div
+                v-if="!opname"
+                class="rounded-lg border border-slate-200 bg-slate-50/50 p-3 flex items-center justify-between gap-3"
+            >
                 <div>
-                    <div class="text-xs font-bold text-slate-800">Mode Hitung Buta (Blind Count)</div>
+                    <div class="text-xs font-bold text-slate-800">
+                        Mode Hitung Buta (Blind Count)
+                    </div>
                     <p class="text-[11px] text-slate-500">
-                        Sembunyikan angka stok sistem selama sesi opname berjalan agar petugas wajib menghitung stok fisik riil.
+                        Sembunyikan angka stok sistem selama sesi opname berjalan agar petugas wajib
+                        menghitung stok fisik riil.
                     </p>
                 </div>
                 <input
@@ -88,17 +94,17 @@
                     <div class="flex flex-wrap items-center gap-2">
                         <button
                             type="button"
-                            class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                            class="btn btn-outline-secondary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
                             :disabled="!activeOutletId"
                             :title="
                                 !activeOutletId
                                     ? 'Pilih outlet terlebih dahulu'
-                                    : 'Buka daftar barang untuk stok opname'
+                                    : 'Pilih beberapa barang sekaligus'
                             "
                             @click="showItemPicker = true"
                         >
-                            <FontAwesomeIcon :icon="faPlus" />
-                            <span>Item</span>
+                            <FontAwesomeIcon :icon="faListCheck" />
+                            <span>Pilih Banyak</span>
                         </button>
                         <button
                             type="button"
@@ -123,45 +129,19 @@
                     Pilih outlet terlebih dahulu untuk memulai pencatatan fisik stok.
                 </div>
 
-                <!-- Empty State Jika Belum Ada Item -->
-                <div
-                    v-else-if="form.items.length === 0"
-                    class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50 space-y-2"
+                <!-- Daftar Item Opname (Hybrid Inline Entry + Single-Line Horizontal Scroll) -->
+                <DrawerTableContainer
+                    v-else
+                    aria-label="Daftar barang stock opname"
+                    :active-row-context="activeRowContext"
                 >
-                    <p>
-                        Belum ada barang ditambahkan. Silakan pilih barang atau klik tombol
-                        <strong>Muat Semua Barang</strong>.
-                    </p>
-                    <div class="flex flex-wrap items-center justify-center gap-2">
-                        <button
-                            type="button"
-                            class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                            :disabled="!activeOutletId"
-                            @click="showItemPicker = true"
-                        >
-                            <FontAwesomeIcon :icon="faPlus" />
-                            <span>Pilih Barang</span>
-                        </button>
-                        <button
-                            type="button"
-                            class="btn btn-outline-secondary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                            :disabled="!activeOutletId || isLoadingItems"
-                            @click="loadAllItems(false)"
-                        >
-                            <span>{{ isLoadingItems ? 'Memuat...' : 'Muat Semua Barang' }}</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Daftar Item Opname (Tabel Single-Line Horizontal Scroll) -->
-                <DrawerTableContainer v-else aria-label="Daftar barang stock opname">
                     <table class="w-full text-xs text-left min-w-[780px] border-collapse">
                         <thead
                             class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
-                                <th class="px-2.5 py-2 min-w-[220px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Barang</th>
                                 <th class="px-2.5 py-2 min-w-[115px] text-right">Stok Sistem</th>
                                 <th class="px-2.5 py-2 min-w-[160px]">
                                     Stok Fisik <span class="text-danger">*</span>
@@ -170,17 +150,19 @@
                                 <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100 bg-white">
+                        <tbody ref="tableBodyRef" class="divide-y divide-slate-100 bg-white">
                             <tr
                                 v-for="(item, index) in form.items"
                                 :key="item.inventory_item_id || index"
-                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                                :data-nav-row="index"
+                                class="align-top whitespace-nowrap"
+                                :class="rowNavClass(index)"
                             >
                                 <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
                                     {{ index + 1 }}
                                 </td>
 
-                                <td class="px-2.5 py-2">
+                                <td class="px-2.5 py-2 table-sticky-col">
                                     <div
                                         class="font-semibold text-slate-800 max-w-[220px] truncate"
                                         :title="item.name"
@@ -207,6 +189,7 @@
                                         :id="'actual_' + index"
                                         v-model="item.actual_qty"
                                         size="sm"
+                                        :select-on-focus="true"
                                         placeholder="0"
                                         min="0"
                                         step="any"
@@ -229,6 +212,7 @@
                                 <td class="px-2 py-2 text-center">
                                     <button
                                         type="button"
+                                        tabindex="-1"
                                         class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
                                         title="Hapus item"
                                         @click="removeItem(index)"
@@ -237,6 +221,44 @@
                                     </button>
                                 </td>
                             </tr>
+
+                            <InlineItemAddRow
+                                id="opn_inline_add_item"
+                                :trailing-colspan="4"
+                                :api-url="route('api.internal.inventory-items.search')"
+                                :api-params="{ outlet_id: activeOutletId }"
+                                search-param-name="search"
+                                :limit="20"
+                                :min-dropdown-width="340"
+                                :disabled-ids="form.items.map(i => i.inventory_item_id)"
+                                :allow-select-disabled="true"
+                                placeholder="+ Ketik / pilih barang..."
+                                search-placeholder="Cari nama barang, SKU, atau barcode..."
+                                hint="Gunakan Enter atau panah ↓/↑ untuk berpindah baris cepat."
+                                @select="item => onInlineItemSelect(item)"
+                                @duplicate="item => onInlineItemDuplicate(item)"
+                            >
+                                <template #option="{ item }">
+                                    <div class="flex items-center justify-between gap-2 w-full">
+                                        <div class="min-w-0">
+                                            <div
+                                                class="font-semibold text-slate-800 truncate text-xs"
+                                            >
+                                                {{ item.name }}
+                                            </div>
+                                            <div class="text-[11px] text-slate-400">
+                                                SKU: {{ item.sku || '-' }} •
+                                                {{ item.uom?.name || item.uom_name || '-' }}
+                                            </div>
+                                        </div>
+                                        <div
+                                            class="text-right shrink-0 text-[11px] text-slate-600 tabular-nums"
+                                        >
+                                            Stok: {{ item.current_stock ?? 0 }}
+                                        </div>
+                                    </div>
+                                </template>
+                            </InlineItemAddRow>
                         </tbody>
                     </table>
                 </DrawerTableContainer>
@@ -374,7 +396,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useForm, usePage } from '@inertiajs/vue3'
 import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faTrash, faPlus } from '@fortawesome/free-solid-svg-icons'
+import { faTrash, faListCheck } from '@fortawesome/free-solid-svg-icons'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
@@ -384,7 +406,9 @@ import TextareaField from '@/Components/Form/TextareaField.vue'
 import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
+import InlineItemAddRow from '@/Components/Tables/InlineItemAddRow.vue'
 import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 
 const props = defineProps({
     opname: {
@@ -439,6 +463,19 @@ const form = useForm({
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+
+const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate, rowNavClass } =
+    useTableKeyboardNav({
+        getRowContext: idx => {
+            const row = form.items[idx]
+            if (!row) return null
+            return {
+                index: idx,
+                title: row.name,
+                subtitle: row.sku || row.uom || '',
+            }
+        },
+    })
 
 const activeOutletId = computed(() => props.opname?.outlet_id || form.outlet_id)
 
@@ -497,20 +534,44 @@ const summary = computed(() => {
     }
 })
 
+const buildOpnameRow = item => ({
+    inventory_item_id: item.id,
+    name: item.name,
+    sku: item.sku || '-',
+    uom: item.uom?.name || item.uom_name || '-',
+    system_qty: Number(item.current_stock ?? 0),
+    actual_qty: Number(item.current_stock ?? 0),
+})
+
+const onInlineItemSelect = item => {
+    const existingIdx = form.items.findIndex(i => String(i.inventory_item_id) === String(item.id))
+    if (existingIdx !== -1) {
+        focusRowByDuplicate(existingIdx, 0)
+        return
+    }
+    form.items.push(buildOpnameRow(item))
+    focusRowFirstInput(form.items.length - 1)
+}
+
+const onInlineItemDuplicate = item => {
+    const existingIdx = form.items.findIndex(i => String(i.inventory_item_id) === String(item.id))
+    if (existingIdx !== -1) {
+        focusRowByDuplicate(existingIdx, 0)
+    }
+}
+
 const onItemsSelected = newItems => {
+    if (!Array.isArray(newItems) || newItems.length === 0) return
+    const firstNewIdx = form.items.length
     newItems.forEach(item => {
         const exists = form.items.find(i => String(i.inventory_item_id) === String(item.id))
         if (!exists) {
-            form.items.unshift({
-                inventory_item_id: item.id,
-                name: item.name,
-                sku: item.sku || '-',
-                uom: item.uom?.name || item.uom_name || '-',
-                system_qty: Number(item.current_stock ?? 0),
-                actual_qty: Number(item.current_stock ?? 0),
-            })
+            form.items.push(buildOpnameRow(item))
         }
     })
+    if (form.items.length > firstNewIdx) {
+        focusRowFirstInput(firstNewIdx)
+    }
 }
 
 const loadAllItems = async (isLoadMore = false) => {

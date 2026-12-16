@@ -120,17 +120,17 @@
                 <div>
                     <button
                         type="button"
-                        class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                        class="btn btn-outline-secondary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
                         :disabled="!form.outlet_id"
                         :title="
                             !form.outlet_id
                                 ? 'Pilih outlet tujuan terlebih dahulu'
-                                : 'Buka daftar barang untuk pembelian'
+                                : 'Pilih beberapa barang sekaligus'
                         "
                         @click="showItemPicker = true"
                     >
-                        <FontAwesomeIcon :icon="faPlus" />
-                        <span>Item</span>
+                        <FontAwesomeIcon :icon="faListCheck" />
+                        <span>Pilih Banyak</span>
                     </button>
                 </div>
             </div>
@@ -147,26 +147,12 @@
                 Pilih outlet tujuan terlebih dahulu untuk mencari barang.
             </div>
 
-            <!-- Empty State Jika Belum Ada Barang -->
-            <div
-                v-else-if="form.items.length === 0"
-                class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50 space-y-2"
-            >
-                <p>Belum ada barang ditambahkan untuk pembelian.</p>
-                <button
-                    type="button"
-                    class="btn btn-outline-secondary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                    :disabled="!form.outlet_id"
-                    @click="showItemPicker = true"
-                >
-                    <FontAwesomeIcon :icon="faPlus" />
-                    <span>Tambah Barang</span>
-                </button>
-            </div>
-
-            <!-- Daftar Item (Tabel Single-Line Horizontal Scroll) -->
+            <!-- Daftar Item (Hybrid Inline Entry + Single-Line Horizontal Scroll) -->
             <div v-else class="space-y-2">
-                <DrawerTableContainer aria-label="Daftar barang pembelian">
+                <DrawerTableContainer
+                    aria-label="Daftar barang pembelian"
+                    :active-row-context="activeRowContext"
+                >
                     <table
                         class="w-full text-xs text-left border-collapse"
                         :class="purchaseMode === 'direct' ? 'min-w-[1180px]' : 'min-w-[1000px]'"
@@ -176,7 +162,7 @@
                         >
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
-                                <th class="px-2.5 py-2 min-w-[210px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Barang</th>
                                 <th class="px-2.5 py-2 min-w-[155px]">
                                     Satuan Beli <span class="text-danger">*</span>
                                 </th>
@@ -204,17 +190,19 @@
                                 <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100 bg-white">
+                        <tbody ref="tableBodyRef" class="divide-y divide-slate-100 bg-white">
                             <tr
                                 v-for="(item, index) in form.items"
                                 :key="item.inventory_item_id || index"
-                                class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                                :data-nav-row="index"
+                                class="align-top whitespace-nowrap"
+                                :class="rowNavClass(index)"
                             >
                                 <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
                                     {{ index + 1 }}
                                 </td>
 
-                                <td class="px-2.5 py-2">
+                                <td class="px-2.5 py-2 table-sticky-col">
                                     <div
                                         class="font-semibold text-slate-800 max-w-[220px] truncate"
                                         :title="item.name"
@@ -249,6 +237,7 @@
                                         :id="'qty_' + index"
                                         v-model="item.qty_ordered"
                                         size="sm"
+                                        :select-on-focus="true"
                                         min="0.0001"
                                         step="any"
                                         :error="form.errors[`items.${index}.qty_ordered`]"
@@ -261,6 +250,7 @@
                                         :id="'price_' + index"
                                         v-model="item.purchase_price"
                                         size="sm"
+                                        :select-on-focus="true"
                                         min="0"
                                         step="any"
                                         :error="form.errors[`items.${index}.purchase_price`]"
@@ -268,7 +258,9 @@
                                         @update:model-value="onPriceManualInput(item)"
                                     />
                                     <div
-                                        v-if="effectiveCanViewCost && getReferenceForCurrentUom(item)"
+                                        v-if="
+                                            effectiveCanViewCost && getReferenceForCurrentUom(item)
+                                        "
                                         class="mt-1 text-[10px] leading-tight"
                                     >
                                         <div
@@ -281,29 +273,45 @@
                                             </span>
                                             <button
                                                 type="button"
+                                                tabindex="-1"
                                                 class="underline hover:text-amber-800 cursor-pointer shrink-0"
                                                 @click="applyReferencePrice(item)"
                                             >
-                                                Pakai {{ formatCurrency(getReferenceForCurrentUom(item).price) }}
+                                                Pakai
+                                                {{
+                                                    formatCurrency(
+                                                        getReferenceForCurrentUom(item).price
+                                                    )
+                                                }}
                                             </button>
                                         </div>
                                         <button
                                             v-else-if="isPriceDifferentFromRef(item)"
                                             type="button"
+                                            tabindex="-1"
                                             class="text-main hover:underline font-medium cursor-pointer text-left"
                                             title="Klik untuk mengisi ulang dengan harga beli terakhir"
                                             @click="applyReferencePrice(item)"
                                         >
                                             Pakai terakhir:
-                                            {{ formatCurrency(getReferenceForCurrentUom(item).price) }}
+                                            {{
+                                                formatCurrency(
+                                                    getReferenceForCurrentUom(item).price
+                                                )
+                                            }}
                                         </button>
                                         <span v-else class="text-slate-400">
                                             Terakhir ({{
-                                                getReferenceForCurrentUom(item).source === 'supplier'
+                                                getReferenceForCurrentUom(item).source ===
+                                                'supplier'
                                                     ? 'Supplier'
                                                     : 'Outlet'
                                             }}):
-                                            {{ formatCurrency(getReferenceForCurrentUom(item).price) }}
+                                            {{
+                                                formatCurrency(
+                                                    getReferenceForCurrentUom(item).price
+                                                )
+                                            }}
                                         </span>
                                     </div>
                                 </td>
@@ -313,6 +321,7 @@
                                         :id="'disc_' + index"
                                         v-model="item.discount_amount"
                                         size="sm"
+                                        :select-on-focus="true"
                                         min="0"
                                         step="any"
                                         :error="form.errors[`items.${index}.discount_amount`]"
@@ -324,6 +333,7 @@
                                         :id="'tax_' + index"
                                         v-model="item.tax_amount"
                                         size="sm"
+                                        :select-on-focus="true"
                                         min="0"
                                         step="any"
                                         :error="form.errors[`items.${index}.tax_amount`]"
@@ -335,6 +345,7 @@
                                         :id="'conv_' + index"
                                         v-model="item.conversion_factor"
                                         size="sm"
+                                        :select-on-focus="true"
                                         min="0.0001"
                                         step="any"
                                         :error="form.errors[`items.${index}.conversion_factor`]"
@@ -375,6 +386,7 @@
                                 <td class="px-2 py-2 text-center">
                                     <button
                                         type="button"
+                                        tabindex="-1"
                                         class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
                                         title="Hapus barang"
                                         @click="removeItem(index)"
@@ -383,6 +395,55 @@
                                     </button>
                                 </td>
                             </tr>
+
+                            <InlineItemAddRow
+                                id="po_inline_add_item"
+                                :trailing-colspan="purchaseMode === 'direct' ? 9 : 7"
+                                :api-url="route('inventory.purchases.search-items')"
+                                :api-params="{
+                                    outlet_id: form.outlet_id,
+                                    supplier_id: form.supplier_id || undefined,
+                                }"
+                                search-param-name="search"
+                                :limit="20"
+                                :min-dropdown-width="360"
+                                :disabled-ids="form.items.map(i => i.inventory_item_id)"
+                                :allow-select-disabled="true"
+                                placeholder="+ Ketik / pilih barang..."
+                                search-placeholder="Cari nama barang, SKU, atau barcode..."
+                                @select="item => onInlineItemSelect(item)"
+                                @duplicate="item => onInlineItemDuplicate(item)"
+                            >
+                                <template #option="{ item }">
+                                    <div class="flex items-center justify-between gap-2 w-full">
+                                        <div class="min-w-0">
+                                            <div
+                                                class="font-semibold text-slate-800 truncate text-xs"
+                                            >
+                                                {{ item.name }}
+                                            </div>
+                                            <div class="text-[11px] text-slate-400">
+                                                SKU: {{ item.sku || '-' }} •
+                                                {{ item.uom?.name || item.uom_name || '-' }}
+                                            </div>
+                                        </div>
+                                        <div class="text-right shrink-0 text-[11px] tabular-nums">
+                                            <div class="text-slate-600">
+                                                Stok: {{ formatQuantity(item.current_stock ?? 0) }}
+                                            </div>
+                                            <div
+                                                v-if="
+                                                    effectiveCanViewCost && item.last_purchase_ref
+                                                "
+                                                class="text-[10px] text-emerald-700 font-medium"
+                                            >
+                                                Terakhir:
+                                                {{ formatCurrency(item.last_purchase_ref.price) }}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </template>
+                            </InlineItemAddRow>
                         </tbody>
                     </table>
                 </DrawerTableContainer>
@@ -478,16 +539,18 @@ import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faTrash, faExclamationTriangle, faPlus } from '@fortawesome/free-solid-svg-icons'
+import { faTrash, faExclamationTriangle, faListCheck } from '@fortawesome/free-solid-svg-icons'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import TextField from '@/Components/Form/TextField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
+import InlineItemAddRow from '@/Components/Tables/InlineItemAddRow.vue'
 import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
 
 const { outlets: userOutlets, selectedOutlet, hasFeature, can } = useAuth()
@@ -593,6 +656,19 @@ const form = useForm({
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+
+const { tableBodyRef, activeRowContext, focusRowInput, focusRowByDuplicate, rowNavClass } =
+    useTableKeyboardNav({
+        getRowContext: idx => {
+            const row = form.items[idx]
+            if (!row) return null
+            return {
+                index: idx,
+                title: row.name,
+                subtitle: row.sku || row.base_uom_name || '',
+            }
+        },
+    })
 
 // Watch outlet changes: reset items if outlet changes
 watch(
@@ -744,30 +820,56 @@ const onUomChange = item => {
     }
 }
 
+const buildPurchaseRow = item => {
+    const refData = effectiveCanViewCost.value ? item.last_purchase_ref || null : null
+    const baseUomId = item.uom_id || item.uom?.id || (props.uoms[0]?.id ?? '')
+
+    return {
+        inventory_item_id: item.id,
+        name: item.name,
+        sku: item.sku || '-',
+        base_uom_id: baseUomId,
+        base_uom_name: item.uom?.name || item.uom_name || '-',
+        uom_id: refData?.uom_id || baseUomId,
+        qty_ordered: 1,
+        purchase_price: refData ? Number(refData.price || 0) : 0,
+        discount_amount: 0,
+        tax_amount: 0,
+        conversion_factor: refData ? Number(refData.conversion_factor || 1) : 1,
+        _last_purchase_ref: refData,
+        _price_manually_edited: false,
+    }
+}
+
+const onInlineItemSelect = item => {
+    const existingIdx = form.items.findIndex(i => String(i.inventory_item_id) === String(item.id))
+    if (existingIdx !== -1) {
+        focusRowByDuplicate(existingIdx, 1)
+        return
+    }
+    form.items.push(buildPurchaseRow(item))
+    focusRowInput(form.items.length - 1, 1) // Focus directly to Qty (UOM pre-filled)
+}
+
+const onInlineItemDuplicate = item => {
+    const existingIdx = form.items.findIndex(i => String(i.inventory_item_id) === String(item.id))
+    if (existingIdx !== -1) {
+        focusRowByDuplicate(existingIdx, 1)
+    }
+}
+
 const onItemsSelected = newItems => {
+    if (!Array.isArray(newItems) || newItems.length === 0) return
+    const firstNewIdx = form.items.length
     newItems.forEach(item => {
         const exists = form.items.find(i => String(i.inventory_item_id) === String(item.id))
         if (!exists) {
-            const refData = effectiveCanViewCost.value ? item.last_purchase_ref || null : null
-            const baseUomId = item.uom_id || item.uom?.id || (props.uoms[0]?.id ?? '')
-
-            form.items.unshift({
-                inventory_item_id: item.id,
-                name: item.name,
-                sku: item.sku || '-',
-                base_uom_id: baseUomId,
-                base_uom_name: item.uom?.name || '-',
-                uom_id: refData?.uom_id || baseUomId,
-                qty_ordered: 1,
-                purchase_price: refData ? Number(refData.price || 0) : 0,
-                discount_amount: 0,
-                tax_amount: 0,
-                conversion_factor: refData ? Number(refData.conversion_factor || 1) : 1,
-                _last_purchase_ref: refData,
-                _price_manually_edited: false,
-            })
+            form.items.push(buildPurchaseRow(item))
         }
     })
+    if (form.items.length > firstNewIdx) {
+        focusRowInput(firstNewIdx, 1)
+    }
 }
 
 const removeItem = index => {

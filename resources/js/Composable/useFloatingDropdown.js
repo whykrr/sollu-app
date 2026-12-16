@@ -171,13 +171,19 @@ export function useFloatingDropdown(options = {}) {
         }
     }
 
-    const close = () => {
+    const close = (opts = {}) => {
+        const restoreFocus = Boolean(opts?.restoreFocus)
         if (!isOpen.value) return
         isOpen.value = false
         stopAutoUpdate()
         unlockBodyScroll()
         if (typeof onClose === 'function') {
             onClose()
+        }
+        if (restoreFocus) {
+            nextTick(() => {
+                triggerRef.value?.focus?.({ preventScroll: true })
+            })
         }
     }
 
@@ -207,7 +213,7 @@ export function useFloatingDropdown(options = {}) {
         if (event.key === 'Escape') {
             event.preventDefault()
             event.stopImmediatePropagation()
-            close()
+            close({ restoreFocus: true })
         }
     }
 

@@ -49,7 +49,13 @@
                 title="Penerima, Departemen & Catatan"
                 :closed-hint="optionalHint"
                 :default-open="Boolean(form.recipient_name || form.department_name || form.notes)"
-                :error="Boolean(form.errors.recipient_name || form.errors.department_name || form.errors.notes)"
+                :error="
+                    Boolean(
+                        form.errors.recipient_name ||
+                        form.errors.department_name ||
+                        form.errors.notes
+                    )
+                "
             >
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
                     <TextField
@@ -91,17 +97,17 @@
                     </div>
                     <button
                         type="button"
-                        class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                        class="btn btn-outline-secondary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
                         :disabled="!form.outlet_id"
                         :title="
                             !form.outlet_id
                                 ? 'Pilih outlet terlebih dahulu'
-                                : 'Buka daftar barang inventori'
+                                : 'Pilih beberapa barang sekaligus'
                         "
                         @click="showItemPicker = true"
                     >
-                        <FontAwesomeIcon :icon="faPlus" />
-                        <span>Item</span>
+                        <FontAwesomeIcon :icon="faListCheck" />
+                        <span>Pilih Banyak</span>
                     </button>
                 </div>
 
@@ -116,29 +122,18 @@
                     Pilih outlet terlebih dahulu untuk mencari barang inventori.
                 </div>
 
-                <div
-                    v-else-if="form.items.length === 0"
-                    class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50 space-y-2"
+                <DrawerTableContainer
+                    v-else
+                    aria-label="Daftar barang pemakaian internal"
+                    :active-row-context="activeRowContext"
                 >
-                    <p>Belum ada barang ditambahkan untuk pemakaian internal.</p>
-                    <button
-                        type="button"
-                        class="btn btn-outline-secondary btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                        @click="showItemPicker = true"
-                    >
-                        <FontAwesomeIcon :icon="faPlus" />
-                        <span>Tambah Barang</span>
-                    </button>
-                </div>
-
-                <DrawerTableContainer v-else aria-label="Daftar barang pemakaian internal">
                     <table class="w-full text-xs text-left min-w-[680px] border-collapse">
                         <thead
                             class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
-                                <th class="px-2.5 py-2 min-w-[200px]">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Barang</th>
                                 <th class="px-2.5 py-2 min-w-[115px] text-right">
                                     Qty <span class="text-danger">*</span>
                                 </th>
@@ -149,18 +144,20 @@
                                 <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100 bg-white">
+                        <tbody ref="tableBodyRef" class="divide-y divide-slate-100 bg-white">
                             <tr
                                 v-for="(row, index) in form.items"
                                 :key="row.inventory_item_id"
-                                class="align-top hover:bg-slate-50/60"
+                                :data-nav-row="index"
+                                class="align-top"
+                                :class="rowNavClass(index)"
                             >
                                 <td
                                     class="px-2.5 py-2.5 text-center font-semibold text-slate-400 whitespace-nowrap"
                                 >
                                     {{ index + 1 }}
                                 </td>
-                                <td class="px-2.5 py-2 whitespace-nowrap">
+                                <td class="px-2.5 py-2 whitespace-nowrap table-sticky-col">
                                     <div
                                         class="font-semibold text-slate-800 max-w-[220px] truncate"
                                         :title="row.name"
@@ -176,6 +173,7 @@
                                         :id="'cons_qty_' + index"
                                         v-model="row.qty"
                                         size="sm"
+                                        :select-on-focus="true"
                                         placeholder="1"
                                         min="0.01"
                                         step="any"
@@ -187,7 +185,9 @@
                                     v-if="canViewCost"
                                     class="px-2.5 py-2.5 text-right tabular-nums text-slate-700 whitespace-nowrap"
                                 >
-                                    {{ formatIDR(Number(row.qty || 0) * Number(row.unit_cost || 0)) }}
+                                    {{
+                                        formatIDR(Number(row.qty || 0) * Number(row.unit_cost || 0))
+                                    }}
                                 </td>
                                 <td class="px-2 py-2">
                                     <TextField
@@ -201,6 +201,7 @@
                                 <td class="px-2 py-2 text-center whitespace-nowrap">
                                     <button
                                         type="button"
+                                        tabindex="-1"
                                         class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
                                         title="Hapus barang"
                                         @click="removeItem(index)"
@@ -209,6 +210,43 @@
                                     </button>
                                 </td>
                             </tr>
+
+                            <InlineItemAddRow
+                                id="cons_inline_add_item"
+                                :trailing-colspan="canViewCost ? 4 : 3"
+                                :api-url="route('inventory.consumptions.search-items')"
+                                :api-params="{ outlet_id: form.outlet_id }"
+                                search-param-name="search"
+                                :limit="25"
+                                :min-dropdown-width="340"
+                                :disabled-ids="form.items.map(i => i.inventory_item_id)"
+                                :allow-select-disabled="true"
+                                placeholder="+ Ketik / pilih barang..."
+                                search-placeholder="Cari nama barang, SKU, atau barcode..."
+                                @select="item => onInlineItemSelect(item)"
+                                @duplicate="item => onInlineItemDuplicate(item)"
+                            >
+                                <template #option="{ item }">
+                                    <div class="flex items-center justify-between gap-2 w-full">
+                                        <div class="min-w-0">
+                                            <div
+                                                class="font-semibold text-slate-800 truncate text-xs"
+                                            >
+                                                {{ item.name }}
+                                            </div>
+                                            <div class="text-[11px] text-slate-400">
+                                                SKU: {{ item.sku || '-' }} •
+                                                {{ item.uom?.name || item.uom_name || 'Pcs' }}
+                                            </div>
+                                        </div>
+                                        <div
+                                            class="text-right shrink-0 text-[11px] text-slate-600 tabular-nums"
+                                        >
+                                            Stok: {{ item.current_stock ?? 0 }}
+                                        </div>
+                                    </div>
+                                </template>
+                            </InlineItemAddRow>
                         </tbody>
                     </table>
                 </DrawerTableContainer>
@@ -275,7 +313,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faPlus, faTrash } from '@fortawesome/free-solid-svg-icons'
+import { faListCheck, faTrash } from '@fortawesome/free-solid-svg-icons'
 import { formatIDR } from '@/Composable/currency-format'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
@@ -287,7 +325,9 @@ import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.v
 import TextareaField from '@/Components/Form/TextareaField.vue'
 import TextField from '@/Components/Form/TextField.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
+import InlineItemAddRow from '@/Components/Tables/InlineItemAddRow.vue'
 import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 
 const props = defineProps({
     document: { type: Object, default: null },
@@ -356,6 +396,19 @@ const form = useForm({
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 
+const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate, rowNavClass } =
+    useTableKeyboardNav({
+        getRowContext: idx => {
+            const row = form.items[idx]
+            if (!row) return null
+            return {
+                index: idx,
+                title: row.name,
+                subtitle: row.sku || row.uom_name || '',
+            }
+        },
+    })
+
 const optionalHint = computed(() => {
     const filled = [form.recipient_name, form.department_name, form.notes].filter(Boolean).length
     return filled > 0 ? `${filled} terisi` : 'Opsional'
@@ -386,21 +439,45 @@ watch(
     }
 )
 
+const buildConsumptionRow = item => ({
+    inventory_item_id: String(item.id),
+    name: item.name,
+    sku: item.sku || '-',
+    uom_name: item.uom?.name || item.uom_name || 'Pcs',
+    qty: 1,
+    unit_cost: Number(item.average_cost || 0),
+    notes: '',
+})
+
+const onInlineItemSelect = item => {
+    const existingIdx = form.items.findIndex(r => String(r.inventory_item_id) === String(item.id))
+    if (existingIdx !== -1) {
+        focusRowByDuplicate(existingIdx, 0)
+        return
+    }
+    form.items.push(buildConsumptionRow(item))
+    focusRowFirstInput(form.items.length - 1)
+}
+
+const onInlineItemDuplicate = item => {
+    const existingIdx = form.items.findIndex(r => String(r.inventory_item_id) === String(item.id))
+    if (existingIdx !== -1) {
+        focusRowByDuplicate(existingIdx, 0)
+    }
+}
+
 const onItemsSelected = newItems => {
+    if (!Array.isArray(newItems) || newItems.length === 0) return
+    const firstNewIdx = form.items.length
     newItems.forEach(item => {
         const exists = form.items.some(r => String(r.inventory_item_id) === String(item.id))
         if (!exists) {
-            form.items.push({
-                inventory_item_id: String(item.id),
-                name: item.name,
-                sku: item.sku || '-',
-                uom_name: item.uom?.name || item.uom_name || 'Pcs',
-                qty: 1,
-                unit_cost: Number(item.average_cost || 0),
-                notes: '',
-            })
+            form.items.push(buildConsumptionRow(item))
         }
     })
+    if (form.items.length > firstNewIdx) {
+        focusRowFirstInput(firstNewIdx)
+    }
 }
 
 const removeItem = index => {

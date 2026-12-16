@@ -48,7 +48,11 @@
                 title="Vendor, Referensi & Catatan"
                 :closed-hint="optionalHint"
                 :default-open="Boolean(form.vendor_name || form.reference_number || form.notes)"
-                :error="Boolean(form.errors.vendor_name || form.errors.reference_number || form.errors.notes)"
+                :error="
+                    Boolean(
+                        form.errors.vendor_name || form.errors.reference_number || form.errors.notes
+                    )
+                "
             >
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
                     <TextField
@@ -141,7 +145,10 @@
                     {{ form.errors.charges }}
                 </div>
 
-                <DrawerTableContainer aria-label="Rincian biaya tambahan">
+                <DrawerTableContainer
+                    aria-label="Rincian biaya tambahan"
+                    :active-row-context="chargesNav.activeRowContext.value"
+                >
                     <table class="w-full text-xs text-left min-w-[600px] border-collapse">
                         <thead
                             class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
@@ -153,11 +160,16 @@
                                 <th class="px-2.5 py-2 w-10 text-center">Aksi</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100 bg-white">
+                        <tbody
+                            :ref="el => (chargesNav.tableBodyRef.value = el)"
+                            class="divide-y divide-slate-100 bg-white"
+                        >
                             <tr
                                 v-for="(c, idx) in form.charges"
                                 :key="idx"
-                                class="align-top hover:bg-slate-50/60"
+                                :data-nav-row="idx"
+                                class="align-top"
+                                :class="chargesNav.rowNavClass(idx)"
                             >
                                 <td class="px-2 py-2">
                                     <DropdownField
@@ -182,6 +194,7 @@
                                         :id="'charge_amount_' + idx"
                                         v-model="c.amount"
                                         size="sm"
+                                        :select-on-focus="true"
                                         min="0"
                                         step="any"
                                         placeholder="0"
@@ -191,6 +204,7 @@
                                 <td class="px-2 py-2 text-center whitespace-nowrap">
                                     <button
                                         type="button"
+                                        tabindex="-1"
                                         class="btn btn-flat btn-sm text-danger h-[30px] w-7 !p-0 inline-flex items-center justify-center cursor-pointer"
                                         title="Hapus baris biaya"
                                         :disabled="form.charges.length <= 1"
@@ -207,9 +221,14 @@
                 <div class="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
                     <span class="text-slate-600">
                         Total Biaya Tambahan:
-                        <strong class="text-slate-900 tabular-nums">{{ formatIDR(totalCharge) }}</strong>
+                        <strong class="text-slate-900 tabular-nums">{{
+                            formatIDR(totalCharge)
+                        }}</strong>
                     </span>
-                    <span v-if="isPreviewLoading" class="inline-flex items-center gap-1.5 text-slate-500">
+                    <span
+                        v-if="isPreviewLoading"
+                        class="inline-flex items-center gap-1.5 text-slate-500"
+                    >
                         <FontAwesomeIcon :icon="faSpinner" class="animate-spin text-main" />
                         <span>Menghitung alokasi otomatis...</span>
                     </span>
@@ -217,13 +236,20 @@
             </div>
 
             <!-- Live Pratinjau Alokasi -->
-            <div v-if="displayAllocations.length > 0 || previewError" class="border-t border-slate-200 pt-3 space-y-2">
+            <div
+                v-if="displayAllocations.length > 0 || previewError"
+                class="border-t border-slate-200 pt-3 space-y-2"
+            >
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <h3 class="text-sm font-bold text-slate-800">Pratinjau Alokasi per Item</h3>
                     <div
                         v-if="isManualMethod"
                         class="text-xs tabular-nums"
-                        :class="Math.abs(manualDiff) > 0.01 ? 'text-danger font-semibold' : 'text-emerald-700 font-semibold'"
+                        :class="
+                            Math.abs(manualDiff) > 0.01
+                                ? 'text-danger font-semibold'
+                                : 'text-emerald-700 font-semibold'
+                        "
                     >
                         Selisih Manual: {{ formatIDR(manualDiff) }}
                     </div>
@@ -258,26 +284,34 @@
                 <DrawerTableContainer
                     v-if="displayAllocations.length > 0"
                     aria-label="Pratinjau alokasi biaya tambahan"
+                    :active-row-context="allocationsNav.activeRowContext.value"
                 >
                     <table class="w-full text-xs text-left min-w-[700px] border-collapse">
                         <thead
                             class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                         >
                             <tr>
-                                <th class="px-2.5 py-2 min-w-[200px]">GR / Barang</th>
+                                <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">
+                                    GR / Barang
+                                </th>
                                 <th class="px-2.5 py-2 text-right">Qty GR / Sisa</th>
                                 <th class="px-2.5 py-2 text-right min-w-[140px]">Alokasi</th>
                                 <th class="px-2.5 py-2 text-right">Kapitalisasi</th>
                                 <th class="px-2.5 py-2 text-right">Varians HPP</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100 bg-white">
+                        <tbody
+                            :ref="el => (allocationsNav.tableBodyRef.value = el)"
+                            class="divide-y divide-slate-100 bg-white"
+                        >
                             <tr
-                                v-for="a in displayAllocations"
+                                v-for="(a, idx) in displayAllocations"
                                 :key="a.goods_receipt_item_id"
+                                :data-nav-row="idx"
                                 class="align-top whitespace-nowrap"
+                                :class="allocationsNav.rowNavClass(idx)"
                             >
-                                <td class="px-2.5 py-2">
+                                <td class="px-2.5 py-2 table-sticky-col">
                                     <div
                                         class="font-semibold text-slate-800 max-w-[220px] truncate"
                                         :title="a.item_name"
@@ -297,18 +331,26 @@
                                         :id="'manual_alloc_' + a.goods_receipt_item_id"
                                         v-model="form.manual_allocations[a.goods_receipt_item_id]"
                                         size="sm"
+                                        :select-on-focus="true"
                                         min="0"
                                         step="any"
                                         placeholder="0"
                                     />
-                                    <span v-else class="inline-block py-0.5 text-slate-800 font-medium">
+                                    <span
+                                        v-else
+                                        class="inline-block py-0.5 text-slate-800 font-medium"
+                                    >
                                         {{ formatIDR(a.allocated_amount) }}
                                     </span>
                                 </td>
-                                <td class="px-2.5 py-2.5 text-right tabular-nums text-emerald-700 font-medium">
+                                <td
+                                    class="px-2.5 py-2.5 text-right tabular-nums text-emerald-700 font-medium"
+                                >
                                     {{ formatIDR(a.capitalized_amount) }}
                                 </td>
-                                <td class="px-2.5 py-2.5 text-right tabular-nums text-amber-700 font-medium">
+                                <td
+                                    class="px-2.5 py-2.5 text-right tabular-nums text-amber-700 font-medium"
+                                >
                                     {{ formatIDR(a.expensed_variance_amount) }}
                                 </td>
                             </tr>
@@ -358,6 +400,7 @@ import { formatIDR } from '@/Composable/currency-format'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 import AsyncSelectField from '@/Components/Form/AsyncSelectField.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import DropdownField from '@/Components/Form/DropdownField.vue'
@@ -478,9 +521,7 @@ const optionalHint = computed(() => {
 })
 
 const totalCharge = computed(() =>
-    round4(
-        form.charges.reduce((sum, c) => sum + Math.max(0, Number(c.amount || 0)), 0)
-    )
+    round4(form.charges.reduce((sum, c) => sum + Math.max(0, Number(c.amount || 0)), 0))
 )
 
 // Hitung ulang kapitalisasi vs varians HPP secara real-time untuk mode Manual
@@ -498,7 +539,10 @@ const displayAllocations = computed(() => {
         }
 
         const receivedQty = Number(row.received_inventory_qty || 0)
-        const allocated = Math.max(0, Number(form.manual_allocations[row.goods_receipt_item_id] || 0))
+        const allocated = Math.max(
+            0,
+            Number(form.manual_allocations[row.goods_receipt_item_id] || 0)
+        )
         const qtyCap = Math.min(receivedQty, remainingPool[invId])
         remainingPool[invId] = Math.max(0, remainingPool[invId] - qtyCap)
         const capAmount = receivedQty > 0 ? round4(allocated * (qtyCap / receivedQty)) : 0
@@ -525,7 +569,8 @@ const displayTotals = computed(() => ({
 const manualSum = computed(() =>
     round4(
         displayAllocations.value.reduce(
-            (s, r) => s + Math.max(0, Number(form.manual_allocations[r.goods_receipt_item_id] || 0)),
+            (s, r) =>
+                s + Math.max(0, Number(form.manual_allocations[r.goods_receipt_item_id] || 0)),
             0
         )
     )
@@ -558,6 +603,34 @@ const addCharge = () => {
     })
 }
 
+const chargesNav = useTableKeyboardNav({
+    getRowContext: idx => {
+        const c = form.charges[idx]
+        if (!c) return null
+        return {
+            index: idx,
+            title: c.description || 'Komponen biaya',
+            subtitle: formatIDR(c.amount || 0),
+        }
+    },
+    onLastRowEnter: () => {
+        addCharge()
+        chargesNav.focusRowFirstInput(form.charges.length - 1)
+    },
+})
+
+const allocationsNav = useTableKeyboardNav({
+    getRowContext: idx => {
+        const a = displayAllocations.value[idx]
+        if (!a) return null
+        return {
+            index: idx,
+            title: a.item_name,
+            subtitle: a.receipt_number || '',
+        }
+    },
+})
+
 const removeCharge = idx => {
     if (form.charges.length > 1) {
         form.charges.splice(idx, 1)
@@ -565,11 +638,7 @@ const removeCharge = idx => {
 }
 
 const fetchPreview = async () => {
-    if (
-        !form.outlet_id ||
-        form.goods_receipt_ids.length === 0 ||
-        totalCharge.value <= 0
-    ) {
+    if (!form.outlet_id || form.goods_receipt_ids.length === 0 || totalCharge.value <= 0) {
         baseAllocations.value = []
         previewError.value = ''
         return
@@ -583,9 +652,7 @@ const fetchPreview = async () => {
     }
 
     // Pada mode Manual, gunakan ByValue sementara bila jumlah manual belum pas agar daftar GR tetap tampil
-    const effectiveMethod = isManualMethod.value
-        ? methodEnum.value.ByValue
-        : form.allocation_method
+    const effectiveMethod = isManualMethod.value ? methodEnum.value.ByValue : form.allocation_method
 
     if (!effectiveMethod) return
 
@@ -635,12 +702,7 @@ watch(
 )
 
 watch(
-    () => [
-        form.outlet_id,
-        form.goods_receipt_ids,
-        form.allocation_method,
-        form.charges,
-    ],
+    () => [form.outlet_id, form.goods_receipt_ids, form.allocation_method, form.charges],
     () => {
         if (!isReady.value) return
         debouncedFetchPreview()
@@ -701,7 +763,11 @@ onMounted(async () => {
     if (!form.allocation_method && methodEnum.value.ByValue) {
         form.allocation_method = methodEnum.value.ByValue
     }
-    if (form.charges.length === 1 && !form.charges[0].charge_type && chargeTypeEnum.value.Shipping) {
+    if (
+        form.charges.length === 1 &&
+        !form.charges[0].charge_type &&
+        chargeTypeEnum.value.Shipping
+    ) {
         form.charges[0].charge_type = chargeTypeEnum.value.Shipping
     }
 

@@ -86,14 +86,18 @@
                 Tidak ada item transfer untuk diverifikasi.
             </div>
 
-            <DrawerTableContainer v-else aria-label="Verifikasi fisik barang diterima">
+            <DrawerTableContainer
+                v-else
+                aria-label="Verifikasi fisik barang diterima"
+                :active-row-context="activeRowContext"
+            >
                 <table class="w-full text-xs text-left min-w-[900px] border-collapse">
                     <thead
                         class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold whitespace-nowrap"
                     >
                         <tr>
                             <th class="px-2.5 py-2 w-10 text-center">#</th>
-                            <th class="px-2.5 py-2 min-w-[220px]">Item / Bahan</th>
+                            <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Item / Bahan</th>
                             <th class="px-2.5 py-2 min-w-[90px] text-center">Satuan</th>
                             <th class="px-2.5 py-2 min-w-[110px] text-right">Qty Dikirim</th>
                             <th class="px-2.5 py-2 min-w-[150px]">
@@ -103,16 +107,18 @@
                             <th class="px-2.5 py-2 min-w-[210px]">Alasan Selisih</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-100 bg-white">
+                    <tbody ref="tableBodyRef" class="divide-y divide-slate-100 bg-white">
                         <tr
                             v-for="(item, idx) in form.items"
                             :key="item.id"
-                            class="align-top whitespace-nowrap hover:bg-slate-50/60"
+                            :data-nav-row="idx"
+                            class="align-top whitespace-nowrap"
+                            :class="rowNavClass(idx)"
                         >
                             <td class="px-2.5 py-2.5 text-center font-semibold text-slate-400">
                                 {{ idx + 1 }}
                             </td>
-                            <td class="px-2.5 py-2">
+                            <td class="px-2.5 py-2 table-sticky-col">
                                 <div
                                     class="font-semibold text-slate-800 max-w-[220px] truncate"
                                     :title="item.name"
@@ -137,6 +143,7 @@
                                     :max="item.qty_sent"
                                     step="0.01"
                                     size="sm"
+                                    :select-on-focus="true"
                                     :error="form.errors[`items.${idx}.qty_received`]"
                                 />
                             </td>
@@ -204,6 +211,7 @@ import { useModalStore } from '@/store/notification'
 import NumberField from '@/Components/Form/NumberField.vue'
 import TextField from '@/Components/Form/TextField.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
+import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 
 const props = defineProps({
     transferData: Object,
@@ -218,6 +226,18 @@ const form = useForm({
 })
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+
+const { tableBodyRef, activeRowContext, rowNavClass } = useTableKeyboardNav({
+    getRowContext: idx => {
+        const row = form.items[idx]
+        if (!row) return null
+        return {
+            index: idx,
+            title: row.name,
+            subtitle: `Dikirim: ${row.qty_sent_formatted} ${row.uom_name || ''}`.trim(),
+        }
+    },
+})
 
 onMounted(() => {
     isMounted.value = true

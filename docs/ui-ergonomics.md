@@ -62,6 +62,8 @@ Browser mobile (terutama iOS Safari) secara otomatis melakukan *zoom in* paksa j
 
 - Gunakan modifier `.form.adaptive` atau utility `text-base sm:text-xs` pada seluruh kontrol input formulir.
 - Tinggi input formulir di mobile: `min-h-[42px]` (`text-base`), dan otomatis menjadi `h-[30px]` (`text-xs`) pada viewport laptop/desktop (`sm+`).
+- Input `size="sm"` di dalam tabel drawer (`[data-drawer-table-scroll] .form.sm`) otomatis menyesuaikan menjadi `min-h-[38px]` & `font-size: 1rem` di mobile (`< 640px`), lalu tetap rapat `h-[30px]` / `text-xs` pada `>= 640px`.
+- Seluruh dropdown (`DropdownField`, `SearchableDropdownField`, `AsyncSelectField`, `FilterDropdown`) otomatis berubah menjadi **Bottom Sheet** di mobile (`< 640px`) melalui `DropdownOverlay` (`useFloatingDropdown`).
 
 ### 4.2. Selection Group & Radio/Checkbox Pills
 - Pada mobile & tablet, opsi pilihan grup (`SelectionGroupField`) menggunakan gap `gap-1.5` dan padding vertikal `py-1.5 px-2.5` agar mudah disentuh tanpa salah memilih opsi sebelah.
@@ -84,9 +86,13 @@ Browser mobile (terutama iOS Safari) secara otomatis melakukan *zoom in* paksa j
 - **Desktop (`md+`):** Menampilkan seluruh kolom data lengkap dengan sortable headers.
 - **Mobile (`< md`):** Kolom sekunder disembunyikan menggunakan konfigurasi `show: 'md'` atau `show: 'lg'` pada array `headers`, sehingga di smartphone hanya menampilkan kolom esensial (Nomor/Nama, Status, Aksi).
 
-### 5.4. `PopUpPage`
+### 5.4. `PopUpPage` & Tabel Editable Drawer (Hybrid Breakpoint)
 - **Desktop & Tablet Landscape:** Panel drawer kanan dengan lebar proporsional (`sm:max-w-lg`, `sm:max-w-xl`, `lg:max-w-2xl`, `lg:max-w-4xl`).
 - **Smartphone:** Tampil penuh `w-full h-[100dvh] rounded-none` dengan momentum scrolling vertikal, safe-area insets di header dan footer, serta tombol submit di zona jempol.
+- **Tabel Data di Dalam Drawer (`DrawerTableContainer`):**
+  - **Ponsel (`< 640px`):** Kolom Barang non-sticky (`static`) agar ruang input lega (2–3 kolom terlihat sekaligus), dilengkapi **Active-Row Context Bar** (`#N • Nama Barang`, `sm:hidden`) saat sel aktif dan scroll-edge gradient cues.
+  - **Tablet (`>= 640px` saat overflow):** Kolom Barang sticky kiri (`.table-sticky-col`, latar solid serasi state hover/aktif/highlight + pemisah kanan saat `[data-scrolled-x="true"]`).
+  - **Desktop lebar:** Seluruh kolom tampil penuh dengan navigasi keyboard ERP (`useTableKeyboardNav`).
 
 ---
 
@@ -96,5 +102,11 @@ Sebelum menyelesaikan fitur atau komponen baru, AI Agent WAJIB memverifikasi:
 - [ ] Apakah target sentuh tombol dan link di mobile minimal `36px - 44px`?
 - [ ] Apakah input formulir bebas dari *auto-zoom* saat disentuh di perangkat seluler?
 - [ ] Apakah tabel data tidak mengalami *overflow* horizontal berlebihan di smartphone?
+- [ ] Apakah tabel editable drawer menerapkan Hybrid Breakpoint (Active-Row Context Bar di `< 640px`, sticky `.table-sticky-col` di `>= 640px`, tanpa nested vertical scroll)?
 - [ ] Apakah footer aksi drawer (`#popUpFooter`) terlihat jelas dan berada di atas *home bar* gesture?
 - [ ] Apakah filter bar dapat digeser (*swipe/drag*) dengan lancar di layar sentuh?
+- [ ] **Tab & Keyboard Focus (Semua Form Tier 1/2/3, Modal & Tabel):**
+  - [ ] Urutan `Tab`/`Shift+Tab` linear (DOM = visual), tanpa `tabindex > 0` atau `tabindex="0"` pada wrapper non-interaktif (`DrawerTableContainer`).
+  - [ ] Aksi sekunder (clear `✕`, hapus baris, tooltip, link helper) memakai `tabindex="-1"` dan tidak ada nested `<button>`.
+  - [ ] `Escape` pada dropdown hanya menutup dropdown dan mengembalikan fokus ke trigger; `Tab` di `#search` portal tidak kabur ke `<body>`.
+  - [ ] Auto-focus input/search hanya aktif di desktop non-coarse pointer (`shouldAutoFocusSearch()`).

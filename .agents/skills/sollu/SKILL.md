@@ -74,15 +74,15 @@ Referensi arsitektur & implementasi terpadu **Sollu App**. Seluruh aturan wajib 
 
 ## 4. Frontend Implementation Cheatsheet (Vue 3 & Tailwind v4)
 
-*(Invarian layout, `MainPage`, Zero Shadow, `ActionBar` 30px, `useFormDirtyGuard`, `useModalStore` vs `usePopUpStore`, `h-svh`, dan `ring-inset` didefinisikan lengkap di `04-frontend-standards.md`.)*
+*(Invarian lengkap di `04-frontend-standards.md`; zero-scan drawer & tabel/form/dropdown di skill `domain-drawer-ux` dan `domain-table-form-ux`.)*
 
 - **Urutan File Vue:** `<template>` dahulu, lalu `<script setup>`.
   - *Import order:* Vue core $\rightarrow$ Inertia $\rightarrow$ Third-party (`lodash`, `FontAwesomeIcon`) $\rightarrow$ `@/Components/` $\rightarrow$ Stores/Composables $\rightarrow$ `./Components/`.
   - *Script order:* `defineOptions` $\rightarrow$ `defineProps`/`defineEmits` $\rightarrow$ Stores/Composables $\rightarrow$ `ref`/`reactive` $\rightarrow$ `computed` $\rightarrow$ Methods $\rightarrow$ `watch` $\rightarrow$ Lifecycle.
 - **Katalog `@/Components/`:**
-  - *UI/Filter:* `MainPage`, `MainPageHeader`, `PopUpPage`, `PopUpContainer`, `Card`, `CardFade`, `ExportDropdown`, `Tab`, `ActionBar`, `FilterBar`, `FilterPresetDate`, `FilterSegmented`, `FilterDropdown`, `FilterActions`, `FilterSearch`, `FilterBadge`, `FilterTrashData`. *(Catatan: `<FeatureLock>` & `<FeatureLockOverlay>` sudah dihapus; gunakan directive `v-feature`.)*
-  - *Form:* `TextField`, `TextareaField`, `NumberField`, `PasswordField`, `PinField`, `EmailField`, `DropdownField`, `AsyncSelectField`, `AsyncOutletDropdown`, `Switch`, `CheckboxField`, `RadioField`, `SelectionGroupField`, `QuillEditor`, `GroupTextIconField`, `GroupDropdownIconField`.
-  - *Table/Widgets/Modal:* `Table`, `Pagination`, `DraggableTable`, `Widget`, `WidgetChart`, `WidgetProgress`, `ButtonBack`, `ButtonGroupArchive`, `ModalContainer`, `ToastContainer`, `FeatureLockedModal`, `ImportCsvModal`.
+  - *UI/Filter:* `MainPage`, `MainPageHeader`, `PopUpPage`, `PopUpContainer`, `DrawerSkeleton`, `DrawerErrorState`, `DropdownOverlay`, `DocumentProgressStepper`, `Card`, `CardFade`, `ExportDropdown`, `Tab`, `ActionBar`, `FilterBar`, `FilterPresetDate`, `FilterSegmented`, `FilterDropdown`, `FilterActions`, `FilterSearch`, `FilterBadge`, `FilterTrashData`. *(Catatan: `<FeatureLock>` & `<FeatureLockOverlay>` sudah dihapus; gunakan directive `v-feature`.)*
+  - *Form:* `TextField`, `TextareaField`, `NumberField`, `PasswordField`, `PinField`, `EmailField`, `DropdownField`, `SearchableDropdownField`, `AsyncSelectField`, `AsyncOutletDropdown`, `DisclosureSection`, `FormStepper`, `FormTabs`, `Switch`, `CheckboxField`, `RadioField`, `SelectionGroupField`, `QuillEditor`, `GroupTextIconField`, `GroupDropdownIconField`.
+  - *Table/Inventory/Widgets/Modal:* `Table`, `DrawerTableContainer`, `InlineItemAddRow`, `Pagination`, `DraggableTable`, `ItemPickerModal`, `Widget`, `WidgetChart`, `WidgetProgress`, `ButtonBack`, `ButtonGroupArchive`, `ModalContainer`, `ToastContainer`, `FeatureLockedModal`, `ImportCsvModal`.
 - **Utility `app.css`:** `.form`, `.form.sm` (`h-[30px]`, `text-xs leading-4`), `.form.lg`, `.form.adaptive`, `.form-group.sm`, `.btn` (`.btn-xs`, `.btn-sm`, `.btn`, `.btn-lg`, `.btn-flat`), `.badge`, `.pill`, `.touch-target`.
 - **Filter `updateQuery`:** Merge `route().params` + `filterForm`, hapus preset default `'this_month'` atau key kosong, `page: 1`, lalu `router.get(location.pathname, query, { preserveState: true, preserveScroll: true })`; debounce search 400–500ms.
 
