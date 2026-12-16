@@ -1,17 +1,17 @@
 <template>
     <div class="flex flex-col gap-2 h-full">
         <!-- 1. Header Title & Top Actions -->
-        <div v-if="$slots.header" class="flex flex-col gap-2">
+        <div v-if="$slots.header" class="shrink-0 flex flex-col gap-2">
             <slot name="header" />
         </div>
 
         <!-- 2. Widgets / KPI Cards (Berada di antara Header dan Filter) -->
-        <div v-if="$slots.widgets">
+        <div v-if="$slots.widgets" class="shrink-0">
             <slot name="widgets" />
         </div>
 
         <!-- 3. Filter / Search Toolbar -->
-        <div v-if="$slots.filter || $slots.filters" class="flex flex-col gap-2">
+        <div v-if="$slots.filter || $slots.filters" class="shrink-0 flex flex-col gap-2">
             <slot name="filter" />
             <slot name="filters" />
         </div>
@@ -24,7 +24,7 @@
         </div>
 
         <!-- 5. Footer (Pagination) -->
-        <div v-if="$slots.footer" class="">
+        <div v-if="$slots.footer" class="shrink-0">
             <slot name="footer" />
         </div>
     </div>

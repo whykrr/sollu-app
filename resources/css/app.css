@@ -474,7 +474,7 @@
                 xl:w-72;
 
             & .sidebar-container {
-                @apply flex flex-col w-full h-screen sticky top-0;
+                @apply flex flex-col w-full h-svh overflow-hidden sticky top-0;
             }
 
             &.minimize {
