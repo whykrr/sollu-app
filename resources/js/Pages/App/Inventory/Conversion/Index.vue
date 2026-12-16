@@ -14,6 +14,7 @@
                 @create="openForm()"
                 @templates="openTemplates()"
                 @freeze="openFreezeModal()"
+                @resume-draft="openDraftForm"
             />
         </template>
 
@@ -229,6 +230,7 @@ import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 
 const page = usePage()
 const popUpStore = usePopUpStore()
@@ -312,6 +314,32 @@ const setTab = type => {
         { preserveState: true, preserveScroll: true }
     )
 }
+
+const openDraftForm = draft => {
+    popUpStore.open({
+        title: 'Lanjutkan Draf Konversi Stok',
+        subTitle: draft?.title || undefined,
+        size: '2xl',
+        component: ConversionFormPopUp,
+        props: {
+            conversionId: null,
+            initialDraft: draft,
+            requiresSupervision: props.requiresSupervision,
+            conversionSettings: props.conversionSettings,
+            allowCrossOutletConversion: props.allowCrossOutletConversion,
+            businessOutlets: props.businessOutlets,
+            canViewHpp: props.canViewHpp,
+        },
+        events: {
+            refresh: () => router.reload({ preserveState: true, preserveScroll: true }),
+        },
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'stock_conversion',
+    onOpenDraft: openDraftForm,
+})
 
 const openForm = (row = null) => {
     if (row?.id) {

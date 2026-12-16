@@ -261,6 +261,7 @@ enum RoleTemplateEnum: string
                 PermissionEnum::REPORT_EXPORT->value,
                 PermissionEnum::SETTING_SALES->value,
                 PermissionEnum::SETTING_AUDIT->value,
+                PermissionEnum::DRAFTS_MANAGE_ALL->value,
             ],
 
             self::SUPERVISOR_FNB => [
@@ -438,6 +439,7 @@ enum RoleTemplateEnum: string
                 PermissionEnum::REPORT_EXPORT->value,
                 PermissionEnum::SETTING_SALES->value,
                 PermissionEnum::SETTING_AUDIT->value,
+                PermissionEnum::DRAFTS_MANAGE_ALL->value,
             ],
 
             self::FRONT_DESK_SERVICE => [
@@ -488,6 +490,7 @@ enum RoleTemplateEnum: string
                 PermissionEnum::REPORT_EXPORT->value,
                 PermissionEnum::SETTING_SALES->value,
                 PermissionEnum::SETTING_AUDIT->value,
+                PermissionEnum::DRAFTS_MANAGE_ALL->value,
             ],
 
             self::FINANCE_ACCOUNTING => [

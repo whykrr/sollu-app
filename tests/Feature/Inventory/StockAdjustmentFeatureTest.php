@@ -188,10 +188,11 @@ class StockAdjustmentFeatureTest extends TestCase
         $response->assertSessionHasNoErrors();
         $response->assertSessionHas('success');
 
+        // Web store() forces non-draft official creation (drafts live in Pusat Draf Dokumen).
         $this->assertDatabaseHas('stock_adjustments', [
             'business_id' => $this->business->id,
             'outlet_id' => $this->outlet->id,
-            'status' => AdjustmentStatus::Draft->value,
+            'status' => AdjustmentStatus::Approved->value,
             'requires_approval' => false,
             'created_by' => $this->owner->id,
         ]);

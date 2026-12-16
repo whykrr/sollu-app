@@ -4,10 +4,12 @@ namespace App\Http\Controllers\App\Master;
 
 use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Exports\Master\AutoSizedArraySheet;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Master\Product\GetProductRequest;
 use App\Http\Requests\App\Master\Product\StoreProductRequest;
@@ -40,6 +42,8 @@ use Throwable;
 
 class ProductController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     public function __construct(
         protected ProductService $productService,
         protected ProductTransferLockService $transferLockService,
@@ -217,6 +221,7 @@ class ProductController extends Controller
             $data['business_id'] = auth()->user()->business_id;
 
             $this->productService->createProduct($data);
+            $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::Product);
 
             return redirect()->back(fallback: route('master.products.index'))->with(
                 FlashDataVariable::SUCCESS->value,

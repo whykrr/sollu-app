@@ -23,6 +23,7 @@ class ListPosStockConversionsRequest extends FormRequest
             'actor_id' => ['nullable', 'uuid'],
             'search' => ['nullable', 'string', 'max:120'],
             'status' => ['nullable', 'string', Rule::in(array_column(StockConversionStatus::cases(), 'value'))],
+            'exclude_drafts' => ['nullable', 'boolean'],
             'conversion_kind' => ['nullable', 'string', Rule::in(array_column(StockConversionType::cases(), 'value'))],
             'conversion_mode' => ['nullable', 'string', Rule::in(array_column(StockConversionMode::cases(), 'value'))],
             'conversion_type' => ['nullable', 'string', Rule::in(['all', 'intra', 'outgoing', 'incoming'])],

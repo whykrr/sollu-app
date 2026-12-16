@@ -4,8 +4,11 @@ namespace App\Http\Controllers\App\Promotion;
 
 use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\PermissionEnum;
+use App\Enums\PromotionStatus;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Promotion\GetPromotionRequest;
 use App\Http\Requests\App\Promotion\StorePromotionRequest;
@@ -20,6 +23,8 @@ use Inertia\Response;
 
 class PromotionController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     public function __construct(
         protected PromotionService $promotionService
     ) {}
@@ -50,6 +55,7 @@ class PromotionController extends Controller
         $filters['outlet'] = SelectedOutlet::resolveEffectiveOutletId($request->user(), $filters['outlet'] ?? $filters['outlet_id'] ?? null);
 
         $promotions = Promotion::currentBusiness()
+            ->where('status', '!=', PromotionStatus::Draft->value)
             ->filters($filters)
             ->sortable($request->get('sort', 'updated_at'), $request->get('direction', 'desc'))
             ->paginate($limit)
@@ -101,6 +107,7 @@ class PromotionController extends Controller
             ]),
             $request->user()
         );
+        $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::Promotion);
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,

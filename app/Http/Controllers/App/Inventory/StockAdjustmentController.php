@@ -4,9 +4,11 @@ namespace App\Http\Controllers\App\Inventory;
 
 use App\Constants\FlashDataVariable;
 use App\Enums\AdjustmentStatus;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\InventoryAccountingImpact;
 use App\Enums\PermissionEnum;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\IndexStockAdjustmentRequest;
 use App\Http\Requests\App\Inventory\ReclassifyStockAdjustmentRequest;
@@ -26,6 +28,8 @@ use Illuminate\Validation\ValidationException;
 
 class StockAdjustmentController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     /**
      * Display a listing of the stock adjustments.
      */
@@ -42,6 +46,7 @@ class StockAdjustmentController extends Controller
 
         $adjustments = StockAdjustment::query()
             ->where('business_id', $businessId)
+            ->where('status', '!=', AdjustmentStatus::Draft->value)
             ->with(['outlet:id,name,opening_balance_locked_at', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'reclassifiedBy:id,name'])
             ->withCount('items')
             ->withSum([
@@ -78,7 +83,9 @@ class StockAdjustmentController extends Controller
     public function store(StoreStockAdjustmentRequest $request, StockAdjustmentService $service)
     {
         try {
-            $adjustment = $service->create($request->validated(), Auth::user());
+            $data = array_merge($request->validated(), ['is_draft' => false]);
+            $adjustment = $service->create($data, Auth::user());
+            $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::StockAdjustment);
         } catch (\InvalidArgumentException|\DomainException $e) {
             throw ValidationException::withMessages([
                 'items' => $e->getMessage(),

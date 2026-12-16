@@ -7,7 +7,9 @@
             {{ errorMessage }}
         </div>
 
-        <form class="space-y-3" @submit.prevent="submit(false)">
+        <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+
+        <form class="space-y-3" @submit.prevent="submit()">
             <!-- Outlet hanya tampil jika buat baru, multi-outlet, & tidak ada selectedOutlet aktif -->
             <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
                 <SearchableDropdownField
@@ -280,32 +282,24 @@
             @selected="onItemsSelected"
         />
 
-        <Teleport v-if="isMounted" to="#popUpFooter">
-            <button
-                type="button"
-                class="btn btn-outline-secondary mr-auto cursor-pointer"
-                :disabled="isSubmitDisabled"
-                @click="submit(true)"
-            >
-                Simpan Draf
-            </button>
-            <button
-                type="button"
-                class="btn btn-flat cursor-pointer"
-                :disabled="form.processing"
-                @click="handleCancel"
-            >
-                Batal
-            </button>
-            <button
-                type="button"
-                class="btn btn-main cursor-pointer"
-                :disabled="isSubmitDisabled"
-                @click="submit(false)"
-            >
-                {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
-            </button>
-        </Teleport>
+        <DraftFormFooter
+            :processing="form.processing"
+            :saving-draft="savingDraft"
+            :show-draft-button="canUseDraft"
+            @cancel="handleCancel"
+            @save-draft="saveDraft()"
+        >
+            <template #primary>
+                <button
+                    type="button"
+                    class="btn btn-main cursor-pointer"
+                    :disabled="isSubmitDisabled"
+                    @click="submit()"
+                >
+                    {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
+                </button>
+            </template>
+        </DraftFormFooter>
     </div>
 </template>
 
@@ -318,6 +312,9 @@ import { formatIDR } from '@/Composable/currency-format'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import DropdownField from '@/Components/Form/DropdownField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
@@ -331,6 +328,7 @@ import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 
 const props = defineProps({
     document: { type: Object, default: null },
+    initialDraft: { type: Object, default: null },
     outlets: { type: Array, default: () => [] },
     requiresSupervision: { type: Boolean, default: false },
     canViewCost: { type: Boolean, default: true },
@@ -339,7 +337,6 @@ const props = defineProps({
 const { selectedOutlet } = useAuth()
 const { getOptions, enums } = useEnum()
 
-const isMounted = ref(false)
 const isReady = ref(false)
 const showItemPicker = ref(false)
 const errorMessage = ref('')
@@ -382,7 +379,7 @@ const form = useForm({
     recipient_name: props.document?.recipient_name || '',
     department_name: props.document?.department_name || '',
     notes: props.document?.notes || '',
-    is_draft: true,
+    is_draft: false,
     items: (props.document?.items || []).map(i => ({
         inventory_item_id: String(i.inventory_item_id),
         name: i.inventory_item?.name || 'Item',
@@ -394,7 +391,44 @@ const form = useForm({
     })),
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'stock_consumption',
+    isEdit: isEditMode,
+    initialDraft: props.initialDraft,
+    getOutletId: () => form.outlet_id || null,
+    getPayload: () => ({
+        outlet_id: form.outlet_id || null,
+        category: form.category || '',
+        consumption_date: form.consumption_date || null,
+        recipient_name: form.recipient_name || '',
+        department_name: form.department_name || '',
+        notes: form.notes || '',
+        items: form.items.map(r => ({
+            inventory_item_id: r.inventory_item_id,
+            name: r.name,
+            sku: r.sku,
+            uom_name: r.uom_name,
+            qty: r.qty,
+            unit_cost: r.unit_cost,
+            notes: r.notes || '',
+        })),
+    }),
+    getSummaryMeta: () => ({
+        item_count: form.items.length,
+        estimated_total: estimatedTotalCost.value || null,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate, rowNavClass } =
     useTableKeyboardNav({
@@ -484,33 +518,36 @@ const removeItem = index => {
     form.items.splice(index, 1)
 }
 
-const submit = isDraft => {
+const submit = () => {
     errorMessage.value = ''
     if (form.items.length === 0) {
         errorMessage.value = 'Tambahkan minimal 1 barang terlebih dahulu.'
         return
     }
 
-    form.transform(data => ({
-        outlet_id: data.outlet_id,
-        category: data.category,
-        consumption_date: data.consumption_date || null,
-        recipient_name: data.recipient_name || null,
-        department_name: data.department_name || null,
-        notes: data.notes || null,
-        is_draft: Boolean(isDraft),
-        items: data.items.map(r => ({
-            inventory_item_id: r.inventory_item_id,
-            qty: Number(r.qty),
-            notes: r.notes || null,
-        })),
-    }))
+    form.transform(data =>
+        applyDraftId({
+            outlet_id: data.outlet_id,
+            category: data.category,
+            consumption_date: data.consumption_date || null,
+            recipient_name: data.recipient_name || null,
+            department_name: data.department_name || null,
+            notes: data.notes || null,
+            is_draft: false,
+            items: data.items.map(r => ({
+                inventory_item_id: r.inventory_item_id,
+                qty: Number(r.qty),
+                notes: r.notes || null,
+            })),
+        })
+    )
 
     const options = {
         preserveScroll: true,
         preserveState: true,
         onSuccess: page => {
             if (!page.props.app?.flash?.failed) {
+                onPublished()
                 forceClose()
             }
         },
@@ -527,7 +564,26 @@ const submit = isDraft => {
 }
 
 onMounted(async () => {
-    isMounted.value = true
+    if (props.initialDraft?.payload && !isEditMode.value) {
+        const p = props.initialDraft.payload
+        if (p.outlet_id) form.outlet_id = String(p.outlet_id)
+        if (p.category) form.category = p.category
+        if (p.consumption_date) form.consumption_date = toDateTimeLocal(p.consumption_date)
+        if (p.recipient_name !== undefined) form.recipient_name = p.recipient_name || ''
+        if (p.department_name !== undefined) form.department_name = p.department_name || ''
+        if (p.notes !== undefined) form.notes = p.notes || ''
+        if (Array.isArray(p.items)) {
+            form.items = p.items.map(r => ({
+                inventory_item_id: String(r.inventory_item_id || r.id || ''),
+                name: r.name || 'Item',
+                sku: r.sku || '-',
+                uom_name: r.uom_name || 'Pcs',
+                qty: Number(r.qty ?? 1),
+                unit_cost: Number(r.unit_cost ?? 0),
+                notes: r.notes || '',
+            }))
+        }
+    }
     if (!form.category && enums.value?.StockConsumptionCategory?.Operational) {
         form.category = enums.value.StockConsumptionCategory.Operational
     }

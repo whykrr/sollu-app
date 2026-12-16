@@ -15,6 +15,7 @@ trait HasOpeningBalanceRules
     protected function baseHeaderRules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'mode' => ['required', 'string', Rule::in(OpeningBalanceMode::values())],
             'effective_date' => ['nullable', 'date', 'before_or_equal:'.now()->addMinute()->toDateTimeString()],

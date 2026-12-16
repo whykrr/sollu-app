@@ -38,6 +38,8 @@ class PushSyncV2Request extends FormRequest
                     'stock_conversion.create',
                     'stock_conversion.update',
                     'stock_conversion.delete',
+                    'document_draft.upsert',
+                    'document_draft.delete',
                 ]),
             ],
             'operations.*.entity_id' => ['required', 'uuid'],

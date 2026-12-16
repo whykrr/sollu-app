@@ -65,7 +65,7 @@
                               ? 'bg-slate-100 text-slate-900'
                               : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100',
                         {
-                            'ring-1 ring-inset ring-primary-200':
+                            'bg-main/10 text-primary-700 font-semibold':
                                 activeIndex === 0 && !hasActiveValue,
                         },
                     ]"

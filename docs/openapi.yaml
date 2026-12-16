@@ -722,3 +722,188 @@ paths:
             responses:
                 '200':
                     description: Stok outlet dicairkan
+
+    /v2/pos/drafts:
+        get:
+            summary: Daftar Draf Dokumen POS (Pusat Draf)
+            description: Mengambil daftar draf milik karyawan aktif (`mine`), yang diserahkan (`handed_over`), atau seluruh tim (`team`, butuh `drafts.manage_all`). Terbatas pada tipe `stock_adjustment`, `stock_conversion`, `stock_transfer` di outlet perangkat.
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: query
+                  name: actor_id
+                  required: true
+                  schema: { type: string, format: uuid }
+                - in: query
+                  name: tab
+                  schema: { type: string, enum: [mine, handed_over, team], default: mine }
+                - in: query
+                  name: document_type
+                  schema: { type: string, enum: [stock_adjustment, stock_conversion, stock_transfer] }
+                - in: query
+                  name: search
+                  schema: { type: string }
+                - in: query
+                  name: include_payload
+                  schema: { type: boolean }
+            responses:
+                '200':
+                    description: Daftar draf beserta ringkasan counts
+        post:
+            summary: Simpan / Perbarui Draf Tanpa Validasi Form Domain
+            description: Idempotent upsert (menerima `id` UUID opsional dari POS client) dengan batas ukuran payload 1 MB. Mendukung operasi offline via Sync V2 Push (`document_draft.upsert` / `document_draft.delete`).
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [actor_id, document_type, payload]
+                            properties:
+                                id: { type: string, format: uuid }
+                                actor_id: { type: string, format: uuid }
+                                document_type: { type: string, enum: [stock_adjustment, stock_conversion, stock_transfer] }
+                                title: { type: string, maxLength: 180 }
+                                schema_version: { type: integer, default: 1 }
+                                summary_meta: { type: object }
+                                payload: { type: object }
+            responses:
+                '201':
+                    description: Draf berhasil disimpan ke Pusat Draf
+
+    /v2/pos/drafts/counts:
+        get:
+            summary: Jumlah Draf Milik Karyawan POS Aktif
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: query
+                  name: actor_id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Total & rincian jumlah draf per jenis dokumen
+
+    /v2/pos/drafts/{id}:
+        get:
+            summary: Detail Draf Lengkap Beserta Payload & Peringatan Referensi
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+                - in: query
+                  name: actor_id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Detail draf beserta `payload` dan `stale_warnings`
+        put:
+            summary: Perbarui Draf di Pusat Draf
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Draf berhasil diperbarui
+        delete:
+            summary: Hapus Permanen Draf dari Pusat Draf
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Draf berhasil dihapus
+
+    /v2/pos/drafts/{id}/assignable-users:
+        get:
+            summary: Daftar Pengguna yang Memenuhi Syarat Menerima Draf
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+                - in: query
+                  name: actor_id
+                  required: true
+                  schema: { type: string, format: uuid }
+                - in: query
+                  name: search
+                  schema: { type: string }
+            responses:
+                '200':
+                    description: Daftar pengguna yang memiliki izin create & akses outlet
+
+    /v2/pos/drafts/{id}/assign:
+        post:
+            summary: Serahkan Draf ke Pengguna Lain (Single-Holder Handover)
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [actor_id, assignee_id]
+                            properties:
+                                actor_id: { type: string, format: uuid }
+                                assignee_id: { type: string, format: uuid }
+                                handover_note: { type: string, maxLength: 500 }
+            responses:
+                '200':
+                    description: Draf berhasil diserahkan dan notifikasi dikirim
+
+    /v2/pos/drafts/{id}/reclaim:
+        post:
+            summary: Tarik Kembali Draf yang Sudah Diserahkan
+            security:
+                - SanctumAuth: []
+            parameters:
+                - $ref: '#/components/parameters/DeviceUuidHeader'
+                - $ref: '#/components/parameters/HardwareSignatureHeader'
+                - in: path
+                  name: id
+                  required: true
+                  schema: { type: string, format: uuid }
+            responses:
+                '200':
+                    description: Draf berhasil ditarik kembali ke pembuat/pengelola tim

@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Http\Controllers\App\Transactions;
 
 use App\Constants\FlashDataVariable;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
+use App\Enums\SalesReturnStatus;
 use App\Enums\TransactionStatus;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Transactions\SalesReturn\RejectSalesReturnRequest;
 use App\Http\Requests\App\Transactions\SalesReturn\StoreSalesReturnRequest;
@@ -34,6 +37,8 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class SalesReturnController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     public function __construct(
         protected SalesReturnService $service,
         protected InventorySodService $sodService,
@@ -65,6 +70,7 @@ class SalesReturnController extends Controller
 
         $returns = SalesReturn::query()
             ->where('business_id', $businessId)
+            ->where('status', '!=', SalesReturnStatus::Draft->value)
             ->when(! $user->is_root_user && empty($filterData['outlet_id']), fn ($q) => $q->whereIn('outlet_id', $accessibleOutletIds))
             ->select([
                 'id',
@@ -224,7 +230,9 @@ class SalesReturnController extends Controller
         $fallback = route('transactions.sales-returns.index');
 
         try {
-            $salesReturn = $this->service->create($request->validated(), Auth::user());
+            $data = array_merge($request->validated(), ['is_draft' => false]);
+            $salesReturn = $this->service->create($data, Auth::user());
+            $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::SalesReturn);
 
             return redirect()->back(fallback: $fallback)->with(
                 FlashDataVariable::SUCCESS->value,

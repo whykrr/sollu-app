@@ -6,6 +6,7 @@ namespace App\Services\Pos\SyncV2;
 
 use App\Enums\AdjustmentReason;
 use App\Enums\AdjustmentStatus;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Models\Inventory\InventoryBalance;
@@ -14,6 +15,7 @@ use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Models\OutletSetting;
 use App\Models\User;
+use App\Services\App\Draft\DocumentDraftService;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockAdjustmentService;
 use App\Services\App\Inventory\StockFreezeService;
@@ -62,9 +64,12 @@ class PosStockAdjustmentService
             'date_to' => $filters['date_to'] ?? null,
         ];
 
+        $excludeDrafts = filter_var($filters['exclude_drafts'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
         $paginator = StockAdjustment::query()
             ->where('business_id', $outlet->business_id)
             ->where('outlet_id', $outlet->id)
+            ->when($excludeDrafts, fn ($q) => $q->where('status', '!=', AdjustmentStatus::Draft->value))
             ->with(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
             ->withCount('items')
             ->filters($filterData)
@@ -172,6 +177,14 @@ class PosStockAdjustmentService
             $adjustment = $this->adjustmentService->create($payload, $actor, $explicitId, $occurredAt);
         } catch (\InvalidArgumentException|\DomainException $e) {
             throw ValidationException::withMessages(['items' => $e->getMessage()]);
+        }
+
+        if (! $payload['is_draft'] && ! empty($data['draft_id'])) {
+            app(DocumentDraftService::class)->consumeOnPublish(
+                (string) $data['draft_id'],
+                $actor,
+                DraftDocumentTypeEnum::StockAdjustment,
+            );
         }
 
         $adjustment->load(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])

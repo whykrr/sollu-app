@@ -1,5 +1,6 @@
 <template>
     <div>
+        <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
         <form class="space-y-3" @submit.prevent="submit('submit')">
             <!-- Active Method Banner (Read-Only Global Configuration) -->
             <div
@@ -319,57 +320,42 @@
             @selected="onItemsSelected"
         />
 
-        <Teleport v-if="isMounted" to="#popUpFooter">
-            <div class="flex items-center justify-between w-full gap-2">
+        <DraftFormFooter
+            :processing="form.processing"
+            :saving-draft="savingDraft"
+            :show-draft-button="canUseDraft"
+            @cancel="handleCancel"
+            @save-draft="saveDraft()"
+        >
+            <template #primary>
                 <button
                     type="button"
-                    class="btn btn-flat cursor-pointer"
-                    :disabled="form.processing"
-                    @click="handleCancel"
+                    class="btn btn-main cursor-pointer"
+                    :disabled="
+                        form.processing ||
+                        form.items.length === 0 ||
+                        !form.from_outlet_id ||
+                        !form.to_outlet_id
+                    "
+                    @click="submit('submit')"
                 >
-                    Batal
+                    {{ primarySubmitLabel }}
                 </button>
-                <div class="flex items-center gap-2">
-                    <button
-                        v-if="!isEdit || props.transferData?.status === 'draft'"
-                        type="button"
-                        class="btn btn-outline-secondary cursor-pointer"
-                        :disabled="
-                            form.processing ||
-                            form.items.length === 0 ||
-                            !form.from_outlet_id ||
-                            !form.to_outlet_id
-                        "
-                        @click="submit('draft')"
-                    >
-                        Simpan Draf
-                    </button>
-                    <button
-                        type="button"
-                        class="btn btn-main cursor-pointer"
-                        :disabled="
-                            form.processing ||
-                            form.items.length === 0 ||
-                            !form.from_outlet_id ||
-                            !form.to_outlet_id
-                        "
-                        @click="submit('submit')"
-                    >
-                        {{ primarySubmitLabel }}
-                    </button>
-                </div>
-            </div>
-        </Teleport>
+            </template>
+        </DraftFormFooter>
     </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faTrash, faListCheck } from '@fortawesome/free-solid-svg-icons'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
 import { useAuth } from '@/Composable/useAuth'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
@@ -381,6 +367,10 @@ import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 
 const props = defineProps({
     transferData: {
+        type: Object,
+        default: null,
+    },
+    initialDraft: {
         type: Object,
         default: null,
     },
@@ -407,7 +397,7 @@ const props = defineProps({
 
 const emit = defineEmits(['refresh'])
 const { outlets: userOutlets, selectedOutlet, isRoot } = useAuth()
-const isMounted = ref(false)
+const isHydratingDraft = ref(false)
 const showItemPicker = ref(false)
 const transferSearchUrl = route('inventory.transfers.search-items')
 
@@ -421,7 +411,50 @@ const form = useForm({
     items: [],
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+const isEdit = computed(() => !!props.transferData)
+
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'stock_transfer',
+    isEdit,
+    initialDraft: props.initialDraft,
+    getOutletId: () => form.from_outlet_id || null,
+    getPayload: () => {
+        const toOpt = toOutletOptions.value.find(o => String(o.value) === String(form.to_outlet_id))
+        return {
+            from_outlet_id: form.from_outlet_id || null,
+            to_outlet_id: form.to_outlet_id || null,
+            to_outlet_name: toOpt?.label || null,
+            notes: form.notes || '',
+            items: form.items.map(i => ({
+                inventory_item_id: i.inventory_item_id,
+                name: i.name,
+                sku: i.sku,
+                uom: i.uom,
+                system_qty: Number(i.system_qty ?? 0),
+                average_cost: i.average_cost ?? null,
+                qty: Number(i.qty ?? 1),
+            })),
+        }
+    },
+    getSummaryMeta: () => {
+        const toOpt = toOutletOptions.value.find(o => String(o.value) === String(form.to_outlet_id))
+        return {
+            to_outlet_name: toOpt?.label || null,
+            item_count: form.items.length,
+        }
+    },
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate, rowNavClass } =
     useTableKeyboardNav({
@@ -435,8 +468,6 @@ const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate,
             }
         },
     })
-
-const isEdit = computed(() => !!props.transferData)
 
 const fromOutletOptions = computed(() =>
     (userOutlets.value || []).map(store => ({
@@ -503,7 +534,7 @@ const formatCurrency = val => {
 watch(
     () => form.from_outlet_id,
     (newVal, oldVal) => {
-        if (oldVal && newVal !== oldVal) {
+        if (!isHydratingDraft.value && oldVal && newVal !== oldVal) {
             form.items = []
             if (form.to_outlet_id === newVal) {
                 form.to_outlet_id = ''
@@ -512,8 +543,7 @@ watch(
     }
 )
 
-onMounted(() => {
-    isMounted.value = true
+onMounted(async () => {
     form.clearErrors()
 
     if (props.transferData) {
@@ -534,6 +564,26 @@ onMounted(() => {
             qty: Number(i.qty ?? 1),
         }))
         form.defaults()
+    } else if (props.initialDraft?.payload) {
+        isHydratingDraft.value = true
+        const p = props.initialDraft.payload
+        if (p.from_outlet_id) form.from_outlet_id = String(p.from_outlet_id)
+        if (p.to_outlet_id) form.to_outlet_id = String(p.to_outlet_id)
+        if (p.notes !== undefined) form.notes = p.notes || ''
+        if (Array.isArray(p.items)) {
+            form.items = p.items.map(i => ({
+                inventory_item_id: i.inventory_item_id || i.id,
+                name: i.name || '-',
+                sku: i.sku || '-',
+                uom: i.uom || '-',
+                system_qty: Number(i.system_qty ?? i.current_stock ?? 0),
+                average_cost: i.average_cost ?? i.unit_cost ?? null,
+                qty: Number(i.qty ?? 1),
+            }))
+        }
+        await nextTick()
+        form.defaults()
+        isHydratingDraft.value = false
     }
 })
 
@@ -594,12 +644,16 @@ const submit = action => {
             },
         })
     } else {
+        form.transform(data => applyDraftId({ ...data, submit_action: 'submit' }))
         form.post(route('inventory.transfers.store'), {
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => {
-                forceClose()
-                emit('refresh')
+            onSuccess: page => {
+                if (!page.props.app?.flash?.failed) {
+                    onPublished()
+                    forceClose()
+                    emit('refresh')
+                }
             },
         })
     }

@@ -871,8 +871,9 @@ class StockTransferFeatureTest extends TestCase
             ])
             ->assertRedirect();
 
-        $draft = StockTransfer::where('business_id', $this->business->id)->latest('created_at')->first();
-        $this->assertEquals(StockTransferStatus::Draft, $draft->status);
+        // Web store() forces official publish (drafts live in Pusat Draf Dokumen).
+        $published = StockTransfer::where('business_id', $this->business->id)->latest('created_at')->first();
+        $this->assertEquals(StockTransferStatus::Completed, $published->status);
 
         // Search items endpoint returns Dual-Gate HPP null for supervisor without inventory.view_cost
         $searchRes = $this->actingAs($this->supervisor)
@@ -880,7 +881,16 @@ class StockTransferFeatureTest extends TestCase
             ->assertOk();
         $this->assertNull($searchRes->json('data.0.average_cost'));
 
-        // Delete draft
+        // Legacy draft record can still be deleted cleanly via destroy endpoint
+        $draft = StockTransfer::create([
+            'business_id' => $this->business->id,
+            'transfer_number' => 'TRF-LEGACY-DEL',
+            'from_outlet_id' => $this->outletA->id,
+            'to_outlet_id' => $this->outletB->id,
+            'transfer_mode' => StockTransferMode::DIRECT,
+            'status' => StockTransferStatus::Draft,
+            'requested_by' => $this->supervisor->id,
+        ]);
         $this->actingAs($this->owner)
             ->delete(route('inventory.transfers.destroy', $draft->id))
             ->assertRedirect();

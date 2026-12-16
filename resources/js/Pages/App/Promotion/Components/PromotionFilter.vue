@@ -58,15 +58,23 @@
         </template>
 
         <template #create>
-            <button
-                v-can="'promo.create'"
-                type="button"
-                class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                @click="$emit('create')"
-            >
-                <FontAwesomeIcon :icon="faPlus" />
-                <span>Promo Baru</span>
-            </button>
+            <div class="flex items-center gap-1.5">
+                <ModuleDraftsButton
+                    v-can="'promo.create'"
+                    document-type="promotion"
+                    label="Promosi"
+                    :on-resume="draft => $emit('resume-draft', draft)"
+                />
+                <button
+                    v-can="'promo.create'"
+                    type="button"
+                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    @click="$emit('create')"
+                >
+                    <FontAwesomeIcon :icon="faPlus" />
+                    <span>Promo Baru</span>
+                </button>
+            </div>
         </template>
     </ActionBar>
 </template>
@@ -82,8 +90,9 @@ import { useEnum } from '@/Composable/useEnum'
 import ActionBar from '@/Components/UI/ActionBar/ActionBar.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 
-defineEmits(['create'])
+defineEmits(['create', 'resume-draft'])
 
 const props = defineProps({
     filters: {
@@ -102,7 +111,7 @@ const outletOptions = computed(() =>
     }))
 )
 
-const statusOptions = computed(() => getOptions('PromotionStatus'))
+const statusOptions = computed(() => getOptions('PromotionStatus').filter(opt => opt.value !== 'draft'))
 const targetScopeOptions = computed(() => getOptions('PromotionTargetScope'))
 const discountTypeOptions = computed(() => getOptions('PromotionDiscountType'))
 const applicationModeOptions = computed(() => getOptions('PromotionApplicationMode'))

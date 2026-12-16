@@ -16,6 +16,7 @@ class StoreStockTransferRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'from_outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'to_outlet_id' => ['required', 'uuid', 'exists:outlets,id', 'different:from_outlet_id'],
             'submit_action' => ['nullable', 'string', Rule::in(['draft', 'submit'])],

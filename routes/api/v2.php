@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\API\V2\POS\DocumentDraftController;
 use App\Http\Controllers\API\V2\POS\StockAdjustmentController;
 use App\Http\Controllers\API\V2\POS\StockConversionController;
 use App\Http\Controllers\API\V2\POS\StockConversionTemplateController;
@@ -26,6 +27,18 @@ Route::prefix('pos')->name('pos.')->middleware(['auth:sanctum', 'pos.device'])->
     });
 
     Route::get('/transactions', [TransactionHistoryController::class, 'index'])->name('transactions.index');
+
+    Route::prefix('drafts')->name('drafts.')->group(function () {
+        Route::get('/', [DocumentDraftController::class, 'index'])->name('index');
+        Route::get('/counts', [DocumentDraftController::class, 'counts'])->name('counts');
+        Route::post('/', [DocumentDraftController::class, 'store'])->name('store');
+        Route::get('/{id}', [DocumentDraftController::class, 'show'])->whereUuid('id')->name('show');
+        Route::put('/{id}', [DocumentDraftController::class, 'update'])->whereUuid('id')->name('update');
+        Route::delete('/{id}', [DocumentDraftController::class, 'destroy'])->whereUuid('id')->name('destroy');
+        Route::get('/{id}/assignable-users', [DocumentDraftController::class, 'assignableUsers'])->whereUuid('id')->name('assignable-users');
+        Route::post('/{id}/assign', [DocumentDraftController::class, 'assign'])->whereUuid('id')->name('assign');
+        Route::post('/{id}/reclaim', [DocumentDraftController::class, 'reclaim'])->whereUuid('id')->name('reclaim');
+    });
 
     Route::prefix('stock-adjustments')->name('stock-adjustments.')->group(function () {
         Route::get('/', [StockAdjustmentController::class, 'index'])->name('index');

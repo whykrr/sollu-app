@@ -30,10 +30,13 @@ export const useModalStore = defineStore('modal', {
             confirmText: 'Ya',
             cancelText: 'Batal',
             confirmClass: 'btn-main',
+            secondaryText: null,
+            secondaryClass: 'btn-outline-secondary',
             showCancel: true,
             showFooter: true,
             size: 'max-w-lg',
             onConfirm: null,
+            onSecondary: null,
             onCancel: null,
         },
     }),
@@ -54,10 +57,13 @@ export const useModalStore = defineStore('modal', {
                 cancelText: options.cancelText || 'Batal',
                 confirmClass:
                     options.confirmClass || (options.type === 'danger' ? 'btn-danger' : 'btn-main'),
+                secondaryText: options.secondaryText || null,
+                secondaryClass: options.secondaryClass || 'btn-outline-secondary',
                 showCancel: options.showCancel !== undefined ? options.showCancel : true,
                 showFooter: options.showFooter !== undefined ? options.showFooter : true,
                 size: options.size || 'max-w-lg',
                 onConfirm: options.onConfirm || null,
+                onSecondary: options.onSecondary || null,
                 onCancel: options.onCancel || null,
             }
         },
@@ -72,7 +78,10 @@ export const useModalStore = defineStore('modal', {
             confirmText = 'Ya, Lanjutkan',
             cancelText = 'Batal',
             confirmClass,
+            secondaryText = null,
+            secondaryClass = 'btn-outline-secondary',
             onConfirm,
+            onSecondary,
             onCancel,
         }) {
             this.open({
@@ -86,8 +95,11 @@ export const useModalStore = defineStore('modal', {
                     (type === 'danger'
                         ? 'btn-danger bg-rose-600 hover:bg-rose-700 text-white'
                         : 'btn-main'),
+                secondaryText,
+                secondaryClass,
                 showCancel: true,
                 onConfirm,
+                onSecondary,
                 onCancel,
             })
         },

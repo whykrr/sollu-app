@@ -17,6 +17,7 @@ class StorePosStockTransferRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'actor_id' => ['required', 'uuid'],
             'to_outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'submit_action' => ['nullable', 'string', Rule::in(['draft', 'submit'])],

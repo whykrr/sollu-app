@@ -31,6 +31,7 @@
                     @create="openForm()"
                     @import="openImport()"
                     @manage-lock="openLockModal()"
+                    @resume-draft="openDraftForm"
                 />
             </div>
         </template>
@@ -166,6 +167,7 @@ import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 
 const props = defineProps({
     documents: {
@@ -236,6 +238,28 @@ const sourceLabel = source => {
     }
     return map[source] || source || '-'
 }
+
+const openDraftForm = draft => {
+    popUpStore.open({
+        title: 'Lanjutkan Draf Saldo Awal & Koreksi Migrasi',
+        subTitle: draft?.title || undefined,
+        size: '2xl',
+        component: OpeningBalanceFormPopUp,
+        props: {
+            document: null,
+            initialDraft: draft,
+            outlets: props.outlets,
+            requiresSupervision: props.requiresSupervision,
+            canRetroactiveCogs: props.canRetroactiveCogs,
+            canViewCost: props.canViewCost,
+        },
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'opening_balance',
+    onOpenDraft: openDraftForm,
+})
 
 const openForm = (item = null) => {
     if (item?.id) {

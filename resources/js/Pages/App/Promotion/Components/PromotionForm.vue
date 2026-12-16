@@ -1,4 +1,5 @@
 <template>
+    <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
     <form class="space-y-4" @submit.prevent="submit">
         <!-- TIER 1: Informasi Dasar & Trigger -->
         <div class="space-y-2.5">
@@ -423,20 +424,48 @@
             </div>
         </div>
 
-        <!-- Sticky Footer Teleport -->
-        <Teleport v-if="isMounted" to="#popUpFooter">
-            <div class="flex justify-end gap-2 w-full">
-                <button type="button" class="btn btn-flat" @click="handleCancel()">Batal</button>
+        <!-- Publish Status Option (Create mode only) -->
+        <div
+            v-if="!activePromo?.id"
+            class="rounded-lg border border-slate-200 bg-slate-50/70 p-3 flex items-center justify-between gap-3"
+        >
+            <div>
+                <h4 class="text-xs font-semibold text-slate-800">
+                    Langsung aktifkan promo setelah diterbitkan
+                </h4>
+                <p class="text-[11px] text-slate-500 mt-0.5">
+                    Nonaktifkan bila ingin menerbitkan promo dengan status Nonaktif terlebih dahulu.
+                </p>
+            </div>
+            <Switch id="publish_as_active" v-model="publishAsActive" />
+        </div>
+
+        <DraftFormFooter
+            :processing="form.processing"
+            :saving-draft="savingDraft"
+            :show-draft-button="canUseDraft"
+            @cancel="handleCancel()"
+            @save-draft="saveDraft()"
+        >
+            <template #primary>
                 <button
                     type="submit"
-                    class="btn btn-highlight-main"
+                    class="btn btn-main cursor-pointer"
                     :disabled="form.processing || !form.isDirty"
                     @click="submit"
                 >
-                    {{ form.processing ? 'Menyimpan...' : 'Simpan Promo' }}
+                    {{
+                        form.processing
+                            ? 'Menyimpan...'
+                            : activePromo?.id
+                              ? 'Simpan Perubahan'
+                              : publishAsActive
+                                ? 'Terbitkan Promo'
+                                : 'Simpan Nonaktif'
+                    }}
                 </button>
-            </div>
-        </Teleport>
+            </template>
+        </DraftFormFooter>
     </form>
 </template>
 
@@ -455,6 +484,9 @@ import Switch from '@/Components/Form/Switch.vue'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 
 const props = defineProps({
     promotion: {
@@ -469,9 +501,15 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    initialDraft: {
+        type: Object,
+        default: null,
+    },
 })
 
 const activePromo = computed(() => props.promotion || props.promo || null)
+const isEditMode = computed(() => Boolean(activePromo.value?.id))
+const publishAsActive = ref(true)
 
 const isMounted = ref(false)
 const { outlets: userOutlets, selectedOutlet } = useAuth()
@@ -552,7 +590,34 @@ const form = useForm({
 })
 
 const isReady = ref(false)
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'promotion',
+    isEdit: isEditMode,
+    initialDraft: props.initialDraft,
+    getPayload: () => ({
+        ...form.data(),
+        publish_as_active: publishAsActive.value,
+        _selected_categories: selectedCategories.value.map(c => ({ ...c })),
+        _selected_products: selectedProducts.value.map(p => ({ ...p })),
+        _selected_product_items: selectedProductItems.value.map(i => ({ ...i })),
+    }),
+    getSummaryMeta: () => ({
+        discount_type: form.discount_type,
+        discount_value: Number(form.discount_value || 0) || null,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 onMounted(async () => {
     isMounted.value = true
@@ -577,6 +642,26 @@ onMounted(async () => {
                 name: i.name,
                 sku: i.sku,
             }))
+        }
+    } else if (props.initialDraft?.payload) {
+        const p = props.initialDraft.payload
+        const skip = new Set(['_selected_categories', '_selected_products', '_selected_product_items', 'publish_as_active'])
+        Object.keys(p).forEach(key => {
+            if (!skip.has(key) && key in form) {
+                form[key] = p[key]
+            }
+        })
+        if (p.publish_as_active !== undefined) {
+            publishAsActive.value = Boolean(p.publish_as_active)
+        }
+        if (Array.isArray(p._selected_categories)) {
+            selectedCategories.value = p._selected_categories
+        }
+        if (Array.isArray(p._selected_products)) {
+            selectedProducts.value = p._selected_products
+        }
+        if (Array.isArray(p._selected_product_items)) {
+            selectedProductItems.value = p._selected_product_items
         }
     }
 
@@ -713,8 +798,18 @@ const submit = () => {
             onSuccess: () => forceClose(),
         })
     } else {
-        form.post(route('promotions.store'), {
-            onSuccess: () => forceClose(),
+        form.transform(data =>
+            applyDraftId({
+                ...data,
+                status: publishAsActive.value ? 'active' : 'inactive',
+            })
+        ).post(route('promotions.store'), {
+            onSuccess: page => {
+                if (!page.props.app?.flash?.failed) {
+                    onPublished()
+                    forceClose()
+                }
+            },
         })
     }
 }

@@ -7,7 +7,9 @@
             {{ errorMessage }}
         </div>
 
-        <form class="space-y-3" @submit.prevent="submit(false)">
+        <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+
+        <form class="space-y-3" @submit.prevent="submit()">
             <!-- Step 1: Pilih Transaksi Asal (AsyncSelectField single, zero nested scroll) -->
             <div v-if="!isEditMode && !selectedTx">
                 <AsyncSelectField
@@ -302,32 +304,24 @@
             </div>
         </form>
 
-        <Teleport v-if="isMounted" to="#popUpFooter">
-            <button
-                type="button"
-                class="btn btn-outline-secondary mr-auto cursor-pointer"
-                :disabled="isSubmitDisabled"
-                @click="submit(true)"
-            >
-                Simpan Draf
-            </button>
-            <button
-                type="button"
-                class="btn btn-flat cursor-pointer"
-                :disabled="form.processing"
-                @click="handleCancel"
-            >
-                Batal
-            </button>
-            <button
-                type="button"
-                class="btn btn-main cursor-pointer"
-                :disabled="isSubmitDisabled"
-                @click="submit(false)"
-            >
-                {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
-            </button>
-        </Teleport>
+        <DraftFormFooter
+            :processing="form.processing"
+            :saving-draft="savingDraft"
+            :show-draft-button="canUseDraft"
+            @cancel="handleCancel"
+            @save-draft="saveDraft()"
+        >
+            <template #primary>
+                <button
+                    type="button"
+                    class="btn btn-main cursor-pointer"
+                    :disabled="isSubmitDisabled"
+                    @click="submit()"
+                >
+                    {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
+                </button>
+            </template>
+        </DraftFormFooter>
     </div>
 </template>
 
@@ -340,7 +334,10 @@ import { faRotateLeft, faSpinner } from '@fortawesome/free-solid-svg-icons'
 import { formatIDR } from '@/Composable/currency-format'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 import AsyncSelectField from '@/Components/Form/AsyncSelectField.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import DropdownField from '@/Components/Form/DropdownField.vue'
@@ -352,6 +349,7 @@ import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 
 const props = defineProps({
     document: { type: Object, default: null },
+    initialDraft: { type: Object, default: null },
     paymentMethods: { type: Array, default: () => [] },
     requiresSupervision: { type: Boolean, default: false },
     hasCashFlowFeature: { type: Boolean, default: false },
@@ -407,7 +405,43 @@ const form = useForm({
     items: [],
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'sales_return',
+    isEdit: isEditMode,
+    initialDraft: props.initialDraft,
+    getOutletId: () => selectedTx.value?.outlet_id || null,
+    getPayload: () => ({
+        transaction_id: form.transaction_id || null,
+        transaction_code: selectedTxLabel.value || selectedTx.value?.transaction_number || null,
+        refund_method: form.refund_method || '',
+        payment_method_id: form.payment_method_id || null,
+        post_to_cash_flow: Boolean(form.post_to_cash_flow),
+        return_date: form.return_date || null,
+        reason: form.reason || '',
+        notes: form.notes || '',
+        items: form.items.map(r => ({
+            transaction_item_id: r.transaction_item_id,
+            qty_returned: Number(r.qty_returned || 0),
+            disposition: r.disposition,
+        })),
+    }),
+    getSummaryMeta: () => ({
+        transaction_id: form.transaction_id || null,
+        transaction_code: selectedTxLabel.value || selectedTx.value?.transaction_number || null,
+        item_count: form.items.filter(r => Number(r.qty_returned || 0) > 0).length,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const { tableBodyRef, activeRowContext, rowNavClass } = useTableKeyboardNav({
     getRowContext: idx => {
@@ -601,36 +635,40 @@ const resetTransaction = () => {
     form.clearErrors()
 }
 
-const submit = isDraft => {
+const submit = () => {
     errorMessage.value = ''
     if (!hasReturnQty.value) {
         errorMessage.value = 'Isi jumlah retur minimal pada 1 barang terlebih dahulu.'
         return
     }
 
-    form.transform(data => ({
-        transaction_id: data.transaction_id,
-        refund_method: data.refund_method,
-        payment_method_id: showPaymentMethodField.value ? data.payment_method_id || null : null,
-        post_to_cash_flow: Boolean(data.post_to_cash_flow),
-        return_date: data.return_date || null,
-        reason: data.reason,
-        notes: data.notes || null,
-        is_draft: Boolean(isDraft),
-        items: data.items
-            .filter(r => Number(r.qty_returned || 0) > 0)
-            .map(r => ({
-                transaction_item_id: r.transaction_item_id,
-                qty_returned: Number(r.qty_returned),
-                disposition: r.disposition,
-            })),
-    }))
+    form.transform(data => {
+        const mapped = {
+            transaction_id: data.transaction_id,
+            refund_method: data.refund_method,
+            payment_method_id: showPaymentMethodField.value ? data.payment_method_id || null : null,
+            post_to_cash_flow: Boolean(data.post_to_cash_flow),
+            return_date: data.return_date || null,
+            reason: data.reason,
+            notes: data.notes || null,
+            is_draft: false,
+            items: data.items
+                .filter(r => Number(r.qty_returned || 0) > 0)
+                .map(r => ({
+                    transaction_item_id: r.transaction_item_id,
+                    qty_returned: Number(r.qty_returned),
+                    disposition: r.disposition,
+                })),
+        }
+        return isEditMode.value ? mapped : applyDraftId(mapped)
+    })
 
     const options = {
         preserveScroll: true,
         preserveState: true,
         onSuccess: page => {
             if (!page.props.app?.flash?.failed) {
+                if (!isEditMode.value) onPublished()
                 forceClose()
             }
         },
@@ -652,6 +690,31 @@ onMounted(async () => {
 
     if (props.document?.transaction_id) {
         await selectTransaction(props.document.transaction_id, true)
+    } else if (props.initialDraft?.payload && !isEditMode.value) {
+        const p = props.initialDraft.payload
+        if (p.transaction_id) {
+            await selectTransaction(p.transaction_id, false)
+        }
+        if (p.refund_method) form.refund_method = p.refund_method
+        if (p.payment_method_id) form.payment_method_id = p.payment_method_id
+        if (p.post_to_cash_flow !== undefined) form.post_to_cash_flow = Boolean(p.post_to_cash_flow)
+        if (p.return_date) form.return_date = p.return_date
+        if (p.reason !== undefined) form.reason = p.reason || ''
+        if (p.notes !== undefined) form.notes = p.notes || ''
+        if (Array.isArray(p.items) && form.items.length > 0) {
+            p.items.forEach(saved => {
+                const match = form.items.find(
+                    r => String(r.transaction_item_id) === String(saved.transaction_item_id)
+                )
+                if (match) {
+                    match.qty_returned = Number(saved.qty_returned ?? saved.qty ?? 0)
+                    if (saved.disposition) match.disposition = saved.disposition
+                }
+            })
+        }
+        await nextTick()
+        form.defaults()
+        isReady.value = true
     } else if (props.initialTransactionId) {
         await selectTransaction(props.initialTransactionId, false)
     } else {

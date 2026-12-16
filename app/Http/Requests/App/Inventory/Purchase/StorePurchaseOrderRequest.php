@@ -16,6 +16,7 @@ class StorePurchaseOrderRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'supplier_id' => ['nullable', 'uuid', 'exists:suppliers,id'],
             'outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'reference_number' => ['nullable', 'string', 'max:100'],

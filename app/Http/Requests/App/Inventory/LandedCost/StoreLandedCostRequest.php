@@ -20,6 +20,7 @@ class StoreLandedCostRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'outlet_id' => ['required', 'uuid'],
             'effective_date' => ['nullable', 'date'],
             'allocation_method' => ['required', Rule::in(LandedCostAllocationMethod::values())],

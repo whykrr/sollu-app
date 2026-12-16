@@ -7,7 +7,9 @@
             {{ errorMessage }}
         </div>
 
-        <form class="space-y-3" @submit.prevent="submit(false)">
+        <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+
+        <form class="space-y-3" @submit.prevent="submit()">
             <!-- Outlet hanya tampil jika buat baru, multi-outlet, & tidak ada selectedOutlet aktif -->
             <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
                 <SearchableDropdownField
@@ -360,32 +362,24 @@
             </div>
         </form>
 
-        <Teleport v-if="isMounted" to="#popUpFooter">
-            <button
-                type="button"
-                class="btn btn-outline-secondary mr-auto cursor-pointer"
-                :disabled="isSubmitDisabled"
-                @click="submit(true)"
-            >
-                Simpan Draf
-            </button>
-            <button
-                type="button"
-                class="btn btn-flat cursor-pointer"
-                :disabled="form.processing"
-                @click="handleCancel"
-            >
-                Batal
-            </button>
-            <button
-                type="button"
-                class="btn btn-main cursor-pointer"
-                :disabled="isSubmitDisabled"
-                @click="submit(false)"
-            >
-                {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
-            </button>
-        </Teleport>
+        <DraftFormFooter
+            :processing="form.processing"
+            :saving-draft="savingDraft"
+            :show-draft-button="canUseDraft"
+            @cancel="handleCancel"
+            @save-draft="saveDraft()"
+        >
+            <template #primary>
+                <button
+                    type="button"
+                    class="btn btn-main cursor-pointer"
+                    :disabled="isSubmitDisabled"
+                    @click="submit()"
+                >
+                    {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
+                </button>
+            </template>
+        </DraftFormFooter>
     </div>
 </template>
 
@@ -400,7 +394,10 @@ import { formatIDR } from '@/Composable/currency-format'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 import AsyncSelectField from '@/Components/Form/AsyncSelectField.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import DropdownField from '@/Components/Form/DropdownField.vue'
@@ -412,6 +409,7 @@ import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 
 const props = defineProps({
     document: { type: Object, default: null },
+    initialDraft: { type: Object, default: null },
     outlets: { type: Array, default: () => [] },
     requiresSupervision: { type: Boolean, default: false },
     initialReceiptId: { type: String, default: null },
@@ -493,7 +491,7 @@ const form = useForm({
     vendor_name: props.document?.vendor_name || '',
     reference_number: props.document?.reference_number || '',
     notes: props.document?.notes || '',
-    is_draft: true,
+    is_draft: false,
     goods_receipt_ids: props.document?.receipts?.length
         ? props.document.receipts.map(r => String(r.goods_receipt_id))
         : props.initialReceiptId
@@ -509,7 +507,40 @@ const form = useForm({
     manual_allocations: initialManualMap,
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'landed_cost',
+    isEdit: isEditMode,
+    initialDraft: props.initialDraft,
+    getOutletId: () => form.outlet_id || null,
+    getPayload: () => ({
+        outlet_id: form.outlet_id || null,
+        allocation_method: form.allocation_method || '',
+        effective_date: form.effective_date || null,
+        vendor_name: form.vendor_name || '',
+        reference_number: form.reference_number || '',
+        notes: form.notes || '',
+        goods_receipt_ids: [...form.goods_receipt_ids],
+        receipt_labels: [...selectedReceiptLabels.value],
+        charges: form.charges.map(c => ({ ...c })),
+        manual_allocations: { ...form.manual_allocations },
+    }),
+    getSummaryMeta: () => ({
+        receipt_label: form.reference_number || selectedReceiptLabels.value?.[0]?.label || null,
+        item_count: form.charges.length,
+        estimated_total: totalCharge.value || null,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const isManualMethod = computed(
     () => Boolean(methodEnum.value.Manual) && form.allocation_method === methodEnum.value.Manual
@@ -710,7 +741,7 @@ watch(
     { deep: true }
 )
 
-const submit = isDraft => {
+const submit = () => {
     errorMessage.value = ''
     if (form.goods_receipt_ids.length === 0) {
         errorMessage.value = 'Pilih minimal 1 Surat Jalan (GR) selesai.'
@@ -721,28 +752,32 @@ const submit = isDraft => {
         return
     }
 
-    form.transform(data => ({
-        outlet_id: data.outlet_id,
-        allocation_method: data.allocation_method,
-        effective_date: data.effective_date || null,
-        vendor_name: data.vendor_name || null,
-        reference_number: data.reference_number || null,
-        notes: data.notes || null,
-        is_draft: Boolean(isDraft),
-        goods_receipt_ids: data.goods_receipt_ids,
-        charges: data.charges.map(c => ({
-            charge_type: c.charge_type,
-            description: c.description,
-            amount: Number(c.amount || 0),
-        })),
-        manual_allocations: isManualMethod.value ? data.manual_allocations : {},
-    }))
+    form.transform(data => {
+        const mapped = {
+            outlet_id: data.outlet_id,
+            allocation_method: data.allocation_method,
+            effective_date: data.effective_date || null,
+            vendor_name: data.vendor_name || null,
+            reference_number: data.reference_number || null,
+            notes: data.notes || null,
+            is_draft: false,
+            goods_receipt_ids: data.goods_receipt_ids,
+            charges: data.charges.map(c => ({
+                charge_type: c.charge_type,
+                description: c.description,
+                amount: Number(c.amount || 0),
+            })),
+            manual_allocations: isManualMethod.value ? data.manual_allocations : {},
+        }
+        return isEditMode.value ? mapped : applyDraftId(mapped)
+    })
 
     const options = {
         preserveScroll: true,
         preserveState: true,
         onSuccess: page => {
             if (!page.props.app?.flash?.failed) {
+                if (!isEditMode.value) onPublished()
                 forceClose()
             }
         },
@@ -760,6 +795,31 @@ const submit = isDraft => {
 
 onMounted(async () => {
     isMounted.value = true
+    if (props.initialDraft?.payload && !isEditMode.value) {
+        const p = props.initialDraft.payload
+        if (p.outlet_id) form.outlet_id = String(p.outlet_id)
+        if (p.allocation_method) form.allocation_method = p.allocation_method
+        if (p.effective_date) form.effective_date = toDateInput(p.effective_date)
+        if (p.vendor_name !== undefined) form.vendor_name = p.vendor_name || ''
+        if (p.reference_number !== undefined) form.reference_number = p.reference_number || ''
+        if (p.notes !== undefined) form.notes = p.notes || ''
+        if (Array.isArray(p.goods_receipt_ids)) {
+            form.goods_receipt_ids = p.goods_receipt_ids.map(id => String(id))
+        }
+        if (Array.isArray(p.receipt_labels)) {
+            selectedReceiptLabels.value = p.receipt_labels
+        }
+        if (Array.isArray(p.charges) && p.charges.length > 0) {
+            form.charges = p.charges.map(c => ({
+                charge_type: c.charge_type || '',
+                description: c.description || '',
+                amount: Number(c.amount || 0),
+            }))
+        }
+        if (p.manual_allocations && typeof p.manual_allocations === 'object') {
+            form.manual_allocations = { ...p.manual_allocations }
+        }
+    }
     if (!form.allocation_method && methodEnum.value.ByValue) {
         form.allocation_method = methodEnum.value.ByValue
     }

@@ -1,5 +1,6 @@
 <template>
     <div class="space-y-3">
+        <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
         <!-- Tipe Transaksi Kas -->
             <div class="grid grid-cols-2 gap-2">
                 <button
@@ -140,42 +141,34 @@
                 </span>
             </div>
 
-        <Teleport to="#popUpFooter">
-            <button
-                type="button"
-                class="btn btn-flat btn-sm"
-                :disabled="form.processing"
-                @click="handleCancel()"
-            >
-                Batal
-            </button>
-            <button
-                type="button"
-                class="btn btn-outline-main btn-sm"
-                :disabled="form.processing || !form.cash_category_id || Number(form.amount) <= 0"
-                @click="submit('draft')"
-            >
-                Simpan Draf
-            </button>
-            <button
-                v-if="willRequireApproval"
-                type="button"
-                class="btn btn-main btn-sm"
-                :disabled="form.processing || !form.cash_category_id || Number(form.amount) <= 0"
-                @click="submit('submit_approval')"
-            >
-                Ajukan Persetujuan
-            </button>
-            <button
-                v-else
-                type="button"
-                class="btn btn-main btn-sm"
-                :disabled="form.processing || !form.cash_category_id || Number(form.amount) <= 0"
-                @click="submit('post')"
-            >
-                Catat Kas
-            </button>
-        </Teleport>
+        <DraftFormFooter
+            :processing="form.processing"
+            :saving-draft="savingDraft"
+            :show-draft-button="canUseDraft"
+            @cancel="handleCancel()"
+            @save-draft="saveDraft()"
+        >
+            <template #primary>
+                <button
+                    v-if="willRequireApproval"
+                    type="button"
+                    class="btn btn-main cursor-pointer"
+                    :disabled="form.processing || !form.cash_category_id || Number(form.amount) <= 0"
+                    @click="submit('submit_approval')"
+                >
+                    Ajukan Persetujuan
+                </button>
+                <button
+                    v-else
+                    type="button"
+                    class="btn btn-main cursor-pointer"
+                    :disabled="form.processing || !form.cash_category_id || Number(form.amount) <= 0"
+                    @click="submit('post')"
+                >
+                    Catat Kas
+                </button>
+            </template>
+        </DraftFormFooter>
     </div>
 </template>
 
@@ -192,6 +185,9 @@ import TextareaField from '@/Components/Form/TextareaField.vue'
 import { useAuth } from '@/Composable/useAuth.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard.js'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft.js'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 
 const props = defineProps({
     cashTransactionId: {
@@ -203,6 +199,10 @@ const props = defineProps({
         default: null,
     },
     initialOptions: {
+        type: Object,
+        default: null,
+    },
+    initialDraft: {
         type: Object,
         default: null,
     },
@@ -241,7 +241,40 @@ const form = useForm({
     action: 'post',
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'cash_flow',
+    isEdit,
+    initialDraft: props.initialDraft,
+    getOutletId: () => form.outlet_id || null,
+    hasBinaryFiles: () => Boolean(form.attachment),
+    getPayload: () => ({
+        outlet_id: form.outlet_id || null,
+        type: selectedType.value,
+        cash_category_id: form.cash_category_id || '',
+        payment_method_id: form.payment_method_id || '',
+        shift_id: form.shift_id || '',
+        link_to_active_shift: Boolean(form.link_to_active_shift),
+        transaction_date: form.transaction_date || '',
+        amount: form.amount,
+        counterparty_name: form.counterparty_name || '',
+        description: form.description || '',
+    }),
+    getSummaryMeta: () => ({
+        flow_type: selectedType.value,
+        estimated_total: Number(form.amount || 0) || null,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const filteredCategoryOptions = computed(() =>
     categories.value
@@ -366,6 +399,23 @@ onMounted(async () => {
                 form.counterparty_name = tx.counterparty_name || ''
                 form.description = tx.description || ''
             }
+        } else if (props.initialDraft?.payload) {
+            const p = props.initialDraft.payload
+            if (p.outlet_id) {
+                form.outlet_id = String(p.outlet_id)
+                await loadOptions(form.outlet_id)
+            }
+            if (p.type) selectedType.value = p.type
+            if (p.cash_category_id) form.cash_category_id = p.cash_category_id
+            if (p.payment_method_id) form.payment_method_id = p.payment_method_id
+            if (p.shift_id) form.shift_id = p.shift_id
+            if (p.link_to_active_shift !== undefined) {
+                form.link_to_active_shift = Boolean(p.link_to_active_shift)
+            }
+            if (p.transaction_date) form.transaction_date = p.transaction_date
+            if (p.amount !== undefined) form.amount = p.amount
+            if (p.counterparty_name !== undefined) form.counterparty_name = p.counterparty_name || ''
+            if (p.description !== undefined) form.description = p.description || ''
         } else if (props.initialOptions) {
             applyOptions(props.initialOptions)
         } else if (form.outlet_id) {
@@ -392,12 +442,20 @@ const submit = actionType => {
             }
         )
     } else {
-        form.post(route('transactions.cash-flows.store'), {
-            forceFormData: true,
-            preserveScroll: true,
-            preserveState: true,
-            onSuccess: () => forceClose(),
-        })
+        form.transform(data => applyDraftId({ ...data })).post(
+            route('transactions.cash-flows.store'),
+            {
+                forceFormData: true,
+                preserveScroll: true,
+                preserveState: true,
+                onSuccess: page => {
+                    if (!page.props.app?.flash?.failed) {
+                        onPublished()
+                        forceClose()
+                    }
+                },
+            }
+        )
     }
 }
 </script>

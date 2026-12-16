@@ -57,15 +57,23 @@
         </template>
 
         <template #create>
-            <button
-                v-if="can($enums.PermissionEnum.INVENTORY_CONVERSION_CREATE)"
-                type="button"
-                class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                @click="$emit('create')"
-            >
-                <FontAwesomeIcon :icon="faPlus" class="text-xs" />
-                <span>Konversi Baru</span>
-            </button>
+            <div class="flex items-center gap-1.5">
+                <ModuleDraftsButton
+                    v-if="can($enums.PermissionEnum.INVENTORY_CONVERSION_CREATE)"
+                    document-type="stock_conversion"
+                    label="Konversi Stok"
+                    :on-resume="draft => $emit('resume-draft', draft)"
+                />
+                <button
+                    v-if="can($enums.PermissionEnum.INVENTORY_CONVERSION_CREATE)"
+                    type="button"
+                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    @click="$emit('create')"
+                >
+                    <FontAwesomeIcon :icon="faPlus" class="text-xs" />
+                    <span>Konversi Baru</span>
+                </button>
+            </div>
         </template>
     </ActionBar>
 </template>
@@ -83,6 +91,7 @@ import FilterPresetDate from '@/Components/UI/Filter/FilterPresetDate.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
 import ActionsDropdown from '@/Components/UI/ActionsDropdown.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 
 const props = defineProps({
     filters: {
@@ -95,7 +104,7 @@ const props = defineProps({
     },
 })
 
-const emit = defineEmits(['create', 'templates', 'freeze'])
+const emit = defineEmits(['create', 'templates', 'freeze', 'resume-draft'])
 
 const { outlets: userOutlets, selectedOutlet, can } = useAuth()
 const { getOptions, enums } = useEnum()
@@ -107,7 +116,7 @@ const outletOptions = computed(() =>
     }))
 )
 
-const statusOptions = computed(() => getOptions('StockConversionStatus'))
+const statusOptions = computed(() => getOptions('StockConversionStatus').filter(opt => opt.value !== 'draft'))
 const conversionKindOptions = computed(() => getOptions('StockConversionType'))
 
 const scopeOptions = [

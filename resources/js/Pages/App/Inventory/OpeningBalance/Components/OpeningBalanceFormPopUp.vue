@@ -1,6 +1,7 @@
 <template>
     <div>
-        <form class="space-y-4" @submit.prevent="submit(false)">
+        <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+        <form class="space-y-4" @submit.prevent="submit()">
             <!-- Info Banner Non-P&L -->
             <div
                 class="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 flex items-start gap-2"
@@ -346,37 +347,29 @@
             />
         </form>
 
-        <Teleport v-if="isMounted" to="#popUpFooter">
-            <button
-                type="button"
-                class="btn btn-flat cursor-pointer"
-                :disabled="form.processing"
-                @click="handleCancel"
-            >
-                Batal
-            </button>
-            <button
-                type="button"
-                class="btn btn-outline-secondary cursor-pointer"
-                :disabled="form.processing || form.items.length === 0"
-                @click="submit(true)"
-            >
-                Simpan Draf
-            </button>
-            <button
-                type="button"
-                class="btn btn-main cursor-pointer"
-                :disabled="form.processing || form.items.length === 0"
-                @click="submit(false)"
-            >
-                {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
-            </button>
-        </Teleport>
+        <DraftFormFooter
+            :processing="form.processing"
+            :saving-draft="savingDraft"
+            :show-draft-button="canUseDraft"
+            @cancel="handleCancel"
+            @save-draft="saveDraft()"
+        >
+            <template #primary>
+                <button
+                    type="button"
+                    class="btn btn-main cursor-pointer"
+                    :disabled="form.processing || form.items.length === 0"
+                    @click="submit()"
+                >
+                    {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
+                </button>
+            </template>
+        </DraftFormFooter>
     </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import axios from 'axios'
 import { faCircleInfo, faListCheck, faTrash } from '@fortawesome/free-solid-svg-icons'
@@ -396,10 +389,14 @@ import { formatISODate, formatISOTime } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 
 const props = defineProps({
     document: { type: Object, default: null },
+    initialDraft: { type: Object, default: null },
     outlets: { type: Array, default: () => [] },
     requiresSupervision: { type: Boolean, default: false },
     canRetroactiveCogs: { type: Boolean, default: false },
@@ -409,8 +406,8 @@ const props = defineProps({
 const { selectedOutlet } = useAuth()
 const { getOptions } = useEnum()
 
-const isMounted = ref(false)
 const showItemPicker = ref(false)
+const isEditMode = computed(() => Boolean(props.document?.id))
 const affectedSalesPreview = ref({ transaction_count: 0, item_line_count: 0 })
 
 const now = new Date()
@@ -431,7 +428,7 @@ const form = useForm({
         (props.outlets?.length === 1 ? props.outlets[0].id : ''),
     mode: props.document?.mode || 'migration_correction',
     effective_date: initialEffectiveDate,
-    is_draft: true,
+    is_draft: false,
     recalculate_retroactive_cogs: Boolean(props.document?.recalculate_retroactive_cogs),
     retroactive_from_date: props.document?.retroactive_from_date?.slice(0, 10) || today,
     retroactive_to_date: props.document?.retroactive_to_date?.slice(0, 10) || today,
@@ -452,7 +449,37 @@ const form = useForm({
     })),
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'opening_balance',
+    isEdit: isEditMode,
+    initialDraft: props.initialDraft,
+    getOutletId: () => form.outlet_id || null,
+    getPayload: () => ({
+        outlet_id: form.outlet_id || null,
+        mode: form.mode,
+        effective_date: form.effective_date,
+        recalculate_retroactive_cogs: form.recalculate_retroactive_cogs,
+        retroactive_from_date: form.retroactive_from_date,
+        retroactive_to_date: form.retroactive_to_date,
+        notes: form.notes || '',
+        items: form.items.map(r => ({ ...r })),
+    }),
+    getSummaryMeta: () => ({
+        mode: form.mode,
+        item_count: form.items.length,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate, rowNavClass } =
     useTableKeyboardNav({
@@ -485,9 +512,6 @@ const hasCostChanges = computed(() =>
     )
 )
 
-onMounted(() => {
-    isMounted.value = true
-})
 
 let snapshotAbortController = null
 
@@ -644,27 +668,32 @@ const previewSales = async () => {
     }
 }
 
-const submit = isDraft => {
-    form.is_draft = isDraft
-    const payloadTransform = data => ({
-        ...data,
-        items: data.items.map(r => ({
-            inventory_item_id: r.inventory_item_id,
-            input_mode: isCostOnly.value ? 'cost_only' : r.input_mode,
-            target_qty: isCostOnly.value ? null : Number(r.target_qty || 0),
-            qty_delta: isCostOnly.value ? 0 : Number(r.qty_delta || 0),
-            new_average_cost:
-                r.new_average_cost !== '' && r.new_average_cost !== null
-                    ? Number(r.new_average_cost)
-                    : null,
-            notes: r.notes || null,
-        })),
-    })
+const submit = () => {
+    form.is_draft = false
+    const payloadTransform = data => {
+        const mapped = {
+            ...data,
+            is_draft: false,
+            items: data.items.map(r => ({
+                inventory_item_id: r.inventory_item_id,
+                input_mode: isCostOnly.value ? 'cost_only' : r.input_mode,
+                target_qty: isCostOnly.value ? null : Number(r.target_qty || 0),
+                qty_delta: isCostOnly.value ? 0 : Number(r.qty_delta || 0),
+                new_average_cost:
+                    r.new_average_cost !== '' && r.new_average_cost !== null
+                        ? Number(r.new_average_cost)
+                        : null,
+                notes: r.notes || null,
+            })),
+        }
+        return isEditMode.value ? mapped : applyDraftId(mapped)
+    }
 
     const options = {
         preserveScroll: true,
         onSuccess: page => {
             if (!page.props.app?.flash?.failed) {
+                if (!isEditMode.value) onPublished()
                 forceClose()
             }
         },
@@ -679,4 +708,36 @@ const submit = isDraft => {
         form.transform(payloadTransform).post(route('inventory.opening-balances.store'), options)
     }
 }
+
+onMounted(async () => {
+    if (props.initialDraft?.payload && !isEditMode.value) {
+        const p = props.initialDraft.payload
+        if (p.outlet_id) form.outlet_id = String(p.outlet_id)
+        if (p.mode) form.mode = p.mode
+        if (p.effective_date) form.effective_date = p.effective_date
+        if (p.recalculate_retroactive_cogs !== undefined) {
+            form.recalculate_retroactive_cogs = Boolean(p.recalculate_retroactive_cogs)
+        }
+        if (p.retroactive_from_date) form.retroactive_from_date = p.retroactive_from_date
+        if (p.retroactive_to_date) form.retroactive_to_date = p.retroactive_to_date
+        if (p.notes !== undefined) form.notes = p.notes || ''
+        if (Array.isArray(p.items)) {
+            form.items = p.items.map(i => ({
+                inventory_item_id: i.inventory_item_id,
+                name: i.name || '-',
+                sku: i.sku || '',
+                uom_name: i.uom_name || 'Pcs',
+                input_mode: i.input_mode || 'target',
+                current_stock: Number(i.current_stock ?? 0),
+                target_qty: i.target_qty ?? 0,
+                qty_delta: Number(i.qty_delta ?? 0),
+                old_average_cost: Number(i.old_average_cost ?? 0),
+                new_average_cost: i.new_average_cost ?? i.unit_cost ?? '',
+                notes: i.notes || '',
+            }))
+        }
+        await nextTick()
+        form.defaults()
+    }
+})
 </script>

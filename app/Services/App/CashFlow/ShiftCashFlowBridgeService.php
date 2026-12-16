@@ -145,6 +145,7 @@ class ShiftCashFlowBridgeService
         $manualQuery = DB::table('cash_transactions as ct')
             ->where('ct.business_id', $businessId)
             ->whereIn('ct.outlet_id', $outletIds)
+            ->where('ct.status', '!=', CashFlowStatusEnum::Draft->value)
             ->when($requestedSource, fn (Builder $q, $source) => $q->where('ct.source', $source))
             ->when($requestedType, fn (Builder $q, $type) => $q->where('ct.type', $type))
             ->when($requestedStatus, fn (Builder $q, $status) => $q->where('ct.status', $status))

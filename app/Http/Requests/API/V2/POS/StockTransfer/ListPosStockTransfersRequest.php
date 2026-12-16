@@ -22,6 +22,7 @@ class ListPosStockTransfersRequest extends FormRequest
             'actor_id' => ['nullable', 'uuid'],
             'search' => ['nullable', 'string', 'max:120'],
             'status' => ['nullable', 'string', Rule::in(array_column(StockTransferStatus::cases(), 'value'))],
+            'exclude_drafts' => ['nullable', 'boolean'],
             'transfer_mode' => ['nullable', 'string', Rule::in(array_column(StockTransferMode::cases(), 'value'))],
             'transfer_type' => ['nullable', 'string', Rule::in(['all', 'outgoing', 'incoming'])],
             'date_from' => ['nullable', 'date'],

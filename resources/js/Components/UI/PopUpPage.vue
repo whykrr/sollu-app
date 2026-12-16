@@ -184,6 +184,7 @@ const emit = defineEmits(['close', 'retry'])
 const modalStore = useModalStore()
 const isDirty = ref(false)
 const isSubmitting = ref(false)
+const registeredDraftSaver = ref(null)
 const pwaDirtyKey = Symbol('PopUpPage')
 const overlayId = Symbol('PopUpPageOverlay')
 
@@ -206,10 +207,14 @@ provide('popUpIsDirty', isDirty)
 provide('setPopUpDirty', val => {
     isDirty.value = val
 })
+provide('registerPopUpDraftSaver', fn => {
+    registeredDraftSaver.value = typeof fn === 'function' ? fn : null
+})
 
 const closePage = () => {
     isDirty.value = false
     isSubmitting.value = false
+    registeredDraftSaver.value = null
     emit('close')
 }
 
@@ -241,6 +246,7 @@ watch(
         if (props.show) {
             isDirty.value = false
             isSubmitting.value = false
+            registeredDraftSaver.value = null
         }
     }
 )
@@ -282,14 +288,26 @@ const requestClose = (force = false) => {
         return
     }
 
+    const saver = registeredDraftSaver.value
     modalStore.confirm({
         title: 'Perubahan Belum Disimpan',
-        message:
-            'Kamu memiliki perubahan data yang belum disimpan. Yakin mau membatalkan dan keluar dari formulir ini?',
+        message: saver
+            ? 'Kamu memiliki perubahan data yang belum disimpan. Mau simpan sebagai draf di Pusat Draf sebelum keluar?'
+            : 'Kamu memiliki perubahan data yang belum disimpan. Yakin mau membatalkan dan keluar dari formulir ini?',
         type: 'warning',
         confirmText: 'Ya, Buang Perubahan',
         cancelText: 'Lanjut Mengisi',
         confirmClass: 'btn-danger bg-rose-600 hover:bg-rose-700 text-white',
+        secondaryText: saver ? 'Simpan ke Draf' : null,
+        secondaryClass: 'btn-outline-secondary',
+        onSecondary: saver
+            ? async () => {
+                  const ok = await saver()
+                  if (ok === false) return false
+                  closePage()
+                  return true
+              }
+            : null,
         onConfirm: () => {
             closePage()
         },

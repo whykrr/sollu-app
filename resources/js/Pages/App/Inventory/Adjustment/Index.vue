@@ -9,7 +9,12 @@
 
         <template #filter>
             <div class="space-y-2">
-                <Filter :filters="filters" @create="openForm()" @freeze="openFreezeModal()" />
+                <Filter
+                    :filters="filters"
+                    @create="openForm()"
+                    @freeze="openFreezeModal()"
+                    @resume-draft="openDraftForm"
+                />
 
                 <!-- Bulk Reclassify Floating Action Bar (Owner / Lock permission only) -->
                 <div
@@ -167,6 +172,7 @@ import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
@@ -357,6 +363,25 @@ const openFreezeModal = () => {
         component: FreezeStockPopUp,
     })
 }
+
+const openDraftForm = draft => {
+    popUpStore.open({
+        title: 'Lanjutkan Draf Penyesuaian Stok',
+        subTitle: draft?.title || undefined,
+        size: '2xl',
+        component: AdjustmentFormPopUp,
+        props: {
+            adjustment: null,
+            initialDraft: draft,
+            requiresSupervision: props.requiresSupervision,
+        },
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'stock_adjustment',
+    onOpenDraft: openDraftForm,
+})
 
 useAutoOpenDocument(id => openDetail({ id }))
 </script>

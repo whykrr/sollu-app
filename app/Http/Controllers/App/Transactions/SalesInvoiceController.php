@@ -10,9 +10,11 @@ use App\Constants\ResourceMessage;
 use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Enums\AuditModuleEnum;
 use App\Enums\DatePresetEnum;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\SalesChannelEnum;
 use App\Enums\TransactionStatus;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Transactions\Invoices\GetSalesInvoiceRequest;
 use App\Http\Requests\App\Transactions\Invoices\IssueSalesInvoiceRequest;
@@ -51,6 +53,8 @@ use Inertia\Response as InertiaResponse;
 
 class SalesInvoiceController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     public function __construct(
         private readonly CreateSalesInvoiceService $createService,
         private readonly UpdateSalesInvoiceService $updateService,
@@ -146,6 +150,7 @@ class SalesInvoiceController extends Controller
         $baseQuery = Transaction::query()
             ->where('business_id', $user->business_id)
             ->where('channel', SalesChannelEnum::Wholesale->value)
+            ->where('status', '!=', TransactionStatus::Draft->value)
             ->when(
                 ! empty($targetOutletIds),
                 fn (Builder $q) => $q->whereIn('outlet_id', $targetOutletIds),
@@ -315,11 +320,17 @@ class SalesInvoiceController extends Controller
 
     public function store(StoreSalesInvoiceRequest $request): JsonResponse|RedirectResponse
     {
+        $data = $request->validated();
+        if (($data['action'] ?? 'issue') === 'draft') {
+            $data['action'] = 'issue';
+        }
+
         $transaction = $this->createService->execute(
-            data: $request->validated(),
+            data: $data,
             actor: $request->user(),
             loadRelations: $request->wantsJson(),
         );
+        $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::SalesInvoice);
         $message = match ($transaction->status) {
             TransactionStatus::Completed => 'Faktur penjualan berhasil diterbitkan.',
             TransactionStatus::PendingApproval => 'Faktur penjualan berhasil diajukan untuk persetujuan supervisor.',

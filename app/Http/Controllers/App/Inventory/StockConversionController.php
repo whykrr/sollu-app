@@ -4,10 +4,12 @@ namespace App\Http\Controllers\App\Inventory;
 
 use App\Constants\FlashDataVariable;
 use App\Enums\DatePresetEnum;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\StockConversionStatus;
 use App\Helpers\SelectedOutlet;
 use App\Helpers\SummaryUser;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\Conversion\IndexStockConversionRequest;
 use App\Http\Requests\App\Inventory\Conversion\ReceiveStockConversionRequest;
@@ -38,6 +40,8 @@ use Illuminate\Validation\ValidationException;
 
 class StockConversionController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     public function __construct(
         protected StockConversionService $conversionService,
         protected StockConversionTemplateService $templateService
@@ -70,6 +74,7 @@ class StockConversionController extends Controller
 
         $conversions = StockConversion::query()
             ->where('stock_conversions.business_id', $businessId)
+            ->where('stock_conversions.status', '!=', StockConversionStatus::Draft->value)
             ->leftJoin('outlets as from_outlets', 'stock_conversions.from_outlet_id', '=', 'from_outlets.id')
             ->leftJoin('outlets as to_outlets', 'stock_conversions.to_outlet_id', '=', 'to_outlets.id')
             ->leftJoin('users as creators', 'stock_conversions.created_by', '=', 'creators.id')
@@ -345,7 +350,9 @@ class StockConversionController extends Controller
     public function store(StoreStockConversionRequest $request): RedirectResponse
     {
         try {
-            $conversion = $this->conversionService->create($request->validated(), $request->user());
+            $data = array_merge($request->validated(), ['is_draft' => false]);
+            $conversion = $this->conversionService->create($data, $request->user());
+            $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::StockConversion);
         } catch (\InvalidArgumentException|\DomainException $e) {
             throw ValidationException::withMessages([
                 'items' => $e->getMessage(),

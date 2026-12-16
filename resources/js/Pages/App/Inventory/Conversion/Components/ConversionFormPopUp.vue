@@ -5,7 +5,10 @@
             <div class="h-40 bg-slate-200 rounded"></div>
         </div>
 
-        <form v-else class="space-y-3" @submit.prevent="submit(false)">
+        <template v-else>
+            <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+
+            <form class="space-y-3" @submit.prevent="submit()">
             <!-- Info Alur Aktif -->
             <div
                 class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
@@ -1303,44 +1306,32 @@
                     </div>
                 </div>
             </div>
-        </form>
+            </form>
+        </template>
 
-        <Teleport to="#popUpFooter">
-            <div class="flex items-center justify-between w-full gap-2">
+        <DraftFormFooter
+            :processing="form.processing"
+            :saving-draft="savingDraft"
+            :show-draft-button="canUseDraft"
+            @cancel="handleCancel"
+            @save-draft="saveDraft()"
+        >
+            <template #primary>
                 <button
                     type="button"
-                    class="btn btn-outline-secondary btn-sm h-[30px] cursor-pointer"
-                    @click="handleCancel"
+                    class="btn btn-main cursor-pointer inline-flex items-center gap-1.5"
+                    :disabled="form.processing || !form.isDirty || !canSubmitForm"
+                    @click="submit()"
                 >
-                    Batal
+                    <FontAwesomeIcon
+                        v-if="form.processing"
+                        :icon="faSpinner"
+                        class="animate-spin"
+                    />
+                    <span>{{ primaryActionLabel }}</span>
                 </button>
-
-                <div class="flex items-center gap-2">
-                    <button
-                        type="button"
-                        class="btn btn-outline-main btn-sm h-[30px] cursor-pointer"
-                        :disabled="form.processing || !form.isDirty || !canSubmitForm"
-                        @click="submit(true)"
-                    >
-                        Simpan Draf
-                    </button>
-
-                    <button
-                        type="button"
-                        class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                        :disabled="form.processing || !form.isDirty || !canSubmitForm"
-                        @click="submit(false)"
-                    >
-                        <FontAwesomeIcon
-                            v-if="form.processing"
-                            :icon="faSpinner"
-                            class="animate-spin"
-                        />
-                        <span>{{ primaryActionLabel }}</span>
-                    </button>
-                </div>
-            </div>
-        </Teleport>
+            </template>
+        </DraftFormFooter>
     </div>
 </template>
 
@@ -1368,8 +1359,11 @@ import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { useAuth } from '@/Composable/useAuth'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 import { useToastStore } from '@/store/toast'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 
 const props = defineProps({
     conversionId: {
@@ -1401,6 +1395,10 @@ const props = defineProps({
         default: false,
     },
     initialData: {
+        type: Object,
+        default: null,
+    },
+    initialDraft: {
         type: Object,
         default: null,
     },
@@ -1488,7 +1486,47 @@ const form = useForm({
     targets: [],
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard(form, isReady)
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'stock_conversion',
+    isEdit: isEditMode,
+    initialDraft: props.initialDraft,
+    getOutletId: () => form.from_outlet_id || null,
+    getPayload: () => ({
+        outlet_id: form.from_outlet_id || null,
+        from_outlet_id: form.from_outlet_id || null,
+        target_outlet_id: isCrossOutlet.value ? form.to_outlet_id || null : form.from_outlet_id || null,
+        to_outlet_id: isCrossOutlet.value ? form.to_outlet_id || null : form.from_outlet_id || null,
+        is_cross_outlet: Boolean(isCrossOutlet.value),
+        conversion_type: form.conversion_type,
+        mode: form.conversion_type,
+        allocation_method: form.allocation_method || null,
+        template_id: form.template_id || null,
+        save_as_template: Boolean(form.save_as_template),
+        template_name: form.template_name || '',
+        notes: form.notes || '',
+        items: form.items.map(i => ({ ...i })),
+        input_items: form.sources.map(s => ({ ...s })),
+        output_items: form.targets.map(t => ({ ...t })),
+    }),
+    getSummaryMeta: () => ({
+        mode: form.conversion_type,
+        item_count:
+            form.conversion_type === 'one_to_one'
+                ? form.items.length
+                : form.sources.length + form.targets.length,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const destinationOutletOptions = computed(() =>
     destinationOutletCandidates.value.filter(o => o.value !== String(form.from_outlet_id))
@@ -2105,8 +2143,8 @@ const recalculateFromSourceQty = index => {
     }
 }
 
-const submit = asDraft => {
-    form.is_draft = asDraft
+const submit = () => {
+    form.is_draft = false
     if (!isCrossOutlet.value) {
         form.to_outlet_id = form.from_outlet_id
     }
@@ -2114,9 +2152,12 @@ const submit = asDraft => {
     const options = {
         preserveScroll: true,
         preserveState: true,
-        onSuccess: () => {
-            forceClose()
-            emit('refresh')
+        onSuccess: page => {
+            if (!page.props.app?.flash?.failed) {
+                if (!isEditMode.value) onPublished()
+                forceClose()
+                emit('refresh')
+            }
         },
         onError: () => {
             toastStore.error('Periksa kembali isian konversi stokmu ya.')
@@ -2124,43 +2165,44 @@ const submit = asDraft => {
     }
 
     const transformed = form.transform(data => {
-        if (data.conversion_type === 'one_to_one') {
-            return {
-                from_outlet_id: data.from_outlet_id,
-                to_outlet_id: data.to_outlet_id,
-                conversion_type: 'one_to_one',
-                is_draft: data.is_draft,
-                notes: data.notes,
-                items: data.items,
-            }
-        }
-        return {
-            from_outlet_id: data.from_outlet_id,
-            to_outlet_id: data.to_outlet_id,
-            conversion_type: data.conversion_type,
-            allocation_method:
-                data.conversion_type === 'one_to_many' ? data.allocation_method : null,
-            template_id: data.template_id || null,
-            save_as_template: Boolean(!data.template_id && data.save_as_template),
-            template_name: data.template_name || null,
-            is_draft: data.is_draft,
-            notes: data.notes,
-            sources: data.sources.map(s => ({
-                inventory_item_id: s.inventory_item_id,
-                qty: Number(s.qty),
-                notes: s.notes || null,
-            })),
-            targets: data.targets.map(t => ({
-                inventory_item_id: t.inventory_item_id,
-                qty: Number(t.qty),
-                conversion_factor:
-                    data.conversion_type === 'one_to_many' &&
-                    data.allocation_method === 'conversion_factor'
-                        ? Number(t.conversion_factor)
-                        : null,
-                notes: t.notes || null,
-            })),
-        }
+        const base =
+            data.conversion_type === 'one_to_one'
+                ? {
+                      from_outlet_id: data.from_outlet_id,
+                      to_outlet_id: data.to_outlet_id,
+                      conversion_type: 'one_to_one',
+                      is_draft: false,
+                      notes: data.notes,
+                      items: data.items,
+                  }
+                : {
+                      from_outlet_id: data.from_outlet_id,
+                      to_outlet_id: data.to_outlet_id,
+                      conversion_type: data.conversion_type,
+                      allocation_method:
+                          data.conversion_type === 'one_to_many' ? data.allocation_method : null,
+                      template_id: data.template_id || null,
+                      save_as_template: Boolean(!data.template_id && data.save_as_template),
+                      template_name: data.template_name || null,
+                      is_draft: false,
+                      notes: data.notes,
+                      sources: data.sources.map(s => ({
+                          inventory_item_id: s.inventory_item_id,
+                          qty: Number(s.qty),
+                          notes: s.notes || null,
+                      })),
+                      targets: data.targets.map(t => ({
+                          inventory_item_id: t.inventory_item_id,
+                          qty: Number(t.qty),
+                          conversion_factor:
+                              data.conversion_type === 'one_to_many' &&
+                              data.allocation_method === 'conversion_factor'
+                                  ? Number(t.conversion_factor)
+                                  : null,
+                          notes: t.notes || null,
+                      })),
+                  }
+        return isEditMode.value ? base : applyDraftId(base)
     })
 
     if (isEditMode.value) {
@@ -2241,6 +2283,34 @@ onMounted(async () => {
                 form.sources = (data.lines || []).filter(l => l.role === 'source').map(mapLine)
                 form.targets = (data.lines || []).filter(l => l.role === 'target').map(mapLine)
             }
+        }
+    } else if (props.initialDraft?.payload) {
+        const p = props.initialDraft.payload
+        if (p.from_outlet_id || p.outlet_id) {
+            form.from_outlet_id = String(p.from_outlet_id || p.outlet_id)
+        }
+        const targetOutlet = p.to_outlet_id || p.target_outlet_id
+        if (targetOutlet && String(targetOutlet) !== String(form.from_outlet_id)) {
+            isCrossOutlet.value = true
+            form.to_outlet_id = String(targetOutlet)
+        } else {
+            isCrossOutlet.value = Boolean(p.is_cross_outlet)
+            form.to_outlet_id = targetOutlet ? String(targetOutlet) : form.from_outlet_id
+        }
+        form.conversion_type = p.conversion_type || p.mode || 'one_to_one'
+        if (p.allocation_method) form.allocation_method = p.allocation_method
+        if (p.template_id) form.template_id = p.template_id
+        if (p.save_as_template !== undefined) form.save_as_template = Boolean(p.save_as_template)
+        if (p.template_name !== undefined) form.template_name = p.template_name || ''
+        if (p.notes !== undefined) form.notes = p.notes || ''
+        if (Array.isArray(p.items)) {
+            form.items = p.items.map(i => ({ ...i, _key: ++rowKeyCounter }))
+        }
+        if (Array.isArray(p.input_items)) {
+            form.sources = p.input_items.map(s => ({ ...s, _key: ++rowKeyCounter }))
+        }
+        if (Array.isArray(p.output_items)) {
+            form.targets = p.output_items.map(t => ({ ...t, _key: ++rowKeyCounter }))
         }
     }
 

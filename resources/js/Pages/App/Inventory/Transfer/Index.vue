@@ -8,7 +8,7 @@
         </template>
 
         <template #filter>
-            <Filter :filters="filters" @create="openForm()" />
+            <Filter :filters="filters" @create="openForm()" @resume-draft="openDraftForm" />
         </template>
 
         <!-- Stock Freeze Banner -->
@@ -228,6 +228,7 @@ import { usePopUpStore } from '@/store/popup'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 
 const page = usePage()
 const popUpStore = usePopUpStore()
@@ -348,6 +349,31 @@ const openForm = (transferData = null) => {
         },
     })
 }
+
+const openDraftForm = draft => {
+    popUpStore.open({
+        title: 'Lanjutkan Draf Mutasi Stok',
+        subTitle: draft?.title || undefined,
+        size: 'xl',
+        component: TransferForm,
+        props: {
+            transferData: null,
+            initialDraft: draft,
+            businessOutlets: props.businessOutlets,
+            transferSettings: props.transferSettings,
+            canViewHpp: props.canViewHpp,
+            isSupervisionEnabled: props.isSupervisionEnabled,
+        },
+        events: {
+            refresh: refreshData,
+        },
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'stock_transfer',
+    onOpenDraft: openDraftForm,
+})
 
 const openEditFromRow = row => {
     if (!row?.id) return

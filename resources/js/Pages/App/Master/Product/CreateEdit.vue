@@ -1,5 +1,6 @@
 <template>
     <div class="space-y-3.5 pb-16">
+        <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
         <!-- Input Dasar Utama: Foto, Nama, Kategori, Harga Jual Dasar, Pengaturan Lanjutan -->
         <ProductBasicSection id="section-basic" />
 
@@ -23,22 +24,18 @@
         <ProductModifierSection id="card-modifier" v-model:is-open="isModifierOpen" />
     </div>
 
-    <!-- Sticky Footer Actions (Thumb Zone Ergonomics, Teleported to #popUpFooter) -->
-    <Teleport v-if="isMounted" to="#popUpFooter">
-        <div class="flex items-center justify-between w-full gap-2">
-            <button
-                type="button"
-                class="btn btn-flat"
-                :disabled="form.processing"
-                @click="handleCancel"
-            >
-                Batal
-            </button>
-
+    <DraftFormFooter
+        :processing="form.processing"
+        :saving-draft="savingDraft"
+        :show-draft-button="canUseDraft"
+        @cancel="handleCancel"
+        @save-draft="saveDraft()"
+    >
+        <template #primary>
             <button
                 v-if="canSubmit"
                 type="button"
-                class="btn btn-main"
+                class="btn btn-main cursor-pointer"
                 :disabled="form.processing || !isProductFormDirty"
                 @click="submit"
             >
@@ -49,8 +46,8 @@
                 />
                 <span>Simpan</span>
             </button>
-        </div>
-    </Teleport>
+        </template>
+    </DraftFormFooter>
 </template>
 
 <script setup>
@@ -60,6 +57,9 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faSave, faSpinner } from '@fortawesome/free-solid-svg-icons'
 import { useAuth } from '@/Composable/useAuth'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 
 import ProductBasicSection from './Components/ProductBasicSection.vue'
 import ProductInventorySection from './Components/ProductInventorySection.vue'
@@ -73,6 +73,7 @@ const emit = defineEmits(['close', 'category-created'])
 const props = defineProps({
     editMode: { type: Boolean, default: false },
     product: { type: Object, default: null },
+    initialDraft: { type: Object, default: null },
     targetStepId: { type: String, default: null },
     categories: { type: Array, default: () => [] },
     outlets: { type: Array, default: () => [] },
@@ -605,7 +606,44 @@ const isProductFormDirty = computed(() => {
     )
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form, isDirty: isProductFormDirty })
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'product',
+    isEdit,
+    initialDraft: props.initialDraft,
+    hasBinaryFiles: () =>
+        (form.images || []).some(img => isBinaryLike(img?.image_file) || isBinaryLike(img)),
+    getPayload: () => ({
+        ...cloneFormSnapshot(form.data()),
+        images: (form.images || []).filter(img => !isBinaryLike(img?.image_file) && img?.image_url),
+        _ui_maps: {
+            outletPriceMap: { ...outletPriceMap.value },
+            outletStatusMap: { ...outletStatusMap.value },
+            variantOutletPriceMap: JSON.parse(JSON.stringify(variantOutletPriceMap.value || {})),
+            customizeVariantPrices: customizeVariantPrices.value,
+            customizeOutletPrices: customizeOutletPrices.value,
+            syncAllOutlets: syncAllOutlets.value,
+        },
+    }),
+    getSummaryMeta: () => ({
+        item_count: Array.isArray(form.variant_combinations) ? form.variant_combinations.length : 0,
+        estimated_total: Number(form.base_price || 0) || null,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({
+    form,
+    isDirty: isProductFormDirty,
+    onSaveDraft: draftSaverFn,
+})
 
 watch(
     () => [props.product, props.editMode, props.outlets],
@@ -805,6 +843,38 @@ watch(
 
 onMounted(() => {
     isMounted.value = true
+    if (props.initialDraft?.payload && !isEdit.value) {
+        const p = props.initialDraft.payload
+        const excluded = new Set(['_ui_maps', 'id'])
+        Object.keys(p).forEach(key => {
+            if (!excluded.has(key) && key in form) {
+                form[key] = p[key]
+            }
+        })
+        if (p._ui_maps) {
+            if (p._ui_maps.outletPriceMap) outletPriceMap.value = { ...p._ui_maps.outletPriceMap }
+            if (p._ui_maps.outletStatusMap) {
+                outletStatusMap.value = { ...p._ui_maps.outletStatusMap }
+            }
+            if (p._ui_maps.variantOutletPriceMap) {
+                variantOutletPriceMap.value = { ...p._ui_maps.variantOutletPriceMap }
+            }
+            if (p._ui_maps.customizeVariantPrices !== undefined) {
+                customizeVariantPrices.value = Boolean(p._ui_maps.customizeVariantPrices)
+            }
+            if (p._ui_maps.customizeOutletPrices !== undefined) {
+                customizeOutletPrices.value = Boolean(p._ui_maps.customizeOutletPrices)
+            }
+            if (p._ui_maps.syncAllOutlets !== undefined) {
+                syncAllOutlets.value = Boolean(p._ui_maps.syncAllOutlets)
+            }
+        }
+        isInventoryOpen.value = Boolean(form.track_inventory)
+        isVariantOpen.value = Boolean(form.has_variant)
+        isPricingOpen.value = Boolean(customizeOutletPrices.value || customizeVariantPrices.value)
+        isRecipeOpen.value = Boolean(form.has_recipe)
+        isModifierOpen.value = Boolean(form.has_modifier)
+    }
     nextTick(() => {
         syncCleanSnapshot()
         isReady.value = true
@@ -984,11 +1054,19 @@ const submit = () => {
             }
         )
     } else {
-        form.transform(data => buildSubmitPayload(data)).post(route('master.products.store'), {
-            preserveScroll: true,
-            preserveState: true,
-            onSuccess: () => forceClose(),
-        })
+        form.transform(data => applyDraftId(buildSubmitPayload(data))).post(
+            route('master.products.store'),
+            {
+                preserveScroll: true,
+                preserveState: true,
+                onSuccess: page => {
+                    if (!page.props.app?.flash?.failed) {
+                        onPublished()
+                        forceClose()
+                    }
+                },
+            }
+        )
     }
 }
 </script>

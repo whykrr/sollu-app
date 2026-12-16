@@ -6,11 +6,13 @@ namespace App\Http\Controllers\App\Inventory;
 
 use App\Constants\FlashDataVariable;
 use App\DTOs\Inventory\LedgerState;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\OpeningBalanceMode;
 use App\Enums\OpeningBalanceStatus;
 use App\Enums\PermissionEnum;
 use App\Exports\Inventory\OpeningBalanceTemplateExport;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\OpeningBalance\ImportStockOpeningBalanceRequest;
 use App\Http\Requests\App\Inventory\OpeningBalance\RejectStockOpeningBalanceRequest;
@@ -41,6 +43,8 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class StockOpeningBalanceController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     public function __construct(
         protected StockOpeningBalanceService $service,
         protected InventorySodService $sodService,
@@ -65,6 +69,7 @@ class StockOpeningBalanceController extends Controller
 
         $documents = StockOpeningBalance::query()
             ->where('business_id', $businessId)
+            ->where('status', '!=', OpeningBalanceStatus::Draft->value)
             ->select([
                 'id',
                 'business_id',
@@ -301,7 +306,9 @@ class StockOpeningBalanceController extends Controller
     public function store(StoreStockOpeningBalanceRequest $request): RedirectResponse
     {
         try {
-            $doc = $this->service->create($request->validated(), Auth::user());
+            $data = array_merge($request->validated(), ['is_draft' => false]);
+            $doc = $this->service->create($data, Auth::user());
+            $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::OpeningBalance);
         } catch (AuthorizationException $e) {
             abort(403, $e->getMessage());
         } catch (\InvalidArgumentException|\DomainException $e) {

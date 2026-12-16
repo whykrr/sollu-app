@@ -25,6 +25,7 @@ class StoreStockConversionRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'from_outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'to_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
             'conversion_type' => ['required', 'string', Rule::enum(StockConversionType::class)],

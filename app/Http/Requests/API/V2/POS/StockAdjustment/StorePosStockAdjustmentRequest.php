@@ -19,6 +19,7 @@ class StorePosStockAdjustmentRequest extends FormRequest
     {
         return [
             'id' => ['nullable', 'uuid'],
+            'draft_id' => ['nullable', 'uuid'],
             'actor_id' => ['required', 'uuid'],
             'occurred_at' => ['nullable', 'date'],
             'notes' => ['nullable', 'string', 'max:500'],

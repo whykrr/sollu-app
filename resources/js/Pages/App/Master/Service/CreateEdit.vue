@@ -1,5 +1,6 @@
 <template>
     <div class="space-y-3.5 pb-16">
+        <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
         <!-- Bagian 1: Core Inputs (80/20 Wajib): Foto Layanan, Nama, Kategori, Tarif Layanan -->
         <div id="section-basic" class="space-y-3">
             <!-- 1. Foto Layanan -->
@@ -200,21 +201,18 @@
         </ProductDisclosureCard>
     </div>
 
-    <!-- Sticky Footer Actions Teleport #popUpFooter -->
-    <Teleport v-if="isMounted" to="#popUpFooter">
-        <div class="flex items-center justify-between w-full gap-2">
-            <button
-                type="button"
-                class="btn btn-flat btn-sm"
-                :disabled="form.processing"
-                @click="handleCancel()"
-            >
-                Batal
-            </button>
+    <DraftFormFooter
+        :processing="form.processing"
+        :saving-draft="savingDraft"
+        :show-draft-button="canUseDraft"
+        @cancel="handleCancel()"
+        @save-draft="saveDraft()"
+    >
+        <template #primary>
             <button
                 v-if="canSubmit"
                 type="button"
-                class="btn btn-main btn-sm min-w-[120px]"
+                class="btn btn-main min-w-[120px] cursor-pointer"
                 :disabled="form.processing || !isServiceFormDirty"
                 @click="submit"
             >
@@ -225,8 +223,8 @@
                 />
                 <span>{{ isEdit ? 'Simpan Perubahan' : 'Simpan Layanan' }}</span>
             </button>
-        </div>
-    </Teleport>
+        </template>
+    </DraftFormFooter>
 </template>
 
 <script setup>
@@ -238,6 +236,9 @@ import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useQuickCreate } from '@/Composable/useQuickCreate'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 import TextField from '@/Components/Form/TextField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import TextareaField from '@/Components/Form/TextareaField.vue'
@@ -253,6 +254,7 @@ const emit = defineEmits(['close', 'category-created'])
 const props = defineProps({
     editMode: { type: Boolean, default: false },
     service: { type: Object, default: null },
+    initialDraft: { type: Object, default: null },
     targetStepId: { type: String, default: null },
     categories: { type: Array, default: () => [] },
     outlets: { type: Array, default: () => [] },
@@ -425,7 +427,51 @@ const isServiceFormDirty = computed(() => {
     return isReady.value && (Boolean(form.isDirty) || isServicePricingDirty.value)
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form, isDirty: isServiceFormDirty })
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'service',
+    isEdit,
+    initialDraft: props.initialDraft,
+    hasBinaryFiles: () =>
+        (form.images || []).some(
+            img =>
+                (typeof File !== 'undefined' && img?.image_file instanceof File) ||
+                (typeof File !== 'undefined' && img instanceof File)
+        ),
+    getPayload: () => ({
+        name: form.name,
+        code: form.code,
+        barcode: form.barcode,
+        product_category_id: form.product_category_id,
+        description: form.description,
+        is_show: form.is_show,
+        sellable: form.sellable,
+        base_price: form.base_price,
+        images: (form.images || []).filter(img => !img?.image_file && img?.image_url),
+        _ui_maps: {
+            customizeOutletPrices: customizeOutletPrices.value,
+            outletPriceMap: { ...outletPriceMap.value },
+            outletStatusMap: { ...outletStatusMap.value },
+        },
+    }),
+    getSummaryMeta: () => ({
+        estimated_total: Number(form.base_price || 0) || null,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({
+    form,
+    isDirty: isServiceFormDirty,
+    onSaveDraft: draftSaverFn,
+})
 
 const localCategories = ref([...props.categories])
 
@@ -612,6 +658,31 @@ watch(
 
 onMounted(async () => {
     isMounted.value = true
+    if (props.initialDraft?.payload && !isEdit.value) {
+        const p = props.initialDraft.payload
+        if (p.name !== undefined) form.name = p.name || ''
+        if (p.code !== undefined) form.code = p.code || ''
+        if (p.barcode !== undefined) form.barcode = p.barcode || ''
+        if (p.product_category_id !== undefined) {
+            form.product_category_id = p.product_category_id || ''
+        }
+        if (p.description !== undefined) form.description = p.description || ''
+        if (p.is_show !== undefined) form.is_show = Boolean(p.is_show)
+        if (p.sellable !== undefined) form.sellable = Boolean(p.sellable)
+        if (p.base_price !== undefined) form.base_price = p.base_price
+        if (Array.isArray(p.images)) form.images = p.images.map(img => ({ ...img }))
+        if (p._ui_maps) {
+            if (p._ui_maps.customizeOutletPrices !== undefined) {
+                customizeOutletPrices.value = Boolean(p._ui_maps.customizeOutletPrices)
+            }
+            if (p._ui_maps.outletPriceMap) {
+                outletPriceMap.value = { ...outletPriceMap.value, ...p._ui_maps.outletPriceMap }
+            }
+            if (p._ui_maps.outletStatusMap) {
+                outletStatusMap.value = { ...outletStatusMap.value, ...p._ui_maps.outletStatusMap }
+            }
+        }
+    }
     await nextTick()
     syncCleanSnapshot()
     isReady.value = true
@@ -657,10 +728,15 @@ const submit = () => {
             }
         )
     } else {
-        form.post(route('master.services.store'), {
+        form.transform(data => applyDraftId({ ...data })).post(route('master.services.store'), {
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => forceClose(),
+            onSuccess: page => {
+                if (!page.props.app?.flash?.failed) {
+                    onPublished()
+                    forceClose()
+                }
+            },
         })
     }
 }

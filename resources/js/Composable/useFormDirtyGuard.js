@@ -44,7 +44,21 @@ export function useFormDirtyGuard(options = {}) {
     const popUpStore = usePopUpStore()
 
     const setPopUpDirty = inject('setPopUpDirty', null)
+    const registerPopUpDraftSaver = inject('registerPopUpDraftSaver', null)
     const pwaDirtySourceKey = Symbol('useFormDirtyGuard')
+
+    const resolveDraftSaver = () => {
+        if (isRef(options.onSaveDraft)) return options.onSaveDraft.value
+        return typeof options.onSaveDraft === 'function' ? options.onSaveDraft : null
+    }
+
+    if (registerPopUpDraftSaver) {
+        watch(
+            () => resolveDraftSaver(),
+            fn => registerPopUpDraftSaver(fn),
+            { immediate: true }
+        )
+    }
 
     const computedIsDirty = computed(() => {
         let formDirty = false
@@ -82,6 +96,9 @@ export function useFormDirtyGuard(options = {}) {
         if (setPopUpDirty) {
             setPopUpDirty(false)
         }
+        if (registerPopUpDraftSaver) {
+            registerPopUpDraftSaver(null)
+        }
     })
 
     const closeTarget = () => {
@@ -115,15 +132,28 @@ export function useFormDirtyGuard(options = {}) {
             return
         }
 
+        const saver = resolveDraftSaver()
         modalStore.confirm({
             title: options.title || 'Perubahan Belum Disimpan',
             message:
                 options.message ||
-                'Kamu memiliki perubahan data yang belum disimpan. Yakin mau membatalkan dan keluar dari formulir ini?',
+                (saver
+                    ? 'Kamu memiliki perubahan data yang belum disimpan. Mau simpan sebagai draf di Pusat Draf sebelum keluar?'
+                    : 'Kamu memiliki perubahan data yang belum disimpan. Yakin mau membatalkan dan keluar dari formulir ini?'),
             type: 'warning',
             confirmText: options.confirmText || 'Ya, Buang Perubahan',
             cancelText: options.cancelText || 'Lanjut Mengisi',
             confirmClass: 'btn-danger bg-rose-600 hover:bg-rose-700 text-white',
+            secondaryText: saver ? 'Simpan ke Draf' : null,
+            secondaryClass: 'btn-outline-secondary',
+            onSecondary: saver
+                ? async () => {
+                      const ok = await saver()
+                      if (ok === false) return false
+                      closeTarget()
+                      return true
+                  }
+                : null,
             onConfirm: () => {
                 if (typeof options.onDiscard === 'function') {
                     options.onDiscard()

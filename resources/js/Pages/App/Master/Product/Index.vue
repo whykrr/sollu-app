@@ -16,6 +16,7 @@
                 @update:view-mode="setViewMode"
                 @open-import="showImportModal = true"
                 @create="openCreate"
+                @resume-draft="openDraftForm"
             />
         </template>
 
@@ -132,6 +133,7 @@ import { useModalStore } from '@/store/notification.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useProductTransferLock } from '@/Composable/useProductTransferLock'
 import { useMasterFormOptionsCache } from '@/Composable/useMasterFormOptionsCache'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 import axios from 'axios'
 
 const VIEW_MODE_KEY = 'sollu_product_view_mode'
@@ -323,6 +325,41 @@ const openCreate = () => {
             : undefined,
     })
 }
+
+const openDraftForm = draft => {
+    syncCategories(props.categories)
+    const needsOptions = !isFormOptionsLoaded.value
+
+    popUpStore.open({
+        title: 'Lanjutkan Draf Produk Barang',
+        subTitle: draft?.title || undefined,
+        size: 'xl',
+        component: CreateEdit,
+        requestKey: `product:draft:${draft?.id}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Produk',
+        props: {
+            editMode: false,
+            initialDraft: draft,
+            targetStepId: 'basic',
+            ...mapFormOptionProps(cachedFormOptions.value),
+        },
+        events: {
+            'category-created': appendCategory,
+        },
+        loader: needsOptions
+            ? async () => {
+                  const data = await fetchProductFormOptions()
+                  return { props: mapFormOptionProps(data) }
+              }
+            : undefined,
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'product',
+    onOpenDraft: openDraftForm,
+})
 
 const openEdit = (row, targetStepId = 'basic') => {
     syncCategories(props.categories)

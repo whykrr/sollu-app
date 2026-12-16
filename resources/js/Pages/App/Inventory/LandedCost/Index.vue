@@ -8,7 +8,12 @@
         </template>
 
         <template #filter>
-            <Filter :filters="filters" :outlets="outlets" @create="openForm()" />
+            <Filter
+                :filters="filters"
+                :outlets="outlets"
+                @create="openForm()"
+                @resume-draft="openDraftForm"
+            />
         </template>
 
         <Table
@@ -115,6 +120,7 @@ import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 
 const props = defineProps({
     documents: { type: Object, default: () => ({ data: [], links: [] }) },
@@ -155,6 +161,26 @@ const headers = [
     { label: 'Kapitalisasi vs Varians', slot: 'split', sortable: false, show: 'lg' },
     { label: 'Status', field: 'status', slot: 'status', sortable: true },
 ]
+
+const openDraftForm = draft => {
+    popUpStore.open({
+        title: 'Lanjutkan Draf Biaya Tambahan (Landed Cost)',
+        subTitle: draft?.title || undefined,
+        size: '2xl',
+        component: LandedCostFormPopUp,
+        props: {
+            document: null,
+            initialDraft: draft,
+            outlets: props.outlets,
+            requiresSupervision: props.requiresSupervision,
+        },
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'landed_cost',
+    onOpenDraft: openDraftForm,
+})
 
 const openForm = (item = null, initialReceiptId = null, initialReceipt = null) => {
     if (item?.id) {

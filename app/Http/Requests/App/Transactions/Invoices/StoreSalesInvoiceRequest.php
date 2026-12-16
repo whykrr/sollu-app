@@ -23,6 +23,7 @@ class StoreSalesInvoiceRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'outlet_id' => ['required', 'uuid'],
             'customer_id' => ['nullable', 'uuid'],
             'invoice_date' => ['nullable', 'date'],

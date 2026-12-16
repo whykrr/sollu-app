@@ -22,11 +22,25 @@ class PromotionService
     public function create(array $data, ?object $causer = null): Promotion
     {
         return DB::transaction(function () use ($data, $causer) {
+            $requestedStatus = $data['status'] ?? PromotionStatus::Active->value;
+            $status = in_array($requestedStatus, [PromotionStatus::Active->value, PromotionStatus::Inactive->value], true)
+                ? $requestedStatus
+                : PromotionStatus::Active->value;
+
+            $actorId = $causer?->id ?? auth()->id();
+
+            $payload = array_merge($data, [
+                'status' => $status,
+                'created_by' => $actorId,
+            ]);
+
+            if ($status === PromotionStatus::Active->value) {
+                $payload['published_by'] = $actorId;
+                $payload['published_at'] = now();
+            }
+
             /** @var Promotion $promotion */
-            $promotion = Promotion::create(array_merge($data, [
-                'status' => PromotionStatus::Draft->value,
-                'created_by' => $causer?->id ?? auth()->id(),
-            ]));
+            $promotion = Promotion::create($payload);
 
             $this->syncRelations($promotion, $data);
 
@@ -55,8 +69,8 @@ class PromotionService
 
     public function delete(Promotion $promotion, ?object $causer = null): void
     {
-        if ($promotion->status !== PromotionStatus::Draft) {
-            throw new InvalidArgumentException('Hanya promo berstatus Draf yang dapat dihapus.');
+        if (! in_array($promotion->status, [PromotionStatus::Draft, PromotionStatus::Inactive], true)) {
+            throw new InvalidArgumentException('Hanya promo berstatus Nonaktif atau Draf yang dapat dihapus.');
         }
 
         DB::transaction(function () use ($promotion, $causer) {

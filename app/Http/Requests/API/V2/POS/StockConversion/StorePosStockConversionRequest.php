@@ -27,6 +27,7 @@ class StorePosStockConversionRequest extends FormRequest
     {
         return [
             'id' => ['nullable', 'uuid'],
+            'draft_id' => ['nullable', 'uuid'],
             'actor_id' => ['required', 'uuid'],
             'to_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
             'conversion_type' => ['required', 'string', Rule::enum(StockConversionType::class)],

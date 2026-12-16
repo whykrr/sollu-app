@@ -19,6 +19,7 @@ use App\Models\Sales\ShiftCashLog;
 use App\Models\Sales\Transaction;
 use App\Models\Transactions\CashTransaction;
 use App\Models\User;
+use App\Services\App\Draft\DocumentDraftService;
 use App\Services\App\Transaction\TransactionService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -106,6 +107,8 @@ class PosSyncPushService
                         'stock_conversion.create' => $this->applyStockConversionCreate($device, $entityId, $occurredAt, $payload),
                         'stock_conversion.update' => $this->applyStockConversionUpdate($device, $entityId, $occurredAt, $payload),
                         'stock_conversion.delete' => $this->applyStockConversionDelete($device, $entityId, $occurredAt, $payload),
+                        'document_draft.upsert' => $this->applyDocumentDraftUpsert($device, $entityId, $payload),
+                        'document_draft.delete' => $this->applyDocumentDraftDelete($device, $entityId, $payload),
                         default => throw new InvalidArgumentException("Unsupported sync operation type: {$type}"),
                     };
 
@@ -573,6 +576,7 @@ class PosSyncPushService
 
         $res = $this->posStockAdjustmentService->createForDevice($device, [
             'id' => $adjustmentId,
+            'draft_id' => $payload['draft_id'] ?? null,
             'actor_id' => $actorId,
             'occurred_at' => $payload['occurred_at'] ?? $occurredAt->toIso8601String(),
             'notes' => $payload['notes'] ?? null,
@@ -706,6 +710,7 @@ class PosSyncPushService
 
         $res = $this->posStockConversionService->createForDevice($device, [
             'id' => $conversionId,
+            'draft_id' => $payload['draft_id'] ?? null,
             'actor_id' => $actorId,
             'to_outlet_id' => $device->outlet_id,
             'conversion_type' => $payload['conversion_type'] ?? 'one_to_one',
@@ -817,6 +822,47 @@ class PosSyncPushService
         return [
             'status' => 'applied',
             'entity_id' => $conversionId,
+            'inventory_item_ids' => [],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>}
+     */
+    private function applyDocumentDraftUpsert(OutletDevice $device, string $entityId, array $payload): array
+    {
+        $draftId = ! empty($payload['id']) && Str::isUuid((string) $payload['id'])
+            ? (string) $payload['id']
+            : $entityId;
+
+        $actorId = $this->resolveUserId($device, $payload['actor_id'] ?? $payload['user_id'] ?? null);
+        $payload['actor_id'] = $actorId;
+
+        $res = app(DocumentDraftService::class)->upsertFromPos($device, $draftId, $payload);
+
+        return [
+            'status' => 'applied',
+            'entity_id' => (string) ($res['draft']['id'] ?? $draftId),
+            'inventory_item_ids' => [],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>}
+     */
+    private function applyDocumentDraftDelete(OutletDevice $device, string $entityId, array $payload): array
+    {
+        $draftId = ! empty($payload['id']) && Str::isUuid((string) $payload['id'])
+            ? (string) $payload['id']
+            : $entityId;
+
+        $res = app(DocumentDraftService::class)->deleteFromPos($device, $draftId, $payload);
+
+        return [
+            'status' => ($res['deleted'] ?? false) ? 'applied' : 'duplicate',
+            'entity_id' => $draftId,
             'inventory_item_ids' => [],
         ];
     }

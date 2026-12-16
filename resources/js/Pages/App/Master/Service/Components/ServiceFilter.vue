@@ -75,15 +75,23 @@
         </template>
 
         <template #create>
-            <button
-                v-if="can('product.create')"
-                type="button"
-                class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                @click="$emit('create')"
-            >
-                <FontAwesomeIcon :icon="faPlus" class="text-xs" />
-                <span>Layanan Baru</span>
-            </button>
+            <div class="flex items-center gap-1.5">
+                <ModuleDraftsButton
+                    v-if="can('product.create')"
+                    document-type="service"
+                    label="Jasa / Layanan"
+                    :on-resume="draft => $emit('resume-draft', draft)"
+                />
+                <button
+                    v-if="can('product.create')"
+                    type="button"
+                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    @click="$emit('create')"
+                >
+                    <FontAwesomeIcon :icon="faPlus" class="text-xs" />
+                    <span>Layanan Baru</span>
+                </button>
+            </div>
         </template>
     </ActionBar>
 </template>
@@ -107,6 +115,7 @@ import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterSegmented from '@/Components/UI/Filter/FilterSegmented.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
 import ActionsDropdown from '@/Components/UI/ActionsDropdown.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 import { useAuth } from '@/Composable/useAuth'
 
 const props = defineProps({
@@ -128,7 +137,7 @@ const props = defineProps({
     },
 })
 
-const emit = defineEmits(['open-import', 'update:viewMode', 'create'])
+const emit = defineEmits(['open-import', 'update:viewMode', 'create', 'resume-draft'])
 
 const { outlets: userOutlets, selectedOutlet, can } = useAuth()
 const outletOptions = computed(() => {

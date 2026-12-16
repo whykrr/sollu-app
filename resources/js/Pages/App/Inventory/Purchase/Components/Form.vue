@@ -1,4 +1,5 @@
 <template>
+    <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
     <form
         class="space-y-3"
         @submit.prevent="submit(purchaseMode === 'direct' ? 'direct' : 'submit')"
@@ -499,39 +500,26 @@
         @selected="onItemsSelected"
     />
 
-    <Teleport v-if="isMounted" to="#popUpFooter">
-        <button
-            v-if="purchaseMode === 'po'"
-            type="button"
-            class="btn btn-outline-secondary mr-auto cursor-pointer"
-            title="Simpan purchase order sebagai draf"
-            aria-label="Simpan Draf"
-            :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
-            @click="submit('draft')"
-        >
-            Simpan Draf
-        </button>
-        <button
-            type="button"
-            class="btn btn-flat cursor-pointer"
-            title="Batal dan tutup formulir"
-            aria-label="Batal"
-            :disabled="form.processing"
-            @click="handleCancel"
-        >
-            Batal
-        </button>
-        <button
-            type="button"
-            class="btn btn-main cursor-pointer"
-            :title="primarySubmitTitle"
-            :aria-label="primarySubmitLabel"
-            :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
-            @click="submit(purchaseMode === 'direct' ? 'direct' : 'submit')"
-        >
-            {{ primarySubmitLabel }}
-        </button>
-    </Teleport>
+    <DraftFormFooter
+        :processing="form.processing"
+        :saving-draft="savingDraft"
+        :show-draft-button="canUseDraft"
+        @cancel="handleCancel"
+        @save-draft="saveDraft()"
+    >
+        <template #primary>
+            <button
+                type="button"
+                class="btn btn-main cursor-pointer"
+                :title="primarySubmitTitle"
+                :aria-label="primarySubmitLabel"
+                :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
+                @click="submit(purchaseMode === 'direct' ? 'direct' : 'submit')"
+            >
+                {{ primarySubmitLabel }}
+            </button>
+        </template>
+    </DraftFormFooter>
 </template>
 
 <script setup>
@@ -543,7 +531,10 @@ import { faTrash, faExclamationTriangle, faListCheck } from '@fortawesome/free-s
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import TextField from '@/Components/Form/TextField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
@@ -562,6 +553,10 @@ const hasPOFeature = computed(() => {
 
 const props = defineProps({
     purchase: {
+        type: Object,
+        default: null,
+    },
+    initialDraft: {
         type: Object,
         default: null,
     },
@@ -651,11 +646,57 @@ const form = useForm({
     order_date: new Date().toISOString().split('T')[0],
     expected_date: '',
     notes: '',
-    submit_action: 'draft',
+    submit_action: 'submit',
     items: [],
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+const isEditMode = computed(() => Boolean(props.purchase?.id))
+
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'purchase_order',
+    isEdit: isEditMode,
+    initialDraft: props.initialDraft,
+    getOutletId: () => form.outlet_id || null,
+    getPayload: () => {
+        const sup = props.suppliers.find(s => String(s.id) === String(form.supplier_id))
+        return {
+            outlet_id: form.outlet_id || null,
+            supplier_id: form.supplier_id || null,
+            supplier_name: sup?.name || null,
+            purchase_mode: purchaseMode.value,
+            reference_number: form.reference_number || '',
+            delivery_order_number: form.delivery_order_number || '',
+            order_date: form.order_date || '',
+            expected_date: form.expected_date || '',
+            notes: form.notes || '',
+            items: form.items.map(i => ({ ...i })),
+        }
+    },
+    getSummaryMeta: () => {
+        const sup = props.suppliers.find(s => String(s.id) === String(form.supplier_id))
+        const estTotal = form.items.reduce(
+            (sum, i) => sum + Number(i.qty_ordered || 0) * Number(i.purchase_price || 0),
+            0
+        )
+        return {
+            mode: purchaseMode.value,
+            supplier_name: sup?.name || null,
+            item_count: form.items.length,
+            estimated_total: estTotal || null,
+        }
+    },
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const { tableBodyRef, activeRowContext, focusRowInput, focusRowByDuplicate, rowNavClass } =
     useTableKeyboardNav({
@@ -912,6 +953,35 @@ watch(
             } else {
                 form.items = []
             }
+        } else if (props.initialDraft?.payload) {
+            const p = props.initialDraft.payload
+            if (p.purchase_mode === 'direct' || p.purchase_mode === 'po') {
+                purchaseMode.value = p.purchase_mode
+            }
+            form.supplier_id = p.supplier_id || ''
+            form.outlet_id = p.outlet_id || selectedOutlet.value?.id || ''
+            form.reference_number = p.reference_number || ''
+            form.delivery_order_number = p.delivery_order_number || ''
+            form.order_date = p.order_date || new Date().toISOString().split('T')[0]
+            form.expected_date = p.expected_date || ''
+            form.notes = p.notes || ''
+            form.items = Array.isArray(p.items)
+                ? p.items.map(i => ({
+                      inventory_item_id: i.inventory_item_id,
+                      name: i.name || 'Item',
+                      sku: i.sku || '-',
+                      base_uom_id: i.base_uom_id || i.uom_id || '',
+                      base_uom_name: i.base_uom_name || '-',
+                      uom_id: i.uom_id || i.base_uom_id || '',
+                      qty_ordered: i.qty_ordered ?? i.qty ?? 1,
+                      purchase_price: i.purchase_price ?? i.unit_cost ?? 0,
+                      discount_amount: i.discount_amount || 0,
+                      tax_amount: i.tax_amount || 0,
+                      conversion_factor: i.conversion_factor || 1,
+                      _last_purchase_ref: null,
+                      _price_manually_edited: true,
+                  }))
+                : []
         } else {
             // Mode Tambah Baru
             form.outlet_id =
@@ -925,29 +995,42 @@ watch(
     { immediate: true }
 )
 
-const submit = (action = 'draft') => {
+const submit = (action = 'submit') => {
     if (purchaseMode.value === 'direct' || action === 'direct') {
+        form.transform(data => applyDraftId({ ...data }))
         form.post(route('inventory.purchases.direct'), {
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => forceClose(),
+            onSuccess: page => {
+                if (!page.props.app?.flash?.failed) {
+                    onPublished()
+                    forceClose()
+                }
+            },
         })
         return
     }
 
-    form.submit_action = action
+    form.submit_action = 'submit'
 
     if (props.purchase?.id) {
+        form.transform(data => ({ ...data, submit_action: action === 'draft' ? 'submit' : action }))
         form.put(route('inventory.purchases.update', props.purchase.id), {
             preserveScroll: true,
             preserveState: true,
             onSuccess: () => forceClose(),
         })
     } else {
+        form.transform(data => applyDraftId({ ...data, submit_action: 'submit' }))
         form.post(route('inventory.purchases.store'), {
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => forceClose(),
+            onSuccess: page => {
+                if (!page.props.app?.flash?.failed) {
+                    onPublished()
+                    forceClose()
+                }
+            },
         })
     }
 }

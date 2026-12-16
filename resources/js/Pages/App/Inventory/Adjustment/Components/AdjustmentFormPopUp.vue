@@ -1,6 +1,7 @@
 <template>
     <div>
-        <form class="space-y-3" @submit.prevent="submit">
+        <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+        <form class="space-y-3" @submit.prevent="submit()">
             <!-- Pilihan Outlet: HANYA jika buat baru, outlet user > 1 DAN tidak ada selectedOutlet aktif di sidebar -->
             <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
                 <SearchableDropdownField
@@ -292,50 +293,45 @@
             @selected="onItemsSelected"
         />
 
-        <Teleport v-if="isMounted" to="#popUpFooter">
-            <button
-                type="button"
-                class="btn btn-outline-secondary mr-auto cursor-pointer"
-                :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
-                @click="submit(true)"
-            >
-                Simpan Draf
-            </button>
-            <button
-                type="button"
-                class="btn btn-flat cursor-pointer"
-                :disabled="form.processing"
-                @click="handleCancel"
-            >
-                Batal
-            </button>
-            <button
-                type="button"
-                class="btn btn-main cursor-pointer"
-                :title="
-                    requiresSupervision
-                        ? 'Ajukan penyesuaian stok untuk persetujuan supervisor'
-                        : 'Terapkan penyesuaian stok ke buku besar'
-                "
-                :aria-label="requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan'"
-                :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
-                @click="submit(false)"
-            >
-                {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan' }}
-            </button>
-        </Teleport>
+        <DraftFormFooter
+            :processing="form.processing"
+            :saving-draft="savingDraft"
+            :show-draft-button="canUseDraft"
+            @cancel="handleCancel"
+            @save-draft="saveDraft()"
+        >
+            <template #primary>
+                <button
+                    type="button"
+                    class="btn btn-main cursor-pointer"
+                    :title="
+                        requiresSupervision
+                            ? 'Ajukan penyesuaian stok untuk persetujuan supervisor'
+                            : 'Terapkan penyesuaian stok ke buku besar'
+                    "
+                    :aria-label="requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan'"
+                    :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
+                    @click="submit()"
+                >
+                    {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan' }}
+                </button>
+            </template>
+        </DraftFormFooter>
     </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faTrash, faListCheck } from '@fortawesome/free-solid-svg-icons'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import SearchableDropdownField from '@/Components/Form/SearchableDropdownField.vue'
 import DropdownField from '@/Components/Form/DropdownField.vue'
@@ -351,6 +347,10 @@ const props = defineProps({
         type: Object,
         default: null,
     },
+    initialDraft: {
+        type: Object,
+        default: null,
+    },
     requiresSupervision: {
         type: Boolean,
         default: false,
@@ -360,12 +360,33 @@ const props = defineProps({
 const { outlets: userOutlets, selectedOutlet } = useAuth()
 const { getOptions, enums } = useEnum()
 
-const isMounted = ref(false)
 const showItemPicker = ref(false)
+const isHydratingDraft = ref(false)
 const isEditMode = computed(() => Boolean(props.adjustment?.id))
 
-onMounted(() => {
-    isMounted.value = true
+onMounted(async () => {
+    if (props.initialDraft?.payload && !isEditMode.value) {
+        isHydratingDraft.value = true
+        const p = props.initialDraft.payload
+        if (p.outlet_id) form.outlet_id = String(p.outlet_id)
+        if (p.notes !== undefined) form.notes = p.notes || ''
+        if (Array.isArray(p.items)) {
+            form.items = p.items.map(item => ({
+                inventory_item_id: item.inventory_item_id || item.id,
+                name: item.name || '-',
+                sku: item.sku || '-',
+                uom: item.uom || '-',
+                current_stock: Number(item.current_stock ?? 0),
+                reason: item.reason || '',
+                qty_change: item.qty_change ?? item.qty_delta ?? '',
+                unit_cost: item.unit_cost ?? '',
+                description: item.description || '',
+            }))
+        }
+        await nextTick()
+        form.defaults()
+        isHydratingDraft.value = false
+    }
 })
 
 const outletOptions = computed(() =>
@@ -400,7 +421,42 @@ const form = useForm({
     })),
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'stock_adjustment',
+    isEdit: isEditMode,
+    initialDraft: props.initialDraft,
+    getOutletId: () => form.outlet_id || null,
+    getPayload: () => ({
+        outlet_id: form.outlet_id || null,
+        notes: form.notes || '',
+        items: form.items.map(item => ({
+            inventory_item_id: item.inventory_item_id,
+            name: item.name,
+            sku: item.sku,
+            uom: item.uom,
+            current_stock: Number(item.current_stock ?? 0),
+            reason: item.reason || '',
+            qty_delta: item.qty_change === '' ? null : Number(item.qty_change),
+            qty_change: item.qty_change,
+            unit_cost: item.unit_cost,
+            description: item.description || '',
+        })),
+    }),
+    getSummaryMeta: () => ({
+        item_count: form.items.length,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate, rowNavClass } =
     useTableKeyboardNav({
@@ -419,7 +475,7 @@ const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate,
 watch(
     () => form.outlet_id,
     (newVal, oldVal) => {
-        if (!isEditMode.value && oldVal && newVal !== oldVal) {
+        if (!isEditMode.value && !isHydratingDraft.value && oldVal && newVal !== oldVal) {
             form.items = []
         }
     }
@@ -482,8 +538,8 @@ const removeItem = index => {
     form.items.splice(index, 1)
 }
 
-const submit = (asDraft = false) => {
-    form.is_draft = asDraft
+const submit = () => {
+    form.is_draft = false
     if (isEditMode.value) {
         form.put(route('inventory.adjustments.update', props.adjustment.id), {
             preserveScroll: true,
@@ -493,10 +549,16 @@ const submit = (asDraft = false) => {
         return
     }
 
+    form.transform(data => applyDraftId({ ...data, is_draft: false }))
     form.post(route('inventory.adjustments.store'), {
         preserveScroll: true,
         preserveState: true,
-        onSuccess: () => forceClose(),
+        onSuccess: page => {
+            if (!page.props.app?.flash?.failed) {
+                onPublished()
+                forceClose()
+            }
+        },
     })
 }
 </script>

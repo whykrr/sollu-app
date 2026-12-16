@@ -121,6 +121,11 @@ class BreadcrumbManager
                 ['label' => 'Overview', 'url' => self::safeRoute('overview')],
             ],
 
+            // Document Draft Center
+            'drafts.index' => [
+                ['label' => 'Pusat Draf', 'url' => self::safeRoute('drafts.index')],
+            ],
+
             // Employees Module
             'employees.index' => [
                 ['label' => 'Pegawai', 'url' => self::safeRoute('employees.index')],

@@ -12,6 +12,7 @@ use App\Enums\CashFlowTypeEnum;
 use App\Enums\CustomerGender;
 use App\Enums\DatePresetEnum;
 use App\Enums\DeviceTypeEnum;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryAccountingImpact;
@@ -92,6 +93,7 @@ class FrontendEnumProvider
         CustomerGender::class,
         DatePresetEnum::class,
         DeviceTypeEnum::class,
+        DraftDocumentTypeEnum::class,
         FeatureEnum::class,
         GoodsReceiptStatus::class,
         InventoryAccountingImpact::class,

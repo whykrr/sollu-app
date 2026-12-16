@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace App\Http\Controllers\App\Inventory;
 
 use App\Constants\FlashDataVariable;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\GoodsReceiptStatus;
+use App\Enums\LandedCostStatus;
 use App\Enums\PermissionEnum;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\LandedCost\RejectLandedCostRequest;
 use App\Http\Requests\App\Inventory\LandedCost\StoreLandedCostRequest;
@@ -33,6 +36,8 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class LandedCostController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     public function __construct(
         protected LandedCostService $service,
         protected InventorySodService $sodService,
@@ -64,6 +69,7 @@ class LandedCostController extends Controller
 
         $documents = LandedCost::query()
             ->where('business_id', $businessId)
+            ->where('status', '!=', LandedCostStatus::Draft->value)
             ->when(! $user->is_root_user && empty($filterData['outlet_id']), fn ($q) => $q->whereIn('outlet_id', $accessibleOutletIds))
             ->select([
                 'id',
@@ -240,7 +246,9 @@ class LandedCostController extends Controller
         $fallback = route('inventory.landed-costs.index');
 
         try {
-            $doc = $this->service->create($request->validated(), Auth::user());
+            $data = array_merge($request->validated(), ['is_draft' => false]);
+            $doc = $this->service->create($data, Auth::user());
+            $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::LandedCost);
 
             return redirect()->back(fallback: $fallback)->with(
                 FlashDataVariable::SUCCESS->value,

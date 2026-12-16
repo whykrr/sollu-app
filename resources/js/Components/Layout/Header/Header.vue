@@ -39,6 +39,8 @@
             <div class="flex items-center space-x-1 sm:space-x-2 shrink-0">
                 <TopBarHelp />
 
+                <TopBarDrafts />
+
                 <TopBarNotification />
 
                 <div class="hidden sm:block w-px h-6 bg-gray-200" />
@@ -54,6 +56,7 @@
 import Breadcrumbs from '@/Components/Layout/Header/Breadcrumbs.vue'
 import TopBarAccount from '@/Components/Layout/Header/TopBarAccount.vue'
 import TopBarBusiness from '@/Components/Layout/Header/TopBarBusiness.vue'
+import TopBarDrafts from '@/Components/Layout/Header/TopBarDrafts.vue'
 import TopBarHelp from '@/Components/Layout/Header/TopBarHelp.vue'
 import TopBarNotification from '@/Components/Layout/Header/TopBarNotification.vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'

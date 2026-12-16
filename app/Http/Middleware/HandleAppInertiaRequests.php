@@ -10,6 +10,7 @@ use App\Helpers\SelectedOutlet;
 use App\Helpers\SummaryUser;
 use App\Models\SubscriptionPlan;
 use App\Models\SystemSetting;
+use App\Services\App\Draft\DocumentDraftService;
 use App\Support\Breadcrumbs\BreadcrumbManager;
 use App\Support\Enums\FrontendEnumProvider;
 use Illuminate\Http\Request;
@@ -78,7 +79,12 @@ class HandleAppInertiaRequests extends Middleware
                 return array_merge(
                     $request->user()->only(['id', 'name', 'email', 'email_verified_at', 'photo', 'photo_url', 'is_root_user']),
                     (array) SummaryUser::make($request->user())->cached(),
-                    ['selected_outlet' => $selectedOutlet]
+                    [
+                        'selected_outlet' => $selectedOutlet,
+                        'draft_count' => $request->user()->business_id
+                            ? app(DocumentDraftService::class)->countMine($request->user())
+                            : 0,
+                    ]
                 );
             },
 

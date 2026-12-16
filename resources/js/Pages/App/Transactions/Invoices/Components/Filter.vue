@@ -51,15 +51,23 @@
             </template>
 
             <template #create>
-                <button
-                    v-can="$enums.PermissionEnum?.SALES_INVOICE_CREATE"
-                    type="button"
-                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                    @click="$emit('create')"
-                >
-                    <FontAwesomeIcon :icon="faPlus" class="text-xs" />
-                    <span>Buat Faktur</span>
-                </button>
+                <div class="flex items-center gap-1.5">
+                    <ModuleDraftsButton
+                        v-can="$enums.PermissionEnum?.SALES_INVOICE_CREATE"
+                        document-type="sales_invoice"
+                        label="Faktur Penjualan"
+                        :on-resume="draft => $emit('resume-draft', draft)"
+                    />
+                    <button
+                        v-can="$enums.PermissionEnum?.SALES_INVOICE_CREATE"
+                        type="button"
+                        class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        @click="$emit('create')"
+                    >
+                        <FontAwesomeIcon :icon="faPlus" class="text-xs" />
+                        <span>Buat Faktur</span>
+                    </button>
+                </div>
             </template>
         </ActionBar>
     </div>
@@ -76,6 +84,7 @@ import ExportDropdown from '@/Components/UI/ExportDropdown.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterPresetDate from '@/Components/UI/Filter/FilterPresetDate.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 
 const props = defineProps({
     filters: {
@@ -84,10 +93,9 @@ const props = defineProps({
     },
 })
 
-defineEmits(['create'])
+defineEmits(['create', 'resume-draft'])
 
 const statusOptions = [
-    { value: 'draft', label: 'Draf' },
     { value: 'pending_approval', label: 'Menunggu Persetujuan' },
     { value: 'completed', label: 'Terbit' },
     { value: 'void', label: 'Dibatalkan (Void)' },

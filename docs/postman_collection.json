@@ -580,6 +580,119 @@
                     "response": []
                 }
             ]
+        },
+        {
+            "name": "Pusat Draf Dokumen (V2)",
+            "item": [
+                {
+                    "name": "List Drafts (mine / handed_over / team)",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            { "key": "Accept", "value": "application/json" },
+                            { "key": "X-DEVICE-UUID", "value": "{{deviceUuid}}" },
+                            { "key": "X-HARDWARE-SIGNATURE", "value": "{{hardwareSignature}}" }
+                        ],
+                        "url": {
+                            "raw": "{{apiBaseUrl}}/v2/pos/drafts?actor_id={{actorId}}&tab=mine&include_payload=1",
+                            "host": ["{{apiBaseUrl}}"],
+                            "path": ["v2", "pos", "drafts"],
+                            "query": [
+                                { "key": "actor_id", "value": "{{actorId}}" },
+                                { "key": "tab", "value": "mine" },
+                                { "key": "include_payload", "value": "1" }
+                            ]
+                        }
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Draft Counts",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            { "key": "Accept", "value": "application/json" },
+                            { "key": "X-DEVICE-UUID", "value": "{{deviceUuid}}" },
+                            { "key": "X-HARDWARE-SIGNATURE", "value": "{{hardwareSignature}}" }
+                        ],
+                        "url": {
+                            "raw": "{{apiBaseUrl}}/v2/pos/drafts/counts?actor_id={{actorId}}",
+                            "host": ["{{apiBaseUrl}}"],
+                            "path": ["v2", "pos", "drafts", "counts"],
+                            "query": [
+                                { "key": "actor_id", "value": "{{actorId}}" }
+                            ]
+                        }
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Save / Upsert Draft (Zero Validation)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            { "key": "Content-Type", "value": "application/json" },
+                            { "key": "Accept", "value": "application/json" },
+                            { "key": "X-DEVICE-UUID", "value": "{{deviceUuid}}" },
+                            { "key": "X-HARDWARE-SIGNATURE", "value": "{{hardwareSignature}}" }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"actor_id\": \"{{actorId}}\",\n    \"document_type\": \"stock_adjustment\",\n    \"payload\": {\n        \"notes\": \"Draft koreksi rak\",\n        \"items\": []\n    }\n}"
+                        },
+                        "url": {
+                            "raw": "{{apiBaseUrl}}/v2/pos/drafts",
+                            "host": ["{{apiBaseUrl}}"],
+                            "path": ["v2", "pos", "drafts"]
+                        }
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Assign Draft (Handover)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            { "key": "Content-Type", "value": "application/json" },
+                            { "key": "Accept", "value": "application/json" },
+                            { "key": "X-DEVICE-UUID", "value": "{{deviceUuid}}" },
+                            { "key": "X-HARDWARE-SIGNATURE", "value": "{{hardwareSignature}}" }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"actor_id\": \"{{actorId}}\",\n    \"assignee_id\": \"{{supervisorId}}\",\n    \"handover_note\": \"Mohon cek fisik stok terlebih dahulu\"\n}"
+                        },
+                        "url": {
+                            "raw": "{{apiBaseUrl}}/v2/pos/drafts/{{draftId}}/assign",
+                            "host": ["{{apiBaseUrl}}"],
+                            "path": ["v2", "pos", "drafts", "{{draftId}}", "assign"]
+                        }
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Reclaim Draft",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            { "key": "Content-Type", "value": "application/json" },
+                            { "key": "Accept", "value": "application/json" },
+                            { "key": "X-DEVICE-UUID", "value": "{{deviceUuid}}" },
+                            { "key": "X-HARDWARE-SIGNATURE", "value": "{{hardwareSignature}}" }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"actor_id\": \"{{actorId}}\"\n}"
+                        },
+                        "url": {
+                            "raw": "{{apiBaseUrl}}/v2/pos/drafts/{{draftId}}/reclaim",
+                            "host": ["{{apiBaseUrl}}"],
+                            "path": ["v2", "pos", "drafts", "{{draftId}}", "reclaim"]
+                        }
+                    },
+                    "response": []
+                }
+            ]
         }
     ]
 }

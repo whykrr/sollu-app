@@ -27,6 +27,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faBell } from '@fortawesome/free-regular-svg-icons'
 import { useDropdown } from '@/Composable/useDropdown'
 import { useToastStore } from '@/store/toast'
+import { useDraftStore } from '@/store/draft'
 import { useAuth } from '@/Composable/useAuth'
 
 const {
@@ -37,12 +38,18 @@ const {
 const page = usePage()
 const { user } = useAuth()
 const toast = useToastStore()
+const draftStore = useDraftStore()
 
 const unreadCount = ref(0)
 let notificationChannel = null
 
 const handleIncomingNotification = notification => {
     unreadCount.value++
+
+    const eventKind = notification.meta?.event || notification.data?.meta?.event
+    if (eventKind === 'draft_assigned') {
+        draftStore.fetchCounts()
+    }
 
     // Resolve notification type safely (prioritize data.type/level over PHP class name in notification.type)
     const validTypes = ['success', 'info', 'warning', 'danger', 'error']

@@ -4,9 +4,11 @@ namespace App\Http\Controllers\App\Inventory;
 
 use App\Constants\FlashDataVariable;
 use App\Enums\DatePresetEnum;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\StockTransferStatus;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\Transfer\GetStockTransferRequest;
 use App\Http\Requests\App\Inventory\Transfer\ProcessStockTransferRequest;
@@ -31,6 +33,8 @@ use Illuminate\Validation\ValidationException;
 
 class StockTransferController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     public function __construct(
         protected StockTransferService $stockTransferService
     ) {}
@@ -76,6 +80,7 @@ class StockTransferController extends Controller
 
         $transfers = StockTransfer::query()
             ->where('stock_transfers.business_id', $businessId)
+            ->where('stock_transfers.status', '!=', StockTransferStatus::Draft->value)
             ->leftJoin('outlets as from_outlets', 'stock_transfers.from_outlet_id', '=', 'from_outlets.id')
             ->leftJoin('outlets as to_outlets', 'stock_transfers.to_outlet_id', '=', 'to_outlets.id')
             ->leftJoin('users as requesters', 'stock_transfers.requested_by', '=', 'requesters.id')
@@ -260,7 +265,12 @@ class StockTransferController extends Controller
     public function store(StoreStockTransferRequest $request)
     {
         try {
-            $transfer = $this->stockTransferService->createTransfer($request->validated(), $request->user());
+            $data = array_merge($request->validated(), [
+                'submit_action' => 'submit',
+                'is_draft' => false,
+            ]);
+            $transfer = $this->stockTransferService->createTransfer($data, $request->user());
+            $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::StockTransfer);
 
             $message = match ($transfer->status) {
                 StockTransferStatus::Draft => 'Draf mutasi stok berhasil disimpan.',

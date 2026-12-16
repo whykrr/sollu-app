@@ -21,6 +21,7 @@ class ListPosStockAdjustmentsRequest extends FormRequest
             'actor_id' => ['nullable', 'uuid'],
             'search' => ['nullable', 'string', 'max:120'],
             'status' => ['nullable', 'string', Rule::in(array_column(AdjustmentStatus::cases(), 'value'))],
+            'exclude_drafts' => ['nullable', 'boolean'],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date'],
             'sort' => ['nullable', 'string', Rule::in(['adjustment_number', 'created_at', 'status'])],

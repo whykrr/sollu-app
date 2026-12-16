@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace App\Http\Controllers\App\Inventory;
 
 use App\Constants\FlashDataVariable;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\PermissionEnum;
+use App\Enums\StockConsumptionStatus;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\Consumption\RejectStockConsumptionRequest;
 use App\Http\Requests\App\Inventory\Consumption\StoreStockConsumptionRequest;
@@ -31,6 +34,8 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class StockConsumptionController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     public function __construct(
         protected StockConsumptionService $service,
         protected InventorySodService $sodService,
@@ -63,6 +68,7 @@ class StockConsumptionController extends Controller
 
         $consumptions = StockConsumption::query()
             ->where('business_id', $businessId)
+            ->where('status', '!=', StockConsumptionStatus::Draft->value)
             ->when(! $user->is_root_user && empty($filterData['outlet_id']), fn ($q) => $q->whereIn('outlet_id', $accessibleOutletIds))
             ->select([
                 'id',
@@ -151,7 +157,9 @@ class StockConsumptionController extends Controller
         $fallback = route('inventory.consumptions.index');
 
         try {
-            $doc = $this->service->create($request->validated(), Auth::user());
+            $data = array_merge($request->validated(), ['is_draft' => false]);
+            $doc = $this->service->create($data, Auth::user());
+            $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::StockConsumption);
 
             return redirect()->back(fallback: $fallback)->with(
                 FlashDataVariable::SUCCESS->value,

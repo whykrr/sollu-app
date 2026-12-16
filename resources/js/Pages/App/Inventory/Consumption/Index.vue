@@ -8,7 +8,12 @@
         </template>
 
         <template #filter>
-            <Filter :filters="filters" :outlets="outlets" @create="openForm()" />
+            <Filter
+                :filters="filters"
+                :outlets="outlets"
+                @create="openForm()"
+                @resume-draft="openDraftForm"
+            />
         </template>
 
         <Table
@@ -114,6 +119,7 @@ import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 
 const props = defineProps({
     consumptions: { type: Object, default: () => ({ data: [], links: [] }) },
@@ -218,6 +224,27 @@ const openDetail = item => {
         },
     })
 }
+
+const openDraftForm = draft => {
+    popUpStore.open({
+        title: 'Lanjutkan Draf Pemakaian Internal',
+        subTitle: draft?.title || undefined,
+        size: 'xl',
+        component: ConsumptionFormPopUp,
+        props: {
+            document: null,
+            initialDraft: draft,
+            outlets: props.outlets,
+            requiresSupervision: props.requiresSupervision,
+            canViewCost: props.canViewCost,
+        },
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'stock_consumption',
+    onOpenDraft: openDraftForm,
+})
 
 useAutoOpenDocument(id => openDetail({ id }))
 </script>

@@ -69,15 +69,23 @@
             </template>
 
             <template #create>
-                <button
-                    v-can="$enums.PermissionEnum?.CASH_FLOW_CREATE"
-                    type="button"
-                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                    @click="$emit('create')"
-                >
-                    <FontAwesomeIcon :icon="faPlus" class="text-xs" />
-                    <span>Catat Kas</span>
-                </button>
+                <div class="flex items-center gap-1.5">
+                    <ModuleDraftsButton
+                        v-can="$enums.PermissionEnum?.CASH_FLOW_CREATE"
+                        document-type="cash_flow"
+                        label="Kas & Arus Kas"
+                        :on-resume="draft => $emit('resume-draft', draft)"
+                    />
+                    <button
+                        v-can="$enums.PermissionEnum?.CASH_FLOW_CREATE"
+                        type="button"
+                        class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        @click="$emit('create')"
+                    >
+                        <FontAwesomeIcon :icon="faPlus" class="text-xs" />
+                        <span>Catat Kas</span>
+                    </button>
+                </div>
             </template>
         </ActionBar>
     </div>
@@ -94,6 +102,7 @@ import ExportDropdown from '@/Components/UI/ExportDropdown.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterPresetDate from '@/Components/UI/Filter/FilterPresetDate.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 
 const props = defineProps({
     filters: {
@@ -106,7 +115,7 @@ const props = defineProps({
     },
 })
 
-defineEmits(['create', 'manage-categories'])
+defineEmits(['create', 'manage-categories', 'resume-draft'])
 
 const typeOptions = [
     { value: 'cash_in', label: 'Kas Masuk' },
@@ -122,7 +131,6 @@ const sourceOptions = [
 const statusOptions = [
     { value: 'posted', label: 'Tercatat' },
     { value: 'pending_approval', label: 'Menunggu Persetujuan' },
-    { value: 'draft', label: 'Draf' },
     { value: 'rejected', label: 'Ditolak' },
     { value: 'void', label: 'Void' },
 ]

@@ -1,5 +1,6 @@
 <template>
     <div class="space-y-3">
+        <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
         <!-- Banner Error Validasi / Terbit Faktur -->
         <div
             v-if="topLevelError"
@@ -480,45 +481,37 @@
             </div>
         </div>
 
-        <Teleport to="#popUpFooter">
-            <button
-                type="button"
-                class="btn btn-flat btn-sm"
-                :disabled="form.processing"
-                @click="handleCancel()"
-            >
-                Batal
-            </button>
-            <button
-                type="button"
-                class="btn btn-outline-main btn-sm"
-                :disabled="form.processing || form.items.length === 0"
-                @click="submit('draft')"
-            >
-                Simpan Draf
-            </button>
-            <button
-                v-if="
-                    outletSettings.require_approval &&
-                    !can($enums.PermissionEnum?.SALES_INVOICE_APPROVE)
-                "
-                type="button"
-                class="btn btn-main btn-sm"
-                :disabled="form.processing || form.items.length === 0"
-                @click="submit('submit_approval')"
-            >
-                Ajukan Persetujuan
-            </button>
-            <button
-                v-else-if="can($enums.PermissionEnum?.SALES_INVOICE_ISSUE)"
-                type="button"
-                class="btn btn-main btn-sm"
-                :disabled="form.processing || form.items.length === 0"
-                @click="submit('issue')"
-            >
-                Terbitkan Faktur
-            </button>
-        </Teleport>
+        <DraftFormFooter
+            :processing="form.processing"
+            :saving-draft="savingDraft"
+            :show-draft-button="canUseDraft"
+            @cancel="handleCancel()"
+            @save-draft="saveDraft()"
+        >
+            <template #primary>
+                <button
+                    v-if="
+                        outletSettings.require_approval &&
+                        !can($enums.PermissionEnum?.SALES_INVOICE_APPROVE)
+                    "
+                    type="button"
+                    class="btn btn-main cursor-pointer"
+                    :disabled="form.processing || form.items.length === 0"
+                    @click="submit('submit_approval')"
+                >
+                    Ajukan Persetujuan
+                </button>
+                <button
+                    v-else-if="can($enums.PermissionEnum?.SALES_INVOICE_ISSUE)"
+                    type="button"
+                    class="btn btn-main cursor-pointer"
+                    :disabled="form.processing || form.items.length === 0"
+                    @click="submit('issue')"
+                >
+                    Terbitkan Faktur
+                </button>
+            </template>
+        </DraftFormFooter>
     </div>
 </template>
 
@@ -543,7 +536,10 @@ import { formatIDR as formatCurrency } from '@/Composable/currency-format.js'
 import { useAuth } from '@/Composable/useAuth.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard.js'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft.js'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav.js'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 
 const props = defineProps({
     transactionId: {
@@ -555,6 +551,10 @@ const props = defineProps({
         default: null,
     },
     initialOptions: {
+        type: Object,
+        default: null,
+    },
+    initialDraft: {
         type: Object,
         default: null,
     },
@@ -619,7 +619,36 @@ const form = useForm({
     },
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'sales_invoice',
+    isEdit,
+    initialDraft: props.initialDraft,
+    getOutletId: () => form.outlet_id || null,
+    getPayload: () => ({
+        ...form.data(),
+        customer_name: selectedCustomerLabel.value || null,
+        selected_term_preset: selectedTermPreset.value,
+    }),
+    getSummaryMeta: () => ({
+        customer_name: selectedCustomerLabel.value || null,
+        item_count: form.items.length,
+        estimated_total: form.items.reduce(
+            (sum, i) => sum + Number(i.qty || 0) * Number(i.price || 0),
+            0
+        ),
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate, rowNavClass } =
     useTableKeyboardNav({
@@ -948,6 +977,36 @@ onMounted(async () => {
                     applyCashTermPaymentCard()
                 }
             }
+        } else if (props.initialDraft?.payload) {
+            const p = props.initialDraft.payload
+            if (p.outlet_id) {
+                form.outlet_id = String(p.outlet_id)
+                await loadOutletContext(form.outlet_id)
+            }
+            if (p.customer_id !== undefined) form.customer_id = p.customer_id || ''
+            if (p.customer_name !== undefined) selectedCustomerLabel.value = p.customer_name || ''
+            if (p.invoice_date) form.invoice_date = p.invoice_date
+            if (p.due_date) form.due_date = p.due_date
+            if (p.payment_term) form.payment_term = p.payment_term
+            if (p.payment_term_code) form.payment_term_code = p.payment_term_code
+            if (p.selected_term_preset) selectedTermPreset.value = p.selected_term_preset
+            if (p.customer_po_number !== undefined) form.customer_po_number = p.customer_po_number || ''
+            if (p.billing_address !== undefined) form.billing_address = p.billing_address || ''
+            if (p.shipping_address !== undefined) form.shipping_address = p.shipping_address || ''
+            if (p.tax_mode) form.tax_mode = p.tax_mode
+            if (p.tax_rate !== undefined) form.tax_rate = Number(p.tax_rate || 0)
+            if (p.discount_type) form.discount_type = p.discount_type
+            if (p.discount_value !== undefined) form.discount_value = Number(p.discount_value || 0)
+            if (p.shipping_fee !== undefined) form.shipping_fee = Number(p.shipping_fee || 0)
+            if (p.other_fee !== undefined) form.other_fee = Number(p.other_fee || 0)
+            if (p.terms_and_conditions !== undefined) {
+                form.terms_and_conditions = p.terms_and_conditions || ''
+            }
+            if (p.bank_info_snapshot !== undefined) form.bank_info_snapshot = p.bank_info_snapshot || ''
+            if (p.notes !== undefined) form.notes = p.notes || ''
+            if (Array.isArray(p.items)) {
+                form.items = p.items.map(i => ({ ...i }))
+            }
         } else if (props.initialOptions) {
             applyOutletContext(props.initialOptions)
         } else if (form.outlet_id) {
@@ -964,19 +1023,22 @@ onMounted(async () => {
 const submit = actionType => {
     form.action = actionType
     const payloadTransform = data => {
-        if (!withInitialPayment.value || actionType !== 'issue') {
-            return {
-                ...data,
-                payment: null,
-            }
-        }
-        return data
+        const base =
+            !withInitialPayment.value || actionType !== 'issue'
+                ? { ...data, payment: null }
+                : data
+        return isEdit.value ? base : applyDraftId(base)
     }
 
     const options = {
         preserveScroll: true,
         preserveState: true,
-        onSuccess: () => forceClose(),
+        onSuccess: page => {
+            if (!page.props.app?.flash?.failed) {
+                if (!isEdit.value) onPublished()
+                forceClose()
+            }
+        },
     }
 
     if (isEdit.value) {

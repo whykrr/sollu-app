@@ -55,27 +55,41 @@
         </template>
 
         <template #create>
-            <!-- Jika memiliki lebih dari 1 opsi aksi: gunakan dropdown action (+ Pembelian Baru) -->
-            <ActionsDropdown
-                v-if="createActionItems.length > 1"
-                label="Pembelian Baru"
-                :icon="faPlus"
-                :items="createActionItems"
-                button-class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                :menu-width="260"
-            />
+            <div class="flex items-center gap-1.5">
+                <ModuleDraftsButton
+                    v-if="createActionItems.length > 0"
+                    document-type="purchase_order"
+                    label="Purchase Order"
+                    :on-resume="draft => $emit('resume-draft', draft)"
+                />
+                <ModuleDraftsButton
+                    v-if="can($enums.PermissionEnum.PURCHASE_UPDATE)"
+                    document-type="purchase_return"
+                    label="Retur Pembelian"
+                    :on-resume="draft => $emit('resume-draft', draft)"
+                />
+                <!-- Jika memiliki lebih dari 1 opsi aksi: gunakan dropdown action (+ Pembelian Baru) -->
+                <ActionsDropdown
+                    v-if="createActionItems.length > 1"
+                    label="Pembelian Baru"
+                    :icon="faPlus"
+                    :items="createActionItems"
+                    button-class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    :menu-width="260"
+                />
 
-            <!-- Jika hanya terdapat 1 jenis aksi: tampilkan tombol langsung tanpa dropdown -->
-            <button
-                v-else-if="createActionItems.length === 1"
-                type="button"
-                class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                :title="createActionItems[0].description"
-                @click="createActionItems[0].action()"
-            >
-                <FontAwesomeIcon :icon="faPlus" />
-                <span>{{ createActionItems[0].buttonLabel }}</span>
-            </button>
+                <!-- Jika hanya terdapat 1 jenis aksi: tampilkan tombol langsung tanpa dropdown -->
+                <button
+                    v-else-if="createActionItems.length === 1"
+                    type="button"
+                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    :title="createActionItems[0].description"
+                    @click="createActionItems[0].action()"
+                >
+                    <FontAwesomeIcon :icon="faPlus" />
+                    <span>{{ createActionItems[0].buttonLabel }}</span>
+                </button>
+            </div>
         </template>
     </ActionBar>
 </template>
@@ -101,8 +115,9 @@ import FilterPresetDate from '@/Components/UI/Filter/FilterPresetDate.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
 import ActionsDropdown from '@/Components/UI/ActionsDropdown.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 
-const emit = defineEmits(['create', 'create-direct', 'export-csv'])
+const emit = defineEmits(['create', 'create-direct', 'export-csv', 'resume-draft'])
 
 const props = defineProps({
     filters: {
@@ -142,7 +157,6 @@ const supplierOptions = computed(() => {
 })
 
 const statusOptions = computed(() => [
-    { value: enums.PurchaseOrderStatus?.Draft || 'draft', label: 'Draf' },
     {
         value: enums.PurchaseOrderStatus?.PendingApproval || 'pending_approval',
         label: 'Menunggu Persetujuan',

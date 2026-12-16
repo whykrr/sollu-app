@@ -27,6 +27,7 @@ class StoreStockAdjustmentRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'notes' => ['nullable', 'string', 'max:500'],
             'is_draft' => ['nullable', 'boolean'],

@@ -37,15 +37,28 @@
                     v-if="modalStore.activeModal.showCancel"
                     type="button"
                     class="btn btn-slate-400"
+                    :disabled="secondaryLoading"
                     @click="handleCancel"
                 >
                     {{ modalStore.activeModal.cancelText }}
                 </button>
 
                 <button
+                    v-if="modalStore.activeModal.secondaryText"
+                    type="button"
+                    class="btn"
+                    :class="modalStore.activeModal.secondaryClass"
+                    :disabled="secondaryLoading"
+                    @click="handleSecondary"
+                >
+                    {{ modalStore.activeModal.secondaryText }}
+                </button>
+
+                <button
                     type="button"
                     class="btn"
                     :class="modalStore.activeModal.confirmClass"
+                    :disabled="secondaryLoading"
                     @click="handleConfirm"
                 >
                     {{ modalStore.activeModal.confirmText }}
@@ -97,7 +110,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { Link } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
@@ -112,6 +125,7 @@ import Modal from '@/Components/Notifications/Modal.vue'
 import { useModalStore } from '@/store/notification'
 
 const modalStore = useModalStore()
+const secondaryLoading = ref(false)
 
 const computedIcon = computed(() => {
     switch (modalStore.activeModal.type) {
@@ -141,6 +155,22 @@ const handleConfirm = () => {
         modalStore.activeModal.onConfirm()
     }
     modalStore.close()
+}
+
+const handleSecondary = async () => {
+    if (typeof modalStore.activeModal.onSecondary !== 'function') {
+        modalStore.close()
+        return
+    }
+    try {
+        secondaryLoading.value = true
+        const result = await modalStore.activeModal.onSecondary()
+        if (result !== false) {
+            modalStore.close()
+        }
+    } finally {
+        secondaryLoading.value = false
+    }
 }
 
 const handleCancel = () => {

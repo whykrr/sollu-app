@@ -3,7 +3,6 @@
 namespace Tests\Feature\Inventory;
 
 use App\Constants\FlashDataVariable;
-use App\Constants\ResourceMessage;
 use App\Enums\FeatureEnum;
 use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryMovementType;
@@ -205,12 +204,13 @@ class StockPurchasesControllerTest extends TestCase
             ->post("http://{$this->appDomain}/inventories/purchases", $payload);
 
         $response->assertRedirect();
-        $response->assertSessionHas(FlashDataVariable::SUCCESS->value, ResourceMessage::CREATE_SUCCESS);
+        $response->assertSessionHas(FlashDataVariable::SUCCESS->value, 'Purchase Order berhasil dibuat dan diproses menjadi pesanan aktif.');
 
+        // Web store() forces non-draft active PO (drafts live in Pusat Draf Dokumen).
         $this->assertDatabaseHas('purchase_orders', [
             'business_id' => $this->business->id,
             'reference_number' => 'INV-SUPP-999',
-            'status' => PurchaseOrderStatus::Draft->value,
+            'status' => PurchaseOrderStatus::Ordered->value,
             'total_amount' => 245000, // (5 * 50,000) - 10,000 + 5,000
         ]);
     }

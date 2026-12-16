@@ -12,7 +12,7 @@
         </template>
 
         <template #filter>
-            <Filter :filters="filters" @create="openForm()" />
+            <Filter :filters="filters" @create="openForm()" @resume-draft="openDraftForm" />
         </template>
 
         <Table
@@ -164,6 +164,7 @@ import { useAuth } from '@/Composable/useAuth.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { usePopUpStore } from '@/store/popup.js'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 import axios from 'axios'
 
 const { can, outlets: userOutlets, selectedOutlet } = useAuth()
@@ -281,6 +282,38 @@ const openForm = (row = null) => {
             : undefined,
     })
 }
+
+const openDraftForm = draft => {
+    const outletId = draft?.payload?.outlet_id || draft?.outlet_id || selectedOutlet.value?.id || ''
+    popUpStore.open({
+        title: 'Lanjutkan Draf Faktur Penjualan',
+        subTitle: draft?.title || undefined,
+        component: InvoiceFormPopUp,
+        requestKey: `invoice:draft:${draft?.id}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Draf Faktur',
+        props: { transactionId: null, initialDraft: draft },
+        size: '2xl',
+        loader: outletId
+            ? async ({ signal }) => {
+                  const optRes = await axios.get(route('transactions.invoices.form-options'), {
+                      params: { outlet_id: outletId },
+                      signal,
+                  })
+                  return {
+                      props: {
+                          initialOptions: optRes.data?.data || {},
+                      },
+                  }
+              }
+            : undefined,
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'sales_invoice',
+    onOpenDraft: openDraftForm,
+})
 
 const openDetail = row => {
     if (!row?.id) return

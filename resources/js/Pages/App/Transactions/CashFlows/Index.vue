@@ -17,6 +17,7 @@
                 :categories="categories"
                 @create="openForm()"
                 @manage-categories="openCategoryManager()"
+                @resume-draft="openDraftForm"
             />
         </template>
 
@@ -144,6 +145,7 @@ import { formatDateTimeSimple } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { usePopUpStore } from '@/store/popup.js'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 import axios from 'axios'
 
 const { can, outlets: userOutlets, selectedOutlet } = useAuth()
@@ -200,6 +202,38 @@ const badgeClass = (enumName, val) => {
     if (!color) return 'badge-neutral'
     return color.startsWith('badge-') ? color : `badge-${color}`
 }
+
+const openDraftForm = draft => {
+    const outletId = draft?.payload?.outlet_id || draft?.outlet_id || selectedOutlet.value?.id || ''
+    popUpStore.open({
+        title: 'Lanjutkan Draf Transaksi Kas',
+        subTitle: draft?.title || undefined,
+        component: CashTransactionFormPopUp,
+        requestKey: `cash-flow:draft:${draft?.id}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Draf Transaksi Kas',
+        props: { cashTransactionId: null, initialDraft: draft },
+        size: 'lg',
+        loader: outletId
+            ? async ({ signal }) => {
+                  const optRes = await axios.get(route('transactions.cash-flows.form-options'), {
+                      params: { outlet_id: outletId },
+                      signal,
+                  })
+                  return {
+                      props: {
+                          initialOptions: optRes.data?.data || {},
+                      },
+                  }
+              }
+            : undefined,
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'cash_flow',
+    onOpenDraft: openDraftForm,
+})
 
 const openForm = (row = null) => {
     if (row?.id) {

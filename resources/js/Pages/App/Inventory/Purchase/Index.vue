@@ -15,6 +15,7 @@
                 @create="openForm('po')"
                 @create-direct="openForm('direct')"
                 @export-csv="handleExportCsv"
+                @resume-draft="openDraftForm"
             />
         </template>
 
@@ -168,6 +169,7 @@ import { useModalStore } from '@/store/notification'
 import { useToastStore } from '@/store/toast'
 import { usePopUpStore } from '@/store/popup'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 import { formatDateID } from '@/Composable/date.js'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
@@ -305,6 +307,66 @@ const openForm = (mode = 'po', item = null) => {
         },
     })
 }
+
+const openDraftForm = draft => {
+    if (draft?.document_type === 'purchase_return') {
+        const poId = draft.payload?.purchase_order_id || draft.summary_meta?.purchase_order_id
+        popUpStore.open({
+            title: 'Lanjutkan Draf Retur Pembelian',
+            subTitle: draft.title || undefined,
+            size: '2xl',
+            component: ReturnFormPopUp,
+            requestKey: `purchase:return:draft:${draft.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Draf Retur Pembelian',
+            props: {
+                purchase: null,
+                selectedReceipt: null,
+                initialDraft: draft,
+            },
+            loader: poId
+                ? async ({ signal }) => {
+                      const poData = await loadPurchaseDetail(poId, signal)
+                      const recId =
+                          draft.payload?.goods_receipt_id || draft.summary_meta?.goods_receipt_id
+                      const matchedReceipt = recId
+                          ? (poData?.goods_receipts || []).find(r => String(r.id) === String(recId)) ||
+                            null
+                          : null
+                      return {
+                          props: { purchase: poData, selectedReceipt: matchedReceipt },
+                          subTitle: poData?.po_number ? `#${poData.po_number}` : draft.title,
+                      }
+                  }
+                : undefined,
+        })
+        return
+    }
+
+    popUpStore.open({
+        title:
+            draft?.payload?.purchase_mode === 'direct'
+                ? 'Lanjutkan Draf Pembelian Langsung'
+                : 'Lanjutkan Draf Purchase Order',
+        subTitle: draft?.title || undefined,
+        size: '2xl',
+        component: Form,
+        props: {
+            purchase: null,
+            initialDraft: draft,
+            suppliers: props.suppliers,
+            uoms: props.uoms,
+            initialMode: draft?.payload?.purchase_mode || 'po',
+            supervisionEnabled: props.supervisionEnabled,
+            canViewCost: props.canViewCost,
+        },
+    })
+}
+
+useModuleDraftResume({
+    matchTypes: ['purchase_order', 'purchase_return'],
+    onOpenDraft: openDraftForm,
+})
 
 const openReceive = item => {
     if (!item?.id) return

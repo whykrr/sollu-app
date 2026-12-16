@@ -153,7 +153,7 @@ class PromotionControllerTest extends TestCase
             'discount_value' => 17,
             'start_date' => Carbon::now()->toDateString(),
             'end_date' => Carbon::now()->addDays(7)->toDateString(),
-            'status' => PromotionStatus::Draft->value,
+            'status' => PromotionStatus::Active->value,
             'created_by' => $this->user->id,
             'applies_to_all_outlets' => true,
         ]);
@@ -180,7 +180,7 @@ class PromotionControllerTest extends TestCase
             'discount_value' => 5000,
             'start_date' => Carbon::now()->toDateString(),
             'end_date' => Carbon::now()->addDays(7)->toDateString(),
-            'status' => PromotionStatus::Draft->value,
+            'status' => PromotionStatus::Active->value,
             'created_by' => $this->user->id,
             'applies_to_all_outlets' => true,
         ]);
@@ -231,7 +231,7 @@ class PromotionControllerTest extends TestCase
             'discount_value' => 10,
             'start_date' => Carbon::now()->toDateString(),
             'end_date' => Carbon::now()->addDays(7)->toDateString(),
-            'status' => PromotionStatus::Draft->value,
+            'status' => PromotionStatus::Inactive->value,
             'created_by' => $this->user->id,
             'applies_to_all_outlets' => true,
         ]);
@@ -251,7 +251,7 @@ class PromotionControllerTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->user, 'business')
-            ->get("http://{$this->appDomain}/promotions?search=Awal&status=draft&discount_type=percentage&sort=name&direction=asc");
+            ->get("http://{$this->appDomain}/promotions?search=Awal&status=inactive&discount_type=percentage&sort=name&direction=asc");
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
@@ -300,7 +300,7 @@ class PromotionControllerTest extends TestCase
             'business_id' => $this->business->id,
             'name' => 'Promo Spesial Menu',
             'promo_code' => 'SPESIAL50',
-            'status' => PromotionStatus::Draft->value,
+            'status' => PromotionStatus::Active->value,
         ]);
 
         $promo = Promotion::where('name', 'Promo Spesial Menu')->first();
@@ -510,7 +510,7 @@ class PromotionControllerTest extends TestCase
             ->delete("http://{$this->appDomain}/promotions/{$promo->id}");
 
         $response->assertStatus(302);
-        $response->assertSessionHas(FlashDataVariable::FAILED->value, 'Hanya promo berstatus Draf yang dapat dihapus.');
+        $response->assertSessionHas(FlashDataVariable::FAILED->value, 'Hanya promo berstatus Nonaktif atau Draf yang dapat dihapus.');
 
         $this->assertDatabaseHas('promotions', [
             'id' => $promo->id,

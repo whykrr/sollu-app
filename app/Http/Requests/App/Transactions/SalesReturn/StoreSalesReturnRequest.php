@@ -20,6 +20,7 @@ class StoreSalesReturnRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'transaction_id' => ['required', 'uuid'],
             'return_date' => ['nullable', 'date'],
             'refund_method' => ['required', Rule::in(SalesReturnRefundMethod::values())],

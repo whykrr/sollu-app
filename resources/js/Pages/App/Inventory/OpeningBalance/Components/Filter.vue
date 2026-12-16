@@ -41,15 +41,23 @@
         </template>
 
         <template #create>
-            <button
-                v-if="can($enums.PermissionEnum.INVENTORY_OPENING_BALANCE_CREATE)"
-                type="button"
-                class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                @click="$emit('create')"
-            >
-                <FontAwesomeIcon :icon="faPlus" class="text-xs" />
-                <span>Dokumen Baru</span>
-            </button>
+            <div class="flex items-center gap-1.5">
+                <ModuleDraftsButton
+                    v-if="can($enums.PermissionEnum.INVENTORY_OPENING_BALANCE_CREATE)"
+                    document-type="opening_balance"
+                    label="Saldo Awal Stok"
+                    :on-resume="draft => $emit('resume-draft', draft)"
+                />
+                <button
+                    v-if="can($enums.PermissionEnum.INVENTORY_OPENING_BALANCE_CREATE)"
+                    type="button"
+                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    @click="$emit('create')"
+                >
+                    <FontAwesomeIcon :icon="faPlus" class="text-xs" />
+                    <span>Dokumen Baru</span>
+                </button>
+            </div>
         </template>
     </ActionBar>
 </template>
@@ -66,6 +74,7 @@ import ActionBar from '@/Components/UI/ActionBar/ActionBar.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
 import ActionsDropdown from '@/Components/UI/ActionsDropdown.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 
 const props = defineProps({
     filters: {
@@ -78,7 +87,7 @@ const props = defineProps({
     },
 })
 
-const emit = defineEmits(['create', 'import', 'manage-lock'])
+const emit = defineEmits(['create', 'import', 'manage-lock', 'resume-draft'])
 
 const { selectedOutlet, can } = useAuth()
 const { getOptions, enums } = useEnum()
@@ -91,7 +100,7 @@ const outletOptions = computed(() =>
 )
 
 const modeOptions = computed(() => getOptions('OpeningBalanceMode'))
-const statusOptions = computed(() => getOptions('OpeningBalanceStatus'))
+const statusOptions = computed(() => getOptions('OpeningBalanceStatus').filter(opt => opt.value !== 'draft'))
 
 const toolItems = computed(() => {
     const items = []

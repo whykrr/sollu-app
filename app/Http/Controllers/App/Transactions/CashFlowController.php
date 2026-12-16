@@ -11,8 +11,10 @@ use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Enums\AuditModuleEnum;
 use App\Enums\CashFlowStatusEnum;
 use App\Enums\DatePresetEnum;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\ShiftStatus;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Transactions\CashFlows\GetCashTransactionRequest;
 use App\Http\Requests\App\Transactions\CashFlows\RejectCashTransactionRequest;
@@ -44,6 +46,8 @@ use Inertia\Response as InertiaResponse;
 
 class CashFlowController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     public function __construct(
         private readonly ShiftCashFlowBridgeService $bridgeService,
         private readonly CashCategoryService $categoryService,
@@ -224,12 +228,18 @@ class CashFlowController extends Controller
 
     public function store(StoreCashTransactionRequest $request): JsonResponse|RedirectResponse
     {
+        $data = $request->validated();
+        if (($data['action'] ?? 'post') === 'draft') {
+            $data['action'] = 'post';
+        }
+
         $cashTx = $this->createService->execute(
-            $request->validated(),
+            $data,
             $request->user(),
             $request->file('attachment'),
             loadRelations: $request->wantsJson(),
         );
+        $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::CashFlow);
 
         $message = match ($cashTx->status) {
             CashFlowStatusEnum::Draft => 'Draf transaksi kas berhasil disimpan.',

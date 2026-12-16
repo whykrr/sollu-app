@@ -20,6 +20,7 @@ class StoreCashTransactionRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'outlet_id' => ['required', 'uuid'],
             'cash_category_id' => ['required', 'uuid'],
             'payment_method_id' => ['nullable', 'uuid'],

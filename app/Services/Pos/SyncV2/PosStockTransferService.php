@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Pos\SyncV2;
 
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\StockTransferMode;
@@ -17,6 +18,7 @@ use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Models\OutletSetting;
 use App\Models\User;
+use App\Services\App\Draft\DocumentDraftService;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockFreezeService;
 use App\Services\App\Inventory\StockTransferService;
@@ -72,8 +74,11 @@ class PosStockTransferService
             'date_to' => $filters['date_to'] ?? null,
         ];
 
+        $excludeDrafts = filter_var($filters['exclude_drafts'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
         $paginator = StockTransfer::query()
             ->where('stock_transfers.business_id', $outlet->business_id)
+            ->when($excludeDrafts, fn ($q) => $q->where('stock_transfers.status', '!=', StockTransferStatus::Draft->value))
             ->select([
                 'stock_transfers.id',
                 'stock_transfers.business_id',
@@ -367,6 +372,14 @@ class PosStockTransferService
             $transfer = $this->transferService->createTransfer($payload, $actor);
         } catch (\InvalidArgumentException|\DomainException $e) {
             throw ValidationException::withMessages(['items' => $e->getMessage()]);
+        }
+
+        if ($payload['submit_action'] !== 'draft' && ! $payload['is_draft'] && ! empty($data['draft_id'])) {
+            app(DocumentDraftService::class)->consumeOnPublish(
+                (string) $data['draft_id'],
+                $actor,
+                DraftDocumentTypeEnum::StockTransfer,
+            );
         }
 
         $canViewHpp = $business?->canUserViewTransferHpp($actor) ?? false;

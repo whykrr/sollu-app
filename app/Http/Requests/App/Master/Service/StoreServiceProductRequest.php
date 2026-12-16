@@ -33,6 +33,7 @@ class StoreServiceProductRequest extends BaseInertiaFormRequest
         $businessId = auth()->user()?->business_id ?? '';
 
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'name' => ['required', 'string', 'max:255'],
             'code' => [
                 'nullable',

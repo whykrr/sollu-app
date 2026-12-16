@@ -19,6 +19,7 @@ class StoreStockConsumptionRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         return [
+            'draft_id' => ['nullable', 'uuid'],
             'outlet_id' => ['required', 'uuid'],
             'consumption_date' => ['nullable', 'date'],
             'category' => ['required', Rule::in(StockConsumptionCategory::values())],

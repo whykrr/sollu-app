@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Pos\SyncV2;
 
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\StockConversionAllocationMethod;
@@ -24,6 +25,7 @@ use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Models\OutletSetting;
 use App\Models\User;
+use App\Services\App\Draft\DocumentDraftService;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockConversionService;
 use App\Services\App\Inventory\StockConversionTemplateService;
@@ -83,8 +85,11 @@ class PosStockConversionService
             'date_to' => $filters['date_to'] ?? null,
         ];
 
+        $excludeDrafts = filter_var($filters['exclude_drafts'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
         $paginator = StockConversion::query()
             ->where('stock_conversions.business_id', $outlet->business_id)
+            ->when($excludeDrafts, fn ($q) => $q->where('stock_conversions.status', '!=', StockConversionStatus::Draft->value))
             ->select([
                 'stock_conversions.id',
                 'stock_conversions.business_id',
@@ -485,6 +490,14 @@ class PosStockConversionService
             $conversion = $this->conversionService->create($payload, $actor, $explicitId, $occurredAt);
         } catch (\InvalidArgumentException|\DomainException $e) {
             throw ValidationException::withMessages(['items' => $e->getMessage()]);
+        }
+
+        if (! $payload['is_draft'] && ! empty($data['draft_id'])) {
+            app(DocumentDraftService::class)->consumeOnPublish(
+                (string) $data['draft_id'],
+                $actor,
+                DraftDocumentTypeEnum::StockConversion,
+            );
         }
 
         $canViewHpp = $business?->canUserViewConversionHpp($actor) ?? false;

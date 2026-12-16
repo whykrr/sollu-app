@@ -258,6 +258,14 @@ enum PermissionEnum: string
     case SETTING_PRINTER = 'setting.printer';
     case SETTING_AUDIT = 'setting.audit';
 
+    /*
+    |--------------------------------------------------------------------------
+    | Document Draft Center (Pusat Draf)
+    |--------------------------------------------------------------------------
+    */
+
+    case DRAFTS_MANAGE_ALL = 'drafts.manage_all';
+
     public function label(): string
     {
         return match ($this) {
@@ -457,6 +465,9 @@ enum PermissionEnum: string
             self::SETTING_DEVICE => 'Akses Pengaturan Device',
             self::SETTING_PRINTER => 'Akses Pengaturan Printer',
             self::SETTING_AUDIT => 'Akses Melihat Log Aktivitas',
+
+            // Document Draft Center
+            self::DRAFTS_MANAGE_ALL => 'Akses Kelola Draf Tim (Reassign & Hapus)',
         };
     }
 
@@ -612,6 +623,8 @@ enum PermissionEnum: string
             self::ROLE_CREATE,
             self::ROLE_UPDATE,
             self::ROLE_DELETE => 'employees_and_roles',
+
+            self::DRAFTS_MANAGE_ALL => 'drafts',
         };
     }
 
@@ -625,6 +638,7 @@ enum PermissionEnum: string
             'reports_and_analytics' => 'Laporan & Analitik',
             'settings_and_business' => 'Pengaturan & Bisnis',
             'employees_and_roles' => 'Pegawai & Hak Akses',
+            'drafts' => 'Pusat Draf',
             default => 'Lainnya',
         };
     }
@@ -658,6 +672,7 @@ enum PermissionEnum: string
             'reports_and_analytics',
             'settings_and_business',
             'employees_and_roles',
+            'drafts',
         ];
 
         $groups = [];

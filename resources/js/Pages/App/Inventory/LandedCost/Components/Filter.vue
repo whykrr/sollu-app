@@ -41,15 +41,23 @@
         </template>
 
         <template #create>
-            <button
-                v-if="can($enums.PermissionEnum.PURCHASE_LANDED_COST_CREATE)"
-                type="button"
-                class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                @click="$emit('create')"
-            >
-                <FontAwesomeIcon :icon="faPlus" class="text-xs" />
-                <span>Tambah Biaya</span>
-            </button>
+            <div class="flex items-center gap-1.5">
+                <ModuleDraftsButton
+                    v-if="can($enums.PermissionEnum.PURCHASE_LANDED_COST_CREATE)"
+                    document-type="landed_cost"
+                    label="Landed Cost"
+                    :on-resume="draft => $emit('resume-draft', draft)"
+                />
+                <button
+                    v-if="can($enums.PermissionEnum.PURCHASE_LANDED_COST_CREATE)"
+                    type="button"
+                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    @click="$emit('create')"
+                >
+                    <FontAwesomeIcon :icon="faPlus" class="text-xs" />
+                    <span>Tambah Biaya</span>
+                </button>
+            </div>
         </template>
     </ActionBar>
 </template>
@@ -66,12 +74,13 @@ import ActionBar from '@/Components/UI/ActionBar/ActionBar.vue'
 import FilterPresetDate from '@/Components/UI/Filter/FilterPresetDate.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 
 const props = defineProps({
     filters: { type: Object, default: () => ({}) },
     outlets: { type: Array, default: () => [] },
 })
-defineEmits(['create'])
+defineEmits(['create', 'resume-draft'])
 
 const { selectedOutlet, can } = useAuth()
 const { getOptions } = useEnum()
@@ -80,7 +89,7 @@ const outletOptions = computed(() =>
     (props.outlets || []).map(o => ({ value: String(o.id), label: o.name }))
 )
 const methodOptions = computed(() => getOptions('LandedCostAllocationMethod'))
-const statusOptions = computed(() => getOptions('LandedCostStatus'))
+const statusOptions = computed(() => getOptions('LandedCostStatus').filter(opt => opt.value !== 'draft'))
 
 const filterForm = reactive({
     preset: props.filters?.preset || 'this_month',

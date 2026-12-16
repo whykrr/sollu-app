@@ -52,15 +52,23 @@
         </template>
 
         <template #create>
-            <button
-                v-if="can($enums.PermissionEnum.INVENTORY_ADJUST_CREATE)"
-                type="button"
-                class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                @click="$emit('create')"
-            >
-                <FontAwesomeIcon :icon="faPlus" class="text-xs" />
-                <span>Penyesuaian Baru</span>
-            </button>
+            <div class="flex items-center gap-1.5">
+                <ModuleDraftsButton
+                    v-if="can($enums.PermissionEnum.INVENTORY_ADJUST_CREATE)"
+                    document-type="stock_adjustment"
+                    label="Penyesuaian Stok"
+                    :on-resume="draft => $emit('resume-draft', draft)"
+                />
+                <button
+                    v-if="can($enums.PermissionEnum.INVENTORY_ADJUST_CREATE)"
+                    type="button"
+                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    @click="$emit('create')"
+                >
+                    <FontAwesomeIcon :icon="faPlus" class="text-xs" />
+                    <span>Penyesuaian Baru</span>
+                </button>
+            </div>
         </template>
     </ActionBar>
 </template>
@@ -78,6 +86,7 @@ import FilterPresetDate from '@/Components/UI/Filter/FilterPresetDate.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
 import ActionsDropdown from '@/Components/UI/ActionsDropdown.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 
 const props = defineProps({
     filters: {
@@ -86,7 +95,7 @@ const props = defineProps({
     },
 })
 
-const emit = defineEmits(['create', 'freeze'])
+const emit = defineEmits(['create', 'freeze', 'resume-draft'])
 
 const { outlets: userOutlets, selectedOutlet, can } = useAuth()
 const { getOptions, enums } = useEnum()
@@ -98,7 +107,7 @@ const outletOptions = computed(() =>
     }))
 )
 
-const statusOptions = computed(() => getOptions('AdjustmentStatus'))
+const statusOptions = computed(() => getOptions('AdjustmentStatus').filter(opt => opt.value !== 'draft'))
 const impactOptions = [
     { value: 'operating_pnl', label: 'Operasional (P&L)' },
     { value: 'opening_equity', label: 'Non-P&L (Migrasi)' },

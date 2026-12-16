@@ -46,6 +46,7 @@ class StoreProductRequest extends BaseInertiaFormRequest
     public function rules(): array
     {
         $rules = [
+            'draft_id' => 'nullable|uuid',
             'name' => 'required|string|max:255',
             'code' => 'nullable|string|max:255',
             'barcode' => 'nullable|string|max:255|different:code',

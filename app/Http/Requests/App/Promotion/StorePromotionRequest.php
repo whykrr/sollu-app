@@ -84,6 +84,8 @@ class StorePromotionRequest extends BaseInertiaFormRequest
         $businessId = $this->user()?->business_id;
 
         return [
+            'draft_id' => ['nullable', 'uuid'],
+            'status' => ['nullable', 'string', Rule::in(['active', 'inactive'])],
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
             'application_mode' => ['required', Rule::enum(PromotionApplicationMode::class)],

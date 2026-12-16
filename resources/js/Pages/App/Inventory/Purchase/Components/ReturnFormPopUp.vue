@@ -1,4 +1,5 @@
 <template>
+    <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
     <form class="space-y-3" @submit.prevent="submit">
         <!-- Informasi Dokumen Pembelian Asal -->
         <div
@@ -270,26 +271,26 @@
         </div>
     </form>
 
-    <Teleport v-if="isMounted" to="#popUpFooter">
-        <button
-            type="button"
-            class="btn btn-flat cursor-pointer"
-            :disabled="form.processing"
-            @click="handleCancel"
-        >
-            Batal
-        </button>
-        <button
-            type="button"
-            class="btn btn-danger cursor-pointer"
-            title="Konfirmasi dan kirim retur barang ke pemasok"
-            aria-label="Retur"
-            :disabled="form.processing || form.items.length === 0 || !form.reason"
-            @click="submit"
-        >
-            Retur
-        </button>
-    </Teleport>
+    <DraftFormFooter
+        :processing="form.processing"
+        :saving-draft="savingDraft"
+        :show-draft-button="canUseDraft"
+        @cancel="handleCancel"
+        @save-draft="saveDraft()"
+    >
+        <template #primary>
+            <button
+                type="button"
+                class="btn btn-danger cursor-pointer"
+                title="Konfirmasi dan kirim retur barang ke pemasok"
+                aria-label="Retur"
+                :disabled="form.processing || form.items.length === 0 || !form.reason"
+                @click="submit"
+            >
+                Retur
+            </button>
+        </template>
+    </DraftFormFooter>
 </template>
 
 <script setup>
@@ -300,7 +301,10 @@ import { faTrash } from '@fortawesome/free-solid-svg-icons'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
+import { useDocumentDraft } from '@/Composable/useDocumentDraft'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
+import DraftBanner from '@/Components/UI/DraftBanner.vue'
+import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 import TextField from '@/Components/Form/TextField.vue'
 import NumberField from '@/Components/Form/NumberField.vue'
 import DropdownField from '@/Components/Form/DropdownField.vue'
@@ -319,11 +323,13 @@ const props = defineProps({
         type: Object,
         default: null,
     },
+    initialDraft: {
+        type: Object,
+        default: null,
+    },
 })
 
-const isMounted = ref(false)
 onMounted(() => {
-    isMounted.value = true
     populateForm()
 })
 
@@ -343,7 +349,45 @@ const form = useForm({
     items: [],
 })
 
-const { handleCancel, forceClose } = useFormDirtyGuard({ form })
+const {
+    draftMeta,
+    staleWarnings,
+    savingDraft,
+    canUseDraft,
+    saveDraft,
+    draftSaverFn,
+    applyDraftId,
+    onPublished,
+} = useDocumentDraft({
+    documentType: 'purchase_return',
+    isEdit: false,
+    initialDraft: props.initialDraft,
+    getOutletId: () => form.outlet_id || null,
+    getPayload: () => ({
+        purchase_order_id: form.purchase_order_id || null,
+        goods_receipt_id: props.selectedReceipt?.id || props.initialDraft?.payload?.goods_receipt_id || null,
+        po_number: props.purchase?.po_number || props.initialDraft?.payload?.po_number || null,
+        supplier_id: form.supplier_id || null,
+        supplier_name: props.purchase?.supplier?.name || props.initialDraft?.payload?.supplier_name || null,
+        outlet_id: form.outlet_id || null,
+        return_date: form.return_date || '',
+        reason: form.reason || '',
+        items: form.items.map(i => ({
+            goods_receipt_item_id: i.goods_receipt_item_id,
+            inventory_item_id: i.inventory_item_id,
+            return_purchase_qty: Number(i.return_purchase_qty || 0),
+        })),
+    }),
+    getSummaryMeta: () => ({
+        purchase_order_id: form.purchase_order_id || null,
+        goods_receipt_id: props.selectedReceipt?.id || props.initialDraft?.payload?.goods_receipt_id || null,
+        po_number: props.purchase?.po_number || props.initialDraft?.payload?.po_number || null,
+        supplier_name: props.purchase?.supplier?.name || props.initialDraft?.payload?.supplier_name || null,
+        item_count: form.items.length,
+    }),
+})
+
+const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
 const { tableBodyRef, activeRowContext, rowNavClass } = useTableKeyboardNav({
     getRowContext: idx => {
@@ -460,6 +504,34 @@ const populateForm = () => {
         }
 
         form.items = returnableItems
+
+        if (props.initialDraft?.payload) {
+            const p = props.initialDraft.payload
+            if (p.return_date) form.return_date = p.return_date
+            if (p.reason !== undefined) form.reason = p.reason || ''
+            if (Array.isArray(p.items) && p.items.length > 0 && form.items.length > 0) {
+                p.items.forEach(saved => {
+                    const match = form.items.find(
+                        r =>
+                            String(r.goods_receipt_item_id) ===
+                            String(saved.goods_receipt_item_id)
+                    )
+                    if (match && saved.return_purchase_qty !== undefined) {
+                        match.return_purchase_qty = Math.min(
+                            Number(saved.return_purchase_qty),
+                            Number(match.max_returnable_qty ?? saved.return_purchase_qty)
+                        )
+                    }
+                })
+            }
+        }
+
+        form.defaults()
+    } else if (props.initialDraft?.payload) {
+        const p = props.initialDraft.payload
+        if (p.outlet_id) form.outlet_id = p.outlet_id
+        if (p.return_date) form.return_date = p.return_date
+        if (p.reason !== undefined) form.reason = p.reason || ''
         form.defaults()
     }
 }
@@ -473,10 +545,18 @@ watch(
 )
 
 const submit = () => {
-    form.post(route('inventory.purchases.returns.store'), {
-        preserveScroll: true,
-        preserveState: true,
-        onSuccess: () => forceClose(),
-    })
+    form.transform(data => applyDraftId({ ...data })).post(
+        route('inventory.purchases.returns.store'),
+        {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: page => {
+                if (!page.props.app?.flash?.failed) {
+                    onPublished()
+                    forceClose()
+                }
+            },
+        }
+    )
 }
 </script>

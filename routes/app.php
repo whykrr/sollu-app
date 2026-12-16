@@ -105,6 +105,7 @@ Route::middleware('auth:business')->group(function () {
         require __DIR__.'/app/customers.php';
         require __DIR__.'/app/promotions.php';
         require __DIR__.'/app/reports.php';
+        require __DIR__.'/app/drafts.php';
     });
 });
 

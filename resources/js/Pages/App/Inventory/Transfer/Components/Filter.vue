@@ -59,15 +59,23 @@
         </template>
 
         <template #create>
-            <button
-                v-if="can('inventory.transfer.create')"
-                type="button"
-                class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                @click="$emit('create')"
-            >
-                <FontAwesomeIcon :icon="faPlus" class="text-xs" />
-                <span>Mutasi Baru</span>
-            </button>
+            <div class="flex items-center gap-1.5">
+                <ModuleDraftsButton
+                    v-if="can('inventory.transfer.create')"
+                    document-type="stock_transfer"
+                    label="Transfer Stok"
+                    :on-resume="draft => $emit('resume-draft', draft)"
+                />
+                <button
+                    v-if="can('inventory.transfer.create')"
+                    type="button"
+                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    @click="$emit('create')"
+                >
+                    <FontAwesomeIcon :icon="faPlus" class="text-xs" />
+                    <span>Mutasi Baru</span>
+                </button>
+            </div>
         </template>
     </ActionBar>
 </template>
@@ -84,8 +92,9 @@ import ActionBar from '@/Components/UI/ActionBar/ActionBar.vue'
 import FilterPresetDate from '@/Components/UI/Filter/FilterPresetDate.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 
-defineEmits(['create'])
+defineEmits(['create', 'resume-draft'])
 
 const props = defineProps({
     filters: {
@@ -105,7 +114,7 @@ const outletOptions = computed(() =>
 )
 
 const statusOptions = computed(() =>
-    getOptions('StockTransferStatus').filter(opt => opt.value !== 'approved')
+    getOptions('StockTransferStatus').filter(opt => opt.value !== 'approved' && opt.value !== 'draft')
 )
 const modeOptions = computed(() => getOptions('StockTransferMode'))
 

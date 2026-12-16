@@ -8,7 +8,12 @@
         </template>
 
         <template #filter>
-            <Filter :filters="filters" :outlets="outlets" @create="openForm()" />
+            <Filter
+                :filters="filters"
+                :outlets="outlets"
+                @create="openForm()"
+                @resume-draft="openDraftForm"
+            />
         </template>
 
         <Table
@@ -113,6 +118,7 @@ import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 
 const props = defineProps({
     returns: { type: Object, default: () => ({ data: [], links: [] }) },
@@ -189,6 +195,28 @@ const openForm = (item = null, initialTransactionId = null) => {
         },
     })
 }
+
+const openDraftForm = draft => {
+    popUpStore.open({
+        title: 'Lanjutkan Draf Retur Penjualan',
+        subTitle: draft?.title || undefined,
+        size: '2xl',
+        component: SalesReturnFormPopUp,
+        props: {
+            document: null,
+            initialDraft: draft,
+            outlets: props.outlets,
+            paymentMethods: props.paymentMethods,
+            requiresSupervision: props.requiresSupervision,
+            hasCashFlowFeature: props.hasCashFlowFeature,
+        },
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'sales_return',
+    onOpenDraft: openDraftForm,
+})
 
 const openDetail = item => {
     if (!item?.id) return

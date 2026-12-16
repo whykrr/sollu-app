@@ -8,7 +8,11 @@
         </template>
 
         <template #filter>
-            <PromotionFilter :filters="filters" @create="openCreate" />
+            <PromotionFilter
+                :filters="filters"
+                @create="openCreate"
+                @resume-draft="openDraftForm"
+            />
         </template>
 
         <Table
@@ -191,6 +195,7 @@ import PromotionDetail from './Components/PromotionDetail.vue'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification.js'
 import { useEnum } from '@/Composable/useEnum'
+import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 import { formatIDR } from '@/Composable/currency-format'
 import { formatDateID } from '@/Composable/date'
 import axios from 'axios'
@@ -311,6 +316,25 @@ const openCreate = () => {
         },
     })
 }
+
+const openDraftForm = draft => {
+    popUpStore.open({
+        title: 'Lanjutkan Draf Promo',
+        subTitle: draft?.title || undefined,
+        component: PromotionForm,
+        size: 'lg',
+        props: {
+            promotion: null,
+            initialDraft: draft,
+            outlets: props.outlets || [],
+        },
+    })
+}
+
+useModuleDraftResume({
+    documentType: 'promotion',
+    onOpenDraft: openDraftForm,
+})
 
 const openEdit = promo => {
     popUpStore.open({

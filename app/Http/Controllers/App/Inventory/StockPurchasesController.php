@@ -6,9 +6,11 @@ use App\Constants\AuthorizationMessage;
 use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\DatePresetEnum;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\PurchaseOrderStatus;
 use App\Helpers\SelectedOutlet;
+use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\Purchase\DirectPurchaseRequest;
 use App\Http\Requests\App\Inventory\Purchase\GetPurchaseOrderRequest;
@@ -39,6 +41,8 @@ use Illuminate\Validation\ValidationException;
 
 class StockPurchasesController extends Controller
 {
+    use ConsumesDocumentDraft;
+
     /**
      * Display a listing of the purchase orders.
      */
@@ -57,6 +61,7 @@ class StockPurchasesController extends Controller
         $filters['preset'] = $dateRange['preset'];
 
         $purchases = PurchaseOrder::currentBusiness()
+            ->where('status', '!=', PurchaseOrderStatus::Draft->value)
             ->with(['supplier:id,name', 'outlet:id,name'])
             ->filters($filters)
             ->sortable($request->validated('sort', 'created_at'), $request->validated('direction', 'desc'))
@@ -259,8 +264,8 @@ class StockPurchasesController extends Controller
     public function store(StorePurchaseOrderRequest $request, PurchaseOrderService $service)
     {
         $validated = $request->validated();
-        $submitAction = $validated['submit_action'] ?? 'draft';
-        $po = $service->createPO($validated, Auth::user(), $submitAction);
+        $po = $service->createPO($validated, Auth::user(), 'submit');
+        $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::PurchaseOrder);
 
         $message = match ($po->status) {
             PurchaseOrderStatus::PendingApproval => 'Purchase Order berhasil diajukan dan menunggu persetujuan supervisor.',
@@ -280,6 +285,7 @@ class StockPurchasesController extends Controller
     public function directStore(DirectPurchaseRequest $request, PurchaseOrderService $service)
     {
         $service->directPurchase($request->validated(), Auth::user());
+        $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::PurchaseOrder);
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,
@@ -520,6 +526,7 @@ class StockPurchasesController extends Controller
     public function returnStore(StorePurchaseReturnRequest $request, PurchaseReturnService $service)
     {
         $service->createReturn($request->validated(), Auth::user());
+        $this->consumeDraftIfPresent($request, DraftDocumentTypeEnum::PurchaseReturn);
 
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,
