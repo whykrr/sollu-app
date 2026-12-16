@@ -1,14 +1,5 @@
 <template>
-    <div v-if="loading" class="flex justify-center items-center h-48">
-        <div class="animate-pulse flex flex-col items-center gap-2">
-            <div
-                class="w-8 h-8 border-4 border-main border-t-transparent rounded-full animate-spin"
-            ></div>
-            <span class="text-sm text-neutral-500">Memuat detail merchant...</span>
-        </div>
-    </div>
-
-    <div v-else-if="business" class="space-y-3">
+    <div v-if="business" class="space-y-3">
         <!-- Header Info Bisnis -->
         <div
             class="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-neutral-50 p-3 rounded-xl border border-neutral-200/70 gap-3"
@@ -439,24 +430,26 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import Table from '@/Components/Tables/Table.vue'
 import { formatIDR } from '@/Composable/currency-format'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faBuilding, faRightToBracket } from '@fortawesome/free-solid-svg-icons'
 import { usePopUpStore } from '@/store/popup'
-import axios from 'axios'
 
 const props = defineProps({
     businessId: {
         type: String,
         required: true,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const popUpStore = usePopUpStore()
-const business = ref(null)
-const loading = ref(true)
+const business = computed(() => props.initialData)
 const activeTab = ref('overview')
 const showAllFeatures = ref(false)
 const isMounted = ref(false)
@@ -487,16 +480,8 @@ const formatDate = val => {
           })
 }
 
-onMounted(async () => {
+onMounted(() => {
     isMounted.value = true
-    try {
-        const response = await axios.get(route('cockpit.merchants.show', props.businessId))
-        business.value = response.data
-    } catch (error) {
-        console.error('Failed to load business details:', error)
-    } finally {
-        loading.value = false
-    }
 })
 
 const close = () => {

@@ -154,7 +154,6 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
 import { router } from '@inertiajs/vue3'
 import axios from 'axios'
 import {
@@ -250,43 +249,54 @@ const formatCurrency = value => {
     }).format(value || 0)
 }
 
-const isLoadingData = ref(false)
+const hasFullPurchaseDetail = item => Boolean(item && Array.isArray(item.items))
 
-const fetchPurchaseDetails = async id => {
-    isLoadingData.value = true
-    try {
-        const response = await axios.get(route('inventory.purchases.show', id))
-        return response.data
-    } catch (error) {
-        console.error(error)
-        modalStore.addNotification({
-            type: 'error',
-            title: 'Gagal',
-            message: 'Gagal mengambil detail pembelian.',
-        })
-        return null
-    } finally {
-        isLoadingData.value = false
-    }
+const loadPurchaseDetail = async (id, signal) => {
+    const response = await axios.get(route('inventory.purchases.show', id), { signal })
+    return response.data?.data ?? response.data
 }
 
-const openForm = async (mode = 'po', item = null) => {
-    let data = null
-    if (item) {
-        data = await fetchPurchaseDetails(item.id)
-        if (!data) return
+const openForm = (mode = 'po', item = null) => {
+    if (item?.id) {
+        const hasFullData = hasFullPurchaseDetail(item)
+        popUpStore.open({
+            title: 'Edit Pembelian',
+            subTitle: item.po_number ? `#${item.po_number}` : undefined,
+            size: '2xl',
+            component: Form,
+            requestKey: `purchase:edit:${item.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Data Pembelian',
+            props: {
+                purchase: hasFullData ? item : null,
+                suppliers: props.suppliers,
+                uoms: props.uoms,
+                initialMode: mode,
+                supervisionEnabled: props.supervisionEnabled,
+                canViewCost: props.canViewCost,
+            },
+            loader: hasFullData
+                ? undefined
+                : async ({ signal }) => {
+                      const data = await loadPurchaseDetail(item.id, signal)
+                      return {
+                          props: { purchase: data },
+                          subTitle: data?.po_number ? `#${data.po_number}` : undefined,
+                      }
+                  },
+        })
+        return
     }
+
     popUpStore.open({
-        title: item
-            ? 'Edit Pembelian'
-            : mode === 'direct'
-              ? 'Pembelian Langsung (Direct Purchase)'
-              : 'Pesanan Pembelian Baru (PO)',
-        subTitle: item ? '#' + item.po_number : undefined,
+        title:
+            mode === 'direct'
+                ? 'Pembelian Langsung (Direct Purchase)'
+                : 'Pesanan Pembelian Baru (PO)',
         size: '2xl',
         component: Form,
         props: {
-            purchase: data,
+            purchase: null,
             suppliers: props.suppliers,
             uoms: props.uoms,
             initialMode: mode,
@@ -296,45 +306,78 @@ const openForm = async (mode = 'po', item = null) => {
     })
 }
 
-const openReceive = async item => {
-    const data = await fetchPurchaseDetails(item.id)
-    if (!data) return
+const openReceive = item => {
+    if (!item?.id) return
+    const hasFullData = hasFullPurchaseDetail(item)
     popUpStore.open({
         title: 'Penerimaan Barang',
-        subTitle: '#' + data.po_number,
+        subTitle: item.po_number ? `#${item.po_number}` : undefined,
         size: '2xl',
         component: Receive,
-        props: { purchase: data },
+        requestKey: `purchase:receive:${item.id}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Pembelian',
+        props: {
+            purchase: hasFullData ? item : null,
+        },
+        loader: hasFullData
+            ? undefined
+            : async ({ signal }) => {
+                  const data = await loadPurchaseDetail(item.id, signal)
+                  return {
+                      props: { purchase: data },
+                      subTitle: data?.po_number ? `#${data.po_number}` : undefined,
+                  }
+              },
     })
 }
 
-const openReturn = async (item, selectedReceipt = null) => {
-    const data = await fetchPurchaseDetails(item.id)
-    if (!data) return
+const openReturn = (item, selectedReceipt = null) => {
+    if (!item?.id) return
+    const hasFullData = hasFullPurchaseDetail(item)
+    const buildSubTitle = po => {
+        if (!po?.po_number) return undefined
+        if (selectedReceipt) {
+            return `#${po.po_number} (${selectedReceipt.delivery_order_number || selectedReceipt.receipt_number})`
+        }
+        return `#${po.po_number}`
+    }
+
     popUpStore.open({
         title: 'Retur Pembelian ke Pemasok',
-        subTitle: selectedReceipt
-            ? `#${data.po_number} (${selectedReceipt.delivery_order_number || selectedReceipt.receipt_number})`
-            : '#' + data.po_number,
+        subTitle: buildSubTitle(item),
         size: '2xl',
         component: ReturnFormPopUp,
+        requestKey: `purchase:return:${item.id}:${selectedReceipt?.id || 'all'}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Pembelian',
         props: {
-            purchase: data,
-            selectedReceipt: selectedReceipt,
+            purchase: hasFullData ? item : null,
+            selectedReceipt,
         },
+        loader: hasFullData
+            ? undefined
+            : async ({ signal }) => {
+                  const data = await loadPurchaseDetail(item.id, signal)
+                  return {
+                      props: { purchase: data },
+                      subTitle: buildSubTitle(data),
+                  }
+              },
     })
 }
 
-const openDetail = async item => {
-    const data = await fetchPurchaseDetails(item.id)
-    if (!data) return
+const openDetail = item => {
+    if (!item?.id) return
     popUpStore.open({
         title: 'Detail Pembelian',
-        subTitle: '#' + data.po_number,
+        subTitle: item.po_number ? `#${item.po_number}` : undefined,
         size: 'xl',
         component: Detail,
+        requestKey: `purchase:detail:${item.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Pembelian',
         props: {
-            purchase: data,
             supervisionEnabled: props.supervisionEnabled,
             receiveSodEnabled: props.receiveSodEnabled,
         },
@@ -342,6 +385,13 @@ const openDetail = async item => {
             'open-receive': po => openReceive(po),
             'open-return': (po, receipt) => openReturn(po, receipt),
             'edit-purchase': po => openForm('po', po),
+        },
+        loader: async ({ signal }) => {
+            const data = await loadPurchaseDetail(item.id, signal)
+            return {
+                props: { purchase: data },
+                subTitle: data?.po_number ? `#${data.po_number}` : undefined,
+            }
         },
     })
 }

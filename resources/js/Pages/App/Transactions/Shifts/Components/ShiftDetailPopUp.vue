@@ -248,22 +248,12 @@
             </div>
         </Teleport>
     </div>
-
-    <!-- Loading Skeleton -->
-    <div v-else class="flex justify-center items-center h-64">
-        <div class="animate-pulse flex flex-col items-center">
-            <div class="h-8 w-8 bg-slate-200 rounded-full mb-4"></div>
-            <div class="h-4 w-32 bg-slate-200 rounded"></div>
-        </div>
-    </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import axios from 'axios'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { usePopUpStore } from '@/store/popup'
-import { useModalStore } from '@/store/notification'
 import { formatDateTimeSimple } from '@/Composable/date'
 import { formatIDR as formatCurrency } from '@/Composable/currency-format'
 import { useEnum } from '@/Composable/useEnum'
@@ -274,10 +264,13 @@ const props = defineProps({
         type: String,
         required: true,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const popUpStore = usePopUpStore()
-const modalStore = useModalStore()
 
 const openForceClose = () => {
     if (!shift.value) return
@@ -294,23 +287,7 @@ const openForceClose = () => {
 const { enums } = useEnum()
 
 const isMounted = ref(false)
-const shift = ref(null)
-
-const fetchDetail = async () => {
-    try {
-        const response = await axios.get(route('transactions.shifts.show', props.shiftId), {
-            headers: { Accept: 'application/json' },
-        })
-        shift.value = response.data.data || response.data.shift || response.data
-    } catch (_error) {
-        modalStore.open({
-            type: 'error',
-            title: 'Gagal Memuat',
-            message: 'Terjadi kesalahan saat memuat rincian shift.',
-        })
-        popUpStore.close()
-    }
-}
+const shift = computed(() => props.initialData)
 
 const totalCashIn = computed(() => {
     const logs = shift.value?.cash_logs || shift.value?.cashLogs || []
@@ -340,6 +317,5 @@ const discrepancyClass = computed(() => {
 
 onMounted(() => {
     isMounted.value = true
-    fetchDetail()
 })
 </script>

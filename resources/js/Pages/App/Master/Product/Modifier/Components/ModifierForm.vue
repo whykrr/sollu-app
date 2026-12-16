@@ -47,15 +47,7 @@
             </div>
 
             <div
-                v-if="isLoadingOptions"
-                class="py-8 flex flex-col items-center justify-center gap-2 text-neutral-400"
-            >
-                <FontAwesomeIcon :icon="faSpinner" class="animate-spin text-2xl text-main" />
-                <span class="text-xs">Memuat opsi modifier...</span>
-            </div>
-
-            <div
-                v-else-if="form.options.length === 0"
+                v-if="form.options.length === 0"
                 class="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50 mb-4"
             >
                 Belum ada opsi modifier ditambahkan.
@@ -142,7 +134,7 @@
                 </button>
                 <button
                     type="button"
-                    :disabled="form.processing || isLoadingOptions || !form.isDirty"
+                    :disabled="form.processing || !form.isDirty"
                     class="btn btn-main cursor-pointer"
                     @click="submit"
                 >
@@ -156,9 +148,8 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useForm } from '@inertiajs/vue3'
-import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faSpinner, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons'
+import { faPlus, faTrash } from '@fortawesome/free-solid-svg-icons'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 
 import TextField from '@/Components/Form/TextField.vue'
@@ -171,7 +162,6 @@ const props = defineProps({
 })
 
 const isMounted = ref(false)
-const isLoadingOptions = ref(false)
 
 const isEdit = ref(false)
 const editingId = ref(null)
@@ -186,7 +176,7 @@ const form = useForm({
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 
-onMounted(async () => {
+onMounted(() => {
     isMounted.value = true
     if (props.modifier) {
         isEdit.value = true
@@ -202,23 +192,6 @@ onMounted(async () => {
                 additional_price: o.additional_price,
                 is_default: o.is_default ? 1 : 0,
             }))
-        } else {
-            isLoadingOptions.value = true
-            try {
-                const response = await axios.get(route('master.modifiers.show', props.modifier.id))
-                const loadedOptions = response.data?.options || []
-                if (loadedOptions.length > 0) {
-                    form.options = loadedOptions.map(o => ({
-                        name: o.name,
-                        additional_price: o.additional_price,
-                        is_default: o.is_default ? 1 : 0,
-                    }))
-                }
-            } catch (error) {
-                console.error('Gagal memuat opsi modifier:', error)
-            } finally {
-                isLoadingOptions.value = false
-            }
         }
     }
     form.defaults()

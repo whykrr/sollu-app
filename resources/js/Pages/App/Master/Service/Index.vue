@@ -118,12 +118,13 @@ import ServiceFilter from './Components/ServiceFilter.vue'
 import ServiceCard from './Components/ServiceCard.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import { usePopUpStore } from '@/store/popup'
-import CreateEditWrapper from './CreateEditWrapper.vue'
+import CreateEdit from './CreateEdit.vue'
 import ImportCsvModal from '@/Components/Modals/ImportCsvModal.vue'
 import { useModalStore } from '@/store/notification.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useProductTransferLock } from '@/Composable/useProductTransferLock'
 import { useMasterFormOptionsCache } from '@/Composable/useMasterFormOptionsCache'
+import axios from 'axios'
 
 const VIEW_MODE_KEY = 'sollu_service_view_mode'
 
@@ -277,26 +278,38 @@ watch(
     }
 )
 
-const fetchServiceFormOptions = signal =>
-    loadFormOptions(route('master.services.formOptions'), { signal })
+const fetchServiceFormOptions = () => loadFormOptions(route('master.services.formOptions'))
+
+const mapFormOptionProps = data => ({
+    categories: data?.categories || [],
+    outlets: data?.outlets || [],
+})
 
 const openCreate = (targetStepId = 'basic') => {
     syncCategories(props.categories)
+    const needsOptions = !isFormOptionsLoaded.value
+
     popUpStore.open({
         title: 'Tambah Layanan',
         size: 'xl',
-        component: CreateEditWrapper,
+        component: CreateEdit,
+        requestKey: 'service:create',
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Layanan',
         props: {
             editMode: false,
             targetStepId: typeof targetStepId === 'string' ? targetStepId : 'basic',
-            categories: cachedFormOptions.value.categories || [],
-            outlets: cachedFormOptions.value.outlets || [],
-            optionsLoaded: isFormOptionsLoaded.value,
-            loadOptions: fetchServiceFormOptions,
+            ...mapFormOptionProps(cachedFormOptions.value),
         },
         events: {
             'category-created': appendCategory,
         },
+        loader: needsOptions
+            ? async () => {
+                  const data = await fetchServiceFormOptions()
+                  return { props: mapFormOptionProps(data) }
+              }
+            : undefined,
     })
 }
 
@@ -306,18 +319,33 @@ const openEdit = (row, targetStepId = 'basic') => {
         title: `${row.name}`,
         subTitle: row.code ? `#${row.code}` : undefined,
         size: 'xl',
-        component: CreateEditWrapper,
+        component: CreateEdit,
+        requestKey: `service:edit:${row.id}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Layanan',
         props: {
             editMode: true,
-            service: row,
+            service: null,
             targetStepId: typeof targetStepId === 'string' ? targetStepId : 'basic',
-            categories: cachedFormOptions.value.categories || [],
-            outlets: cachedFormOptions.value.outlets || [],
-            optionsLoaded: isFormOptionsLoaded.value,
-            loadOptions: fetchServiceFormOptions,
+            ...mapFormOptionProps(cachedFormOptions.value),
         },
         events: {
             'category-created': appendCategory,
+        },
+        loader: async ({ signal }) => {
+            const [optionsData, serviceRes] = await Promise.all([
+                isFormOptionsLoaded.value
+                    ? Promise.resolve(cachedFormOptions.value)
+                    : fetchServiceFormOptions(),
+                axios.get(route('master.services.show', row.id), { signal }),
+            ])
+
+            return {
+                props: {
+                    ...mapFormOptionProps(optionsData),
+                    service: serviceRes.data.data,
+                },
+            }
         },
     })
 }

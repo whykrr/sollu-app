@@ -164,8 +164,9 @@ import { useAuth } from '@/Composable/useAuth.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { usePopUpStore } from '@/store/popup.js'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
+import axios from 'axios'
 
-const { can, outlets: userOutlets } = useAuth()
+const { can, outlets: userOutlets, selectedOutlet } = useAuth()
 const { getLabel, getColor } = useEnum()
 const popUpStore = usePopUpStore()
 
@@ -225,20 +226,78 @@ const badgeClass = (enumName, val) => {
 }
 
 const openForm = (row = null) => {
+    if (row?.id) {
+        popUpStore.open({
+            title: 'Edit Draf Faktur Penjualan',
+            component: InvoiceFormPopUp,
+            requestKey: `invoice:edit:${row.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Draf Faktur',
+            props: { transactionId: row.id },
+            size: '2xl',
+            loader: async ({ signal }) => {
+                const res = await axios.get(route('transactions.invoices.show', row.id), { signal })
+                const tx = res.data?.data ?? null
+                let optionsData = null
+                if (tx?.outlet_id) {
+                    const optRes = await axios.get(route('transactions.invoices.form-options'), {
+                        params: { outlet_id: tx.outlet_id },
+                        signal,
+                    })
+                    optionsData = optRes.data?.data || {}
+                }
+                return {
+                    props: {
+                        initialData: tx,
+                        initialOptions: optionsData,
+                    },
+                }
+            },
+        })
+        return
+    }
+
+    const defaultOutletId = selectedOutlet.value?.id || ''
     popUpStore.open({
-        title: row ? 'Edit Draf Faktur Penjualan' : 'Faktur Penjualan Baru',
+        title: 'Faktur Penjualan Baru',
         component: InvoiceFormPopUp,
-        props: { transactionId: row?.id || null },
+        requestKey: 'invoice:create',
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Formulir Faktur',
+        props: { transactionId: null },
         size: '2xl',
+        loader: defaultOutletId
+            ? async ({ signal }) => {
+                  const optRes = await axios.get(route('transactions.invoices.form-options'), {
+                      params: { outlet_id: defaultOutletId },
+                      signal,
+                  })
+                  return {
+                      props: {
+                          initialOptions: optRes.data?.data || {},
+                      },
+                  }
+              }
+            : undefined,
     })
 }
 
 const openDetail = row => {
+    if (!row?.id) return
     popUpStore.open({
         title: 'Detail Faktur Penjualan',
         component: InvoiceDetailPopUp,
+        requestKey: `invoice:detail:${row.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Rincian Faktur',
         props: { transactionId: row.id },
         size: 'xl',
+        loader: async ({ signal }) => {
+            const res = await axios.get(route('transactions.invoices.show', row.id), { signal })
+            return {
+                props: { initialData: res.data?.data || null },
+            }
+        },
     })
 }
 

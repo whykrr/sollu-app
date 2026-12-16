@@ -14,6 +14,7 @@
         <div
             class="w-full h-full h-[100dvh] max-w-full bg-white flex flex-col shadow-none border-0 rounded-none sm:h-full sm:w-full sm:shrink-0 sm:rounded-2xl sm:shadow-2xl sm:border sm:border-slate-200/90 overflow-hidden transform transition-transform duration-300 ease-out"
             :class="[show ? 'translate-x-0' : 'translate-x-full', computedSizeClass]"
+            :aria-busy="status === 'loading' ? 'true' : undefined"
         >
             <!-- Modal Header -->
             <div
@@ -62,10 +63,17 @@
                 @change="markDirty"
                 @submit="onFormSubmit"
             >
+                <DrawerSkeleton v-if="status === 'loading'" :variant="skeleton" />
+                <DrawerErrorState
+                    v-else-if="status === 'error'"
+                    :title="errorTitle"
+                    :message="errorMessage || undefined"
+                    @retry="emit('retry')"
+                />
                 <!-- Dynamic Component Support -->
                 <component
                     :is="component"
-                    v-if="component"
+                    v-else-if="component"
                     :key="componentKey"
                     v-bind="componentProps"
                     v-on="componentEvents || {}"
@@ -80,7 +88,28 @@
                 id="popUpFooter"
                 class="modal-footer sticky bottom-0 z-20 bg-white border-t border-slate-100 px-4 py-3 sm:px-5 sm:py-3.5 shrink-0 empty:hidden flex items-center justify-end gap-2 sm:gap-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:rounded-b-2xl"
             >
-                <slot name="footer" />
+                <div
+                    v-if="status === 'loading'"
+                    class="flex items-center justify-between w-full gap-2"
+                >
+                    <button type="button" class="btn btn-flat" @click="requestClose(true)">
+                        Tutup
+                    </button>
+                    <div class="h-8 w-32 bg-slate-200 rounded-lg animate-pulse"></div>
+                </div>
+                <div
+                    v-else-if="status === 'error'"
+                    class="flex items-center justify-between w-full gap-2"
+                >
+                    <button type="button" class="btn btn-flat" @click="requestClose(true)">
+                        Tutup
+                    </button>
+                    <button type="button" class="btn btn-main" @click="emit('retry')">
+                        <FontAwesomeIcon :icon="faRotateRight" class="mr-1.5" />
+                        <span>Coba Lagi</span>
+                    </button>
+                </div>
+                <slot v-else name="footer" />
             </div>
         </div>
     </aside>
@@ -88,8 +117,13 @@
 
 <script setup>
 import { computed, ref, watch, provide, onMounted, onUnmounted } from 'vue'
+import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import { faRotateRight } from '@fortawesome/free-solid-svg-icons'
+import DrawerSkeleton from '@/Components/UI/DrawerSkeleton.vue'
+import DrawerErrorState from '@/Components/UI/DrawerErrorState.vue'
 import { useModalStore } from '@/store/notification'
 import { markFormDirty } from '@/Support/pwa-updater'
+import { pushOverlay, removeOverlay, hasOverlayAbove } from '@/Support/overlay-history'
 
 const props = defineProps({
     show: {
@@ -127,24 +161,40 @@ const props = defineProps({
         type: Object,
         default: () => ({}),
     },
+    status: {
+        type: String,
+        default: 'ready',
+    },
+    skeleton: {
+        type: String,
+        default: 'detail',
+    },
+    errorTitle: {
+        type: String,
+        default: 'Gagal Memuat Data',
+    },
+    errorMessage: {
+        type: String,
+        default: null,
+    },
 })
 
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'retry'])
 
 const modalStore = useModalStore()
 const isDirty = ref(false)
 const isSubmitting = ref(false)
 const pwaDirtyKey = Symbol('PopUpPage')
+const overlayId = Symbol('PopUpPageOverlay')
 
 watch(isDirty, newVal => {
     markFormDirty(pwaDirtyKey, Boolean(newVal))
 })
 
-onUnmounted(() => {
-    markFormDirty(pwaDirtyKey, false)
-})
-
 const markDirty = () => {
+    if (props.status === 'loading' || props.status === 'error') {
+        return
+    }
     isDirty.value = true
 }
 
@@ -157,29 +207,77 @@ provide('setPopUpDirty', val => {
     isDirty.value = val
 })
 
-// Reset dirty & submitting status whenever the popup opens or changes
-watch(
-    () => props.show,
-    newVal => {
-        if (newVal) {
-            isDirty.value = false
-            isSubmitting.value = false
-        }
-    }
-)
-
 const closePage = () => {
     isDirty.value = false
     isSubmitting.value = false
     emit('close')
 }
 
+const closeFromNavigation = () => {
+    closePage()
+}
+
+const handleOverlayBack = () => {
+    // Allow immediate close while loading/error, submitting, or clean
+    if (
+        props.status === 'loading' ||
+        props.status === 'error' ||
+        isSubmitting.value ||
+        !isDirty.value
+    ) {
+        closePage()
+        return true
+    }
+
+    // Keep history entry in sync while dirty confirmation dialog is open
+    requestClose(false)
+    return false
+}
+
+// Reset dirty & submitting status whenever drawer opens or swaps component (Detail -> Edit)
+watch(
+    () => props.componentKey,
+    () => {
+        if (props.show) {
+            isDirty.value = false
+            isSubmitting.value = false
+        }
+    }
+)
+
+// Register single history entry per drawer session (transitions inside drawer keep same entry)
+watch(
+    () => props.show,
+    newVal => {
+        if (newVal) {
+            isDirty.value = false
+            isSubmitting.value = false
+            pushOverlay({
+                id: overlayId,
+                onBack: handleOverlayBack,
+                onForceReset: closeFromNavigation,
+            })
+        } else {
+            isDirty.value = false
+            isSubmitting.value = false
+            removeOverlay(overlayId)
+        }
+    },
+    { immediate: true }
+)
+
 /**
  * Handle close requests with dirty validation guard
  * @param {boolean} force - If true, bypasses dirty confirmation
  */
 const requestClose = (force = false) => {
-    if (force || isSubmitting.value || !isDirty.value) {
+    if (
+        force ||
+        props.status === 'loading' ||
+        props.status === 'error' ||
+        isSubmitting.value ||
+        !isDirty.value
+    ) {
         closePage()
         return
     }
@@ -209,7 +307,7 @@ const handleChildClose = payload => {
 // Handle global Escape key press
 const handleKeyDown = e => {
     if (e.key === 'Escape' && props.show) {
-        if (!modalStore.activeModal.isVisible) {
+        if (!modalStore.activeModal.isVisible && !hasOverlayAbove(overlayId)) {
             e.preventDefault()
             requestClose(false)
         }
@@ -221,6 +319,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+    markFormDirty(pwaDirtyKey, false)
+    removeOverlay(overlayId)
     window.removeEventListener('keydown', handleKeyDown)
 })
 

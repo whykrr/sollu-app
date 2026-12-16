@@ -1,13 +1,6 @@
 <template>
     <div class="space-y-3">
-        <div v-if="loading" class="p-8 text-center text-slate-500">
-            <div
-                class="inline-block animate-spin rounded-full h-6 w-6 border-2 border-primary border-t-transparent mb-2"
-            ></div>
-            <p class="text-xs">Memuat rincian mutasi stok...</p>
-        </div>
-
-        <div v-else-if="transferData" class="space-y-3">
+        <div v-if="transferData" class="space-y-3">
             <!-- Conditional DocumentProgressStepper (1:1 Konversi & Penyesuaian Stok) -->
             <DocumentProgressStepper
                 v-if="showProgressStepper"
@@ -500,6 +493,10 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const emit = defineEmits(['openReceive', 'openEdit', 'refresh'])
@@ -510,7 +507,7 @@ const { getLabel, getColor } = useEnum()
 
 const isMounted = ref(false)
 const loading = ref(false)
-const transferData = ref(null)
+const transferData = ref(props.initialData || null)
 const showRejectForm = ref(false)
 const showVoidForm = ref(false)
 
@@ -606,7 +603,9 @@ onMounted(() => {
     showVoidForm.value = false
     rejectForm.reset()
     voidForm.reset()
-    fetchDetail()
+    if (!transferData.value) {
+        fetchDetail()
+    }
 })
 
 const close = () => {

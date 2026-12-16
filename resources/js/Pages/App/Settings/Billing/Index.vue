@@ -493,16 +493,25 @@ const tableSetting = [
 ]
 
 const getDetail = invoice_number => {
-    axios
-        .get(route('settings.billing.invoices.show', invoice_number), {
-            headers: { Accept: 'application/json' },
-        })
-        .then(response => {
+    if (!invoice_number) return
+    popUpStore.open({
+        title: 'Detail Invoice',
+        subTitle: `#${invoice_number}`,
+        size: 'xl',
+        component: DetailInvoice,
+        requestKey: `billing:invoice:${invoice_number}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Invoice',
+        loader: async ({ signal }) => {
+            const response = await axios.get(
+                route('settings.billing.invoices.show', invoice_number),
+                {
+                    headers: { Accept: 'application/json' },
+                    signal,
+                }
+            )
             const data = response.data
-            popUpStore.open({
-                title: 'Detail Invoice',
-                size: 'xl',
-                component: DetailInvoice,
+            return {
                 props: {
                     invoice: data.invoice,
                     midtransClientKey: data.midtransClientKey,
@@ -511,11 +520,9 @@ const getDetail = invoice_number => {
                     manualPaymentMethods: data.manualPaymentMethods,
                     isMidtransEnabled: data.isMidtransEnabled,
                 },
-            })
-        })
-        .catch(error => {
-            console.error(error)
-        })
+            }
+        },
+    })
 }
 
 watch(

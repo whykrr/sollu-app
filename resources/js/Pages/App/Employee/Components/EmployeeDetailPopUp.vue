@@ -178,7 +178,6 @@ const popUpStore = usePopUpStore()
 const isMounted = ref(false)
 const showPasswordResetModal = ref(false)
 const detail = ref({ ...props.user })
-const isLoading = ref(true)
 
 const canUpdateEmployee = computed(() => isRoot.value || can('user.update'))
 
@@ -198,14 +197,11 @@ const fetchDetail = async () => {
         }
     } catch (e) {
         console.error('Failed to load employee details on-demand:', e)
-    } finally {
-        isLoading.value = false
     }
 }
 
 onMounted(() => {
     isMounted.value = true
-    fetchDetail()
 })
 
 const handlePasswordResetSuccess = () => {

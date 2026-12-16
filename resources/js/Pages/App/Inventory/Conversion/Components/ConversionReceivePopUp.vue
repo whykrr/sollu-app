@@ -147,6 +147,10 @@ const props = defineProps({
         type: String,
         required: true,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const emit = defineEmits(['refresh'])
@@ -154,8 +158,8 @@ const emit = defineEmits(['refresh'])
 const popUpStore = usePopUpStore()
 const toastStore = useToastStore()
 
-const isLoading = ref(true)
-const conversion = ref(null)
+const isLoading = ref(!props.initialData)
+const conversion = ref(props.initialData || null)
 
 const form = useForm({
     items: [],
@@ -188,33 +192,41 @@ const submit = () => {
     })
 }
 
+const hydrateLines = () => {
+    if (isMultiLine.value) {
+        const targetLines = (conversion.value?.lines || []).filter(l => l.role === 'target')
+        form.lines = targetLines.map(l => ({
+            id: l.id,
+            qty_received: Number(l.qty),
+            difference_reason: '',
+            _name: l.inventory_item?.name || '-',
+            _uom: l.inventory_item?.uom?.code || 'Pcs',
+            _subtitle: `Kode: ${l.inventory_item?.sku || l.inventory_item?.product_item?.product?.code || '-'}`,
+            _target_qty: Number(l.qty),
+        }))
+    } else {
+        form.items = (conversion.value?.items || []).map(i => ({
+            id: i.id,
+            qty_received: Number(i.target_qty),
+            difference_reason: '',
+            _name: i.target_inventory_item?.name || '-',
+            _uom: i.target_inventory_item?.uom?.code || 'Pcs',
+            _subtitle: `Dari: ${i.source_inventory_item?.name || '-'} (${i.source_qty_formatted})`,
+            _target_qty: Number(i.target_qty),
+        }))
+    }
+}
+
 onMounted(async () => {
+    if (conversion.value) {
+        hydrateLines()
+        return
+    }
     isLoading.value = true
     try {
         const res = await axios.get(route('inventory.conversions.show', props.conversionId))
         conversion.value = res.data?.data || null
-        if (isMultiLine.value) {
-            const targetLines = (conversion.value?.lines || []).filter(l => l.role === 'target')
-            form.lines = targetLines.map(l => ({
-                id: l.id,
-                qty_received: Number(l.qty),
-                difference_reason: '',
-                _name: l.inventory_item?.name || '-',
-                _uom: l.inventory_item?.uom?.code || 'Pcs',
-                _subtitle: `Kode: ${l.inventory_item?.sku || l.inventory_item?.product_item?.product?.code || '-'}`,
-                _target_qty: Number(l.qty),
-            }))
-        } else {
-            form.items = (conversion.value?.items || []).map(i => ({
-                id: i.id,
-                qty_received: Number(i.target_qty),
-                difference_reason: '',
-                _name: i.target_inventory_item?.name || '-',
-                _uom: i.target_inventory_item?.uom?.code || 'Pcs',
-                _subtitle: `Dari: ${i.source_inventory_item?.name || '-'} (${i.source_qty_formatted})`,
-                _target_qty: Number(i.target_qty),
-            }))
-        }
+        hydrateLines()
     } finally {
         isLoading.value = false
     }

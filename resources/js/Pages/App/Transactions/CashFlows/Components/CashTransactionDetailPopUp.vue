@@ -1,14 +1,6 @@
 <template>
     <div class="space-y-3">
-        <div
-            v-if="isLoading"
-            class="flex flex-col items-center justify-center py-12 text-slate-400 text-xs gap-2"
-        >
-            <div class="w-6 h-6 border-2 border-main border-t-transparent rounded-full animate-spin" />
-            <span>Memuat detail transaksi kas...</span>
-        </div>
-
-        <template v-else-if="entry">
+        <template v-if="entry">
             <DocumentProgressStepper
                 v-if="
                     entry.requires_approval ||
@@ -178,6 +170,10 @@ const props = defineProps({
         type: String,
         required: true,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const { can } = useAuth()
@@ -185,8 +181,7 @@ const { getLabel, getColor } = useEnum()
 const modalStore = useModalStore()
 const popUpStore = usePopUpStore()
 
-const isLoading = ref(true)
-const entry = ref(null)
+const entry = ref(props.initialData || null)
 
 const stepperSteps = [
     { key: 'draft', label: 'Draf' },
@@ -207,27 +202,47 @@ const statusBadgeClass = computed(() => {
 })
 
 const loadDetail = async () => {
-    isLoading.value = true
-    try {
-        const res = await axios.get(route('transactions.cash-flows.show', props.cashTransactionId))
-        entry.value = res.data?.data || null
-    } finally {
-        isLoading.value = false
-    }
+    const res = await axios.get(route('transactions.cash-flows.show', props.cashTransactionId))
+    entry.value = res.data?.data || null
 }
 
-onMounted(loadDetail)
+onMounted(() => {
+    if (!entry.value) {
+        loadDetail()
+    }
+})
 
 const openVoucherPdf = () => {
     window.open(route('transactions.cash-flows.pdf', props.cashTransactionId), '_blank')
 }
 
 const editEntry = () => {
+    const tx = entry.value
     popUpStore.open({
         title: 'Edit Transaksi Kas',
         component: CashTransactionFormPopUp,
-        props: { cashTransactionId: props.cashTransactionId },
+        requestKey: `cash-flow:edit:${props.cashTransactionId}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Transaksi Kas',
+        props: {
+            cashTransactionId: props.cashTransactionId,
+            initialData: tx,
+        },
         size: 'lg',
+        loader: tx?.outlet_id
+            ? async ({ signal }) => {
+                  const optRes = await axios.get(route('transactions.cash-flows.form-options'), {
+                      params: { outlet_id: tx.outlet_id },
+                      signal,
+                  })
+                  return {
+                      props: {
+                          initialData: tx,
+                          initialOptions: optRes.data?.data || {},
+                      },
+                  }
+              }
+            : undefined,
     })
 }
 

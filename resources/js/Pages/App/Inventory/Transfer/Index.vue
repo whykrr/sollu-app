@@ -349,20 +349,48 @@ const openForm = (transferData = null) => {
     })
 }
 
-const openEditFromRow = async row => {
-    try {
-        const response = await axios.get(route('inventory.transfers.show', row.id))
-        openForm(response.data.data)
-    } catch {
-        openDetail(row)
-    }
+const openEditFromRow = row => {
+    if (!row?.id) return
+    popUpStore.open({
+        title: row.transfer_number ? `Edit Mutasi (${row.transfer_number})` : 'Edit Mutasi Stok',
+        size: 'xl',
+        component: TransferForm,
+        requestKey: `transfer:edit:${row.id}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Draf Mutasi Stok',
+        props: {
+            transferData: null,
+            businessOutlets: props.businessOutlets,
+            transferSettings: props.transferSettings,
+            canViewHpp: props.canViewHpp,
+            isSupervisionEnabled: props.isSupervisionEnabled,
+        },
+        events: {
+            refresh: refreshData,
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('inventory.transfers.show', row.id), { signal })
+            const transferData = response.data?.data ?? response.data
+            return {
+                props: { transferData },
+                title: transferData?.transfer_number
+                    ? `Edit Mutasi (${transferData.transfer_number})`
+                    : 'Edit Mutasi Stok',
+            }
+        },
+    })
 }
 
 const openDetail = row => {
+    if (!row?.id) return
     popUpStore.open({
         title: 'Detail Mutasi Stok',
+        subTitle: row.transfer_number ? `#${row.transfer_number}` : undefined,
         size: 'xl',
         component: TransferDetail,
+        requestKey: `transfer:detail:${row.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Mutasi Stok',
         props: {
             transferId: row.id,
             canViewHpp: props.canViewHpp,
@@ -371,6 +399,16 @@ const openDetail = row => {
             refresh: refreshData,
             openEdit: data => openForm(data),
             openReceive: data => openReceive(data),
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('inventory.transfers.show', row.id), { signal })
+            const transferData = response.data?.data ?? response.data
+            return {
+                props: { initialData: transferData },
+                subTitle: transferData?.transfer_number
+                    ? `#${transferData.transfer_number}`
+                    : undefined,
+            }
         },
     })
 }

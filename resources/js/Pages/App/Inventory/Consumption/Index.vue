@@ -142,19 +142,47 @@ const headers = computed(() => {
     return cols
 })
 
-const openForm = async (item = null) => {
-    let docData = null
+const openForm = (item = null) => {
     if (item?.id) {
-        const res = await axios.get(route('inventory.consumptions.show', item.id))
-        docData = res.data?.data || res.data
+        const hasFullData = Array.isArray(item.items)
+        popUpStore.open({
+            title: 'Edit Draf Pemakaian Internal',
+            subTitle: item.consumption_number ? `#${item.consumption_number}` : undefined,
+            size: 'xl',
+            component: ConsumptionFormPopUp,
+            requestKey: `consumption:edit:${item.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Draf Pemakaian Internal',
+            props: {
+                document: hasFullData ? item : null,
+                outlets: props.outlets,
+                requiresSupervision: props.requiresSupervision,
+                canViewCost: props.canViewCost,
+            },
+            loader: hasFullData
+                ? undefined
+                : async ({ signal }) => {
+                      const res = await axios.get(route('inventory.consumptions.show', item.id), {
+                          signal,
+                      })
+                      const docData = res.data?.data || res.data
+                      return {
+                          props: { document: docData },
+                          subTitle: docData?.consumption_number
+                              ? `#${docData.consumption_number}`
+                              : undefined,
+                      }
+                  },
+        })
+        return
     }
 
     popUpStore.open({
-        title: docData ? 'Edit Draf Pemakaian Internal' : 'Catat Pemakaian Internal Baru',
+        title: 'Catat Pemakaian Internal Baru',
         size: 'xl',
         component: ConsumptionFormPopUp,
         props: {
-            document: docData,
+            document: null,
             outlets: props.outlets,
             requiresSupervision: props.requiresSupervision,
             canViewCost: props.canViewCost,
@@ -162,19 +190,31 @@ const openForm = async (item = null) => {
     })
 }
 
-const openDetail = async item => {
+const openDetail = item => {
     if (!item?.id) return
-    const res = await axios.get(route('inventory.consumptions.show', item.id))
     popUpStore.open({
         title: 'Detail Pemakaian Internal',
+        subTitle: item.consumption_number ? `#${item.consumption_number}` : undefined,
         size: 'xl',
         component: ConsumptionDetailPopUp,
+        requestKey: `consumption:detail:${item.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Pemakaian Internal',
         props: {
-            document: res.data?.data || res.data,
             canViewCost: props.canViewCost,
         },
         events: {
             edit: doc => openForm(doc),
+        },
+        loader: async ({ signal }) => {
+            const res = await axios.get(route('inventory.consumptions.show', item.id), { signal })
+            const docData = res.data?.data || res.data
+            return {
+                props: { document: docData },
+                subTitle: docData?.consumption_number
+                    ? `#${docData.consumption_number}`
+                    : undefined,
+            }
         },
     })
 }

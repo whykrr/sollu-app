@@ -1,14 +1,5 @@
 <template>
-    <div v-if="loading" class="flex justify-center items-center h-48">
-        <div class="animate-pulse flex flex-col items-center gap-2">
-            <div
-                class="w-8 h-8 border-4 border-main border-t-transparent rounded-full animate-spin"
-            ></div>
-            <span class="text-sm text-neutral-500">Memuat data paket...</span>
-        </div>
-    </div>
-
-    <form v-else class="flex flex-col gap-3" @submit.prevent="submit">
+    <form class="flex flex-col gap-3" @submit.prevent="submit">
         <!-- Informasi Dasar Paket -->
         <div class="bg-white border border-slate-200 rounded-lg p-3 flex flex-col gap-2.5">
             <h4
@@ -353,22 +344,30 @@ import AsyncSelectField from '@/Components/Form/AsyncSelectField.vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faPlus, faTrash, faBuilding, faXmark } from '@fortawesome/free-solid-svg-icons'
 import { usePopUpStore } from '@/store/popup'
-import axios from 'axios'
 
 const props = defineProps({
     planId: {
         type: String,
         default: null,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const popUpStore = usePopUpStore()
 const isMounted = ref(false)
-const loading = ref(Boolean(props.planId))
 const isEdit = computed(() => Boolean(props.planId))
-const planCode = ref('')
-const selectedMerchant = ref(null)
-const isUnlimitedOutlets = ref(true)
+const planCode = ref(props.initialData?.code || '')
+const selectedMerchant = ref(props.initialData?.business || null)
+const initialMaxOutlets =
+    props.initialData &&
+    props.initialData.max_outlets !== null &&
+    props.initialData.max_outlets !== undefined
+        ? Number(props.initialData.max_outlets)
+        : null
+const isUnlimitedOutlets = ref(initialMaxOutlets === null)
 
 const toggleUnlimitedOutlets = val => {
     if (val) {
@@ -379,54 +378,31 @@ const toggleUnlimitedOutlets = val => {
 }
 
 const form = useForm({
-    code: '',
-    name: '',
-    price_per_outlet: 0,
-    yearly_discount_percent: 0,
-    max_outlets: null,
-    has_trial: false,
-    trial_duration_days: 14,
-    is_active: true,
-    is_public: true,
-    business_id: null,
-    features: [],
+    code: props.initialData?.code || '',
+    name: props.initialData?.name || '',
+    price_per_outlet: props.initialData ? Number(props.initialData.price_per_outlet) || 0 : 0,
+    yearly_discount_percent: props.initialData
+        ? Number(props.initialData.yearly_discount_percent) || 0
+        : 0,
+    max_outlets: initialMaxOutlets,
+    has_trial: props.initialData ? Boolean(props.initialData.has_trial) : false,
+    trial_duration_days:
+        props.initialData &&
+        props.initialData.trial_duration_days !== null &&
+        props.initialData.trial_duration_days !== undefined
+            ? Number(props.initialData.trial_duration_days)
+            : 14,
+    is_active: props.initialData ? Boolean(props.initialData.is_active) : true,
+    is_public: props.initialData ? Boolean(props.initialData.is_public ?? true) : true,
+    business_id: props.initialData?.business_id || null,
+    features: Array.isArray(props.initialData?.features)
+        ? props.initialData.features.map(f => ({ ...f }))
+        : [],
 })
 
-onMounted(async () => {
+onMounted(() => {
     isMounted.value = true
-    if (props.planId) {
-        try {
-            const response = await axios.get(route('cockpit.subscription-plans.show', props.planId))
-            const data = response.data
-            planCode.value = data.code
-            form.code = data.code
-            form.name = data.name
-            form.price_per_outlet = Number(data.price_per_outlet) || 0
-            form.yearly_discount_percent = Number(data.yearly_discount_percent) || 0
-            form.max_outlets =
-                data.max_outlets !== null && data.max_outlets !== undefined
-                    ? Number(data.max_outlets)
-                    : null
-            isUnlimitedOutlets.value = form.max_outlets === null
-            form.has_trial = Boolean(data.has_trial)
-            form.trial_duration_days =
-                data.trial_duration_days !== null && data.trial_duration_days !== undefined
-                    ? Number(data.trial_duration_days)
-                    : 14
-            form.is_active = Boolean(data.is_active)
-            form.is_public = Boolean(data.is_public ?? true)
-            form.business_id = data.business_id || null
-            if (data.business) {
-                selectedMerchant.value = data.business
-            }
-            form.features = Array.isArray(data.features) ? data.features.map(f => ({ ...f })) : []
-            form.defaults()
-        } catch (err) {
-            console.error('Failed to load plan details:', err)
-        } finally {
-            loading.value = false
-        }
-    }
+    form.defaults()
 })
 
 const onSelectMerchant = merchant => {

@@ -156,19 +156,48 @@ const headers = [
     { label: 'Status', field: 'status', slot: 'status', sortable: true },
 ]
 
-const openForm = async (item = null, initialReceiptId = null, initialReceipt = null) => {
-    let docData = null
+const openForm = (item = null, initialReceiptId = null, initialReceipt = null) => {
     if (item?.id) {
-        const res = await axios.get(route('inventory.landed-costs.show', item.id))
-        docData = res.data?.data || res.data
+        const hasFullData = Array.isArray(item.charges) || Array.isArray(item.allocations)
+        popUpStore.open({
+            title: 'Edit Draf Biaya Tambahan',
+            subTitle: item.landed_cost_number ? `#${item.landed_cost_number}` : undefined,
+            size: '2xl',
+            component: LandedCostFormPopUp,
+            requestKey: `landed-cost:edit:${item.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Draf Biaya Tambahan',
+            props: {
+                document: hasFullData ? item : null,
+                outlets: props.outlets,
+                requiresSupervision: props.requiresSupervision,
+                initialReceiptId,
+                initialReceipt,
+            },
+            loader: hasFullData
+                ? undefined
+                : async ({ signal }) => {
+                      const res = await axios.get(route('inventory.landed-costs.show', item.id), {
+                          signal,
+                      })
+                      const docData = res.data?.data || res.data
+                      return {
+                          props: { document: docData },
+                          subTitle: docData?.landed_cost_number
+                              ? `#${docData.landed_cost_number}`
+                              : undefined,
+                      }
+                  },
+        })
+        return
     }
 
     popUpStore.open({
-        title: docData ? 'Edit Draf Biaya Tambahan' : 'Buat Alokasi Biaya Tambahan (Landed Cost)',
+        title: 'Buat Alokasi Biaya Tambahan (Landed Cost)',
         size: '2xl',
         component: LandedCostFormPopUp,
         props: {
-            document: docData,
+            document: null,
             outlets: props.outlets,
             requiresSupervision: props.requiresSupervision,
             initialReceiptId,
@@ -177,18 +206,28 @@ const openForm = async (item = null, initialReceiptId = null, initialReceipt = n
     })
 }
 
-const openDetail = async item => {
+const openDetail = item => {
     if (!item?.id) return
-    const res = await axios.get(route('inventory.landed-costs.show', item.id))
     popUpStore.open({
         title: 'Detail Alokasi Biaya Tambahan Pembelian',
+        subTitle: item.landed_cost_number ? `#${item.landed_cost_number}` : undefined,
         size: '2xl',
         component: LandedCostDetailPopUp,
-        props: {
-            document: res.data?.data || res.data,
-        },
+        requestKey: `landed-cost:detail:${item.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Biaya Tambahan',
         events: {
             edit: doc => openForm(doc),
+        },
+        loader: async ({ signal }) => {
+            const res = await axios.get(route('inventory.landed-costs.show', item.id), { signal })
+            const docData = res.data?.data || res.data
+            return {
+                props: { document: docData },
+                subTitle: docData?.landed_cost_number
+                    ? `#${docData.landed_cost_number}`
+                    : undefined,
+            }
         },
     })
 }

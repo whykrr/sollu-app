@@ -443,7 +443,6 @@
 <script setup>
 import { ref, onMounted, computed, watch, nextTick } from 'vue'
 import { useForm } from '@inertiajs/vue3'
-import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faTimes } from '@fortawesome/free-solid-svg-icons'
 import TextField from '@/Components/Form/TextField.vue'
@@ -558,32 +557,26 @@ const { handleCancel, forceClose } = useFormDirtyGuard({ form })
 onMounted(async () => {
     isMounted.value = true
 
-    if (activePromo.value?.id) {
-        try {
-            const response = await axios.get(route('promotions.show', activePromo.value.id))
-            const data = response.data
-
-            if (data.applies_to_all_outlets !== undefined) {
-                form.applies_to_all_outlets = Boolean(data.applies_to_all_outlets)
-            }
-            if (data.outlets && data.outlets.length > 0) {
-                form.outlet_ids = data.outlets.map(o => o.id)
-            }
-            if (data.categories && data.categories.length > 0) {
-                selectedCategories.value = data.categories.map(c => ({ id: c.id, name: c.name }))
-            }
-            if (data.products && data.products.length > 0) {
-                selectedProducts.value = data.products.map(p => ({ id: p.id, name: p.name }))
-            }
-            if (data.product_items && data.product_items.length > 0) {
-                selectedProductItems.value = data.product_items.map(i => ({
-                    id: i.id,
-                    name: i.name,
-                    sku: i.sku,
-                }))
-            }
-        } catch (error) {
-            console.error('Gagal memuat relasi promo:', error)
+    const data = activePromo.value
+    if (data?.id) {
+        if (data.applies_to_all_outlets !== undefined) {
+            form.applies_to_all_outlets = Boolean(data.applies_to_all_outlets)
+        }
+        if (Array.isArray(data.outlets) && data.outlets.length > 0) {
+            form.outlet_ids = data.outlets.map(o => o.id)
+        }
+        if (Array.isArray(data.categories) && data.categories.length > 0) {
+            selectedCategories.value = data.categories.map(c => ({ id: c.id, name: c.name }))
+        }
+        if (Array.isArray(data.products) && data.products.length > 0) {
+            selectedProducts.value = data.products.map(p => ({ id: p.id, name: p.name }))
+        }
+        if (Array.isArray(data.product_items) && data.product_items.length > 0) {
+            selectedProductItems.value = data.product_items.map(i => ({
+                id: i.id,
+                name: i.name,
+                sku: i.sku,
+            }))
         }
     }
 

@@ -578,6 +578,10 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    initialPayload: {
+        type: Object,
+        default: null,
+    },
 })
 
 const emit = defineEmits(['refresh', 'openEdit', 'openReceive'])
@@ -587,10 +591,14 @@ const { getLabel, getColor, enums } = useEnum()
 const modalStore = useModalStore()
 const popUpStore = usePopUpStore()
 
-const isLoading = ref(true)
-const conversion = ref(null)
-const serverCanViewHpp = ref(null)
-const capabilities = ref(null)
+const isLoading = ref(!props.initialPayload)
+const conversion = ref(props.initialPayload?.data || null)
+const serverCanViewHpp = ref(
+    typeof props.initialPayload?.can_view_hpp === 'boolean'
+        ? props.initialPayload.can_view_hpp
+        : null
+)
+const capabilities = ref(props.initialPayload?.capabilities || null)
 
 const hasOutletAccess = outletId => {
     if (isRoot.value) return true
@@ -846,6 +854,9 @@ const confirmDelete = () => {
 }
 
 onMounted(async () => {
+    if (props.initialPayload) {
+        return
+    }
     isLoading.value = true
     try {
         const res = await axios.get(route('inventory.conversions.show', props.conversionId))

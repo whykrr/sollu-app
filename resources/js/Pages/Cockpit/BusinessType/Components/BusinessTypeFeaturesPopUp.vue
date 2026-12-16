@@ -1,15 +1,6 @@
 <template>
     <div>
-        <div v-if="loading" class="flex justify-center items-center h-48">
-            <div class="animate-pulse flex flex-col items-center gap-2">
-                <div
-                    class="w-8 h-8 border-4 border-main border-t-transparent rounded-full animate-spin"
-                ></div>
-                <span class="text-sm text-neutral-500">Memuat hak akses fitur jenis bisnis...</span>
-            </div>
-        </div>
-
-        <form v-else class="space-y-2" @submit.prevent="submit">
+        <form class="space-y-2" @submit.prevent="submit">
             <!-- Header Info Card -->
             <div class="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
                 <div
@@ -192,7 +183,6 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faSearch, faCheckDouble } from '@fortawesome/free-solid-svg-icons'
 import GroupTextIconField from '@/Components/Form/GroupTextIconField.vue'
 import { usePopUpStore } from '@/store/popup'
-import axios from 'axios'
 
 const props = defineProps({
     businessTypeId: {
@@ -203,21 +193,28 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const popUpStore = usePopUpStore()
 const isMounted = ref(false)
-const loading = ref(true)
 const searchQuery = ref('')
 const typeDetails = ref({
     id: props.businessTypeId,
-    name: '',
-    code: '',
+    name: props.initialData?.name || '',
+    code: props.initialData?.code || '',
 })
-const allFeaturesList = ref(props.allFeatures || [])
+const allFeaturesList = ref(
+    props.initialData?.all_features?.length
+        ? props.initialData.all_features
+        : props.allFeatures || []
+)
 
 const form = useForm({
-    features: [],
+    features: Array.isArray(props.initialData?.features) ? [...props.initialData.features] : [],
 })
 
 const filteredFeatures = computed(() => {
@@ -275,26 +272,9 @@ const deselectAllFeatures = () => {
     form.features = []
 }
 
-onMounted(async () => {
+onMounted(() => {
     isMounted.value = true
-    try {
-        const response = await axios.get(route('cockpit.business-types.show', props.businessTypeId))
-        const data = response.data
-        typeDetails.value = {
-            id: data.id,
-            name: data.name,
-            code: data.code,
-        }
-        form.features = Array.isArray(data.features) ? [...data.features] : []
-        if (data.all_features && data.all_features.length) {
-            allFeaturesList.value = data.all_features
-        }
-        form.defaults()
-    } catch (err) {
-        console.error('Gagal memuat data fitur jenis bisnis:', err)
-    } finally {
-        loading.value = false
-    }
+    form.defaults()
 })
 
 const close = () => {

@@ -101,6 +101,7 @@ import { formatIDR as formatCurrency } from '@/Composable/currency-format.js'
 import { useAuth } from '@/Composable/useAuth.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { usePopUpStore } from '@/store/popup'
+import axios from 'axios'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
 
 const { outlets: userOutlets } = useAuth()
@@ -179,12 +180,27 @@ const headers = computed(() => {
 })
 
 const openDetail = row => {
+    if (!row?.id) return
     popUpStore.open({
         title: 'Detail Penjualan Langsung',
+        subTitle: row.transaction_number ? `#${row.transaction_number}` : undefined,
         component: DirectSaleDetailPopUp,
         size: 'lg',
+        requestKey: `direct-sale:detail:${row.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Transaksi',
         props: {
             transactionId: row.id,
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('transactions.direct-sales.show', row.id), {
+                signal,
+            })
+            const data = response.data?.data ?? response.data
+            return {
+                props: { initialData: data },
+                subTitle: data?.transaction_number ? `#${data.transaction_number}` : undefined,
+            }
         },
     })
 }

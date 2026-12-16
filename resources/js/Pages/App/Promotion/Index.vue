@@ -193,6 +193,7 @@ import { useModalStore } from '@/store/notification.js'
 import { useEnum } from '@/Composable/useEnum'
 import { formatIDR } from '@/Composable/currency-format'
 import { formatDateID } from '@/Composable/date'
+import axios from 'axios'
 
 const popUpStore = usePopUpStore()
 const modal = useModalStore()
@@ -314,11 +315,23 @@ const openCreate = () => {
 const openEdit = promo => {
     popUpStore.open({
         title: 'Ubah Promo',
+        subTitle: promo?.name || undefined,
         component: PromotionForm,
         size: 'lg',
+        requestKey: `promotion:edit:${promo.id}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Promo',
         props: {
             promotion: promo,
             outlets: props.outlets || [],
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('promotions.show', promo.id), { signal })
+            return {
+                props: {
+                    promotion: { ...promo, ...(response.data?.data ?? response.data) },
+                },
+            }
         },
     })
 }
@@ -326,12 +339,24 @@ const openEdit = promo => {
 const openDetail = promo => {
     popUpStore.open({
         title: 'Detail Promo',
+        subTitle: promo?.name || undefined,
         component: PromotionDetail,
         size: 'lg',
+        requestKey: `promotion:detail:${promo.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Promo',
         props: {
             promotion: promo,
             computedStatus: getComputedStatus(promo),
             outlets: props.outlets || [],
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('promotions.show', promo.id), { signal })
+            return {
+                props: {
+                    promotion: { ...promo, ...(response.data?.data ?? response.data) },
+                },
+            }
         },
     })
 }

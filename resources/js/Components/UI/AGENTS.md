@@ -86,6 +86,11 @@ Saat menggunakan atau mengedit komponen di `resources/js/Components/UI`, Anda **
         </div>
     </Teleport>
     ```
+- **State Async Bawaan (`<DrawerSkeleton>` & `<DrawerErrorState>`):**
+    - `PopUpPage` menerima `status` (`idle | loading | ready | error`), `skeleton` (`form | detail | table`), `errorTitle`, `errorMessage`, dan event `@retry` dari `PopUpContainer`.
+    - Saat `loading`/`error`, child component **belum di-mount** (mencegah stale teleport `#popUpFooter` & dirty guard prematur); tombol **Tutup** (dan **Coba Lagi** saat error) dirender langsung di `#popUpFooter`, dan `requestClose` langsung membatalkan request tanpa dialog dirty confirm.
+    - Gunakan varian skeleton sesuai konten: `'form'` (Create/Edit), `'detail'` (read-only), `'table'` (daftar/matriks hak akses/template).
+- **Integrasi Tombol Back:** `PopUpPage` mendaftarkan 1 layer `overlay-history` per sesi drawer (`watch(() => props.show)`); perubahan `componentKey` saat `show === true` (Detail → Edit) **tidak** menambah stack history dan tetap mereset `isDirty`/`isSubmitting`. Saat `Escape`, drawer hanya menutup jika `!modalStore.activeModal.isVisible && !hasOverlayAbove(overlayId)`.
 
 ---
 

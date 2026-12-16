@@ -173,7 +173,6 @@ import { faPhone, faEnvelope } from '@fortawesome/free-solid-svg-icons'
 import { formatDateID } from '@/Composable/date'
 import { formatIDR } from '@/Composable/currency-format'
 import { formatNumberID } from '@/Composable/useNumberFormat'
-import axios from 'axios'
 
 const props = defineProps({
     customer: {
@@ -187,21 +186,10 @@ const emit = defineEmits(['edit'])
 const popUpStore = usePopUpStore()
 const { getLabel } = useEnum()
 const isMounted = ref(false)
-const detail = ref({ ...props.customer })
-const isLoading = ref(true)
+const detail = computed(() => props.customer || {})
 
-onMounted(async () => {
+onMounted(() => {
     isMounted.value = true
-    if (props.customer?.id) {
-        try {
-            const response = await axios.get(route('customers.show', props.customer.id))
-            detail.value = response.data.data
-        } catch (e) {
-            console.error('Failed to fetch customer details:', e)
-        } finally {
-            isLoading.value = false
-        }
-    }
 })
 
 const genderLabel = computed(() => {

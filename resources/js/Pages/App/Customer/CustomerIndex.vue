@@ -89,6 +89,7 @@ import CustomerFormPopUp from './Components/CustomerFormPopUp.vue'
 import CustomerDetailPopUp from './Components/CustomerDetailPopUp.vue'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
+import axios from 'axios'
 
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faPencil, faTrash, faEye } from '@fortawesome/free-solid-svg-icons'
@@ -149,14 +150,24 @@ const openEdit = customer => {
 const openDetail = customer => {
     popUpStore.open({
         title: 'Detail Pelanggan',
+        subTitle: customer?.name || undefined,
         size: 'xl',
         component: CustomerDetailPopUp,
+        requestKey: `customer:detail:${customer.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Pelanggan',
         props: { customer },
         events: {
             edit: cust => {
                 // When "Ubah Data" is clicked inside Detail Popup
                 openEdit(cust)
             },
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('customers.show', customer.id), { signal })
+            return {
+                props: { customer: response.data?.data ?? response.data },
+            }
         },
     })
 }

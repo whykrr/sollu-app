@@ -132,18 +132,8 @@
             </div>
         </div>
 
-        <!-- Loading State untuk Detail Asinkron -->
-        <div
-            v-if="isLoadingDetail"
-            class="py-6 flex flex-col items-center justify-center gap-2 text-slate-400 border border-slate-200 rounded-xl bg-slate-50"
-        >
-            <FontAwesomeIcon :icon="faSpinner" class="animate-spin text-xl text-main" />
-            <span class="text-xs">Memuat detail target dan outlet promo...</span>
-        </div>
-
-        <template v-else>
-            <!-- Card 3: Cakupan Outlet -->
-            <div class="bg-white border border-slate-200 p-3.5 rounded-xl space-y-2">
+        <!-- Card 3: Cakupan Outlet -->
+        <div class="bg-white border border-slate-200 p-3.5 rounded-xl space-y-2">
                 <h4
                     class="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-1.5"
                 >
@@ -244,7 +234,6 @@
                     Belum ada item target yang terikat
                 </div>
             </div>
-        </template>
 
         <!-- Sticky Footer Teleport -->
         <Teleport v-if="isMounted" to="#popUpFooter">
@@ -326,12 +315,10 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue'
 import { router } from '@inertiajs/vue3'
-import axios from 'axios'
 import { usePopUpStore } from '@/store/popup'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
     faCheck,
-    faSpinner,
     faTag,
     faCalendarAlt,
     faStore,
@@ -373,23 +360,10 @@ const modal = useModalStore()
 const { getLabel } = useEnum()
 
 const isMounted = ref(false)
-const isLoadingDetail = ref(false)
-const detailedPromo = ref({ ...activePromo.value })
+const detailedPromo = computed(() => activePromo.value)
 
-onMounted(async () => {
+onMounted(() => {
     isMounted.value = true
-
-    if (activePromo.value?.id) {
-        isLoadingDetail.value = true
-        try {
-            const response = await axios.get(route('promotions.show', activePromo.value.id))
-            detailedPromo.value = { ...detailedPromo.value, ...response.data }
-        } catch (error) {
-            console.error('Gagal memuat detail relasi promo:', error)
-        } finally {
-            isLoadingDetail.value = false
-        }
-    }
 })
 
 const bannerClass = computed(() => {
@@ -463,6 +437,7 @@ const getPromoValueDisplay = () => {
 const openEdit = () => {
     popUpStore.open({
         title: 'Ubah Promo',
+        subTitle: detailedPromo.value?.name || undefined,
         component: PromotionForm,
         size: 'lg',
         props: {

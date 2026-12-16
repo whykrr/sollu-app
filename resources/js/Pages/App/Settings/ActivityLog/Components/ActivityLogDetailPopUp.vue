@@ -1,15 +1,6 @@
 <template>
     <div class="space-y-3 flex-1 overflow-y-auto">
-        <!-- Loading State -->
-        <div
-            v-if="loading"
-            class="py-12 flex flex-col items-center justify-center gap-2 text-slate-400"
-        >
-            <FontAwesomeIcon :icon="faSpinner" class="animate-spin text-2xl text-main" />
-            <span class="text-xs">Memuat detail log audit...</span>
-        </div>
-
-        <template v-else-if="detail">
+        <template v-if="detail">
             <!-- Header / Profil Pelaku Section -->
             <div
                 class="bg-white p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row gap-3 items-start sm:items-center"
@@ -167,12 +158,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import axios from 'axios'
+import { computed, ref } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
     faClock,
-    faSpinner,
     faStore,
     faChevronDown,
     faChevronUp,
@@ -190,29 +179,8 @@ const props = defineProps({
     },
 })
 
-const loading = ref(false)
-const detail = ref(props.initialData)
+const detail = computed(() => props.initialData)
 const showRawJson = ref(false)
-
-const loadDetail = async () => {
-    if (detail.value && detail.value.properties !== undefined) {
-        return
-    }
-
-    loading.value = true
-    try {
-        const response = await axios.get(route('settings.activity-logs.show', props.logId))
-        detail.value = response.data.data || response.data
-    } catch (error) {
-        console.error('Gagal memuat detail log audit:', error)
-    } finally {
-        loading.value = false
-    }
-}
-
-onMounted(() => {
-    loadDetail()
-})
 
 const getInitials = name => {
     if (!name) return 'S'

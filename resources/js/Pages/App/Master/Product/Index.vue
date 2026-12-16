@@ -126,12 +126,13 @@ import ProductFilter from './Components/ProductFilter.vue'
 import ProductCard from './Components/ProductCard.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import { usePopUpStore } from '@/store/popup'
-import CreateEditWrapper from './CreateEditWrapper.vue'
+import CreateEdit from './CreateEdit.vue'
 import ImportCsvModal from '@/Components/Modals/ImportCsvModal.vue'
 import { useModalStore } from '@/store/notification.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useProductTransferLock } from '@/Composable/useProductTransferLock'
 import { useMasterFormOptionsCache } from '@/Composable/useMasterFormOptionsCache'
+import axios from 'axios'
 
 const VIEW_MODE_KEY = 'sollu_product_view_mode'
 
@@ -284,30 +285,42 @@ watch(
     }
 )
 
-const fetchProductFormOptions = signal =>
-    loadFormOptions(route('master.products.formOptions'), { signal })
+const fetchProductFormOptions = () => loadFormOptions(route('master.products.formOptions'))
+
+const mapFormOptionProps = data => ({
+    categories: data?.categories || [],
+    outlets: data?.outlets || [],
+    uoms: data?.uoms || [],
+    modifierGroups: data?.modifierGroups || [],
+    rawMaterials: data?.rawMaterials || [],
+})
 
 // Drawer configurations for Popup
 const openCreate = () => {
     syncCategories(props.categories)
+    const needsOptions = !isFormOptionsLoaded.value
+
     popUpStore.open({
         title: 'Tambah Produk Barang',
         size: 'xl',
-        component: CreateEditWrapper,
+        component: CreateEdit,
+        requestKey: 'product:create',
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Produk',
         props: {
             editMode: false,
             targetStepId: 'basic',
-            categories: cachedFormOptions.value.categories || [],
-            outlets: cachedFormOptions.value.outlets || [],
-            uoms: cachedFormOptions.value.uoms || [],
-            modifierGroups: cachedFormOptions.value.modifierGroups || [],
-            rawMaterials: cachedFormOptions.value.rawMaterials || [],
-            optionsLoaded: isFormOptionsLoaded.value,
-            loadOptions: fetchProductFormOptions,
+            ...mapFormOptionProps(cachedFormOptions.value),
         },
         events: {
             'category-created': appendCategory,
         },
+        loader: needsOptions
+            ? async () => {
+                  const data = await fetchProductFormOptions()
+                  return { props: mapFormOptionProps(data) }
+              }
+            : undefined,
     })
 }
 
@@ -317,21 +330,33 @@ const openEdit = (row, targetStepId = 'basic') => {
         title: `${row.name}`,
         subTitle: row.code ? `#${row.code}` : undefined,
         size: 'xl',
-        component: CreateEditWrapper,
+        component: CreateEdit,
+        requestKey: `product:edit:${row.id}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Produk',
         props: {
             editMode: true,
             targetStepId: typeof targetStepId === 'string' ? targetStepId : 'basic',
-            product: row,
-            categories: cachedFormOptions.value.categories || [],
-            outlets: cachedFormOptions.value.outlets || [],
-            uoms: cachedFormOptions.value.uoms || [],
-            modifierGroups: cachedFormOptions.value.modifierGroups || [],
-            rawMaterials: cachedFormOptions.value.rawMaterials || [],
-            optionsLoaded: isFormOptionsLoaded.value,
-            loadOptions: fetchProductFormOptions,
+            product: null,
+            ...mapFormOptionProps(cachedFormOptions.value),
         },
         events: {
             'category-created': appendCategory,
+        },
+        loader: async ({ signal }) => {
+            const [optionsData, productRes] = await Promise.all([
+                isFormOptionsLoaded.value
+                    ? Promise.resolve(cachedFormOptions.value)
+                    : fetchProductFormOptions(),
+                axios.get(route('master.products.show', row.id), { signal }),
+            ])
+
+            return {
+                props: {
+                    ...mapFormOptionProps(optionsData),
+                    product: productRes.data.data,
+                },
+            }
         },
     })
 }

@@ -77,6 +77,7 @@ import { useModalStore } from '@/store/notification'
 import { usePopUpStore } from '@/store/popup'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import ModifierForm from './Components/ModifierForm.vue'
+import axios from 'axios'
 
 const props = defineProps({
     modifiers: Object,
@@ -116,11 +117,42 @@ watch(
 )
 
 const openModal = (modifier = null) => {
+    if (modifier?.id) {
+        const hasOptions = Array.isArray(modifier.options) && modifier.options.length > 0
+        popUpStore.open({
+            title: 'Edit Modifier',
+            subTitle: modifier.name || undefined,
+            size: 'xl',
+            component: ModifierForm,
+            requestKey: `modifier:edit:${modifier.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Opsi Modifier',
+            props: { modifier },
+            loader: hasOptions
+                ? undefined
+                : async ({ signal }) => {
+                      const response = await axios.get(
+                          route('master.modifiers.show', modifier.id),
+                          { signal }
+                      )
+                      return {
+                          props: {
+                              modifier: {
+                                  ...modifier,
+                                  ...(response.data?.data ?? response.data),
+                              },
+                          },
+                      }
+                  },
+        })
+        return
+    }
+
     popUpStore.open({
-        title: modifier ? 'Edit Modifier' : 'Tambah Modifier',
+        title: 'Tambah Modifier',
         size: 'xl',
         component: ModifierForm,
-        props: { modifier },
+        props: { modifier: null },
     })
 }
 

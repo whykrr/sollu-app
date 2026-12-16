@@ -100,6 +100,7 @@
 <script setup>
 import { formatDateID } from '@/Composable/date'
 import { usePopUpStore } from '@/store/popup'
+import axios from 'axios'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import Table from '@/Components/Tables/Table.vue'
@@ -151,10 +152,27 @@ const openDetail = row => {
         title: 'Detail Jejak Audit',
         size: 'xl',
         component: ActivityLogDetailPopUp,
+        requestKey: `activity-log:detail:${row.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Log Audit',
         props: {
             logId: row.id,
             initialData: row,
         },
+        loader:
+            row.properties !== undefined
+                ? undefined
+                : async ({ signal }) => {
+                      const response = await axios.get(
+                          route('settings.activity-logs.show', row.id),
+                          { signal }
+                      )
+                      return {
+                          props: {
+                              initialData: response.data?.data || response.data,
+                          },
+                      }
+                  },
     })
 }
 

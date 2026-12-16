@@ -63,7 +63,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, watch, onMounted, onUnmounted } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
     faCheck,
@@ -72,6 +72,7 @@ import {
     faXmark,
     faTriangleExclamation,
 } from '@fortawesome/free-solid-svg-icons'
+import { pushOverlay, removeOverlay, hasOverlayAbove } from '@/Support/overlay-history'
 
 const props = defineProps({
     show: {
@@ -98,9 +99,21 @@ const props = defineProps({
         type: Boolean,
         default: true,
     },
+    closeOnBack: {
+        type: Boolean,
+        default: null,
+    },
 })
 
 const emit = defineEmits(['close'])
+const overlayId = Symbol('ModalOverlay')
+
+const canCloseOnBack = computed(() => {
+    if (props.closeOnBack !== null) {
+        return props.closeOnBack
+    }
+    return props.closeOnBackdrop && props.showClose
+})
 
 const closeModal = () => {
     emit('close')
@@ -112,9 +125,39 @@ const handleBackdropClick = () => {
     }
 }
 
+const handleOverlayBack = () => {
+    if (!canCloseOnBack.value) {
+        return false
+    }
+    closeModal()
+    return true
+}
+
+const closeFromNavigation = () => {
+    closeModal()
+}
+
+watch(
+    () => props.show,
+    newVal => {
+        if (newVal) {
+            pushOverlay({
+                id: overlayId,
+                onBack: handleOverlayBack,
+                onForceReset: closeFromNavigation,
+            })
+        } else {
+            removeOverlay(overlayId)
+        }
+    },
+    { immediate: true }
+)
+
 const handleKeyDown = e => {
-    if (e.key === 'Escape' && props.show) {
-        closeModal()
+    if (e.key === 'Escape' && props.show && !hasOverlayAbove(overlayId)) {
+        if (canCloseOnBack.value) {
+            closeModal()
+        }
     }
 }
 
@@ -123,6 +166,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+    removeOverlay(overlayId)
     window.removeEventListener('keydown', handleKeyDown)
 })
 

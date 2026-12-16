@@ -1,15 +1,6 @@
 <template>
     <div class="space-y-3">
-        <div
-            v-if="isLoading"
-            class="flex flex-col items-center justify-center py-12 text-slate-400 text-xs gap-2"
-        >
-            <div class="w-6 h-6 border-2 border-main border-t-transparent rounded-full animate-spin" />
-            <span>Memuat formulir kas...</span>
-        </div>
-
-        <template v-else>
-            <!-- Tipe Transaksi Kas -->
+        <!-- Tipe Transaksi Kas -->
             <div class="grid grid-cols-2 gap-2">
                 <button
                     type="button"
@@ -148,7 +139,6 @@
                     {{ form.errors.attachment }}
                 </span>
             </div>
-        </template>
 
         <Teleport to="#popUpFooter">
             <button
@@ -208,14 +198,21 @@ const props = defineProps({
         type: String,
         default: null,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
+    initialOptions: {
+        type: Object,
+        default: null,
+    },
 })
 
 const { can, selectedOutlet } = useAuth()
 const { enums } = useEnum()
 
 const isEdit = computed(() => Boolean(props.cashTransactionId))
-const isLoading = ref(false)
-const isHydrating = ref(false)
+const isHydrating = ref(true)
 const isReady = ref(false)
 const selectedType = ref('cash_out')
 
@@ -297,16 +294,11 @@ const onFileChange = e => {
     form.attachment = e.target.files?.[0] || null
 }
 
-const loadOptions = async outletId => {
-    if (!outletId) return
-    const res = await axios.get(route('transactions.cash-flows.form-options'), {
-        params: { outlet_id: outletId },
-    })
-    const data = res.data?.data || {}
-    categories.value = data.categories || []
-    paymentMethods.value = data.payment_methods || []
-    openShifts.value = data.open_shifts || []
-    if (data.settings) {
+const applyOptions = data => {
+    categories.value = data?.categories || []
+    paymentMethods.value = data?.payment_methods || []
+    openShifts.value = data?.open_shifts || []
+    if (data?.settings) {
         settings.value = data.settings
     }
 
@@ -321,6 +313,14 @@ const loadOptions = async outletId => {
     if (openShifts.value.length > 0 && !form.shift_id) {
         form.shift_id = openShifts.value[0].id
     }
+}
+
+const loadOptions = async outletId => {
+    if (!outletId) return
+    const res = await axios.get(route('transactions.cash-flows.form-options'), {
+        params: { outlet_id: outletId },
+    })
+    applyOptions(res.data?.data || {})
 }
 
 watch(
@@ -339,15 +339,23 @@ watch(canShowShiftLinker, allowed => {
 })
 
 onMounted(async () => {
-    isLoading.value = true
     isHydrating.value = true
     try {
         if (isEdit.value) {
-            const res = await axios.get(route('transactions.cash-flows.show', props.cashTransactionId))
-            const tx = res.data?.data
+            let tx = props.initialData
+            if (!tx) {
+                const res = await axios.get(
+                    route('transactions.cash-flows.show', props.cashTransactionId)
+                )
+                tx = res.data?.data
+            }
             if (tx) {
                 form.outlet_id = tx.outlet_id
-                await loadOptions(tx.outlet_id)
+                if (props.initialOptions) {
+                    applyOptions(props.initialOptions)
+                } else {
+                    await loadOptions(tx.outlet_id)
+                }
                 selectedType.value = tx.type || 'cash_out'
                 form.cash_category_id = tx.cash_category_id || ''
                 form.payment_method_id = tx.payment_method_id || ''
@@ -358,11 +366,12 @@ onMounted(async () => {
                 form.counterparty_name = tx.counterparty_name || ''
                 form.description = tx.description || ''
             }
+        } else if (props.initialOptions) {
+            applyOptions(props.initialOptions)
         } else if (form.outlet_id) {
             await loadOptions(form.outlet_id)
         }
     } finally {
-        isLoading.value = false
         await nextTick()
         isHydrating.value = false
         form.defaults()

@@ -92,6 +92,7 @@
 
 <script setup>
 import { usePopUpStore } from '@/store/popup'
+import axios from 'axios'
 import { useModalStore } from '@/store/notification'
 import { useAuth } from '@/Composable/useAuth'
 
@@ -156,13 +157,33 @@ const openTemplate = () => {
 }
 
 const openEdit = role => {
+    const hasPermissions = Array.isArray(role.permissions) && role.permissions.length > 0
     popUpStore.open({
         title: 'Ubah Peran & Hak Akses',
+        subTitle: role.label || role.name || undefined,
         size: '2xl',
         component: RoleFormPopUp,
+        requestKey: `role:edit:${role.id}`,
+        skeleton: 'table',
+        errorTitle: 'Gagal Memuat Hak Akses Peran',
         props: {
             role,
         },
+        loader: hasPermissions
+            ? undefined
+            : async ({ signal }) => {
+                  const response = await axios.get(route('settings.roles.show', role.id), {
+                      signal,
+                  })
+                  return {
+                      props: {
+                          role: {
+                              ...role,
+                              permissions: response.data?.permissions || [],
+                          },
+                      },
+                  }
+              },
     })
 }
 

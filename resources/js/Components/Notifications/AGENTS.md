@@ -12,6 +12,7 @@ Panduan penggunaan modal konfirmasi dan toast notification:
 
 - **Fungsi Utama:** HANYA untuk konfirmasi aksi singkat (Hapus Data, Pulihkan Data, Archive, Alert Peringatan).
 - **Larangan Keras:** DILARANG menggunakan Center Modal untuk formulir panjang atau Create/Edit entity. Gunakan `<PopUpPage>` (side drawer) untuk formulir.
+- **Tombol Back & `closeOnBack` (`Modal.vue`):** Semua `<Modal>` (termasuk `ModalContainer` dan modal kustom seperti `ImportCsvModal`, `FreezeStockPopUp`, `RejectReasonModal`) terdaftar LIFO pada `@/Support/overlay-history.js` sehingga Back menutup modal teratas dulu tanpa menutup drawer di bawahnya. Default `canCloseOnBack` = `props.closeOnBackdrop && props.showClose`; override via prop `:close-on-back="true|false"`. Modal kritis (`closeOnBackdrop: false`, mis. `EmployeeCredentialsModal`) menolak penutupan via Back/Escape.
 - **Cara Pemanggilan di `<script setup>`:**
     ```javascript
     import { useModalStore } from '@/store/notification'

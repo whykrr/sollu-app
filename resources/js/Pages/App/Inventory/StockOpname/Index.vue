@@ -113,7 +113,6 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
 import { usePage } from '@inertiajs/vue3'
 import { faPencil, faTrash, faCheck, faFilePdf } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
@@ -179,8 +178,6 @@ const headers = [
     { label: 'Status', field: 'status', slot: 'status', sortable: true },
 ]
 
-const isLoading = ref(false)
-
 const openFreezeModal = () => {
     popUpStore.open({
         title: 'Kelola Pembekuan Stok',
@@ -199,48 +196,61 @@ const handleRowClick = row => {
     }
 }
 
-const openForm = async (item = null) => {
+const openForm = (item = null) => {
     if (item?.id) {
-        try {
-            isLoading.value = true
-            const response = await axios.get(route('inventory.opnames.show', item.id))
-            popUpStore.open({
-                title: 'Lanjutkan Stok Opname',
-                size: 'xl',
-                component: OpnameFormPopUp,
-                props: { opname: response.data },
-            })
-        } catch (error) {
-            console.error('Failed to load detail', error)
-        } finally {
-            isLoading.value = false
-        }
-    } else {
+        const hasFullData = Array.isArray(item.items)
         popUpStore.open({
-            title: 'Mulai Stok Opname Baru',
+            title: 'Lanjutkan Stok Opname',
+            subTitle: item.opname_number ? `#${item.opname_number}` : undefined,
             size: 'xl',
             component: OpnameFormPopUp,
-            props: { opname: null },
+            requestKey: `opname:edit:${item.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Stok Opname',
+            props: { opname: hasFullData ? item : null },
+            loader: hasFullData
+                ? undefined
+                : async ({ signal }) => {
+                      const response = await axios.get(route('inventory.opnames.show', item.id), {
+                          signal,
+                      })
+                      const data = response.data?.data ?? response.data
+                      return {
+                          props: { opname: data },
+                          subTitle: data?.opname_number ? `#${data.opname_number}` : undefined,
+                      }
+                  },
         })
+        return
     }
+
+    popUpStore.open({
+        title: 'Mulai Stok Opname Baru',
+        size: 'xl',
+        component: OpnameFormPopUp,
+        props: { opname: null },
+    })
 }
 
-const openDetail = async item => {
+const openDetail = item => {
     if (!item?.id) return
-    try {
-        isLoading.value = true
-        const response = await axios.get(route('inventory.opnames.show', item.id))
-        popUpStore.open({
-            title: 'Detail Stok Opname',
-            size: 'xl',
-            component: OpnameDetailPopUp,
-            props: { opname: response.data },
-        })
-    } catch (error) {
-        console.error('Failed to load detail', error)
-    } finally {
-        isLoading.value = false
-    }
+    popUpStore.open({
+        title: 'Detail Stok Opname',
+        subTitle: item.opname_number ? `#${item.opname_number}` : undefined,
+        size: 'xl',
+        component: OpnameDetailPopUp,
+        requestKey: `opname:detail:${item.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Stok Opname',
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('inventory.opnames.show', item.id), { signal })
+            const data = response.data?.data ?? response.data
+            return {
+                props: { opname: data },
+                subTitle: data?.opname_number ? `#${data.opname_number}` : undefined,
+            }
+        },
+    })
 }
 
 useAutoOpenDocument(id => openDetail({ id }))

@@ -1,14 +1,6 @@
 <template>
     <div class="space-y-3">
-        <div
-            v-if="isLoading"
-            class="flex flex-col items-center justify-center py-12 text-slate-400 text-xs gap-2"
-        >
-            <div class="w-6 h-6 border-2 border-main border-t-transparent rounded-full animate-spin" />
-            <span>Memuat rincian faktur...</span>
-        </div>
-
-        <template v-else-if="transaction">
+        <template v-if="transaction">
             <div
                 v-if="actionError"
                 class="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl px-3 py-2 text-xs"
@@ -328,6 +320,10 @@ const props = defineProps({
         type: String,
         required: true,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const { can } = useAuth()
@@ -335,8 +331,7 @@ const { getLabel, getColor, enums } = useEnum()
 const modalStore = useModalStore()
 const popUpStore = usePopUpStore()
 
-const isLoading = ref(true)
-const transaction = ref(null)
+const transaction = ref(props.initialData || null)
 const actionError = ref('')
 
 const extractErrorMessage = errors => {
@@ -379,16 +374,15 @@ const paymentBadgeClass = computed(() => {
 })
 
 const loadDetail = async () => {
-    isLoading.value = true
-    try {
-        const res = await axios.get(route('transactions.invoices.show', props.transactionId))
-        transaction.value = res.data?.data || null
-    } finally {
-        isLoading.value = false
-    }
+    const res = await axios.get(route('transactions.invoices.show', props.transactionId))
+    transaction.value = res.data?.data || null
 }
 
-onMounted(loadDetail)
+onMounted(() => {
+    if (!transaction.value) {
+        loadDetail()
+    }
+})
 
 const openInvoicePdf = () => {
     window.open(route('transactions.invoices.pdf.invoice', props.transactionId), '_blank')
@@ -409,11 +403,32 @@ const openReceiptPdf = paymentId => {
 }
 
 const editDraft = () => {
+    const tx = transaction.value
     popUpStore.open({
         title: 'Edit Draf Faktur Penjualan',
         component: InvoiceFormPopUp,
-        props: { transactionId: props.transactionId },
+        requestKey: `invoice:edit:${props.transactionId}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Draf Faktur',
+        props: {
+            transactionId: props.transactionId,
+            initialData: tx,
+        },
         size: '2xl',
+        loader: tx?.outlet_id
+            ? async ({ signal }) => {
+                  const optRes = await axios.get(route('transactions.invoices.form-options'), {
+                      params: { outlet_id: tx.outlet_id },
+                      signal,
+                  })
+                  return {
+                      props: {
+                          initialData: tx,
+                          initialOptions: optRes.data?.data || {},
+                      },
+                  }
+              }
+            : undefined,
     })
 }
 
@@ -425,14 +440,27 @@ const openSalesReturn = () => {
 }
 
 const openRecordPayment = () => {
+    const tx = transaction.value
     popUpStore.open({
         title: 'Catat Pembayaran Faktur',
         component: RecordPaymentPopUp,
+        requestKey: `invoice:payment:${tx.id}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Metode Pembayaran',
         props: {
-            transaction: transaction.value,
+            transaction: tx,
             onSaved: loadDetail,
         },
         size: 'lg',
+        loader: async ({ signal }) => {
+            const res = await axios.get(route('api.internal.payment-methods.index'), {
+                params: { outlet_id: tx.outlet_id },
+                signal,
+            })
+            return {
+                props: { initialMethods: res.data?.data || [] },
+            }
+        },
     })
 }
 

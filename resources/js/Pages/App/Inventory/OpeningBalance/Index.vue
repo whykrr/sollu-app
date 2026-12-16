@@ -2,8 +2,8 @@
     <MainPage v-feature="$enums.FeatureEnum.INVENTORY_MANAGEMENT">
         <template #header>
             <MainPageHeader
-                title="Saldo Awal & Koreksi Migrasi"
-                description="Catat inisiasi stok awal, koreksi salah input migrasi, dan revaluasi HPP tanpa memengaruhi Laporan Laba Rugi (Non-P&L)."
+                title="Saldo Awal & Migrasi"
+                description="Catat inisiasi stok awal, koreksi salah input migrasi, dan revaluasi HPP."
             />
         </template>
 
@@ -18,8 +18,9 @@
                         <FontAwesomeIcon :icon="faLock" class="text-amber-600 shrink-0" />
                         <span>
                             Saldo awal terkunci pada outlet:
-                            <strong>{{ lockedOutlets.map(o => o.name).join(', ') }}</strong>.
-                            Koreksi migrasi & reklasifikasi dinonaktifkan sampai kunci dibuka oleh Pemilik.
+                            <strong>{{ lockedOutlets.map(o => o.name).join(', ') }}</strong
+                            >. Koreksi migrasi & reklasifikasi dinonaktifkan sampai kunci dibuka
+                            oleh Pemilik.
                         </span>
                     </div>
                 </div>
@@ -145,7 +146,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { router } from '@inertiajs/vue3'
 import axios from 'axios'
 import { faCheck, faLock, faPencil } from '@fortawesome/free-solid-svg-icons'
@@ -198,8 +199,6 @@ const modalStore = useModalStore()
 const { can } = useAuth()
 const { getLabel, getColor } = useEnum()
 
-const isLoadingDetail = ref(false)
-
 const lockedOutlets = computed(() =>
     (props.outlets || []).filter(o => Boolean(o.opening_balance_locked_at))
 )
@@ -238,28 +237,40 @@ const sourceLabel = source => {
     return map[source] || source || '-'
 }
 
-const openForm = async (item = null) => {
+const openForm = (item = null) => {
     if (item?.id) {
-        isLoadingDetail.value = true
-        try {
-            const response = await axios.get(route('inventory.opening-balances.show', item.id))
-            popUpStore.open({
-                title: 'Edit Draf Saldo Awal & Koreksi Migrasi',
-                size: '2xl',
-                component: OpeningBalanceFormPopUp,
-                props: {
-                    document: response.data,
-                    outlets: props.outlets,
-                    requiresSupervision: props.requiresSupervision,
-                    canRetroactiveCogs: props.canRetroactiveCogs,
-                    canViewCost: props.canViewCost,
-                },
-            })
-        } catch (error) {
-            console.error('Failed to load opening balance draft:', error)
-        } finally {
-            isLoadingDetail.value = false
-        }
+        const hasFullData = Array.isArray(item.items)
+        popUpStore.open({
+            title: 'Edit Draf Saldo Awal & Koreksi Migrasi',
+            subTitle: item.document_number ? `#${item.document_number}` : undefined,
+            size: '2xl',
+            component: OpeningBalanceFormPopUp,
+            requestKey: `opening-balance:edit:${item.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Draf Saldo Awal',
+            props: {
+                document: hasFullData ? item : null,
+                outlets: props.outlets,
+                requiresSupervision: props.requiresSupervision,
+                canRetroactiveCogs: props.canRetroactiveCogs,
+                canViewCost: props.canViewCost,
+            },
+            loader: hasFullData
+                ? undefined
+                : async ({ signal }) => {
+                      const response = await axios.get(
+                          route('inventory.opening-balances.show', item.id),
+                          { signal }
+                      )
+                      const docData = response.data?.data ?? response.data
+                      return {
+                          props: { document: docData },
+                          subTitle: docData?.document_number
+                              ? `#${docData.document_number}`
+                              : undefined,
+                      }
+                  },
+        })
         return
     }
 
@@ -277,28 +288,33 @@ const openForm = async (item = null) => {
     })
 }
 
-const openDetail = async item => {
+const openDetail = item => {
     if (!item?.id) return
-    isLoadingDetail.value = true
-    try {
-        const response = await axios.get(route('inventory.opening-balances.show', item.id))
-        popUpStore.open({
-            title: 'Detail Saldo Awal & Koreksi Migrasi',
-            size: 'xl',
-            component: OpeningBalanceDetailPopUp,
-            props: {
-                document: response.data,
-                canViewCost: props.canViewCost,
-            },
-            events: {
-                edit: doc => openForm(doc),
-            },
-        })
-    } catch (error) {
-        console.error('Failed to load opening balance detail:', error)
-    } finally {
-        isLoadingDetail.value = false
-    }
+    popUpStore.open({
+        title: 'Detail Saldo Awal & Koreksi Migrasi',
+        subTitle: item.document_number ? `#${item.document_number}` : undefined,
+        size: 'xl',
+        component: OpeningBalanceDetailPopUp,
+        requestKey: `opening-balance:detail:${item.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Saldo Awal',
+        props: {
+            canViewCost: props.canViewCost,
+        },
+        events: {
+            edit: doc => openForm(doc),
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('inventory.opening-balances.show', item.id), {
+                signal,
+            })
+            const docData = response.data?.data ?? response.data
+            return {
+                props: { document: docData },
+                subTitle: docData?.document_number ? `#${docData.document_number}` : undefined,
+            }
+        },
+    })
 }
 
 const openImport = () => {

@@ -87,6 +87,7 @@ import ShiftDetailPopUp from './Components/ShiftDetailPopUp.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
 import { formatIDR as formatCurrency } from '@/Composable/currency-format.js'
 import { usePopUpStore } from '@/store/popup'
+import axios from 'axios'
 
 const popUpStore = usePopUpStore()
 
@@ -140,12 +141,28 @@ const headers = [
 ]
 
 const openDetail = row => {
+    if (!row?.id) return
     popUpStore.open({
         title: 'Rincian Shift Kasir',
+        subTitle: row.shift_number ? `Shift #${row.shift_number}` : undefined,
         component: ShiftDetailPopUp,
         size: 'lg',
+        requestKey: `shift:detail:${row.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Rincian Shift',
         props: {
             shiftId: row.id,
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('transactions.shifts.show', row.id), {
+                headers: { Accept: 'application/json' },
+                signal,
+            })
+            const data = response.data?.data || response.data?.shift || response.data
+            return {
+                props: { initialData: data },
+                subTitle: data?.shift_number ? `Shift #${data.shift_number}` : undefined,
+            }
         },
     })
 }

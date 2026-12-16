@@ -44,6 +44,8 @@ Saat membuat atau memodifikasi antarmuka di `resources/js`, Anda **WAJIB** memat
 ## 5. Side Drawer (`<PopUpPage>` / `usePopUpStore()`), Form Dirty Guard & Modal Konfirmasi
 
 - **`<PopUpPage>` / `usePopUpStore()` (Drawer Samping):** WAJIB untuk formulir _Create_, _Edit_, _Detail_, dan _Sub-page_. Dilarang menggunakan _full page redirect_ (`router.get()`) untuk sub-halaman.
+- **Async Drawer Terpusat:** Dilarang `axios.get()` sebelum `popUpStore.open()` atau wrapper `*Wrapper.vue`; gunakan `loader({ signal })`, `requestKey`, dan `skeleton: 'form' | 'detail' | 'table'` (lihat skill `domain-drawer-ux`).
+- **Overlay History Back (LIFO):** `<PopUpPage>` dan `<Modal>` dismissible terintegrasi ke `@/Support/overlay-history.js` (capture-phase `popstate` guard kompatibel Inertia v1). Modal kritis (`closeOnBackdrop: false`) otomatis tidak tertutup Back (override `:close-on-back`).
 - **Wajib `useFormDirtyGuard`:** Setiap form di dalam drawer WAJIB menggunakan `const { handleCancel, forceClose } = useFormDirtyGuard({ form })`. Tombol Batal WAJIB memanggil `@click="handleCancel"`. Dilarang memanggil `popUpStore.close()` langsung di template! Pada callback `onSuccess` submit, panggil `forceClose()`.
 - **Isolasi Padding PopUpPage:** Slot default / body `PopUpPage.vue` sudah memiliki padding bawaan di tingkat komponen. Child view yang dirender di dalam PopUpPage **TIDAK BOLEH** menambahkan wrapper padding/margin luar lagi (cukup `<form class="space-y-2">` atau `<div>`).
 - **Sticky Footer Teleport:** Kirim tombol aksi di PopUpPage ke footer sticky drawer menggunakan `<Teleport v-if="isMounted" to="#popUpFooter">`.

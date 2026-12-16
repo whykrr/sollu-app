@@ -138,19 +138,49 @@ const headers = [
     { label: 'Status', field: 'status', slot: 'status', sortable: true },
 ]
 
-const openForm = async (item = null, initialTransactionId = null) => {
-    let docData = null
+const openForm = (item = null, initialTransactionId = null) => {
     if (item?.id) {
-        const res = await axios.get(route('transactions.sales-returns.show', item.id))
-        docData = res.data?.data || res.data
+        const hasFullData = Array.isArray(item.items)
+        popUpStore.open({
+            title: 'Edit Draf Retur Penjualan',
+            subTitle: item.return_number ? `#${item.return_number}` : undefined,
+            size: '2xl',
+            component: SalesReturnFormPopUp,
+            requestKey: `sales-return:edit:${item.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Draf Retur Penjualan',
+            props: {
+                document: hasFullData ? item : null,
+                outlets: props.outlets,
+                paymentMethods: props.paymentMethods,
+                requiresSupervision: props.requiresSupervision,
+                hasCashFlowFeature: props.hasCashFlowFeature,
+                initialTransactionId,
+            },
+            loader: hasFullData
+                ? undefined
+                : async ({ signal }) => {
+                      const res = await axios.get(route('transactions.sales-returns.show', item.id), {
+                          signal,
+                      })
+                      const docData = res.data?.data || res.data
+                      return {
+                          props: { document: docData },
+                          subTitle: docData?.return_number
+                              ? `#${docData.return_number}`
+                              : undefined,
+                      }
+                  },
+        })
+        return
     }
 
     popUpStore.open({
-        title: docData ? 'Edit Draf Retur Penjualan' : 'Buat Retur Penjualan / Nota Kredit',
+        title: 'Buat Retur Penjualan / Nota Kredit',
         size: '2xl',
         component: SalesReturnFormPopUp,
         props: {
-            document: docData,
+            document: null,
             outlets: props.outlets,
             paymentMethods: props.paymentMethods,
             requiresSupervision: props.requiresSupervision,
@@ -160,18 +190,28 @@ const openForm = async (item = null, initialTransactionId = null) => {
     })
 }
 
-const openDetail = async item => {
+const openDetail = item => {
     if (!item?.id) return
-    const res = await axios.get(route('transactions.sales-returns.show', item.id))
     popUpStore.open({
         title: 'Detail Retur Penjualan / Nota Kredit',
+        subTitle: item.return_number ? `#${item.return_number}` : undefined,
         size: 'xl',
         component: SalesReturnDetailPopUp,
-        props: {
-            document: res.data?.data || res.data,
-        },
+        requestKey: `sales-return:detail:${item.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Retur Penjualan',
         events: {
             edit: doc => openForm(doc),
+        },
+        loader: async ({ signal }) => {
+            const res = await axios.get(route('transactions.sales-returns.show', item.id), {
+                signal,
+            })
+            const docData = res.data?.data || res.data
+            return {
+                props: { document: docData },
+                subTitle: docData?.return_number ? `#${docData.return_number}` : undefined,
+            }
         },
     })
 }

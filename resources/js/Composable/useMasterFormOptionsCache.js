@@ -11,7 +11,7 @@ export function useMasterFormOptionsCache(initialData = {}) {
     const isLoaded = ref(false)
     let inFlightPromise = null
 
-    const loadOptions = async (url, { force = false, signal } = {}) => {
+    const loadOptions = async (url, { force = false } = {}) => {
         if (isLoaded.value && !force) {
             return options.value
         }
@@ -20,8 +20,10 @@ export function useMasterFormOptionsCache(initialData = {}) {
             return inFlightPromise
         }
 
+        // Do not attach a single caller's AbortSignal to a shared in-flight request;
+        // closing one drawer must not cancel options needed by a subsequent drawer.
         const requestPromise = axios
-            .get(url, signal ? { signal } : undefined)
+            .get(url)
             .then(res => {
                 options.value = {
                     ...options.value,

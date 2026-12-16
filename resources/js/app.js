@@ -8,9 +8,11 @@ import { createPinia } from 'pinia'
 import AccessHandle from '@/access-handle.js'
 import { initPwaUpdater } from '@/Support/pwa-updater'
 import { initCsrfManager } from '@/Support/csrf-manager'
+import { initOverlayHistory } from '@/Support/overlay-history'
 
 initPwaUpdater()
 initCsrfManager()
+initOverlayHistory()
 
 createInertiaApp({
     progress: {

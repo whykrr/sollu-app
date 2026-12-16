@@ -148,6 +148,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faPencil, faSliders, faTrash, faStore } from '@fortawesome/free-solid-svg-icons'
 import { router } from '@inertiajs/vue3'
 import { usePopUpStore } from '@/store/popup'
+import axios from 'axios'
 import { useModalStore } from '@/store/notification.js'
 import BusinessTypeWidgets from './Components/BusinessTypeWidgets.vue'
 import BusinessTypeFilter from './Components/BusinessTypeFilter.vue'
@@ -235,24 +236,49 @@ const openCreate = () => {
 }
 
 const openEdit = businessTypeId => {
+    if (!businessTypeId) return
     popUpStore.open({
         title: 'Edit Data Dasar Jenis Bisnis',
         size: 'lg',
         component: BusinessTypeFormPopUp,
+        requestKey: `cockpit:business-type:edit:${businessTypeId}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Jenis Bisnis',
         props: {
             businessTypeId,
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('cockpit.business-types.show', businessTypeId), {
+                signal,
+            })
+            return {
+                props: { initialData: response.data },
+            }
         },
     })
 }
 
 const openManageFeatures = businessType => {
+    if (!businessType?.id) return
     popUpStore.open({
         title: `Personalisasi Fitur: ${businessType.name}`,
         size: '2xl',
         component: BusinessTypeFeaturesPopUp,
+        requestKey: `cockpit:business-type:features:${businessType.id}`,
+        skeleton: 'table',
+        errorTitle: 'Gagal Memuat Hak Akses Fitur',
         props: {
             businessTypeId: businessType.id,
             allFeatures: props.allFeatures,
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(
+                route('cockpit.business-types.show', businessType.id),
+                { signal }
+            )
+            return {
+                props: { initialData: response.data },
+            }
         },
     })
 }

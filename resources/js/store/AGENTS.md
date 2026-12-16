@@ -20,7 +20,7 @@ import YourComponent from './YourComponent.vue'
 
 const popUpStore = usePopUpStore()
 
-// Membuka Drawer
+// Membuka Drawer (Sinkron)
 popUpStore.open({
     title: 'Judul Drawer',
     subTitle: 'Sub-judul opsional', // Opsional
@@ -32,9 +32,31 @@ popUpStore.open({
     },
 })
 
+// Membuka Drawer Async (Wajib bila data awal di-load dari backend!)
+// Dilarang await axios.get(...) sebelum memanggil popUpStore.open()
+popUpStore.open({
+    title: 'Detail Data',
+    size: 'xl',
+    component: YourDetailComponent,
+    requestKey: `entity:detail:${row.id}`, // Mencegah duplikasi klik ganda saat loading
+    skeleton: 'detail', // 'form' | 'detail' | 'table'
+    errorTitle: 'Gagal Memuat Detail', // Opsional
+    props: { canViewCost: true }, // Props statis/awal
+    loader: async ({ signal }) => {
+        const res = await axios.get(route('entity.show', row.id), { signal })
+        const data = res.data?.data ?? res.data
+        return {
+            props: { entity: data },
+            subTitle: data.code ? `#${data.code}` : null, // Opsional override header
+        }
+    },
+})
+
 // Menutup Drawer
 popUpStore.close()
 ```
+
+> **Catatan History Back:** `PopUpPage` dan `Modal` (yang dapat ditutup) otomatis terdaftar pada `@/Support/overlay-history.js` menggunakan capture-phase `popstate` guard agar tombol Back browser/mobile menutup overlay teratas (LIFO) tanpa memicu remount halaman Inertia v1. Modal kritis (`closeOnBackdrop: false`) tidak ikut tertutup otomatis oleh Back.
 
 ## 2. `useModalStore` (`@/store/notification`)
 

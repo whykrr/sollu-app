@@ -1,14 +1,5 @@
 <template>
-    <div v-if="loading" class="flex justify-center items-center h-48">
-        <div class="animate-pulse flex flex-col items-center gap-2">
-            <div
-                class="w-8 h-8 border-4 border-main border-t-transparent rounded-full animate-spin"
-            ></div>
-            <span class="text-sm text-neutral-500">Memuat hak akses fitur paket...</span>
-        </div>
-    </div>
-
-    <form v-else class="flex flex-col gap-3" @submit.prevent="submit">
+    <form class="flex flex-col gap-3" @submit.prevent="submit">
         <!-- Header Info Card -->
         <div class="bg-white border border-slate-200 rounded-lg p-3">
             <div
@@ -191,7 +182,6 @@ import { useForm } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faSearch, faCheckDouble } from '@fortawesome/free-solid-svg-icons'
 import { usePopUpStore } from '@/store/popup'
-import axios from 'axios'
 
 const props = defineProps({
     planId: {
@@ -202,21 +192,28 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const popUpStore = usePopUpStore()
 const isMounted = ref(false)
-const loading = ref(true)
 const searchQuery = ref('')
 const planDetails = ref({
     id: props.planId,
-    name: '',
-    code: '',
+    name: props.initialData?.name || '',
+    code: props.initialData?.code || '',
 })
-const allFeaturesList = ref(props.allFeatures || [])
+const allFeaturesList = ref(
+    props.initialData?.all_features?.length
+        ? props.initialData.all_features
+        : props.allFeatures || []
+)
 
 const form = useForm({
-    feature_ids: [],
+    feature_ids: (props.initialData?.system_features || []).map(f => f.id),
 })
 
 const filteredFeatures = computed(() => {
@@ -274,26 +271,9 @@ const deselectAllFeatures = () => {
     form.feature_ids = []
 }
 
-onMounted(async () => {
+onMounted(() => {
     isMounted.value = true
-    try {
-        const response = await axios.get(route('cockpit.subscription-plans.show', props.planId))
-        const data = response.data
-        planDetails.value = {
-            id: data.id,
-            name: data.name,
-            code: data.code,
-        }
-        form.feature_ids = (data.system_features || []).map(f => f.id)
-        if (data.all_features && data.all_features.length) {
-            allFeaturesList.value = data.all_features
-        }
-        form.defaults()
-    } catch (err) {
-        console.error('Failed to load plan features data:', err)
-    } finally {
-        loading.value = false
-    }
+    form.defaults()
 })
 
 const close = () => {

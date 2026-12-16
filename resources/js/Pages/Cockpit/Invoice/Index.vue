@@ -109,6 +109,7 @@ import RejectReasonModal from './Components/RejectReasonModal.vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faEye } from '@fortawesome/free-solid-svg-icons'
 import { usePopUpStore } from '@/store/popup'
+import axios from 'axios'
 
 const props = defineProps({
     invoices: {
@@ -139,17 +140,28 @@ const selectedInvoice = ref(null)
 const showRejectModal = ref(false)
 
 const openDetails = invoice => {
+    if (!invoice?.id) return
     selectedInvoice.value = invoice
     popUpStore.open({
         title: 'Detail Invoice & Pembayaran',
+        subTitle: invoice.invoice_number ? `#${invoice.invoice_number}` : undefined,
         size: 'lg',
         component: InvoiceDetailDrawer,
+        requestKey: `cockpit:invoice:detail:${invoice.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Tagihan',
         props: {
             invoiceId: invoice.id,
             invoice: invoice,
         },
         events: {
             reject: () => openRejectModal(invoice),
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('cockpit.invoices.show', invoice.id), { signal })
+            return {
+                props: { initialData: response.data },
+            }
         },
     })
 }

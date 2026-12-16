@@ -1365,6 +1365,10 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const emit = defineEmits(['refresh'])
@@ -2087,78 +2091,81 @@ const submit = asDraft => {
 
 onMounted(async () => {
     if (isEditMode.value) {
-        isLoading.value = true
-        try {
-            const res = await axios.get(route('inventory.conversions.show', props.conversionId))
-            const data = res.data?.data
-            if (data) {
-                form.from_outlet_id = String(data.from_outlet_id)
-                form.to_outlet_id = String(data.to_outlet_id)
-                isCrossOutlet.value = data.from_outlet_id !== data.to_outlet_id
-                form.conversion_type = data.conversion_type || 'one_to_one'
-                form.allocation_method = data.allocation_method || 'conversion_factor'
-                form.template_id = data.template_id || ''
-                multiTemplateMeta.value = data.template || null
-                form.notes = data.notes || ''
-
-                if (form.conversion_type === 'one_to_one') {
-                    form.items = (data.items || []).map(i => ({
-                        _key: ++rowKeyCounter,
-                        template_id: i.template_id || '',
-                        _ratio:
-                            i.template && i.template.source_qty > 0
-                                ? Number(i.template.target_qty) / Number(i.template.source_qty)
-                                : null,
-                        _reversed:
-                            Boolean(i.template) &&
-                            i.source_inventory_item_id === i.template.target_inventory_item_id,
-                        _template_meta: i.template || null,
-                        _source_meta: buildItemMetaFromRelation(
-                            i.source_inventory_item,
-                            i.current_source_stock ?? 0,
-                            i.current_source_cost ?? 0
-                        ),
-                        _target_meta: buildItemMetaFromRelation(
-                            i.target_inventory_item,
-                            i.current_target_stock ?? 0
-                        ),
-                        source_inventory_item_id: i.source_inventory_item_id,
-                        target_inventory_item_id: i.target_inventory_item_id,
-                        source_qty: Number(i.source_qty),
-                        target_qty: Number(i.target_qty),
-                        save_as_template: false,
-                        notes: i.notes || '',
-                    }))
-                } else {
-                    const mapLine = l => ({
-                        _key: ++rowKeyCounter,
-                        inventory_item_id: l.inventory_item_id,
-                        qty: Number(l.qty),
-                        conversion_factor: l.conversion_factor
-                            ? Number(l.conversion_factor)
-                            : null,
-                        _base_qty: Number(l.qty),
-                        _auto_factor: false,
-                        _meta: buildItemMetaFromRelation(
-                            l.inventory_item,
-                            l.current_stock ?? 0,
-                            l.current_cost ?? 0,
-                            l.reference_price ?? 0
-                        ),
-                        notes: l.notes || '',
-                    })
-                    form.sources = (data.lines || [])
-                        .filter(l => l.role === 'source')
-                        .map(mapLine)
-                    form.targets = (data.lines || [])
-                        .filter(l => l.role === 'target')
-                        .map(mapLine)
-                }
+        let data = props.initialData
+        if (!data) {
+            isLoading.value = true
+            try {
+                const res = await axios.get(route('inventory.conversions.show', props.conversionId))
+                data = res.data?.data
+            } catch {
+                toastStore.error('Gagal memuat data draf konversi stok.')
+            } finally {
+                isLoading.value = false
             }
-        } catch {
-            toastStore.error('Gagal memuat data draf konversi stok.')
-        } finally {
-            isLoading.value = false
+        }
+        if (data) {
+            form.from_outlet_id = String(data.from_outlet_id)
+            form.to_outlet_id = String(data.to_outlet_id)
+            isCrossOutlet.value = data.from_outlet_id !== data.to_outlet_id
+            form.conversion_type = data.conversion_type || 'one_to_one'
+            form.allocation_method = data.allocation_method || 'conversion_factor'
+            form.template_id = data.template_id || ''
+            multiTemplateMeta.value = data.template || null
+            form.notes = data.notes || ''
+
+            if (form.conversion_type === 'one_to_one') {
+                form.items = (data.items || []).map(i => ({
+                    _key: ++rowKeyCounter,
+                    template_id: i.template_id || '',
+                    _ratio:
+                        i.template && i.template.source_qty > 0
+                            ? Number(i.template.target_qty) / Number(i.template.source_qty)
+                            : null,
+                    _reversed:
+                        Boolean(i.template) &&
+                        i.source_inventory_item_id === i.template.target_inventory_item_id,
+                    _template_meta: i.template || null,
+                    _source_meta: buildItemMetaFromRelation(
+                        i.source_inventory_item,
+                        i.current_source_stock ?? 0,
+                        i.current_source_cost ?? 0
+                    ),
+                    _target_meta: buildItemMetaFromRelation(
+                        i.target_inventory_item,
+                        i.current_target_stock ?? 0
+                    ),
+                    source_inventory_item_id: i.source_inventory_item_id,
+                    target_inventory_item_id: i.target_inventory_item_id,
+                    source_qty: Number(i.source_qty),
+                    target_qty: Number(i.target_qty),
+                    save_as_template: false,
+                    notes: i.notes || '',
+                }))
+            } else {
+                const mapLine = l => ({
+                    _key: ++rowKeyCounter,
+                    inventory_item_id: l.inventory_item_id,
+                    qty: Number(l.qty),
+                    conversion_factor: l.conversion_factor
+                        ? Number(l.conversion_factor)
+                        : null,
+                    _base_qty: Number(l.qty),
+                    _auto_factor: false,
+                    _meta: buildItemMetaFromRelation(
+                        l.inventory_item,
+                        l.current_stock ?? 0,
+                        l.current_cost ?? 0,
+                        l.reference_price ?? 0
+                    ),
+                    notes: l.notes || '',
+                })
+                form.sources = (data.lines || [])
+                    .filter(l => l.role === 'source')
+                    .map(mapLine)
+                form.targets = (data.lines || [])
+                    .filter(l => l.role === 'target')
+                    .map(mapLine)
+            }
         }
     }
 

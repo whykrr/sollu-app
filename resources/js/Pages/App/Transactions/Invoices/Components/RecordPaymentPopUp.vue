@@ -134,12 +134,16 @@ const props = defineProps({
         type: Function,
         default: null,
     },
+    initialMethods: {
+        type: Array,
+        default: null,
+    },
 })
 
-const methods = ref([])
+const methods = ref(props.initialMethods || [])
 
 const form = useForm({
-    payment_method_id: '',
+    payment_method_id: props.initialMethods?.[0]?.id || '',
     amount: Number(props.transaction.balance_due || 0),
     payment_date: new Date().toISOString().slice(0, 10),
     payment_reference: '',
@@ -156,6 +160,10 @@ const paymentMethodOptions = computed(() =>
 )
 
 onMounted(async () => {
+    if (props.initialMethods !== null) {
+        form.defaults()
+        return
+    }
     try {
         const res = await axios.get(route('api.internal.payment-methods.index'), {
             params: { outlet_id: props.transaction.outlet_id },

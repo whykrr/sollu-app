@@ -254,6 +254,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import { router } from '@inertiajs/vue3'
 import { usePopUpStore } from '@/store/popup'
+import axios from 'axios'
 import { useModalStore } from '@/store/notification.js'
 import SubscriptionPlanFormPopUp from './Components/SubscriptionPlanFormPopUp.vue'
 import SubscriptionPlanFeaturesPopUp from './Components/SubscriptionPlanFeaturesPopUp.vue'
@@ -350,23 +351,47 @@ const openCreate = () => {
 }
 
 const openEdit = planId => {
+    if (!planId) return
     popUpStore.open({
         title: 'Edit Data Paket Langganan',
         size: 'lg',
         component: SubscriptionPlanFormPopUp,
+        requestKey: `cockpit:plan:edit:${planId}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Paket',
         props: {
             planId,
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('cockpit.subscription-plans.show', planId), {
+                signal,
+            })
+            return {
+                props: { initialData: response.data },
+            }
         },
     })
 }
 
 const openManageFeatures = plan => {
+    if (!plan?.id) return
     popUpStore.open({
         title: `Atur Hak Akses Fitur: ${plan.name}`,
         size: '2xl',
         component: SubscriptionPlanFeaturesPopUp,
+        requestKey: `cockpit:plan:features:${plan.id}`,
+        skeleton: 'table',
+        errorTitle: 'Gagal Memuat Hak Akses Fitur',
         props: {
             planId: plan.id,
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('cockpit.subscription-plans.show', plan.id), {
+                signal,
+            })
+            return {
+                props: { initialData: response.data },
+            }
         },
     })
 }

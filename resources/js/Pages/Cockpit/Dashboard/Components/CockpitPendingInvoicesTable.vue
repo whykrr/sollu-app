@@ -81,6 +81,7 @@ import {
     faEye,
 } from '@fortawesome/free-solid-svg-icons'
 import { usePopUpStore } from '@/store/popup'
+import axios from 'axios'
 import InvoiceDetailDrawer from '@/Pages/Cockpit/Invoice/Components/InvoiceDetailDrawer.vue'
 
 defineProps({
@@ -93,16 +94,29 @@ defineProps({
 const popUpStore = usePopUpStore()
 
 const openInvoiceDetail = item => {
+    if (!item?.invoice_id) return
     popUpStore.open({
         title: 'Detail Invoice & Pembayaran',
+        subTitle: item.invoice_number ? `#${item.invoice_number}` : undefined,
         size: 'lg',
         component: InvoiceDetailDrawer,
+        requestKey: `cockpit:invoice:detail:${item.invoice_id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Tagihan',
         props: {
             invoiceId: item.invoice_id,
             invoice: {
                 id: item.invoice_id,
                 invoice_number: item.invoice_number,
             },
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('cockpit.invoices.show', item.invoice_id), {
+                signal,
+            })
+            return {
+                props: { initialData: response.data },
+            }
         },
     })
 }

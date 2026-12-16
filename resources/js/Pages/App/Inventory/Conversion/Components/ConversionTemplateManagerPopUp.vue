@@ -536,13 +536,20 @@ import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { useModalStore } from '@/store/notification'
 import { useToastStore } from '@/store/toast'
 
+const props = defineProps({
+    initialTemplates: {
+        type: Array,
+        default: null,
+    },
+})
+
 const modalStore = useModalStore()
 const toastStore = useToastStore()
 
 const isLoading = ref(false)
 const isSaving = ref(false)
 const editingId = ref(null)
-const templates = ref([])
+const templates = ref(props.initialTemplates || [])
 const searchQuery = ref('')
 const filterType = ref('')
 const selectedSourceMeta = ref(null)
@@ -786,5 +793,9 @@ const confirmDelete = tpl => {
     })
 }
 
-onMounted(fetchTemplates)
+onMounted(() => {
+    if (props.initialTemplates === null) {
+        fetchTemplates()
+    }
+})
 </script>

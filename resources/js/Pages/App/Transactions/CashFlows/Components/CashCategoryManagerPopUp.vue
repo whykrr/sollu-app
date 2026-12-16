@@ -107,10 +107,17 @@ import TextField from '@/Components/Form/TextField.vue'
 import { useModalStore } from '@/store/notification.js'
 import { usePopUpStore } from '@/store/popup.js'
 
+const props = defineProps({
+    initialCategories: {
+        type: Array,
+        default: null,
+    },
+})
+
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
 
-const localCategories = ref([])
+const localCategories = ref(props.initialCategories || [])
 const typeOptions = [
     { value: 'cash_out', label: 'Kas Keluar' },
     { value: 'cash_in', label: 'Kas Masuk' },
@@ -127,7 +134,11 @@ const loadCategories = async () => {
     localCategories.value = res.data?.data || []
 }
 
-onMounted(loadCategories)
+onMounted(() => {
+    if (props.initialCategories === null) {
+        loadCategories()
+    }
+})
 
 const createCategory = async () => {
     form.post(route('transactions.cash-flows.categories.store'), {

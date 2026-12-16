@@ -279,63 +279,75 @@ const promptBulkReclassify = () => {
     })
 }
 
-const isLoadingDetail = ref(false)
-
-const openForm = async (item = null) => {
+const openForm = (item = null) => {
     if (item?.id) {
-        isLoadingDetail.value = true
-        try {
-            let detail = item
-            if (!Array.isArray(item.items)) {
-                const response = await axios.get(route('inventory.adjustments.show', item.id))
-                detail = response.data
-            }
-            popUpStore.open({
-                title: 'Edit Draf Penyesuaian Stok',
-                size: '2xl',
-                component: AdjustmentFormPopUp,
-                props: {
-                    adjustment: detail,
-                    requiresSupervision: props.requiresSupervision,
-                },
-            })
-        } catch (error) {
-            console.error('Failed to load draft:', error)
-        } finally {
-            isLoadingDetail.value = false
-        }
-    } else {
+        const hasFullData = Array.isArray(item.items)
         popUpStore.open({
-            title: 'Buat Penyesuaian Stok',
+            title: 'Edit Draf Penyesuaian Stok',
+            subTitle: item.adjustment_number ? `#${item.adjustment_number}` : undefined,
             size: '2xl',
             component: AdjustmentFormPopUp,
+            requestKey: `adjustment:edit:${item.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Draf Penyesuaian Stok',
             props: {
-                adjustment: null,
+                adjustment: hasFullData ? item : null,
                 requiresSupervision: props.requiresSupervision,
             },
+            loader: hasFullData
+                ? undefined
+                : async ({ signal }) => {
+                      const response = await axios.get(
+                          route('inventory.adjustments.show', item.id),
+                          { signal }
+                      )
+                      const detail = response.data?.data ?? response.data
+                      return {
+                          props: { adjustment: detail },
+                          subTitle: detail?.adjustment_number
+                              ? `#${detail.adjustment_number}`
+                              : undefined,
+                      }
+                  },
         })
+        return
     }
+
+    popUpStore.open({
+        title: 'Buat Penyesuaian Stok',
+        size: '2xl',
+        component: AdjustmentFormPopUp,
+        props: {
+            adjustment: null,
+            requiresSupervision: props.requiresSupervision,
+        },
+    })
 }
 
-const openDetail = async item => {
+const openDetail = item => {
     if (!item?.id) return
-    isLoadingDetail.value = true
-    try {
-        const response = await axios.get(route('inventory.adjustments.show', item.id))
-        popUpStore.open({
-            title: 'Detail Penyesuaian Stok',
-            size: 'lg',
-            component: AdjustmentDetailPopUp,
-            props: { adjustment: response.data },
-            events: {
-                edit: adjustment => openForm(adjustment),
-            },
-        })
-    } catch (error) {
-        console.error('Failed to load detail:', error)
-    } finally {
-        isLoadingDetail.value = false
-    }
+    popUpStore.open({
+        title: 'Detail Penyesuaian Stok',
+        subTitle: item.adjustment_number ? `#${item.adjustment_number}` : undefined,
+        size: 'lg',
+        component: AdjustmentDetailPopUp,
+        requestKey: `adjustment:detail:${item.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Penyesuaian Stok',
+        events: {
+            edit: adjustment => openForm(adjustment),
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('inventory.adjustments.show', item.id), {
+                signal,
+            })
+            const detail = response.data?.data ?? response.data
+            return {
+                props: { adjustment: detail },
+                subTitle: detail?.adjustment_number ? `#${detail.adjustment_number}` : undefined,
+            }
+        },
+    })
 }
 
 const openFreezeModal = () => {

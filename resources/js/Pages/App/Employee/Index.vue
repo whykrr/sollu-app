@@ -176,6 +176,7 @@ import EmployeeCredentialsModal from '@/Pages/App/Employee/Components/EmployeeCr
 import { useAuth } from '@/Composable/useAuth'
 import { usePopUpStore } from '@/store/popup'
 import { useModalStore } from '@/store/notification'
+import axios from 'axios'
 import { formatDateTimeSimple } from '@/Composable/date'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faPencil, faEye } from '@fortawesome/free-solid-svg-icons'
@@ -306,11 +307,20 @@ const openDetail = user => {
         subTitle: user.email ? '#' + user.email : 'Kasir POS',
         size: 'lg',
         component: EmployeeDetailPopUp,
+        requestKey: `employee:detail:${user.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Pegawai',
         props: { user, roles: props.roles },
         events: {
             edit: targetUser => {
                 openEdit(targetUser)
             },
+        },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('employees.show', user.id), { signal })
+            return {
+                props: { user: response?.data?.data ?? user },
+            }
         },
     })
 }

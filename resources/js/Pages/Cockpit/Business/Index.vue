@@ -167,6 +167,7 @@ import BusinessDetailPopUp from './Components/BusinessDetailPopUp.vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faEye, faBan, faCheck } from '@fortawesome/free-solid-svg-icons'
 import { usePopUpStore } from '@/store/popup'
+import axios from 'axios'
 import { useModalStore } from '@/store/notification.js'
 
 defineProps({
@@ -219,11 +220,21 @@ const formatDate = val => {
 }
 
 const openDetail = id => {
+    if (!id) return
     popUpStore.open({
         title: 'Detail Bisnis Merchant',
         size: '2xl',
         component: BusinessDetailPopUp,
+        requestKey: `cockpit:business:detail:${id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Merchant',
         props: { businessId: id },
+        loader: async ({ signal }) => {
+            const response = await axios.get(route('cockpit.merchants.show', id), { signal })
+            return {
+                props: { initialData: response.data },
+            }
+        },
     })
 }
 

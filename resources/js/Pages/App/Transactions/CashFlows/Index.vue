@@ -144,8 +144,9 @@ import { formatDateTimeSimple } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { usePopUpStore } from '@/store/popup.js'
+import axios from 'axios'
 
-const { can, outlets: userOutlets } = useAuth()
+const { can, outlets: userOutlets, selectedOutlet } = useAuth()
 const { getLabel, getColor } = useEnum()
 const popUpStore = usePopUpStore()
 
@@ -201,11 +202,61 @@ const badgeClass = (enumName, val) => {
 }
 
 const openForm = (row = null) => {
+    if (row?.id) {
+        popUpStore.open({
+            title: 'Edit Transaksi Kas',
+            component: CashTransactionFormPopUp,
+            requestKey: `cash-flow:edit:${row.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Transaksi Kas',
+            props: { cashTransactionId: row.id },
+            size: 'lg',
+            loader: async ({ signal }) => {
+                const res = await axios.get(route('transactions.cash-flows.show', row.id), {
+                    signal,
+                })
+                const tx = res.data?.data ?? null
+                let optionsData = null
+                if (tx?.outlet_id) {
+                    const optRes = await axios.get(route('transactions.cash-flows.form-options'), {
+                        params: { outlet_id: tx.outlet_id },
+                        signal,
+                    })
+                    optionsData = optRes.data?.data || {}
+                }
+                return {
+                    props: {
+                        initialData: tx,
+                        initialOptions: optionsData,
+                    },
+                }
+            },
+        })
+        return
+    }
+
+    const defaultOutletId = selectedOutlet.value?.id || ''
     popUpStore.open({
-        title: row ? 'Edit Transaksi Kas' : 'Catat Kas Masuk / Keluar',
+        title: 'Catat Kas Masuk / Keluar',
         component: CashTransactionFormPopUp,
-        props: { cashTransactionId: row?.id || null },
+        requestKey: 'cash-flow:create',
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Formulir Kas',
+        props: { cashTransactionId: null },
         size: 'lg',
+        loader: defaultOutletId
+            ? async ({ signal }) => {
+                  const optRes = await axios.get(route('transactions.cash-flows.form-options'), {
+                      params: { outlet_id: defaultOutletId },
+                      signal,
+                  })
+                  return {
+                      props: {
+                          initialOptions: optRes.data?.data || {},
+                      },
+                  }
+              }
+            : undefined,
     })
 }
 
@@ -213,7 +264,18 @@ const openCategoryManager = () => {
     popUpStore.open({
         title: 'Kelola Kategori Kas',
         component: CashCategoryManagerPopUp,
+        requestKey: 'cash-flow:categories',
+        skeleton: 'table',
+        errorTitle: 'Gagal Memuat Kategori Kas',
         size: 'lg',
+        loader: async ({ signal }) => {
+            const res = await axios.get(route('transactions.cash-flows.categories.index'), {
+                signal,
+            })
+            return {
+                props: { initialCategories: res.data?.data || [] },
+            }
+        },
     })
 }
 
@@ -222,8 +284,22 @@ const openDetail = row => {
         popUpStore.open({
             title: 'Rincian Shift Kasir',
             component: ShiftDetailPopUp,
+            requestKey: `shift:detail:${row.shift_id}`,
+            skeleton: 'detail',
+            errorTitle: 'Gagal Memuat Rincian Shift',
             props: { shiftId: row.shift_id },
             size: 'xl',
+            loader: async ({ signal }) => {
+                const response = await axios.get(route('transactions.shifts.show', row.shift_id), {
+                    headers: { Accept: 'application/json' },
+                    signal,
+                })
+                const data = response.data?.data || response.data?.shift || response.data
+                return {
+                    props: { initialData: data },
+                    subTitle: data?.shift_number ? `Shift #${data.shift_number}` : undefined,
+                }
+            },
         })
         return
     }
@@ -231,8 +307,17 @@ const openDetail = row => {
     popUpStore.open({
         title: 'Detail Transaksi Kas',
         component: CashTransactionDetailPopUp,
+        requestKey: `cash-flow:detail:${row.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Transaksi Kas',
         props: { cashTransactionId: row.id },
         size: 'lg',
+        loader: async ({ signal }) => {
+            const res = await axios.get(route('transactions.cash-flows.show', row.id), { signal })
+            return {
+                props: { initialData: res.data?.data || null },
+            }
+        },
     })
 }
 </script>

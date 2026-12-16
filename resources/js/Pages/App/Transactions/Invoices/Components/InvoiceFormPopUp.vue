@@ -1,15 +1,6 @@
 <template>
     <div class="space-y-3">
-        <div
-            v-if="isLoading"
-            class="flex flex-col items-center justify-center py-12 text-slate-400 text-xs gap-2"
-        >
-            <div class="w-6 h-6 border-2 border-main border-t-transparent rounded-full animate-spin" />
-            <span>Memuat formulir faktur...</span>
-        </div>
-
-        <template v-else>
-            <!-- Banner Error Validasi / Terbit Faktur -->
+        <!-- Banner Error Validasi / Terbit Faktur -->
             <div
                 v-if="topLevelError"
                 class="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl px-3 py-2 text-xs flex items-start justify-between gap-2"
@@ -409,7 +400,6 @@
                     </div>
                 </div>
             </div>
-        </template>
 
         <Teleport to="#popUpFooter">
             <button
@@ -475,15 +465,22 @@ const props = defineProps({
         type: String,
         default: null,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
+    initialOptions: {
+        type: Object,
+        default: null,
+    },
 })
 
 const { can, selectedOutlet } = useAuth()
 const { enums } = useEnum()
 
 const isEdit = computed(() => Boolean(props.transactionId))
-const isLoading = ref(false)
 const isReady = ref(false)
-const isHydrating = ref(false)
+const isHydrating = ref(true)
 const pickerValue = ref(null)
 const selectedCustomerLabel = ref('')
 const paymentMethods = ref([])
@@ -624,37 +621,40 @@ const applyCashTermPaymentCard = () => {
     }
 }
 
+const applyOutletContext = data => {
+    const cfg = data?.settings || {}
+    outletSettings.value = { ...outletSettings.value, ...cfg }
+    paymentMethods.value = data?.payment_methods || []
+
+    if (!isEdit.value) {
+        form.tax_mode = cfg.default_tax_mode || 'exclusive'
+        form.tax_rate = cfg.auto_apply_outlet_tax ? Number(cfg.default_tax_rate || 0) : 0
+        form.terms_and_conditions = cfg.default_terms_and_conditions || ''
+        form.bank_info_snapshot = cfg.default_bank_info || ''
+        const dueDays = String(cfg.default_due_days ?? 14)
+        selectedTermPreset.value = ['0', '7', '14', '30', '45', '60'].includes(dueDays)
+            ? dueDays
+            : 'custom'
+        form.payment_term = dueDays === '0' ? 'cash' : 'credit'
+        form.payment_term_code = dueDays === '0' ? 'cash' : `net_${dueDays}`
+        form.due_date = addDays(form.invoice_date, cfg.default_due_days ?? 14)
+        if (dueDays === '0') {
+            applyCashTermPaymentCard()
+        }
+    }
+
+    if (paymentMethods.value.length > 0 && !form.payment.payment_method_id) {
+        form.payment.payment_method_id = paymentMethods.value[0].id
+    }
+}
+
 const loadOutletContext = async outletId => {
     if (!outletId) return
     try {
         const res = await axios.get(route('transactions.invoices.form-options'), {
             params: { outlet_id: outletId },
         })
-        const data = res.data?.data || {}
-        const cfg = data.settings || {}
-        outletSettings.value = { ...outletSettings.value, ...cfg }
-        paymentMethods.value = data.payment_methods || []
-
-        if (!isEdit.value) {
-            form.tax_mode = cfg.default_tax_mode || 'exclusive'
-            form.tax_rate = cfg.auto_apply_outlet_tax ? Number(cfg.default_tax_rate || 0) : 0
-            form.terms_and_conditions = cfg.default_terms_and_conditions || ''
-            form.bank_info_snapshot = cfg.default_bank_info || ''
-            const dueDays = String(cfg.default_due_days ?? 14)
-            selectedTermPreset.value = ['0', '7', '14', '30', '45', '60'].includes(dueDays)
-                ? dueDays
-                : 'custom'
-            form.payment_term = dueDays === '0' ? 'cash' : 'credit'
-            form.payment_term_code = dueDays === '0' ? 'cash' : `net_${dueDays}`
-            form.due_date = addDays(form.invoice_date, cfg.default_due_days ?? 14)
-            if (dueDays === '0') {
-                applyCashTermPaymentCard()
-            }
-        }
-
-        if (paymentMethods.value.length > 0 && !form.payment.payment_method_id) {
-            form.payment.payment_method_id = paymentMethods.value[0].id
-        }
+        applyOutletContext(res.data?.data || {})
     } catch (e) {
         console.error('Gagal memuat konfigurasi outlet:', e)
     }
@@ -747,15 +747,21 @@ const removeItem = idx => {
 }
 
 onMounted(async () => {
-    isLoading.value = true
     isHydrating.value = true
     try {
         if (isEdit.value) {
-            const res = await axios.get(route('transactions.invoices.show', props.transactionId))
-            const tx = res.data?.data
+            let tx = props.initialData
+            if (!tx) {
+                const res = await axios.get(route('transactions.invoices.show', props.transactionId))
+                tx = res.data?.data
+            }
             if (tx) {
                 form.outlet_id = tx.outlet_id
-                await loadOutletContext(tx.outlet_id)
+                if (props.initialOptions) {
+                    applyOutletContext(props.initialOptions)
+                } else {
+                    await loadOutletContext(tx.outlet_id)
+                }
                 form.customer_id = tx.customer_id || ''
                 selectedCustomerLabel.value = tx.customer?.name || ''
                 form.invoice_date = tx.invoice?.invoice_date?.slice(0, 10) || today
@@ -804,13 +810,14 @@ onMounted(async () => {
                     applyCashTermPaymentCard()
                 }
             }
+        } else if (props.initialOptions) {
+            applyOutletContext(props.initialOptions)
         } else if (form.outlet_id) {
             await loadOutletContext(form.outlet_id)
         }
     } finally {
-        isHydrating.value = false
-        isLoading.value = false
         await nextTick()
+        isHydrating.value = false
         form.defaults()
         isReady.value = true
     }

@@ -299,23 +299,15 @@
             </div>
         </Teleport>
     </div>
-    <div v-else class="flex justify-center items-center h-64">
-        <div class="animate-pulse flex flex-col items-center">
-            <div class="h-8 w-8 bg-slate-200 rounded-full mb-4"></div>
-            <div class="h-4 w-28 bg-slate-200 rounded"></div>
-        </div>
-    </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { router } from '@inertiajs/vue3'
-import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faRotateLeft } from '@fortawesome/free-solid-svg-icons'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import { usePopUpStore } from '@/store/popup'
-import { useModalStore } from '@/store/notification.js'
 import { useEnum } from '@/Composable/useEnum.js'
 import { formatIDR as formatCurrency } from '@/Composable/currency-format'
 import { formatDateTimeSimple } from '@/Composable/date'
@@ -325,13 +317,16 @@ const props = defineProps({
         type: String,
         required: true,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const popUpStore = usePopUpStore()
-const modalStore = useModalStore()
 const { getLabel, getColor } = useEnum()
 const isMounted = ref(false)
-const transaction = ref(null)
+const transaction = computed(() => props.initialData)
 
 const getStatusBadgeClass = status => {
     const color = getColor('TransactionStatus', status)
@@ -344,23 +339,6 @@ const totalChangeAmount = computed(() => {
     return payments.reduce((sum, payment) => sum + Number(payment.change_amount || 0), 0)
 })
 
-const fetchDetail = async () => {
-    try {
-        const response = await axios.get(
-            route('transactions.direct-sales.show', props.transactionId)
-        )
-        transaction.value = response.data.data
-    } catch {
-        modalStore.alert({
-            type: 'danger',
-            title: 'Gagal Memuat Transaksi',
-            message: 'Terjadi kesalahan saat memuat detail penjualan langsung.',
-            confirmText: 'Tutup',
-        })
-        popUpStore.close()
-    }
-}
-
 const openSalesReturn = () => {
     const id = transaction.value?.id
     if (!id) return
@@ -370,6 +348,5 @@ const openSalesReturn = () => {
 
 onMounted(() => {
     isMounted.value = true
-    fetchDetail()
 })
 </script>

@@ -179,6 +179,7 @@ import Pagination from '@/Components/Tables/Pagination.vue'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { usePopUpStore } from '@/store/popup'
+import axios from 'axios'
 import { useModalStore } from '@/store/notification'
 import StockWidgets from './Components/StockWidgets.vue'
 import StockFilter from './Components/StockFilter.vue'
@@ -300,6 +301,8 @@ const formatCurrency = value => {
 }
 
 const openDetail = item => {
+    const itemId = item.inventory_item_id || item.id
+    if (!itemId) return
     const subParts = []
     if (item.sku) subParts.push(`SKU: ${item.sku}`)
     if (item.category_name) subParts.push(item.category_name)
@@ -310,9 +313,25 @@ const openDetail = item => {
         subTitle: subParts.join(' • '),
         size: 'xl',
         component: Detail,
+        requestKey: `stock:detail:${itemId}:${item.outlet_id || 'all'}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Stok',
         props: {
             item,
             canViewCost: showCostColumns.value,
+        },
+        loader: async ({ signal }) => {
+            const params = {}
+            if (item.outlet_id) {
+                params.outlet_id = item.outlet_id
+            }
+            const response = await axios.get(route('inventories.items.show', itemId), {
+                params,
+                signal,
+            })
+            return {
+                props: { initialPayload: response.data },
+            }
         },
     })
 }

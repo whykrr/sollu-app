@@ -322,24 +322,34 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    initialPayload: {
+        type: Object,
+        default: null,
+    },
 })
 
 const loading = ref(false)
 const movementsLoading = ref(false)
-const headerData = ref(null)
-const outletsData = ref([])
-const activeOutletId = ref(null)
-const totalStockFormatted = ref('0')
-const movementsData = ref({
-    data: [],
-    current_page: 1,
-    last_page: 1,
-    per_page: 15,
-    total: 0,
-    from: null,
-    to: null,
-})
-const serverCanViewCost = ref(null)
+const headerData = ref(props.initialPayload?.item || null)
+const outletsData = ref(props.initialPayload?.outlets || [])
+const activeOutletId = ref(props.initialPayload?.active_outlet_id || null)
+const totalStockFormatted = ref(props.initialPayload?.total_stock_formatted || '0')
+const movementsData = ref(
+    props.initialPayload?.movements || {
+        data: [],
+        current_page: 1,
+        last_page: 1,
+        per_page: 15,
+        total: 0,
+        from: null,
+        to: null,
+    }
+)
+const serverCanViewCost = ref(
+    typeof props.initialPayload?.can_view_cost === 'boolean'
+        ? props.initialPayload.can_view_cost
+        : null
+)
 
 const itemId = computed(() => props.item?.inventory_item_id || props.item?.id)
 
@@ -417,7 +427,7 @@ const formatCurrency = value => {
 }
 
 onMounted(() => {
-    if (itemId.value) {
+    if (itemId.value && !props.initialPayload) {
         fetchHeaderData(props.item?.outlet_id || null)
     }
 })

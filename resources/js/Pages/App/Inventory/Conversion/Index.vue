@@ -211,6 +211,7 @@
 <script setup>
 import { computed, markRaw } from 'vue'
 import { router, usePage } from '@inertiajs/vue3'
+import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faArrowRight, faBoxOpen, faCheck, faPencil } from '@fortawesome/free-solid-svg-icons'
 import MainPage from '@/Components/UI/MainPage.vue'
@@ -313,12 +314,47 @@ const setTab = type => {
 }
 
 const openForm = (row = null) => {
+    if (row?.id) {
+        popUpStore.open({
+            title: row.conversion_number
+                ? `Edit Draf ${row.conversion_number}`
+                : 'Edit Draf Konversi Stok',
+            size: '2xl',
+            component: markRaw(ConversionFormPopUp),
+            requestKey: `conversion:edit:${row.id}`,
+            skeleton: 'form',
+            errorTitle: 'Gagal Memuat Draf Konversi Stok',
+            props: {
+                conversionId: row.id,
+                requiresSupervision: props.requiresSupervision,
+                conversionSettings: props.conversionSettings,
+                allowCrossOutletConversion: props.allowCrossOutletConversion,
+                businessOutlets: props.businessOutlets,
+                canViewHpp: props.canViewHpp,
+            },
+            events: {
+                refresh: refreshData,
+            },
+            loader: async ({ signal }) => {
+                const res = await axios.get(route('inventory.conversions.show', row.id), { signal })
+                const data = res.data?.data ?? null
+                return {
+                    props: { initialData: data },
+                    title: data?.conversion_number
+                        ? `Edit Draf ${data.conversion_number}`
+                        : 'Edit Draf Konversi Stok',
+                }
+            },
+        })
+        return
+    }
+
     popUpStore.open({
-        title: row ? `Edit Draf ${row.conversion_number}` : 'Buat Konversi Stok',
+        title: 'Buat Konversi Stok',
         size: '2xl',
         component: markRaw(ConversionFormPopUp),
         props: {
-            conversionId: row?.id || null,
+            conversionId: null,
             requiresSupervision: props.requiresSupervision,
             conversionSettings: props.conversionSettings,
             allowCrossOutletConversion: props.allowCrossOutletConversion,
@@ -332,10 +368,15 @@ const openForm = (row = null) => {
 }
 
 const openDetail = row => {
+    if (!row?.id) return
     popUpStore.open({
         title: 'Detail Konversi Stok',
+        subTitle: row.conversion_number ? `#${row.conversion_number}` : undefined,
         size: 'xl',
         component: markRaw(ConversionDetailPopUp),
+        requestKey: `conversion:detail:${row.id}`,
+        skeleton: 'detail',
+        errorTitle: 'Gagal Memuat Detail Konversi Stok',
         props: {
             conversionId: row.id,
             canViewHpp: props.canViewHpp,
@@ -345,20 +386,41 @@ const openDetail = row => {
             openEdit: data => openForm(data),
             openReceive: data => openReceive(data),
         },
+        loader: async ({ signal }) => {
+            const res = await axios.get(route('inventory.conversions.show', row.id), { signal })
+            const data = res.data?.data ?? null
+            return {
+                props: { initialPayload: res.data },
+                subTitle: data?.conversion_number ? `#${data.conversion_number}` : undefined,
+            }
+        },
     })
 }
 
 const openReceive = row => {
+    if (!row?.id) return
     popUpStore.open({
         title: 'Konfirmasi Penerimaan Konversi',
+        subTitle: row.conversion_number ? `#${row.conversion_number}` : undefined,
         size: 'xl',
         component: markRaw(ConversionReceivePopUp),
+        requestKey: `conversion:receive:${row.id}`,
+        skeleton: 'form',
+        errorTitle: 'Gagal Memuat Data Penerimaan',
         props: {
             conversionId: row.id,
             canViewHpp: props.canViewHpp,
         },
         events: {
             refresh: refreshData,
+        },
+        loader: async ({ signal }) => {
+            const res = await axios.get(route('inventory.conversions.show', row.id), { signal })
+            const data = res.data?.data ?? null
+            return {
+                props: { initialData: data },
+                subTitle: data?.conversion_number ? `#${data.conversion_number}` : undefined,
+            }
         },
     })
 }
@@ -368,6 +430,18 @@ const openTemplates = () => {
         title: 'Template Rasio Konversi',
         size: 'xl',
         component: markRaw(ConversionTemplateManagerPopUp),
+        requestKey: 'conversion:templates',
+        skeleton: 'table',
+        errorTitle: 'Gagal Memuat Template Konversi',
+        loader: async ({ signal }) => {
+            const res = await axios.get(route('inventory.conversions.templates.index'), {
+                params: { limit: 50 },
+                signal,
+            })
+            return {
+                props: { initialTemplates: res.data?.data || [] },
+            }
+        },
     })
 }
 

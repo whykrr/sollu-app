@@ -1,14 +1,5 @@
 <template>
-    <div v-if="loading" class="flex justify-center items-center h-48">
-        <div class="animate-pulse flex flex-col items-center gap-2">
-            <div
-                class="w-8 h-8 border-4 border-main border-t-transparent rounded-full animate-spin"
-            ></div>
-            <span class="text-sm text-neutral-500">Memuat detail tagihan...</span>
-        </div>
-    </div>
-
-    <div v-else-if="detail" class="space-y-3 text-xs">
+    <div v-if="detail" class="space-y-3 text-xs">
         <!-- Info Ringkas Tagihan -->
         <div class="bg-neutral-50 p-3 rounded-xl border border-neutral-200/70 space-y-2">
             <div class="flex items-start justify-between gap-2">
@@ -203,6 +194,10 @@ const props = defineProps({
         type: Object,
         default: null,
     },
+    initialData: {
+        type: Object,
+        default: null,
+    },
 })
 
 const emit = defineEmits(['close', 'reject'])
@@ -210,18 +205,15 @@ const store = usePopUpStore()
 const modalStore = useModalStore()
 const form = useForm({})
 
-const detail = ref(null)
-const loading = ref(true)
+const detail = ref(props.initialData || null)
 const isMounted = ref(false)
 
 const loadDetail = async () => {
     const id = props.invoiceId || props.invoice?.id
     if (!id) {
-        loading.value = false
         return
     }
 
-    loading.value = true
     try {
         const response = await axios.get(route('cockpit.invoices.show', id))
         detail.value = response.data
@@ -230,14 +222,14 @@ const loadDetail = async () => {
         if (props.invoice) {
             detail.value = props.invoice
         }
-    } finally {
-        loading.value = false
     }
 }
 
 onMounted(() => {
     isMounted.value = true
-    loadDetail()
+    if (!detail.value) {
+        loadDetail()
+    }
 })
 
 const closeDrawer = () => {

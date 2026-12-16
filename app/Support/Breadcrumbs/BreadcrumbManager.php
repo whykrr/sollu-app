@@ -178,6 +178,10 @@ class BreadcrumbManager
                 ['label' => 'Barang', 'url' => self::safeRoute('inventories.items.index')],
                 ['label' => 'Detail Barang', 'url' => null],
             ],
+            'inventory.opening-balances.index' => [
+                ['label' => 'Inventori', 'url' => null],
+                ['label' => 'Saldo Awal & Migrasi', 'url' => null],
+            ],
             'inventories.movements.index' => [
                 ['label' => 'Inventori', 'url' => null],
                 ['label' => 'Pergerakan Stok', 'url' => self::safeRoute('inventories.movements.index')],
