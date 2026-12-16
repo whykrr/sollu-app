@@ -80,4 +80,28 @@ class PostgresConnection extends BasePostgresConnection
             );
         }
     }
+
+    /**
+     * Apply transaction-scoped PostgreSQL timeouts (safe for PgBouncer transaction pooling via SET LOCAL).
+     */
+    #[\Override]
+    protected function executeBeginTransactionStatement(): void
+    {
+        parent::executeBeginTransactionStatement();
+
+        $pdo = $this->getPdo();
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'pgsql') {
+            return;
+        }
+
+        $lockTimeoutMs = $this->getConfig('lock_timeout_ms');
+        if (is_int($lockTimeoutMs) && $lockTimeoutMs > 0) {
+            $pdo->exec("SET LOCAL lock_timeout = '{$lockTimeoutMs}ms'");
+        }
+
+        $statementTimeoutMs = $this->getConfig('statement_timeout_ms');
+        if (is_int($statementTimeoutMs) && $statementTimeoutMs > 0) {
+            $pdo->exec("SET LOCAL statement_timeout = '{$statementTimeoutMs}ms'");
+        }
+    }
 }

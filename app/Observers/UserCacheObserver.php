@@ -11,6 +11,7 @@ use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
 use App\Services\Auth\UserPermissionCacheService;
+use App\Services\Pos\PosDeviceAuthCacheService;
 use App\Services\Pos\PosNudgeQueueService;
 use App\Support\Enums\FrontendEnumProvider;
 use Illuminate\Database\Eloquent\Model;
@@ -132,6 +133,7 @@ class UserCacheObserver
 
         if ($model instanceof Outlet) {
             Cache::forget("pos:outlet:{$model->id}:employees");
+            app(PosDeviceAuthCacheService::class)->invalidateOutletSnapshot((string) $model->id);
 
             if ($model->business_id) {
                 $userIds = User::where('business_id', $model->business_id)->pluck('id');

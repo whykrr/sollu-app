@@ -17,6 +17,7 @@ use App\Enums\SubscriptionStatus;
 use App\Enums\TransactionStatus;
 use App\Exceptions\Transaction\InsufficientStockException;
 use App\Exports\Inventory\OpeningBalanceTemplateExport;
+use App\Helpers\SummaryUser;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\CogsRecalculationLog;
@@ -923,6 +924,110 @@ class StockOpeningBalanceTest extends TestCase
                 ],
             ]);
         $futureRes->assertUnprocessable()->assertJsonValidationErrors(['effective_date']);
+    }
+
+    public function test_show_and_search_items_avoid_unnecessary_outlet_subquery_and_uom_n_plus_one(): void
+    {
+        $this->owner->givePermissionTo(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value);
+        $this->owner->givePermissionTo(PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE->value);
+
+        $itemsPayload = [];
+        for ($i = 1; $i <= 5; $i++) {
+            $prod = Product::create([
+                'business_id' => $this->business->id,
+                'name' => "Null UOM Prod {$i}",
+                'product_type' => 'basic',
+                'track_inventory' => true,
+                'is_active' => true,
+            ]);
+            $pi = ProductItem::create([
+                'business_id' => $this->business->id,
+                'product_id' => $prod->id,
+                'uom_id' => $this->uom->id,
+                'name' => "Null UOM Prod {$i}",
+                'sku' => sprintf('NUL-%03d', $i),
+                'item_type' => 'variant_sku',
+                'track_inventory' => true,
+                'is_active' => true,
+            ]);
+            $inv = InventoryItem::create([
+                'business_id' => $this->business->id,
+                'product_item_id' => $pi->id,
+                'name' => "Null UOM Prod {$i}",
+                'uom_id' => null,
+                'is_active' => true,
+            ]);
+            $itemsPayload[] = [
+                'inventory_item_id' => $inv->id,
+                'input_mode' => 'target',
+                'target_qty' => 5,
+            ];
+        }
+
+        $doc = $this->service->create([
+            'outlet_id' => $this->outlet->id,
+            'mode' => OpeningBalanceMode::Initial->value,
+            'effective_date' => now()->toDateString(),
+            'is_draft' => true,
+            'items' => $itemsPayload,
+        ], $this->owner);
+
+        // Warm SummaryUser cache as happens in authenticated Inertia session
+        SummaryUser::make($this->owner)->cached();
+
+        $searchQueries = [];
+        DB::listen(function ($query) use (&$searchQueries): void {
+            $searchQueries[] = $query->sql;
+        });
+
+        $this->actingAs($this->owner, 'business')
+            ->getJson(route('inventory.opening-balances.search-items', [
+                'outlet_id' => $this->outlet->id,
+                'search' => 'NUL-',
+            ]))
+            ->assertOk();
+
+        $outletLookups = array_filter($searchQueries, fn (string $sql): bool => str_contains($sql, '"outlets"'));
+        $this->assertCount(0, $outletLookups, 'searchItems should validate outlet via SummaryUser cache with zero outlet DB queries');
+
+        // Foreign outlet must still be rejected 404
+        $otherBiz = Business::create([
+            'business_type_id' => $this->business->business_type_id,
+            'name' => 'Other Biz OB',
+            'owner_name' => 'Other',
+            'email' => 'other_ob_'.uniqid().'@test.com',
+            'phone' => '08129999999',
+            'status' => 'active',
+        ]);
+        $otherOutlet = Outlet::create([
+            'business_id' => $otherBiz->id,
+            'name' => 'Other Outlet',
+            'is_active' => true,
+        ]);
+        $this->actingAs($this->owner, 'business')
+            ->getJson(route('inventory.opening-balances.search-items', [
+                'outlet_id' => $otherOutlet->id,
+                'search' => 'NUL-',
+            ]))
+            ->assertNotFound();
+
+        $showQueries = [];
+        DB::listen(function ($query) use (&$showQueries): void {
+            $showQueries[] = $query->sql;
+        });
+
+        $showRes = $this->actingAs($this->owner, 'business')
+            ->getJson(route('inventory.opening-balances.show', $doc->id));
+
+        $showRes->assertOk();
+        $this->assertArrayNotHasKey('cogs_recalculation_logs_count', $showRes->json());
+        $this->assertCount(5, $showRes->json('items'));
+
+        $cogsSubqueries = array_filter($showQueries, fn (string $sql): bool => str_contains($sql, 'cogs_recalculation_logs'));
+        $this->assertCount(0, $cogsSubqueries, 'show() must not run unused cogs_recalculation_logs count subquery');
+
+        $uomQueries = array_filter($showQueries, fn (string $sql): bool => str_contains($sql, '"uoms"'));
+        $this->assertLessThanOrEqual(2, count($uomQueries), 'show() must eager-load UOMs in O(1) queries even when inventory_items.uom_id is null');
     }
 
     private function createExtraTrackedItem(string $name, string $sku): InventoryItem

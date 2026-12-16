@@ -13,11 +13,13 @@ use App\Models\Feature;
 use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Models\Sales\Shift;
+use App\Models\Sanctum\PersonalAccessToken;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class DeviceSettingTest extends TestCase
@@ -362,5 +364,46 @@ class DeviceSettingTest extends TestCase
             ->assertRedirect()
             ->assertSessionHas(FlashDataVariable::SUCCESS->value);
         $this->assertDatabaseMissing('outlet_devices', ['id' => $device->id]);
+    }
+
+    public function test_personal_access_token_uses_redis_cache_and_invalidates_on_unpair(): void
+    {
+        $device = OutletDevice::create([
+            'outlet_id' => $this->outletA->id,
+            'device_name' => 'Kasir Cache Test',
+            'device_type' => DeviceTypeEnum::POS_TERMINAL->value,
+            'client_device_uuid' => 'uuid-cache-01',
+            'hardware_fingerprint' => 'fp-cache-01',
+            'is_active' => true,
+        ]);
+
+        $plainTextToken = $device->createToken('pos-client')->plainTextToken;
+        [$tokenId] = explode('|', $plainTextToken, 2);
+
+        // First call populates Redis cache
+        $first = PersonalAccessToken::findToken($plainTextToken);
+        $this->assertNotNull($first);
+        $this->assertSame($device->id, $first->tokenable->id);
+
+        // Wrong secret must still fail even when cache is warm
+        $this->assertNull(PersonalAccessToken::findToken("{$tokenId}|invalid-secret-token"));
+
+        // Second call must hit cache with 0 DB queries
+        $queryCount = 0;
+        DB::listen(function () use (&$queryCount): void {
+            $queryCount++;
+        });
+
+        $second = PersonalAccessToken::findToken($plainTextToken);
+        $this->assertNotNull($second);
+        $this->assertSame($device->id, $second->tokenable->id);
+        $this->assertSame(0, $queryCount, 'Sanctum PersonalAccessToken::findToken must execute 0 DB queries on cache hit');
+
+        // Unpairing device must immediately invalidate cached token (even via bulk tokens()->delete())
+        $this->actingAs($this->user, 'business')
+            ->post("http://{$this->appDomain}/settings/devices/{$device->id}/unpair")
+            ->assertRedirect();
+
+        $this->assertNull(PersonalAccessToken::findToken($plainTextToken));
     }
 }

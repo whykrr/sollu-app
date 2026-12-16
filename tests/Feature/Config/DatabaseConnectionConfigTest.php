@@ -40,6 +40,10 @@ class DatabaseConnectionConfigTest extends TestCase
         'DB_DIRECT_SSLMODE',
         'DB_TELESCOPE_DRIVER',
         'DB_PULSE_DRIVER',
+        'DB_TIMEOUT',
+        'DB_DIRECT_TIMEOUT',
+        'DB_STATEMENT_TIMEOUT_MS',
+        'DB_LOCK_TIMEOUT_MS',
     ];
 
     protected function setUp(): void
@@ -271,5 +275,45 @@ class DatabaseConnectionConfigTest extends TestCase
         $statement->shouldReceive('bindValue')->once()->with(2, 1, PDO::PARAM_INT);
 
         $nativeConnection->bindValues($statement, $prepared);
+    }
+
+    public function test_pgsql_connections_configure_pdo_timeout_and_optional_transaction_timeouts(): void
+    {
+        if (! extension_loaded('pdo_pgsql')) {
+            $this->markTestSkipped('pdo_pgsql extension is not loaded.');
+        }
+
+        $defaultConfig = $this->loadDatabaseConfig([
+            'DB_TIMEOUT' => null,
+            'DB_DIRECT_TIMEOUT' => null,
+            'DB_STATEMENT_TIMEOUT_MS' => null,
+            'DB_LOCK_TIMEOUT_MS' => null,
+        ]);
+
+        $this->assertSame(15, $defaultConfig['connections']['pgsql']['options'][PDO::ATTR_TIMEOUT]);
+        $this->assertSame(30, $defaultConfig['connections']['pgsql_direct']['options'][PDO::ATTR_TIMEOUT]);
+        $this->assertNull($defaultConfig['connections']['pgsql']['statement_timeout_ms']);
+        $this->assertNull($defaultConfig['connections']['pgsql']['lock_timeout_ms']);
+
+        $overrideConfig = $this->loadDatabaseConfig([
+            'DB_TIMEOUT' => '10',
+            'DB_DIRECT_TIMEOUT' => '45',
+            'DB_STATEMENT_TIMEOUT_MS' => '25000',
+            'DB_LOCK_TIMEOUT_MS' => '4000',
+        ]);
+
+        $this->assertSame(10, $overrideConfig['connections']['pgsql']['options'][PDO::ATTR_TIMEOUT]);
+        $this->assertSame(45, $overrideConfig['connections']['pgsql_direct']['options'][PDO::ATTR_TIMEOUT]);
+        $this->assertSame(25000, $overrideConfig['connections']['pgsql']['statement_timeout_ms']);
+        $this->assertSame(4000, $overrideConfig['connections']['pgsql']['lock_timeout_ms']);
+
+        $pdo = Mockery::mock(PDO::class);
+        $pdo->shouldReceive('beginTransaction')->once()->andReturn(true);
+        $pdo->shouldReceive('getAttribute')->with(PDO::ATTR_DRIVER_NAME)->once()->andReturn('pgsql');
+        $pdo->shouldReceive('exec')->once()->with("SET LOCAL lock_timeout = '4000ms'")->andReturn(0);
+        $pdo->shouldReceive('exec')->once()->with("SET LOCAL statement_timeout = '25000ms'")->andReturn(0);
+
+        $pgConn = new PostgresConnection($pdo, 'postgres', '', $overrideConfig['connections']['pgsql']);
+        $pgConn->beginTransaction();
     }
 }

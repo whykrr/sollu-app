@@ -11,6 +11,7 @@ use App\Models\Outlet;
 use App\Models\OutletAuditLog;
 use App\Models\OutletDevice;
 use App\Models\Sales\Shift;
+use App\Models\Sanctum\PersonalAccessToken;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -200,6 +201,7 @@ class ManageOutletDeviceService
             );
 
             $device->tokens()->delete();
+            PersonalAccessToken::invalidateForTokenable($device);
             Cache::forget("pos_device_{$device->id}");
 
             $device->delete();

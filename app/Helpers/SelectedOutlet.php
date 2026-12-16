@@ -302,6 +302,31 @@ class SelectedOutlet
         }
     }
 
+    /**
+     * Verify whether an outlet ID belongs to the user's business (cache-first via SummaryUser, minimal DB fallback).
+     */
+    public function outletExistsInBusiness(string $outletId, bool $activeOnly = false): bool
+    {
+        if (! $this->user || ! Str::isUuid($outletId)) {
+            return false;
+        }
+
+        $summary = SummaryUser::make($this->user)->cached();
+        if (! empty($summary['outlets'])) {
+            foreach ($summary['outlets'] as $item) {
+                if (($item['id'] ?? null) === $outletId && (! $activeOnly || ($item['is_active'] ?? true))) {
+                    return true;
+                }
+            }
+        }
+
+        return Outlet::query()
+            ->where('business_id', $this->user->business_id)
+            ->when($activeOnly, fn (Builder $query) => $query->where('is_active', true))
+            ->where('id', $outletId)
+            ->exists();
+    }
+
     public function getSessionKey(): string
     {
         return self::SESSION_KEY_PREFIX.($this->user ? $this->user->id : 'guest');

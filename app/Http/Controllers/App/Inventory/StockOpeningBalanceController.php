@@ -130,17 +130,44 @@ class StockOpeningBalanceController extends Controller
         $user = Auth::user();
         $document = StockOpeningBalance::query()
             ->where('business_id', $user->business_id)
+            ->select([
+                'id',
+                'business_id',
+                'outlet_id',
+                'document_number',
+                'mode',
+                'source',
+                'effective_date',
+                'status',
+                'requires_approval',
+                'recalculate_retroactive_cogs',
+                'retroactive_from_date',
+                'retroactive_to_date',
+                'retroactive_summary',
+                'notes',
+                'created_by',
+                'approved_by',
+                'approved_at',
+                'rejected_by',
+                'rejected_at',
+                'rejection_reason',
+                'voided_by',
+                'voided_at',
+                'void_reason',
+                'created_at',
+                'updated_at',
+            ])
             ->with([
                 'outlet:id,name,opening_balance_locked_at',
                 'creator:id,name',
                 'approver:id,name',
                 'rejectedBy:id,name',
                 'voidedBy:id,name',
-                'items.inventoryItem:id,name,uom_id,product_item_id',
+                'items.inventoryItem:id,name,uom_id,product_item_id,minimum_stock,is_active',
                 'items.inventoryItem.uom:id,name,code',
-                'items.inventoryItem.productItem:id,sku,barcode',
+                'items.inventoryItem.productItem:id,product_id,uom_id,item_type,track_inventory,sku,barcode',
+                'items.inventoryItem.productItem.uom:id,name,code',
             ])
-            ->withCount('cogsRecalculationLogs')
             ->findOrFail($id);
 
         return response()->json($document);
@@ -151,13 +178,14 @@ class StockOpeningBalanceController extends Controller
         Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value);
 
         $user = Auth::user();
-        $outletId = (string) ($request->input('outlet_id') ?: SelectedOutlet::make($user)->currentId() ?: '');
+        $selectedOutlet = SelectedOutlet::make($user);
+        $outletId = (string) ($request->input('outlet_id') ?: $selectedOutlet->currentId() ?: '');
         if ($outletId === '') {
             return response()->json([]);
         }
 
-        // Tenant check on requested outlet
-        Outlet::query()->where('business_id', $user->business_id)->findOrFail($outletId);
+        // Tenant check on requested outlet (Redis cache-first, minimal exists() fallback)
+        abort_unless($selectedOutlet->outletExistsInBusiness($outletId), 404);
 
         $canViewCost = $user->is_root_user || $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
         $effectiveDateInput = $request->input('effective_date');
@@ -257,7 +285,7 @@ class StockOpeningBalanceController extends Controller
             'to_date' => ['required', 'date', 'after_or_equal:from_date'],
         ]);
 
-        Outlet::query()->where('business_id', $user->business_id)->findOrFail($validated['outlet_id']);
+        abort_unless(SelectedOutlet::make($user)->outletExistsInBusiness($validated['outlet_id']), 404);
 
         $result = $this->cogsRecalcService->countAffectedSales(
             businessId: (string) $user->business_id,
@@ -378,8 +406,15 @@ class StockOpeningBalanceController extends Controller
         ]);
 
         $user = Auth::user();
-        $outletId = (string) (($validated['outlet_id'] ?? null) ?: SelectedOutlet::make($user)->currentId() ?: '');
-        $outlet = Outlet::query()->where('business_id', $user->business_id)->findOrFail($outletId);
+        $selectedOutlet = SelectedOutlet::make($user);
+        $outletId = (string) (($validated['outlet_id'] ?? null) ?: $selectedOutlet->currentId() ?: '');
+        $outlet = $outletId !== '' ? $selectedOutlet->findAccessibleOutlet($outletId) : null;
+        if (! $outlet) {
+            $outlet = Outlet::query()
+                ->select(['id', 'name'])
+                ->where('business_id', $user->business_id)
+                ->findOrFail($outletId);
+        }
 
         $effectiveDate = $validated['effective_date'] ?? null;
         $effectiveAt = $effectiveDate ? $this->service->resolveEffectiveAt($effectiveDate) : null;

@@ -24,9 +24,11 @@ use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Master\ProductPrice;
 use App\Models\Outlet;
+use App\Models\OutletDevice;
 use App\Models\OutletSetting;
 use App\Models\Sales\Shift;
 use App\Models\Sales\Transaction;
+use App\Models\Sanctum\PersonalAccessToken;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\Transactions\CashTransaction;
@@ -35,6 +37,7 @@ use App\Observers\DashboardCacheObserver;
 use App\Observers\POS\InventoryBalanceObserver;
 use App\Observers\POS\ModifierGroupObserver;
 use App\Observers\POS\ModifierOptionObserver;
+use App\Observers\POS\OutletDeviceObserver;
 use App\Observers\POS\OutletSettingObserver;
 use App\Observers\POS\PaymentMethodObserver;
 use App\Observers\POS\ProductItemObserver;
@@ -62,6 +65,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Sanctum\Sanctum;
 use RateLimiter;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -117,6 +121,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Sanctum::usePersonalAccessTokenModel(PersonalAccessToken::class);
+
         if ($this->app->environment('production') || config('app.env') === 'production') {
             URL::forceScheme('https');
         }
@@ -157,6 +163,7 @@ class AppServiceProvider extends ServiceProvider
         Business::observe(UserCacheObserver::class);
         BusinessType::observe(UserCacheObserver::class);
         Outlet::observe(UserCacheObserver::class);
+        OutletDevice::observe(OutletDeviceObserver::class);
         Subscription::observe(UserCacheObserver::class);
         SubscriptionPlan::observe(UserCacheObserver::class);
         Feature::observe(UserCacheObserver::class);

@@ -130,7 +130,7 @@ class StockCogsRecalculationService
                 DB::raw('COALESCE(transaction_items.inventory_item_id, prod_inv.id) as resolved_inventory_item_id'),
             ]);
 
-        foreach ($directQuery->cursor() as $row) {
+        foreach ($directQuery->get() as $row) {
             $itemId = (string) ($row->resolved_inventory_item_id ?? '');
             if (! isset($changedCosts[$itemId])) {
                 continue;
@@ -150,8 +150,9 @@ class StockCogsRecalculationService
                 continue;
             }
 
-            $txItemUpdates[] = [
+            $txItemUpdates[(string) $row->id] = [
                 'id' => (string) $row->id,
+                'business_id' => (string) $business->id,
                 'transaction_date' => (string) $row->transaction_date,
                 'unit_cogs' => $newUnitCogs,
                 'cogs_amount' => $newCogsAmount,
@@ -179,7 +180,7 @@ class StockCogsRecalculationService
         }
 
         // 2. Apply recipe ingredient COGS adjustments via recipe_deduction ledger rows (F&B parity)
-        $directTxItemIds = array_flip(array_column($txItemUpdates, 'id'));
+        $directTxItemIds = $txItemUpdates;
         $recipeMovements = DB::table('inventory_movements')
             ->join('transactions', 'inventory_movements.reference_id', '=', 'transactions.id')
             ->where('inventory_movements.business_id', $business->id)
@@ -242,8 +243,9 @@ class StockCogsRecalculationService
                 $newCogsAmount = max(0.0, round($oldCogsAmount + $totalTxDelta, 4));
                 $newUnitCogs = round($newCogsAmount / $qty, 4);
 
-                $txItemUpdates[] = [
+                $txItemUpdates[(string) $targetLine->id] = [
                     'id' => (string) $targetLine->id,
+                    'business_id' => (string) $business->id,
                     'transaction_date' => (string) $targetLine->transaction_date,
                     'unit_cogs' => $newUnitCogs,
                     'cogs_amount' => $newCogsAmount,
@@ -272,17 +274,7 @@ class StockCogsRecalculationService
         }
 
         // 3. Apply updates & insert logs in bounded chunks
-        foreach (array_chunk($txItemUpdates, 250) as $chunk) {
-            foreach ($chunk as $upd) {
-                DB::table('transaction_items')
-                    ->where('id', $upd['id'])
-                    ->when($isPgsql, fn ($q) => $q->where('business_id', $business->id)->where('transaction_date', $upd['transaction_date']))
-                    ->update([
-                        'unit_cogs' => $upd['unit_cogs'],
-                        'cogs_amount' => $upd['cogs_amount'],
-                    ]);
-            }
-        }
+        $this->batchUpdateTransactionItemsCogs(array_values($txItemUpdates), $isPgsql);
 
         foreach (array_chunk($logRows, 500) as $chunk) {
             DB::table('cogs_recalculation_logs')->insert($chunk);
@@ -319,20 +311,76 @@ class StockCogsRecalculationService
         }
 
         $isPgsql = DB::connection()->getDriverName() === 'pgsql';
-        $restored = 0;
+        $rollbackUpdates = [];
 
         foreach ($logs as $log) {
-            DB::table('transaction_items')
-                ->where('id', $log->transaction_item_id)
-                ->when($isPgsql, fn ($q) => $q->where('business_id', $log->business_id)->where('transaction_date', $log->transaction_date))
-                ->update([
-                    'unit_cogs' => $log->old_unit_cogs,
-                    'cogs_amount' => $log->old_cogs_amount,
-                ]);
-            $restored++;
+            $txDate = $log->transaction_date instanceof Carbon
+                ? $log->transaction_date->format('Y-m-d H:i:s')
+                : (string) $log->transaction_date;
+
+            $rollbackUpdates[(string) $log->transaction_item_id] = [
+                'id' => (string) $log->transaction_item_id,
+                'business_id' => (string) $log->business_id,
+                'transaction_date' => $txDate,
+                'unit_cogs' => (float) $log->old_unit_cogs,
+                'cogs_amount' => (float) $log->old_cogs_amount,
+            ];
         }
 
-        return $restored;
+        $this->batchUpdateTransactionItemsCogs(array_values($rollbackUpdates), $isPgsql);
+
+        return $logs->count();
+    }
+
+    /**
+     * Batch-update transaction_items.unit_cogs & cogs_amount in bounded chunks (single PG VALUES statement per 250 rows).
+     *
+     * @param  array<int, array{id: string, business_id: string, transaction_date: string, unit_cogs: float, cogs_amount: float}>  $updates
+     */
+    protected function batchUpdateTransactionItemsCogs(array $updates, bool $isPgsql): void
+    {
+        if ($updates === []) {
+            return;
+        }
+
+        foreach (array_chunk($updates, 250) as $chunk) {
+            if ($isPgsql) {
+                $placeholders = [];
+                $bindings = [];
+
+                foreach ($chunk as $upd) {
+                    $placeholders[] = '(?, ?, ?, ?, ?)';
+                    $bindings[] = $upd['id'];
+                    $bindings[] = $upd['business_id'];
+                    $bindings[] = $upd['transaction_date'];
+                    $bindings[] = $upd['unit_cogs'];
+                    $bindings[] = $upd['cogs_amount'];
+                }
+
+                $valuesSql = implode(', ', $placeholders);
+                DB::update(
+                    "UPDATE transaction_items AS t
+                     SET unit_cogs = v.unit_cogs::numeric,
+                         cogs_amount = v.cogs_amount::numeric
+                     FROM (VALUES {$valuesSql}) AS v(id, business_id, transaction_date, unit_cogs, cogs_amount)
+                     WHERE t.id = v.id::uuid
+                       AND t.business_id = v.business_id::uuid
+                       AND t.transaction_date = v.transaction_date::timestamp",
+                    $bindings
+                );
+
+                continue;
+            }
+
+            foreach ($chunk as $upd) {
+                DB::table('transaction_items')
+                    ->where('id', $upd['id'])
+                    ->update([
+                        'unit_cogs' => $upd['unit_cogs'],
+                        'cogs_amount' => $upd['cogs_amount'],
+                    ]);
+            }
+        }
     }
 
     /**

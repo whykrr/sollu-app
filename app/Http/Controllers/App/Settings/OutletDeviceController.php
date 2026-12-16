@@ -11,6 +11,7 @@ use App\Http\Requests\App\Outlet\CreateOutletDeviceRequest;
 use App\Http\Requests\App\Outlet\UpdateOutletDeviceRequest;
 use App\Models\Outlet;
 use App\Models\OutletDevice;
+use App\Models\Sanctum\PersonalAccessToken;
 use App\Services\App\Outlet\ManageOutletDeviceService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -98,6 +99,8 @@ class OutletDeviceController extends Controller
         }
 
         $device->tokens()->delete();
+        PersonalAccessToken::invalidateForTokenable($device);
+        Cache::forget("pos_device_{$device->id}");
         $device->update([
             'is_active' => false,
             'unpaired_at' => now(),

@@ -7,6 +7,17 @@ $pgsqlEmulatePrepares = ($dbEmulatePreparesEnv !== null && $dbEmulatePreparesEnv
     ? filter_var($dbEmulatePreparesEnv, FILTER_VALIDATE_BOOLEAN)
     : ! filter_var(env('DB_PREPARED', false), FILTER_VALIDATE_BOOLEAN);
 
+$dbTimeout = max(1, (int) env('DB_TIMEOUT', 15));
+$dbDirectTimeout = max(1, (int) env('DB_DIRECT_TIMEOUT', 30));
+$dbStatementTimeoutEnv = env('DB_STATEMENT_TIMEOUT_MS');
+$dbLockTimeoutEnv = env('DB_LOCK_TIMEOUT_MS');
+$pgsqlStatementTimeoutMs = ($dbStatementTimeoutEnv !== null && $dbStatementTimeoutEnv !== '')
+    ? max(0, (int) $dbStatementTimeoutEnv)
+    : null;
+$pgsqlLockTimeoutMs = ($dbLockTimeoutEnv !== null && $dbLockTimeoutEnv !== '')
+    ? max(0, (int) $dbLockTimeoutEnv)
+    : null;
+
 return [
 
     /*
@@ -100,8 +111,11 @@ return [
             'prefix_indexes' => true,
             'search_path' => env('DB_SCHEMA', 'public'),
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            'statement_timeout_ms' => $pgsqlStatementTimeoutMs,
+            'lock_timeout_ms' => $pgsqlLockTimeoutMs,
             'options' => extension_loaded('pdo_pgsql') ? [
                 PDO::ATTR_EMULATE_PREPARES => $pgsqlEmulatePrepares,
+                PDO::ATTR_TIMEOUT => $dbTimeout,
             ] : [],
         ],
 
@@ -120,6 +134,7 @@ return [
             'sslmode' => env('DB_DIRECT_SSLMODE', env('DB_SSLMODE', 'prefer')),
             'options' => extension_loaded('pdo_pgsql') ? [
                 PDO::ATTR_EMULATE_PREPARES => false,
+                PDO::ATTR_TIMEOUT => $dbDirectTimeout,
             ] : [],
         ],
 
@@ -139,6 +154,7 @@ return [
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
             'options' => extension_loaded('pdo_pgsql') && env('DB_TELESCOPE_DRIVER', env('DB_CONNECTION', 'pgsql')) === 'pgsql' ? [
                 PDO::ATTR_EMULATE_PREPARES => $pgsqlEmulatePrepares,
+                PDO::ATTR_TIMEOUT => $dbTimeout,
             ] : [],
         ],
 
@@ -158,6 +174,7 @@ return [
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
             'options' => extension_loaded('pdo_pgsql') && env('DB_PULSE_DRIVER', env('DB_CONNECTION', 'pgsql')) === 'pgsql' ? [
                 PDO::ATTR_EMULATE_PREPARES => $pgsqlEmulatePrepares,
+                PDO::ATTR_TIMEOUT => $dbTimeout,
             ] : [],
         ],
 

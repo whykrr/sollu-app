@@ -4,11 +4,11 @@ namespace App\Http\Middleware;
 
 use App\Enums\FeatureEnum;
 use App\Models\Business;
+use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Services\Pos\PosDeviceAuthCacheService;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Laravel\Pulse\Facades\Pulse;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -72,7 +72,13 @@ class VerifyPosDevice
 
         // Validate that the business has active subscription/trial granting POS_CASHIER feature
         if (! $device->relationLoaded('outlet')) {
-            $device->loadMissing('outlet');
+            $outletSnapshot = $cacheService->getOutletSnapshot((string) $device->outlet_id);
+            if ($outletSnapshot !== null) {
+                $outletModel = new Outlet;
+                $outletModel->forceFill($outletSnapshot);
+                $outletModel->exists = true;
+                $device->setRelation('outlet', $outletModel);
+            }
         }
         $outlet = $device->outlet;
 

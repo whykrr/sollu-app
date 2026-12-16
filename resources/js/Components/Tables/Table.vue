@@ -39,7 +39,7 @@
                         <td
                             v-for="col in headers"
                             :key="col.field"
-                            :class="[getResponsiveClass(col.show), { 'whitespace-nowrap': col.nowrap }]"
+                            :class="[getResponsiveClass(col.show), { 'whitespace-nowrap': true }]"
                         >
                             <slot v-if="col.slot" :name="col.slot" :row="row" :item="row" />
                             <template v-else-if="row[col.field]">{{ row[col.field] }}</template>

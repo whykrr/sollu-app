@@ -28,13 +28,16 @@ class InventoryItemSearchService
         $query = DB::table('inventory_items')
             ->join('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
             ->leftJoin('uoms', 'inventory_items.uom_id', '=', 'uoms.id')
-            ->leftJoin('inventory_balances', function ($join) use ($outletId): void {
+            ->leftJoin('inventory_balances', function ($join) use ($businessId, $outletId): void {
                 $join->on('inventory_balances.inventory_item_id', '=', 'inventory_items.id')
+                    ->where('inventory_balances.business_id', '=', $businessId)
                     ->where('inventory_balances.outlet_id', '=', $outletId);
             })
             ->where('inventory_items.business_id', $businessId)
             ->where('inventory_items.is_active', true)
-            ->where('product_items.track_inventory', true);
+            ->where('product_items.business_id', $businessId)
+            ->where('product_items.track_inventory', true)
+            ->whereNull('product_items.deleted_at');
 
         if ($trimmed !== '') {
             $like = '%'.$trimmed.'%';

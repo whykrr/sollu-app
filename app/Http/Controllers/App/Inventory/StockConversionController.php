@@ -175,11 +175,7 @@ class StockConversionController extends Controller
         $excludeId = $request->input('exclude_id');
 
         if ($outletId !== '') {
-            $outletExists = Outlet::query()
-                ->where('business_id', $businessId)
-                ->where('is_active', true)
-                ->where('id', $outletId)
-                ->exists();
+            $outletExists = SelectedOutlet::make($user)->outletExistsInBusiness($outletId, activeOnly: true);
 
             abort_if(! $outletExists, 403, 'Outlet tidak ditemukan atau tidak aktif.');
 

@@ -160,11 +160,7 @@ class StockTransferController extends Controller
         $limit = max(1, min(100, (int) $request->input('limit', 20)));
 
         if ($outletId !== '') {
-            $outletExists = Outlet::query()
-                ->where('business_id', $businessId)
-                ->where('is_active', true)
-                ->where('id', $outletId)
-                ->exists();
+            $outletExists = SelectedOutlet::make($user)->outletExistsInBusiness($outletId, activeOnly: true);
 
             abort_if(! $outletExists, 403, 'Outlet tidak ditemukan atau tidak aktif.');
             abort_if(

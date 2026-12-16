@@ -310,7 +310,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import axios from 'axios'
 import { debounce } from 'lodash'
@@ -399,6 +399,15 @@ onMounted(() => {
     isMounted.value = true
 })
 
+let searchAbortController = null
+let snapshotAbortController = null
+
+onBeforeUnmount(() => {
+    debouncedSearch.cancel()
+    searchAbortController?.abort()
+    snapshotAbortController?.abort()
+})
+
 const onModeChange = () => {
     if (form.mode === 'cost_revaluation') {
         form.items.forEach(row => {
@@ -414,10 +423,14 @@ const onModeChange = () => {
 }
 
 const debouncedSearch = debounce(async () => {
+    searchAbortController?.abort()
     if (!form.outlet_id || searchQuery.value.trim().length < 1) {
         searchResults.value = []
+        isSearching.value = false
         return
     }
+    const controller = new AbortController()
+    searchAbortController = controller
     isSearching.value = true
     try {
         const res = await axios.get(route('inventory.opening-balances.search-items'), {
@@ -426,17 +439,27 @@ const debouncedSearch = debounce(async () => {
                 search: searchQuery.value,
                 effective_date: form.effective_date,
             },
+            signal: controller.signal,
         })
-        searchResults.value = res.data || []
-    } catch {
-        searchResults.value = []
+        if (searchAbortController === controller) {
+            searchResults.value = res.data || []
+        }
+    } catch (err) {
+        if (!axios.isCancel(err) && searchAbortController === controller) {
+            searchResults.value = []
+        }
     } finally {
-        isSearching.value = false
+        if (searchAbortController === controller) {
+            isSearching.value = false
+        }
     }
 }, 300)
 
 const refreshEffectiveSnapshots = async () => {
+    snapshotAbortController?.abort()
     if (!form.outlet_id || !form.effective_date || form.items.length === 0) return
+    const controller = new AbortController()
+    snapshotAbortController = controller
     try {
         const res = await axios.get(route('inventory.opening-balances.search-items'), {
             params: {
@@ -444,7 +467,9 @@ const refreshEffectiveSnapshots = async () => {
                 effective_date: form.effective_date,
                 item_ids: form.items.map(r => r.inventory_item_id),
             },
+            signal: controller.signal,
         })
+        if (snapshotAbortController !== controller) return
         const byId = new Map((res.data || []).map(entry => [entry.id, entry]))
         form.items.forEach(row => {
             const snap = byId.get(row.inventory_item_id)
@@ -462,8 +487,10 @@ const refreshEffectiveSnapshots = async () => {
                 row.target_qty = nextStock
             }
         })
-    } catch {
-        // Keep existing snapshot values if request fails
+    } catch (err) {
+        if (!axios.isCancel(err)) {
+            // Keep existing snapshot values if request fails
+        }
     }
 }
 

@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\API\V1\POS\ConnectDeviceRequest;
 use App\Http\Requests\API\V1\POS\UnpairPosDeviceRequest;
 use App\Models\OutletDevice;
+use App\Models\Sanctum\PersonalAccessToken;
 use App\Models\User;
 use App\Services\App\Outlet\ManageOutletDeviceService;
 use App\Services\Auth\UserPermissionCacheService;
@@ -63,6 +64,7 @@ class DeviceController extends Controller
         ]);
 
         // Generate token permanen untuk POS
+        PersonalAccessToken::invalidateForTokenable($device);
         $token = $device->createToken('pos-client')->plainTextToken;
 
         return $this->successResponse([
@@ -179,6 +181,7 @@ class DeviceController extends Controller
 
         // Hapus token Sanctum aktif
         $device->currentAccessToken()?->delete();
+        PersonalAccessToken::invalidateForTokenable($device);
 
         // Trigger event untuk menghapus cache seketika
         event(new PosDeviceUnpairedEvent($device, $authorizedUser));

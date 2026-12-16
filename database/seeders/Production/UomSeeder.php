@@ -22,6 +22,7 @@ class UomSeeder extends Seeder
             ['code' => 'SET', 'name' => 'Set', 'category' => 'quantity'],
             ['code' => 'PAIR', 'name' => 'Pair', 'category' => 'quantity'],
             ['code' => 'ZAK', 'name' => 'Sak', 'category' => 'quantity'],
+            ['code' => 'BAL', 'name' => 'Bal', 'category' => 'quantity'],
 
             // Weight
             ['code' => 'MG', 'name' => 'Milligram', 'category' => 'weight'],
