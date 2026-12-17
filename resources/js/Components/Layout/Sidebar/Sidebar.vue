@@ -19,7 +19,7 @@
                 leave-to-class="opacity-0"
             >
                 <div
-                    v-if="appStore.sidebar.show && (appStore.sidebar.minimize || isMobile)"
+                    v-if="appStore.sidebar.show && appStore.sidebar.minimize && !isMobile"
                     class="fixed inset-0 bg-black/40 backdrop-blur-xs z-[90]"
                     aria-hidden="true"
                     @click="appStore.hide()"
@@ -37,9 +37,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted } from 'vue'
 import { router, usePage } from '@inertiajs/vue3'
 import { useAppStore } from '@/store/app'
+import { useIsMobile, useOverlayLifecycle } from '@/Composable/useResponsiveOverlay'
 
 import SidebarHeader from './SidebarHeader.vue'
 import SidebarOutlet from './SidebarOutlet.vue'
@@ -47,30 +48,21 @@ import SidebarNav from './SidebarNav.vue'
 import SidebarFooter from './SidebarFooter.vue'
 
 const appStore = useAppStore()
-const isMobile = ref(false)
+const isMobile = useIsMobile()
+const isOverlayMode = computed(() => isMobile.value || appStore.sidebar.minimize)
 
-const checkMobile = () => {
-    isMobile.value = window.innerWidth < 640 // sm breakpoint
-}
-
-const handleKeyDown = e => {
-    if (e.key === 'Escape' && appStore.sidebar.show) {
-        appStore.hide()
-    }
-}
-
-onMounted(() => {
-    checkMobile()
-    window.addEventListener('resize', checkMobile)
-    window.addEventListener('keydown', handleKeyDown)
+useOverlayLifecycle({
+    isOpen: computed(() => appStore.sidebar.show),
+    enabled: isOverlayMode,
+    lockScroll: isMobile,
+    onClose: () => appStore.hide(),
 })
+
+const removeFinishListener = router.on('finish', () => appStore.hide())
 
 onUnmounted(() => {
-    window.removeEventListener('resize', checkMobile)
-    window.removeEventListener('keydown', handleKeyDown)
+    removeFinishListener()
 })
-
-router.on('finish', () => appStore.hide())
 
 const isSetting = computed(() => {
     const url = usePage().url

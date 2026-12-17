@@ -19,7 +19,7 @@
                 leave-to-class="opacity-0"
             >
                 <div
-                    v-if="appStore.sidebar.show && (appStore.sidebar.minimize || isMobile)"
+                    v-if="appStore.sidebar.show && appStore.sidebar.minimize && !isMobile"
                     class="fixed inset-0 bg-black/40 backdrop-blur-xs z-[90]"
                     aria-hidden="true"
                     @click="appStore.hide()"
@@ -84,32 +84,23 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faChevronLeft, faClose, faLock } from '@fortawesome/free-solid-svg-icons'
 import { Link, router } from '@inertiajs/vue3'
 import { useAppStore } from '@/store/app'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { useIsMobile, useOverlayLifecycle } from '@/Composable/useResponsiveOverlay'
+import { computed, onUnmounted } from 'vue'
 
 const appStore = useAppStore()
+const isMobile = useIsMobile()
+const isOverlayMode = computed(() => isMobile.value || appStore.sidebar.minimize)
 
-const isMobile = ref(false)
-
-const checkMobile = () => {
-    isMobile.value = window.innerWidth < 640 // sm breakpoint
-}
-
-const handleKeyDown = e => {
-    if (e.key === 'Escape' && appStore.sidebar.show) {
-        appStore.hide()
-    }
-}
-
-onMounted(() => {
-    checkMobile()
-    window.addEventListener('resize', checkMobile)
-    window.addEventListener('keydown', handleKeyDown)
+useOverlayLifecycle({
+    isOpen: computed(() => appStore.sidebar.show),
+    enabled: isOverlayMode,
+    lockScroll: isMobile,
+    onClose: () => appStore.hide(),
 })
+
+const removeFinishListener = router.on('finish', () => appStore.hide())
 
 onUnmounted(() => {
-    window.removeEventListener('resize', checkMobile)
-    window.removeEventListener('keydown', handleKeyDown)
+    removeFinishListener()
 })
-
-router.on('finish', () => appStore.hide())
 </script>

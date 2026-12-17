@@ -84,6 +84,7 @@ class HandleAppInertiaRequests extends Middleware
                         'draft_count' => $request->user()->business_id
                             ? app(DocumentDraftService::class)->countMine($request->user())
                             : 0,
+                        'unread_notifications_count' => $request->user()->unreadNotifications()->count(),
                     ]
                 );
             },

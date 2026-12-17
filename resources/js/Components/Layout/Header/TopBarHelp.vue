@@ -1,24 +1,21 @@
 <template>
-    <TopBarDropdown title="Pusat Bantuan & Panduan" width-class="w-full sm:w-88" align="right">
+    <TopBarDropdown title="Pusat Bantuan" width-class="sm:w-84" align="right">
         <template #trigger="{ toggle, isOpen }">
-            <button
-                type="button"
-                class="relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full text-slate-700 hover:bg-neutral-100 active:bg-neutral-200 transition-all duration-200 active:scale-95 cursor-pointer touch-manipulation"
+            <TopBarIconButton
+                :icon="faCircleQuestion"
                 title="Pusat Bantuan"
                 aria-label="Pusat Bantuan & Panduan"
                 aria-haspopup="dialog"
                 :aria-expanded="isOpen"
-                @click.prevent="toggle"
-            >
-                <FontAwesomeIcon :icon="faCircleQuestion" class="text-[1.1rem] sm:text-[1.15rem]" />
-            </button>
+                @click="toggle"
+            />
         </template>
 
         <template #default="{ close }">
             <div class="space-y-2.5">
                 <!-- Info Banner -->
                 <div
-                    class="bg-slate-50 border border-slate-200/80 rounded-xl p-3 sm:p-3.5 flex items-start gap-3"
+                    class="bg-slate-50 border border-slate-200/80 rounded-xl p-3 flex items-start gap-3"
                 >
                     <div
                         class="w-8 h-8 rounded-lg bg-main/10 text-main flex items-center justify-center shrink-0 mt-0.5"
@@ -38,57 +35,34 @@
                 <!-- Navigation Action Links -->
                 <div class="bg-neutral-50 rounded-xl overflow-hidden border border-neutral-100">
                     <ol>
-                        <li class="border-b border-neutral-100 last:border-0">
+                        <li
+                            v-for="item in helpLinks"
+                            :key="item.label"
+                            class="border-b border-neutral-100 last:border-0"
+                        >
                             <a
-                                :href="helpCenterUrl"
-                                :target="isExternalLink ? '_blank' : undefined"
-                                :rel="isExternalLink ? 'noopener noreferrer' : undefined"
-                                class="flex items-center gap-3 px-3.5 py-3 sm:py-2.5 min-h-[44px] sm:min-h-0 hover:bg-white active:bg-neutral-100 text-sm text-neutral-700 font-medium transition-all duration-150 ease-in-out group touch-manipulation"
+                                :href="item.href"
+                                :target="item.external ? '_blank' : undefined"
+                                :rel="item.external ? 'noopener noreferrer' : undefined"
+                                class="flex items-center gap-3 px-3.5 py-3 sm:py-2.5 min-h-[44px] sm:min-h-0 hover:bg-white active:bg-neutral-100 text-sm text-neutral-700 font-medium transition-colors duration-150 ease-in-out group touch-manipulation"
                                 @click="close"
                             >
                                 <div
-                                    class="w-5 flex justify-center text-neutral-400 group-hover:text-main transition-colors shrink-0"
+                                    class="w-5 flex justify-center transition-colors shrink-0"
+                                    :class="item.iconClass"
                                 >
-                                    <FontAwesomeIcon :icon="faBookOpen" />
+                                    <FontAwesomeIcon :icon="item.icon" :class="item.iconSizeClass" />
                                 </div>
                                 <div class="grow min-w-0">
                                     <div class="text-xs font-semibold text-slate-800">
-                                        Dokumentasi & Panduan
+                                        {{ item.label }}
                                     </div>
                                     <div class="text-[11px] text-slate-500 truncate">
-                                        Petunjuk penggunaan modul & fitur
+                                        {{ item.description }}
                                     </div>
                                 </div>
                                 <FontAwesomeIcon
-                                    v-if="isExternalLink"
-                                    :icon="faArrowUpRightFromSquare"
-                                    class="text-[11px] text-neutral-400 group-hover:text-neutral-600 transition-colors shrink-0"
-                                />
-                            </a>
-                        </li>
-
-                        <li class="border-b border-neutral-100 last:border-0">
-                            <a
-                                :href="supportWaUrl"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                class="flex items-center gap-3 px-3.5 py-3 sm:py-2.5 min-h-[44px] sm:min-h-0 hover:bg-white active:bg-neutral-100 text-sm text-neutral-700 font-medium transition-all duration-150 ease-in-out group touch-manipulation"
-                                @click="close"
-                            >
-                                <div
-                                    class="w-5 flex justify-center text-emerald-600 group-hover:text-emerald-700 transition-colors shrink-0"
-                                >
-                                    <FontAwesomeIcon :icon="faWhatsapp" class="text-base" />
-                                </div>
-                                <div class="grow min-w-0">
-                                    <div class="text-xs font-semibold text-slate-800">
-                                        WhatsApp Dukungan CS
-                                    </div>
-                                    <div class="text-[11px] text-slate-500 truncate">
-                                        Konsultasi langsung via chat WhatsApp
-                                    </div>
-                                </div>
-                                <FontAwesomeIcon
+                                    v-if="item.external"
                                     :icon="faArrowUpRightFromSquare"
                                     class="text-[11px] text-neutral-400 group-hover:text-neutral-600 transition-colors shrink-0"
                                 />
@@ -124,6 +98,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import { faWhatsapp } from '@fortawesome/free-brands-svg-icons'
 import TopBarDropdown from '@/Components/Layout/Header/TopBarDropdown.vue'
+import TopBarIconButton from '@/Components/Layout/Header/TopBarIconButton.vue'
 
 const page = usePage()
 
@@ -132,9 +107,7 @@ const helpCenterUrl = computed(() => {
     return url && url !== '#' ? url : 'https://help.sollu.id'
 })
 
-const isExternalLink = computed(() => {
-    return Boolean(helpCenterUrl.value && helpCenterUrl.value !== '#')
-})
+const isExternalLink = computed(() => Boolean(helpCenterUrl.value && helpCenterUrl.value !== '#'))
 
 const supportWaUrl = computed(() => {
     const waNumber = page.props.app?.whatsapp_support_number
@@ -146,4 +119,25 @@ const supportWaUrl = computed(() => {
     }
     return 'https://wa.me/628123456789'
 })
+
+const helpLinks = computed(() => [
+    {
+        label: 'Dokumentasi & Panduan',
+        description: 'Petunjuk penggunaan modul & fitur',
+        href: helpCenterUrl.value,
+        external: isExternalLink.value,
+        icon: faBookOpen,
+        iconClass: 'text-neutral-400 group-hover:text-main',
+        iconSizeClass: '',
+    },
+    {
+        label: 'WhatsApp Dukungan CS',
+        description: 'Konsultasi langsung via chat WhatsApp',
+        href: supportWaUrl.value,
+        external: true,
+        icon: faWhatsapp,
+        iconClass: 'text-emerald-600 group-hover:text-emerald-700',
+        iconSizeClass: 'text-base',
+    },
+])
 </script>

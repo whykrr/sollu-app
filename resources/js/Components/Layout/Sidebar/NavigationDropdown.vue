@@ -14,7 +14,9 @@
 
         <!-- Submenu List -->
         <div class="nav-dropdown-list">
-            <slot />
+            <div class="nav-dropdown-list-inner">
+                <slot />
+            </div>
         </div>
     </div>
 </template>

@@ -454,7 +454,7 @@
        -------------------------------------------------------------------------- */
     @media (width < 40rem /* 640px 'sm' */) {
         .sidebar {
-            @apply fixed inset-y-0 left-0 top-0 z-[100] transform transition-transform duration-300 -translate-x-full w-[85vw] max-w-xs h-full border-r border-slate-200 overflow-hidden bg-white shadow-2xl;
+            @apply fixed inset-0 z-[100] transform transition-transform duration-300 -translate-x-full w-full max-w-none h-[100dvh] border-0 overflow-hidden bg-white shadow-none;
 
             & .sidebar-container {
                 @apply flex flex-col w-full h-full;
@@ -520,7 +520,11 @@
             @apply rounded-xl overflow-hidden transition-all duration-200;
 
             & .nav-dropdown-list {
-                @apply flex flex-col transition-all duration-300 max-h-0 opacity-0 invisible ease-in-out bg-neutral-100/70 rounded-lg my-0.5;
+                @apply grid grid-rows-[0fr] transition-all duration-300 opacity-0 invisible ease-in-out bg-neutral-100/70 rounded-lg my-0.5;
+            }
+
+            & .nav-dropdown-list-inner {
+                @apply flex flex-col min-h-0 overflow-hidden;
             }
 
             & .nav-item-dropdown .nav-item-label {
@@ -539,7 +543,7 @@
                 }
 
                 & .nav-dropdown-list {
-                    @apply max-h-96 opacity-100 visible py-0;
+                    @apply grid-rows-[1fr] opacity-100 visible py-0;
                 }
             }
 

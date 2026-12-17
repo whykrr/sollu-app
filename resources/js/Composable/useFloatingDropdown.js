@@ -1,5 +1,10 @@
 import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { computePosition, autoUpdate, offset, flip, shift, size } from '@floating-ui/dom'
+import {
+    acquireBodyScrollLock,
+    releaseBodyScrollLock,
+    useIsMobile,
+} from '@/Composable/useResponsiveOverlay'
 
 const resolveValue = val => (typeof val === 'function' ? val() : val)
 
@@ -15,7 +20,7 @@ export function useFloatingDropdown(options = {}) {
     } = options
 
     const isOpen = ref(false)
-    const isMobile = ref(false)
+    const isMobile = useIsMobile()
     const triggerRef = ref(null)
     const menuRef = ref(null)
     const floatingStyle = ref({
@@ -29,8 +34,7 @@ export function useFloatingDropdown(options = {}) {
     })
 
     let cleanupAutoUpdate = null
-    let mediaQuery = null
-    let previousBodyOverflow = null
+    let holdingScrollLock = false
 
     const registerMenu = el => {
         menuRef.value = el
@@ -41,11 +45,6 @@ export function useFloatingDropdown(options = {}) {
         if (typeof window === 'undefined') return true
         if (window.matchMedia?.('(pointer: coarse)')?.matches) return false
         return true
-    }
-
-    const updateMobileFlag = () => {
-        if (typeof window === 'undefined') return
-        isMobile.value = window.innerWidth < 640
     }
 
     const updateMobileViewport = () => {
@@ -67,19 +66,15 @@ export function useFloatingDropdown(options = {}) {
     }
 
     const lockBodyScroll = () => {
-        if (typeof document === 'undefined') return
-        if (previousBodyOverflow === null) {
-            previousBodyOverflow = document.body.style.overflow
-        }
-        document.body.style.overflow = 'hidden'
+        if (holdingScrollLock) return
+        holdingScrollLock = true
+        acquireBodyScrollLock()
     }
 
     const unlockBodyScroll = () => {
-        if (typeof document === 'undefined') return
-        if (previousBodyOverflow !== null) {
-            document.body.style.overflow = previousBodyOverflow
-            previousBodyOverflow = null
-        }
+        if (!holdingScrollLock) return
+        holdingScrollLock = false
+        releaseBodyScrollLock()
     }
 
     const updatePosition = async () => {
@@ -242,12 +237,6 @@ export function useFloatingDropdown(options = {}) {
     )
 
     onMounted(() => {
-        updateMobileFlag()
-        if (typeof window !== 'undefined' && window.matchMedia) {
-            mediaQuery = window.matchMedia('(max-width: 639px)')
-            mediaQuery.addEventListener?.('change', updateMobileFlag)
-        }
-        window.addEventListener('resize', updateMobileFlag)
         window.visualViewport?.addEventListener('resize', updateMobileViewport)
         window.visualViewport?.addEventListener('scroll', updateMobileViewport)
         document.addEventListener('click', handleClickOutside)
@@ -257,8 +246,6 @@ export function useFloatingDropdown(options = {}) {
     onBeforeUnmount(() => {
         stopAutoUpdate()
         unlockBodyScroll()
-        mediaQuery?.removeEventListener?.('change', updateMobileFlag)
-        window.removeEventListener('resize', updateMobileFlag)
         window.visualViewport?.removeEventListener('resize', updateMobileViewport)
         window.visualViewport?.removeEventListener('scroll', updateMobileViewport)
         document.removeEventListener('click', handleClickOutside)

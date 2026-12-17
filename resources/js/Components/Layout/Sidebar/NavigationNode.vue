@@ -45,7 +45,8 @@
 
 <script setup>
 import { computed } from 'vue'
-import { Link, usePage } from '@inertiajs/vue3'
+import { Link } from '@inertiajs/vue3'
+import { useNavigationAccess } from '@/Composable/Sidebar/useSidebar'
 import NavigationSection from './NavigationSection.vue'
 import NavigationItem from './NavigationItem.vue'
 import NavigationDropdown from './NavigationDropdown.vue'
@@ -61,58 +62,17 @@ const props = defineProps({
     },
 })
 
-const page = usePage()
-
-const checkPerm = (permissions, required) => {
-    if (!required || (Array.isArray(required) && required.length === 0)) return true
-    if (permissions.includes('*')) return true
-    const checkSingle = req => {
-        return permissions.some(perm => {
-            if (perm.includes('*')) {
-                const regex = new RegExp(
-                    '^' + perm.replace(/\./g, '\\.').replace(/\*/g, '.*') + '$'
-                )
-                return regex.test(req)
-            }
-            return perm === req
-        })
-    }
-    if (typeof required === 'string') return checkSingle(required)
-    if (Array.isArray(required)) return required.some(p => checkSingle(p))
-    return true
-}
-
-const checkFeat = (features, required) => {
-    if (!required) return true
-    if (typeof required === 'string') return features.includes(required)
-    if (Array.isArray(required)) {
-        if (required.length === 0) return true
-        return required.some(f => features.includes(f))
-    }
-    return true
-}
-
-const isVisible = targetItem => {
-    const userPerms = page.props.auth?.permissions || []
-    const userFeats = page.props.auth?.features || []
-    const activeOutletsCount = page.props.auth?.business?.active_outlets_count ?? 1
-
-    if (targetItem.requiresMultiOutlet && activeOutletsCount <= 1) return false
-    if (!checkPerm(userPerms, targetItem.permissions)) return false
-    if (!checkFeat(userFeats, targetItem.feature || targetItem.features)) return false
-
-    return true
-}
+const { isNavItemVisible } = useNavigationAccess()
 
 const visibleItems = computed(() => {
     if (props.item.type !== 'dropdown' || !Array.isArray(props.item.items)) {
         return []
     }
-    return props.item.items.filter(child => isVisible(child))
+    return props.item.items.filter(child => isNavItemVisible(child))
 })
 
 const shouldRender = computed(() => {
-    if (!isVisible(props.item)) return false
+    if (!isNavItemVisible(props.item)) return false
     if (props.item.type === 'dropdown') {
         return visibleItems.value.length > 0
     }

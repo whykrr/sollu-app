@@ -34,7 +34,6 @@
                     label="Tipe Dokumen"
                     :options="modeOptions"
                     :error="form.errors.mode"
-                    size="sm"
                     required
                     @change="onModeChange"
                 />
@@ -511,7 +510,6 @@ const hasCostChanges = computed(() =>
             Math.abs(Number(r.new_average_cost) - Number(r.old_average_cost || 0)) >= 0.0001
     )
 )
-
 
 let snapshotAbortController = null
 

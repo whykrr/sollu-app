@@ -131,8 +131,7 @@
                               ? 'bg-slate-100 text-slate-900'
                               : 'text-neutral-700 hover:bg-gray-50 active:bg-gray-100',
                         {
-                            'ring-1 ring-inset ring-primary-200':
-                                activeIndex === index && isSelected(option.value),
+                            'ring-0 bg-main/10 ': activeIndex === index && isSelected(option.value),
                         },
                         { 'opacity-50 cursor-not-allowed': option.disabled },
                     ]"

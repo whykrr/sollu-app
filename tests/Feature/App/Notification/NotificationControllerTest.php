@@ -163,4 +163,27 @@ class NotificationControllerTest extends TestCase
         $response = $this->patchJson(route('api.internal.notifications.markAsRead', $otherNotification->id));
         $response->assertNotFound();
     }
+
+    public function test_inertia_shared_auth_includes_unread_notifications_count(): void
+    {
+        $otherUser = $this->business->users()->create([
+            'name' => 'Other User',
+            'email' => 'other-count@example.com',
+            'email_verified_at' => now(),
+            'password' => 'password',
+        ]);
+        $otherUser->notify(new WelcomeUser);
+
+        $this->user->notify(new WelcomeUser);
+        $this->user->notify(new WelcomeUser);
+        $this->user->unreadNotifications()->first()->markAsRead();
+
+        $response = $this->actingAs($this->user, 'business')
+            ->get(route('overview'));
+
+        $response->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('auth.unread_notifications_count', 1)
+            );
+    }
 }

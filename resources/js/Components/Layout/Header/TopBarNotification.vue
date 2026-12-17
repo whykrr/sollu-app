@@ -1,57 +1,102 @@
 <template>
-    <div ref="panelRef" class="relative">
-        <a
-            href="#"
-            class="relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full text-slate-700 hover:bg-neutral-100 transition-all duration-200 active:scale-95 cursor-pointer"
-            title="Notifikasi"
-            @click.prevent="toggleNotification"
-        >
-            <FontAwesomeIcon :icon="faBell" class="text-[1.1rem] sm:text-[1.15rem]" />
+    <TopBarDropdown
+        title="Notifikasi"
+        width-class="sm:w-[26rem]"
+        body-class="p-0"
+        align="right"
+        @open="onDropdownOpen"
+    >
+        <template #trigger="{ toggle, isOpen }">
+            <TopBarIconButton
+                :icon="faBell"
+                title="Notifikasi"
+                aria-label="Notifikasi"
+                aria-haspopup="dialog"
+                :aria-expanded="isOpen"
+                :badge-count="unreadCount"
+                badge-tone="danger"
+                @click="toggle"
+            />
+        </template>
+
+        <template #header-badge>
             <span
                 v-if="unreadCount > 0"
-                class="absolute top-[6px] right-[6px] sm:top-[8px] sm:right-[9px] w-2.5 h-2.5 bg-red-500 ring-2 ring-white rounded-full"
-            ></span>
-        </a>
-        <PopoverNotification
-            :is-open="showNotification"
-            @close="showNotification = false"
-            @update-unread-count="count => (unreadCount = count)"
-        />
-    </div>
+                class="bg-red-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold leading-none shrink-0"
+            >
+                {{ badgeText }}
+            </span>
+        </template>
+
+        <template #header-actions>
+            <button
+                type="button"
+                :disabled="unreadCount === 0"
+                class="text-xs font-semibold text-main hover:text-main/80 active:opacity-60 transition-opacity disabled:opacity-40 py-1.5 px-2 rounded-lg touch-manipulation cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                @click="popoverRef?.markAllAsRead()"
+            >
+                Tandai semua dibaca
+            </button>
+        </template>
+
+        <template #default="{ isOpen }">
+            <PopoverNotification
+                ref="popoverRef"
+                :is-open="isOpen"
+                :unread-count="unreadCount"
+                @update-unread-count="count => (unreadCount = count)"
+            />
+        </template>
+    </TopBarDropdown>
 </template>
+
 <script setup>
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { usePage } from '@inertiajs/vue3'
-import PopoverNotification from '../PopoverNotification/PopoverNotification.vue'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faBell } from '@fortawesome/free-regular-svg-icons'
-import { useDropdown } from '@/Composable/useDropdown'
+import TopBarDropdown from '@/Components/Layout/Header/TopBarDropdown.vue'
+import TopBarIconButton from '@/Components/Layout/Header/TopBarIconButton.vue'
+import PopoverNotification from '@/Components/Layout/PopoverNotification/PopoverNotification.vue'
 import { useToastStore } from '@/store/toast'
 import { useDraftStore } from '@/store/draft'
 import { useAuth } from '@/Composable/useAuth'
 
-const {
-    isOpen: showNotification,
-    toggle: toggleNotification,
-    dropdownRef: panelRef,
-} = useDropdown()
 const page = usePage()
 const { user } = useAuth()
 const toast = useToastStore()
 const draftStore = useDraftStore()
 
+const popoverRef = ref(null)
 const unreadCount = ref(0)
 let notificationChannel = null
+let activeUserId = null
+
+const badgeText = computed(() => (unreadCount.value > 99 ? '99+' : String(unreadCount.value)))
+
+watch(
+    () => page.props.auth?.unread_notifications_count,
+    count => {
+        if (typeof count === 'number') {
+            unreadCount.value = count
+        }
+    },
+    { immediate: true }
+)
+
+const onDropdownOpen = () => {
+    popoverRef.value?.fetchNotifications(1)
+}
 
 const handleIncomingNotification = notification => {
-    unreadCount.value++
+    unreadCount.value += 1
+    popoverRef.value?.prependNotification(notification)
 
     const eventKind = notification.meta?.event || notification.data?.meta?.event
     if (eventKind === 'draft_assigned') {
         draftStore.fetchCounts()
     }
 
-    // Resolve notification type safely (prioritize data.type/level over PHP class name in notification.type)
+    // Prioritize explicit alert level/type over PHP class name in notification.type
     const validTypes = ['success', 'info', 'warning', 'danger', 'error']
     const candidates = [
         notification.data?.type,
@@ -61,11 +106,11 @@ const handleIncomingNotification = notification => {
         notification.type,
     ]
     let toastType = 'info'
-    for (const cand of candidates) {
-        if (!cand) continue
-        const candStr = cand.toString().toLowerCase()
-        if (validTypes.includes(candStr)) {
-            toastType = candStr === 'error' ? 'danger' : candStr
+    for (const candidate of candidates) {
+        if (!candidate) continue
+        const normalized = candidate.toString().toLowerCase()
+        if (validTypes.includes(normalized)) {
+            toastType = normalized === 'error' ? 'danger' : normalized
             break
         }
     }
@@ -76,11 +121,10 @@ const handleIncomingNotification = notification => {
     const actionUrl = notification.action_url || notification.data?.action_url
     const actionText = notification.action_text || notification.data?.action_text || 'Lihat'
 
-    // Trigger toast
     toast.addToast({
         type: toastType,
-        title: title,
-        message: message,
+        title,
+        message,
         action: actionUrl
             ? {
                   text: actionText,
@@ -96,6 +140,7 @@ const setupEchoListener = () => {
     const userId = user.value?.id || page.props.auth?.id || page.props.auth?.user?.id
     if (!userId || !window.Echo || notificationChannel) return
 
+    activeUserId = userId
     notificationChannel = window.Echo.private(`App.Models.User.${userId}`).notification(
         notification => {
             handleIncomingNotification(notification)
@@ -103,7 +148,6 @@ const setupEchoListener = () => {
     )
 }
 
-// Reactively watch for user ID and window.Echo availability
 watch(
     [() => user.value?.id, () => page.props.auth?.id, () => page.props.auth?.user?.id],
     () => {
@@ -113,7 +157,6 @@ watch(
 )
 
 onMounted(() => {
-    // Expose test helper in development or browser console
     window.triggerTestToast = (
         title = 'Notifikasi Baru',
         message = 'Ini adalah contoh pesan notifikasi toast realtime.',
@@ -131,10 +174,10 @@ onMounted(() => {
 
 onUnmounted(() => {
     delete window.triggerTestToast
-    const userId = user.value?.id || page.props.auth?.id || page.props.auth?.user?.id
-    if (notificationChannel && userId && window.Echo) {
-        window.Echo.leave(`App.Models.User.${userId}`)
+    if (notificationChannel && activeUserId && window.Echo) {
+        window.Echo.leave(`App.Models.User.${activeUserId}`)
         notificationChannel = null
+        activeUserId = null
     }
 })
 </script>
