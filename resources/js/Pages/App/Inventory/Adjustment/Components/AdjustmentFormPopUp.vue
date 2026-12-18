@@ -1,6 +1,15 @@
 <template>
     <div>
         <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+        <div
+            v-if="isRevisingRejected"
+            class="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 space-y-0.5"
+        >
+            <div class="font-bold">Revisi Dokumen Ditolak</div>
+            <p v-if="rejectionBannerText" class="text-rose-700">
+                Alasan sebelumnya: {{ rejectionBannerText }}
+            </p>
+        </div>
         <form class="space-y-3" @submit.prevent="submit()">
             <!-- Pilihan Outlet: HANYA jika buat baru, outlet user > 1 DAN tidak ada selectedOutlet aktif di sidebar -->
             <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
@@ -296,7 +305,7 @@
         <DraftFormFooter
             :processing="form.processing"
             :saving-draft="savingDraft"
-            :show-draft-button="canUseDraft"
+            :show-draft-button="canUseDraft && !isRevisingRejected"
             @cancel="handleCancel"
             @save-draft="saveDraft()"
         >
@@ -305,15 +314,19 @@
                     type="button"
                     class="btn btn-main cursor-pointer"
                     :title="
-                        requiresSupervision
-                            ? 'Ajukan penyesuaian stok untuk persetujuan supervisor'
-                            : 'Terapkan penyesuaian stok ke buku besar'
+                        isRevisingRejected
+                            ? requiresSupervision
+                                ? 'Ajukan ulang penyesuaian stok untuk persetujuan supervisor'
+                                : 'Simpan revisi dan terapkan penyesuaian stok'
+                            : requiresSupervision
+                              ? 'Ajukan penyesuaian stok untuk persetujuan supervisor'
+                              : 'Terapkan penyesuaian stok ke buku besar'
                     "
-                    :aria-label="requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan'"
+                    :aria-label="primaryButtonLabel"
                     :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
                     @click="submit()"
                 >
-                    {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan' }}
+                    {{ primaryButtonLabel }}
                 </button>
             </template>
         </DraftFormFooter>
@@ -363,6 +376,19 @@ const { getOptions, enums } = useEnum()
 const showItemPicker = ref(false)
 const isHydratingDraft = ref(false)
 const isEditMode = computed(() => Boolean(props.adjustment?.id))
+const isRevisingRejected = computed(
+    () =>
+        props.adjustment?.status === (enums.value?.AdjustmentStatus?.Rejected || 'rejected')
+)
+const rejectionBannerText = computed(
+    () => props.adjustment?.rejection_reason || props.adjustment?.notes || ''
+)
+const primaryButtonLabel = computed(() => {
+    if (isRevisingRejected.value) {
+        return props.requiresSupervision ? 'Ajukan Ulang' : 'Revisi & Terapkan'
+    }
+    return props.requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan'
+})
 
 onMounted(async () => {
     if (props.initialDraft?.payload && !isEditMode.value) {

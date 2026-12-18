@@ -107,6 +107,9 @@ class PosStockConversionService
                 'stock_conversions.created_by',
                 'stock_conversions.approved_by',
                 'stock_conversions.approved_at',
+                'stock_conversions.rejected_by',
+                'stock_conversions.rejected_at',
+                'stock_conversions.rejection_reason',
                 'stock_conversions.received_by',
                 'stock_conversions.received_at',
                 'stock_conversions.voided_by',
@@ -524,11 +527,23 @@ class PosStockConversionService
         $this->assertFeatureEnabled($business);
 
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
-        if (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_CONVERSION_UPDATE->value])) {
+        $conversion = $this->findOriginOutletConversion($outlet, $id);
+        $isRejected = $conversion->status === StockConversionStatus::Rejected;
+
+        if ($isRejected) {
+            if (! $this->sodService->canEditRejectedDocument(
+                $actor,
+                $conversion->created_by,
+                PermissionEnum::INVENTORY_CONVERSION_CREATE,
+                PermissionEnum::INVENTORY_CONVERSION_UPDATE,
+                $business,
+            )) {
+                throw new AuthorizationException('Anda tidak memiliki izin untuk merevisi konversi stok yang ditolak ini.');
+            }
+        } elseif (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_CONVERSION_UPDATE->value])) {
             throw new AuthorizationException('Anda tidak memiliki izin untuk mengubah draf konversi stok.');
         }
 
-        $conversion = $this->findOriginOutletConversion($outlet, $id);
         $toOutletId = ! empty($data['to_outlet_id']) ? (string) $data['to_outlet_id'] : $conversion->to_outlet_id;
 
         $payload = [
@@ -540,7 +555,7 @@ class PosStockConversionService
             'save_as_template' => (bool) ($data['save_as_template'] ?? false),
             'template_name' => $data['template_name'] ?? null,
             'notes' => $data['notes'] ?? null,
-            'is_draft' => (bool) ($data['is_draft'] ?? false),
+            'is_draft' => $isRejected ? false : (bool) ($data['is_draft'] ?? false),
             'items' => $data['items'] ?? [],
             'sources' => $data['sources'] ?? [],
             'targets' => $data['targets'] ?? [],
@@ -558,13 +573,14 @@ class PosStockConversionService
         return [
             'conversion' => $this->serializeConversion($updated, $balancesByOutletItem, $canViewHpp),
             'can_view_hpp' => $canViewHpp,
+            'capabilities' => $this->conversionService->resolveActionCapabilities($updated, $actor),
             'updated_inventory_balances' => $this->collectAffectedDeviceBalances($updated, $outlet->id),
             'policy' => $this->buildPolicySnapshot($outlet, $business),
         ];
     }
 
     /**
-     * Delete a draft stock conversion.
+     * Delete a draft or rejected stock conversion.
      *
      * @return array<string, mixed>
      */
@@ -575,11 +591,23 @@ class PosStockConversionService
         $this->assertFeatureEnabled($business);
 
         $actor = $this->resolveActor($device, $actorId);
-        if (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_CONVERSION_DELETE->value])) {
+        $conversion = $this->findOriginOutletConversion($outlet, $id);
+        $isRejected = $conversion->status === StockConversionStatus::Rejected;
+
+        if ($isRejected) {
+            if (! $this->sodService->canDeleteRejectedDocument(
+                $actor,
+                $conversion->created_by,
+                PermissionEnum::INVENTORY_CONVERSION_CREATE,
+                PermissionEnum::INVENTORY_CONVERSION_DELETE,
+                $business,
+            )) {
+                throw new AuthorizationException('Anda tidak memiliki izin untuk menghapus konversi stok yang ditolak ini.');
+            }
+        } elseif (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_CONVERSION_DELETE->value])) {
             throw new AuthorizationException('Anda tidak memiliki izin untuk menghapus draf konversi stok.');
         }
 
-        $conversion = $this->findOriginOutletConversion($outlet, $id);
         $this->conversionService->delete($conversion, $actor);
 
         return [
@@ -1178,7 +1206,7 @@ class PosStockConversionService
             : collect();
 
         $userIds = $conversions
-            ->flatMap(fn (StockConversion $c) => [$c->created_by, $c->approved_by, $c->received_by, $c->voided_by])
+            ->flatMap(fn (StockConversion $c) => [$c->created_by, $c->approved_by, $c->rejected_by, $c->received_by, $c->voided_by])
             ->filter()
             ->unique()
             ->values();
@@ -1252,6 +1280,7 @@ class PosStockConversionService
             $conversion->setRelation('toOutlet', $outletsMap->get($conversion->to_outlet_id));
             $conversion->setRelation('creator', $conversion->created_by ? $usersMap->get($conversion->created_by) : null);
             $conversion->setRelation('approver', $conversion->approved_by ? $usersMap->get($conversion->approved_by) : null);
+            $conversion->setRelation('rejector', $conversion->rejected_by ? $usersMap->get($conversion->rejected_by) : null);
             $conversion->setRelation('receiver', $conversion->received_by ? $usersMap->get($conversion->received_by) : null);
             $conversion->setRelation('voidedBy', $conversion->voided_by ? $usersMap->get($conversion->voided_by) : null);
 
@@ -1429,6 +1458,10 @@ class PosStockConversionService
             'approved_by' => $conversion->approved_by,
             'approver_name' => $conversion->approver?->name,
             'approved_at' => $conversion->approved_at?->toIso8601String(),
+            'rejected_by' => $conversion->rejected_by,
+            'rejecter_name' => $conversion->rejector?->name,
+            'rejected_at' => $conversion->rejected_at?->toIso8601String(),
+            'rejection_reason' => $conversion->rejection_reason,
             'received_by' => $conversion->received_by,
             'receiver_name' => $conversion->receiver?->name,
             'received_at' => $conversion->received_at?->toIso8601String(),

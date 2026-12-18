@@ -91,6 +91,9 @@ class StockConversionController extends Controller
                 'stock_conversions.requires_approval',
                 'stock_conversions.yield_percentage',
                 'stock_conversions.created_by',
+                'stock_conversions.rejected_by',
+                'stock_conversions.rejected_at',
+                'stock_conversions.rejection_reason',
                 'stock_conversions.created_at',
                 'from_outlets.name as _from_outlet_name',
                 'to_outlets.name as _to_outlet_name',
@@ -102,7 +105,7 @@ class StockConversionController extends Controller
             ->paginate($request->input('per_page', 20))
             ->withQueryString();
 
-        $conversions->getCollection()->each(function (StockConversion $row) {
+        $conversions->getCollection()->each(function (StockConversion $row) use ($user) {
             $row->setRelation(
                 'fromOutlet',
                 $row->from_outlet_id ? (new Outlet)->forceFill(['id' => $row->from_outlet_id, 'name' => $row->_from_outlet_name]) : null
@@ -115,6 +118,9 @@ class StockConversionController extends Controller
                 'creator',
                 $row->created_by ? (new User)->forceFill(['id' => $row->created_by, 'name' => $row->_creator_name])->makeHidden(['has_pin', 'has_web_access', 'photo_url']) : null
             );
+            $caps = $this->conversionService->resolveActionCapabilities($row, $user);
+            $row->setAttribute('can_edit', $caps['can_edit']);
+            $row->setAttribute('can_delete', $caps['can_delete']);
             $row->makeHidden(['_from_outlet_name', '_to_outlet_name', '_creator_name']);
         });
 
@@ -439,6 +445,7 @@ class StockConversionController extends Controller
     public function update(UpdateStockConversionRequest $request, StockConversion $conversion): RedirectResponse
     {
         abort_if($conversion->business_id !== Auth::user()->business_id, 404);
+        $wasRejected = $conversion->status === StockConversionStatus::Rejected;
 
         try {
             $updated = $this->conversionService->update($conversion, $request->validated(), $request->user());
@@ -448,25 +455,45 @@ class StockConversionController extends Controller
             ]);
         }
 
-        $message = match ($updated->status) {
-            StockConversionStatus::Completed => 'Konversi stok berhasil diterapkan dan selesai.',
-            StockConversionStatus::WaitingReceipt => 'Konversi stok berhasil diterapkan. Menunggu konfirmasi penerimaan barang.',
-            StockConversionStatus::PendingApproval => 'Konversi stok berhasil diajukan dan menunggu persetujuan supervisor.',
+        $message = match (true) {
+            $wasRejected && $updated->status === StockConversionStatus::Completed => 'Konversi stok berhasil direvisi dan diterapkan.',
+            $wasRejected && $updated->status === StockConversionStatus::WaitingReceipt => 'Konversi stok berhasil direvisi. Menunggu konfirmasi penerimaan barang.',
+            $wasRejected && $updated->status === StockConversionStatus::PendingApproval => 'Konversi stok berhasil direvisi dan diajukan ulang.',
+            $updated->status === StockConversionStatus::Completed => 'Konversi stok berhasil diterapkan dan selesai.',
+            $updated->status === StockConversionStatus::WaitingReceipt => 'Konversi stok berhasil diterapkan. Menunggu konfirmasi penerimaan barang.',
+            $updated->status === StockConversionStatus::PendingApproval => 'Konversi stok berhasil diajukan dan menunggu persetujuan supervisor.',
             default => 'Draf konversi stok berhasil diperbarui.',
         };
 
         return redirect()->back()->with(FlashDataVariable::SUCCESS->value, $message);
     }
 
-    public function destroy(StockConversion $conversion): RedirectResponse
+    public function destroy(StockConversion $conversion, InventorySodService $sodService): RedirectResponse
     {
-        Gate::authorize(PermissionEnum::INVENTORY_CONVERSION_DELETE->value);
-        abort_if($conversion->business_id !== Auth::user()->business_id, 404);
+        $user = Auth::user();
+        abort_if($conversion->business_id !== $user->business_id, 404);
+
+        $isRejected = $conversion->status === StockConversionStatus::Rejected;
+        if ($isRejected) {
+            $sodService->assertCanDeleteRejectedDocument(
+                $user,
+                $conversion->created_by,
+                PermissionEnum::INVENTORY_CONVERSION_CREATE,
+                PermissionEnum::INVENTORY_CONVERSION_DELETE,
+                $this->resolveBusiness($user),
+            );
+        } else {
+            Gate::authorize(PermissionEnum::INVENTORY_CONVERSION_DELETE->value);
+        }
 
         try {
-            $this->conversionService->delete($conversion, Auth::user());
+            $this->conversionService->delete($conversion, $user);
 
-            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Draf konversi stok berhasil dihapus.');
+            $message = $isRejected
+                ? 'Dokumen konversi stok yang ditolak berhasil dihapus.'
+                : 'Draf konversi stok berhasil dihapus.';
+
+            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, $message);
         } catch (AuthorizationException|ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -598,6 +625,7 @@ class StockConversionController extends Controller
         $userIds = array_values(array_unique(array_filter([
             $conversion->created_by,
             $conversion->approved_by,
+            $conversion->rejected_by,
             $conversion->received_by,
             $conversion->voided_by,
         ])));
@@ -612,6 +640,7 @@ class StockConversionController extends Controller
 
         $conversion->setRelation('creator', $conversion->created_by ? $users->get($conversion->created_by) : null);
         $conversion->setRelation('approver', $conversion->approved_by ? $users->get($conversion->approved_by) : null);
+        $conversion->setRelation('rejector', $conversion->rejected_by ? $users->get($conversion->rejected_by) : null);
         $conversion->setRelation('receiver', $conversion->received_by ? $users->get($conversion->received_by) : null);
         $conversion->setRelation('voidedBy', $conversion->voided_by ? $users->get($conversion->voided_by) : null);
 

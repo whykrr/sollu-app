@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\App\Inventory;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -13,6 +14,42 @@ use Illuminate\Support\Facades\DB;
 class InventoryItemSearchService
 {
     /**
+     * Apply canonical filter for tracked inventory items active in a specific outlet:
+     * active inventory_item + active tracked non-deleted product_item, and either
+     * a business-wide raw material or linked to a non-deleted product enabled in $outletId.
+     */
+    public static function applyActiveOutletScope(
+        Builder $query,
+        string $businessId,
+        string $outletId,
+        bool $onlyActiveInOutlet = true,
+    ): Builder {
+        $query->where('inventory_items.business_id', $businessId)
+            ->where('inventory_items.is_active', true)
+            ->where('product_items.business_id', $businessId)
+            ->where('product_items.is_active', true)
+            ->where('product_items.track_inventory', true)
+            ->whereNull('product_items.deleted_at');
+
+        if ($onlyActiveInOutlet) {
+            $query->where(function (Builder $sub) use ($outletId): void {
+                $sub->where('product_items.item_type', 'raw_material')
+                    ->orWhereExists(function (Builder $exists) use ($outletId): void {
+                        $exists->select(DB::raw(1))
+                            ->from('products')
+                            ->join('outlet_product', 'outlet_product.product_id', '=', 'products.id')
+                            ->whereColumn('products.id', 'product_items.product_id')
+                            ->whereNull('products.deleted_at')
+                            ->where('outlet_product.outlet_id', $outletId)
+                            ->where('outlet_product.is_enabled', true);
+                    });
+            });
+        }
+
+        return $query;
+    }
+
+    /**
      * @return Collection<int, array<string, mixed>>
      */
     public function searchForOutlet(
@@ -21,6 +58,7 @@ class InventoryItemSearchService
         string $search = '',
         int $limit = 25,
         bool $includeCost = true,
+        bool $onlyActiveInOutlet = false,
     ): Collection {
         $trimmed = trim($search);
         $boundedLimit = max(1, min(100, $limit));
@@ -32,12 +70,9 @@ class InventoryItemSearchService
                 $join->on('inventory_balances.inventory_item_id', '=', 'inventory_items.id')
                     ->where('inventory_balances.business_id', '=', $businessId)
                     ->where('inventory_balances.outlet_id', '=', $outletId);
-            })
-            ->where('inventory_items.business_id', $businessId)
-            ->where('inventory_items.is_active', true)
-            ->where('product_items.business_id', $businessId)
-            ->where('product_items.track_inventory', true)
-            ->whereNull('product_items.deleted_at');
+            });
+
+        self::applyActiveOutletScope($query, $businessId, $outletId, $onlyActiveInOutlet);
 
         if ($trimmed !== '') {
             $like = '%'.$trimmed.'%';

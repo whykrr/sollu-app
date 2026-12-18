@@ -1,6 +1,15 @@
 <template>
     <div>
         <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+        <div
+            v-if="isRevisingRejected"
+            class="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 space-y-0.5"
+        >
+            <div class="font-bold">Revisi Dokumen Ditolak</div>
+            <p v-if="rejectionBannerText" class="text-rose-700">
+                Alasan sebelumnya: {{ rejectionBannerText }}
+            </p>
+        </div>
         <form class="space-y-3" @submit.prevent="submit('submit')">
             <!-- Active Method Banner (Read-Only Global Configuration) -->
             <div
@@ -323,7 +332,7 @@
         <DraftFormFooter
             :processing="form.processing"
             :saving-draft="savingDraft"
-            :show-draft-button="canUseDraft"
+            :show-draft-button="canUseDraft && !isRevisingRejected"
             @cancel="handleCancel"
             @save-draft="saveDraft()"
         >
@@ -412,6 +421,10 @@ const form = useForm({
 })
 
 const isEdit = computed(() => !!props.transferData)
+const isRevisingRejected = computed(() => props.transferData?.status === 'rejected')
+const rejectionBannerText = computed(
+    () => props.transferData?.rejection_reason || props.transferData?.notes || ''
+)
 
 const {
     draftMeta,
@@ -502,6 +515,12 @@ const isForcedTwoStep = computed(
 const effectiveMode = computed(() => (isForcedTwoStep.value ? 'two_step' : configuredMode.value))
 
 const primarySubmitLabel = computed(() => {
+    if (isRevisingRejected.value) {
+        if (props.isSupervisionEnabled) {
+            return 'Ajukan Ulang'
+        }
+        return effectiveMode.value === 'two_step' ? 'Revisi & Kirim Mutasi' : 'Revisi & Terapkan'
+    }
     if (isEdit.value && props.transferData?.status === 'pending') {
         return 'Simpan Perubahan'
     }

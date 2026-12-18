@@ -4,15 +4,34 @@ namespace App\Http\Requests\App\Inventory\Conversion;
 
 use App\Enums\PermissionEnum;
 use App\Enums\StockConversionAllocationMethod;
+use App\Enums\StockConversionStatus;
 use App\Enums\StockConversionType;
 use App\Http\Requests\BaseInertiaFormRequest;
+use App\Models\Inventory\StockConversion;
+use App\Services\App\Inventory\InventorySodService;
 use Illuminate\Validation\Rule;
 
 class UpdateStockConversionRequest extends BaseInertiaFormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can(PermissionEnum::INVENTORY_CONVERSION_UPDATE->value) ?? false;
+        $user = $this->user();
+        if (! $user) {
+            return false;
+        }
+
+        $conversion = $this->route('conversion');
+        if ($conversion instanceof StockConversion && $conversion->status === StockConversionStatus::Rejected) {
+            return app(InventorySodService::class)->canEditRejectedDocument(
+                $user,
+                $conversion->created_by,
+                PermissionEnum::INVENTORY_CONVERSION_CREATE,
+                PermissionEnum::INVENTORY_CONVERSION_UPDATE,
+                $conversion->business ?? $user->business,
+            );
+        }
+
+        return $user->can(PermissionEnum::INVENTORY_CONVERSION_UPDATE->value);
     }
 
     protected function prepareForValidation(): void

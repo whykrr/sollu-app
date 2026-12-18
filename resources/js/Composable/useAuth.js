@@ -24,6 +24,10 @@ export function useAuth() {
     }
 
     const can = permission => {
+        if (!permission || typeof permission !== 'string') {
+            return false
+        }
+
         const perms = permissions.value
 
         if (perms.includes('*')) {

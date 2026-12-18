@@ -467,8 +467,10 @@ class StockOpnameFeatureTest extends TestCase
 
         $opname->refresh();
         $this->assertEquals(StockOpnameStatus::Rejected, $opname->status);
-        $this->assertEquals('Jumlah fisik tidak sesuai standar toleransi.', $opname->notes);
-        $this->assertEquals($this->owner->id, $opname->approved_by);
+        $this->assertEquals('Jumlah fisik tidak sesuai standar toleransi.', $opname->rejection_reason);
+        $this->assertEquals($this->owner->id, $opname->rejected_by);
+        $this->assertNotNull($opname->rejected_at);
+        $this->assertNull($opname->approved_by);
     }
 
     public function test_user_can_delete_in_progress_opname()

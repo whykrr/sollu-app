@@ -455,7 +455,7 @@ const populateForm = () => {
             let completedReceipts = data.goods_receipts.filter(
                 receipt =>
                     receipt.status === 'completed' ||
-                    receipt.status === enums.GoodsReceiptStatus?.Completed
+                    receipt.status === enums.value.GoodsReceiptStatus?.Completed
             )
 
             if (props.selectedReceipt) {

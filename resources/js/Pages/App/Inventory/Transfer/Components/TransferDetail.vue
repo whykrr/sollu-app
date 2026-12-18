@@ -376,8 +376,10 @@
                 </div>
 
                 <div class="flex items-center gap-2">
-                    <!-- Actions for DRAFT -->
-                    <template v-if="transferData.status === 'draft'">
+                    <!-- Actions for DRAFT or REJECTED -->
+                    <template
+                        v-if="transferData.status === 'draft' || transferData.status === 'rejected'"
+                    >
                         <button
                             v-if="capabilities?.can_delete"
                             type="button"
@@ -385,7 +387,7 @@
                             :disabled="actionForm.processing"
                             @click="confirmDeleteDraft"
                         >
-                            Hapus Draf
+                            {{ transferData.status === 'rejected' ? 'Hapus' : 'Hapus Draf' }}
                         </button>
                         <button
                             v-if="capabilities?.can_edit"
@@ -394,7 +396,7 @@
                             :disabled="actionForm.processing"
                             @click="emitEdit"
                         >
-                            Edit Draf
+                            {{ transferData.status === 'rejected' ? 'Revisi' : 'Edit Draf' }}
                         </button>
                     </template>
 
@@ -617,10 +619,13 @@ const emitEdit = () => {
 }
 
 const confirmDeleteDraft = () => {
+    const isRejected = transferData.value?.status === 'rejected'
     modalStore.open({
-        title: 'Hapus Draf Mutasi Stok?',
-        message: 'Draf ini akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.',
-        confirmText: 'Ya, Hapus Draf',
+        title: isRejected ? 'Hapus Mutasi Stok yang Ditolak?' : 'Hapus Draf Mutasi Stok?',
+        message: isRejected
+            ? 'Dokumen mutasi stok yang ditolak ini akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.'
+            : 'Draf ini akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.',
+        confirmText: isRejected ? 'Ya, Hapus' : 'Ya, Hapus Draf',
         confirmButtonClass: 'btn btn-danger',
         onConfirm: () => {
             actionForm.delete(route('inventory.transfers.destroy', props.transferId), {

@@ -72,6 +72,10 @@ class StockPurchasesController extends Controller
         $outlets = Outlet::currentBusiness()->where('is_active', true)->select('id', 'name')->get();
         $uoms = Uom::select('id', 'name', 'code')->orderBy('name')->get();
         $business = $request->user()?->business;
+        $user = $request->user();
+        $purchases->getCollection()->each(function (PurchaseOrder $po) use ($user, $business, $sodService): void {
+            $this->appendActionCapabilities($po, $user, $business, $sodService);
+        });
 
         return inertia('Inventory/Purchase/Index', [
             'purchases' => $purchases,
@@ -88,7 +92,7 @@ class StockPurchasesController extends Controller
     /**
      * Display the specified purchase order detail (On-Demand Loading for PopUp Drawer).
      */
-    public function show(Request $request, string $id, PurchasePriceReferenceService $priceReferenceService)
+    public function show(Request $request, string $id, PurchasePriceReferenceService $priceReferenceService, InventorySodService $sodService)
     {
         $user = $request->user();
         abort_if(! $user?->can(PermissionEnum::PURCHASE_VIEW->value), 403, AuthorizationMessage::CANT_ACCESS_PAGE);
@@ -137,6 +141,7 @@ class StockPurchasesController extends Controller
         }
 
         $purchase->setAttribute('can_view_cost', $canViewCost);
+        $this->appendActionCapabilities($purchase, $user, $user->business, $sodService);
 
         return response()->json($purchase);
     }
@@ -318,16 +323,27 @@ class StockPurchasesController extends Controller
     /**
      * Submit a draft or rejected purchase order for approval (or directly order in flexible mode).
      */
-    public function submit(string $id, PurchaseOrderService $service)
+    public function submit(string $id, PurchaseOrderService $service, InventorySodService $sodService)
     {
         $user = Auth::user();
-        abort_if(
-            ! ($user?->can(PermissionEnum::PURCHASE_UPDATE->value) || $user?->can(PermissionEnum::PURCHASE_CREATE->value)),
-            403,
-            AuthorizationMessage::CANT_ACCESS_PAGE
-        );
-
         $po = PurchaseOrder::currentBusiness()->findOrFail($id);
+
+        if ($po->status === PurchaseOrderStatus::Rejected) {
+            $sodService->assertCanEditRejectedDocument(
+                $user,
+                $po->created_by,
+                PermissionEnum::PURCHASE_CREATE,
+                PermissionEnum::PURCHASE_UPDATE,
+                $user->business,
+            );
+        } else {
+            abort_if(
+                ! ($user?->can(PermissionEnum::PURCHASE_UPDATE->value) || $user?->can(PermissionEnum::PURCHASE_CREATE->value)),
+                403,
+                AuthorizationMessage::CANT_ACCESS_PAGE
+            );
+        }
+
         $updated = $service->submitForApproval($po, $user);
 
         $message = $updated->status === PurchaseOrderStatus::PendingApproval
@@ -432,13 +448,24 @@ class StockPurchasesController extends Controller
     /**
      * Remove the specified draft or rejected purchase order.
      */
-    public function destroy(string $id)
+    public function destroy(string $id, InventorySodService $sodService)
     {
-        abort_if(! Auth::user()?->can(PermissionEnum::PURCHASE_DELETE->value), 403, AuthorizationMessage::CANT_ACCESS_PAGE);
-
+        $user = Auth::user();
         $po = PurchaseOrder::currentBusiness()->findOrFail($id);
 
-        if (! in_array($po->status, [PurchaseOrderStatus::Draft, PurchaseOrderStatus::Rejected], true)) {
+        if ($po->status === PurchaseOrderStatus::Rejected) {
+            $sodService->assertCanDeleteRejectedDocument(
+                $user,
+                $po->created_by,
+                PermissionEnum::PURCHASE_CREATE,
+                PermissionEnum::PURCHASE_DELETE,
+                $user->business,
+            );
+        } elseif ($po->status === PurchaseOrderStatus::Draft) {
+            abort_if(! $user?->can(PermissionEnum::PURCHASE_DELETE->value), 403, AuthorizationMessage::CANT_ACCESS_PAGE);
+        } else {
+            abort_if(! $user?->can(PermissionEnum::PURCHASE_DELETE->value), 403, AuthorizationMessage::CANT_ACCESS_PAGE);
+
             return redirect()->back()->with(
                 FlashDataVariable::FAILED->value,
                 'Hanya pesanan berstatus draf atau ditolak yang dapat dihapus.'
@@ -451,6 +478,36 @@ class StockPurchasesController extends Controller
             FlashDataVariable::SUCCESS->value,
             ResourceMessage::DELETE_SUCCESS
         );
+    }
+
+    private function appendActionCapabilities(PurchaseOrder $po, $user, $business, InventorySodService $sodService): void
+    {
+        $canEdit = match ($po->status) {
+            PurchaseOrderStatus::Draft => (bool) ($user?->is_root_user || $user?->can(PermissionEnum::PURCHASE_UPDATE->value)),
+            PurchaseOrderStatus::Rejected => $user !== null && $sodService->canEditRejectedDocument(
+                $user,
+                $po->created_by,
+                PermissionEnum::PURCHASE_CREATE,
+                PermissionEnum::PURCHASE_UPDATE,
+                $business,
+            ),
+            default => false,
+        };
+
+        $canDelete = match ($po->status) {
+            PurchaseOrderStatus::Draft => (bool) ($user?->is_root_user || $user?->can(PermissionEnum::PURCHASE_DELETE->value)),
+            PurchaseOrderStatus::Rejected => $user !== null && $sodService->canDeleteRejectedDocument(
+                $user,
+                $po->created_by,
+                PermissionEnum::PURCHASE_CREATE,
+                PermissionEnum::PURCHASE_DELETE,
+                $business,
+            ),
+            default => false,
+        };
+
+        $po->setAttribute('can_edit', $canEdit);
+        $po->setAttribute('can_delete', $canDelete);
     }
 
     /**

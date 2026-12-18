@@ -106,19 +106,26 @@
             </template>
             <template #actions="{ row }">
                 <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
-                    <!-- Edit Draf -->
+                    <!-- Edit Draf / Revisi Ditolak -->
                     <button
                         v-if="
-                            row.status === $enums.AdjustmentStatus.Draft &&
-                            can($enums.PermissionEnum.INVENTORY_ADJUST_UPDATE)
+                            (row.status === $enums.AdjustmentStatus.Draft &&
+                                can($enums.PermissionEnum.INVENTORY_ADJUST_UPDATE)) ||
+                            (row.status === $enums.AdjustmentStatus.Rejected && row.can_edit)
                         "
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
-                        title="Edit atau Ajukan Draf Penyesuaian"
+                        :title="
+                            row.status === $enums.AdjustmentStatus.Rejected
+                                ? 'Revisi & Ajukan Ulang Penyesuaian'
+                                : 'Edit atau Ajukan Draf Penyesuaian'
+                        "
                         @click="openForm(row)"
                     >
                         <FontAwesomeIcon :icon="faPencil" />
-                        <span>Edit</span>
+                        <span>{{
+                            row.status === $enums.AdjustmentStatus.Rejected ? 'Revisi' : 'Edit'
+                        }}</span>
                     </button>
 
                     <!-- Review Supervisi (Pengajuan) -->
@@ -287,15 +294,20 @@ const promptBulkReclassify = () => {
 
 const openForm = (item = null) => {
     if (item?.id) {
+        const isRejected = item.status === 'rejected'
         const hasFullData = Array.isArray(item.items)
         popUpStore.open({
-            title: 'Edit Draf Penyesuaian Stok',
+            title: isRejected
+                ? 'Revisi Penyesuaian Stok'
+                : 'Edit Draf Penyesuaian Stok',
             subTitle: item.adjustment_number ? `#${item.adjustment_number}` : undefined,
             size: '2xl',
             component: AdjustmentFormPopUp,
             requestKey: `adjustment:edit:${item.id}`,
             skeleton: 'form',
-            errorTitle: 'Gagal Memuat Draf Penyesuaian Stok',
+            errorTitle: isRejected
+                ? 'Gagal Memuat Penyesuaian Stok'
+                : 'Gagal Memuat Draf Penyesuaian Stok',
             props: {
                 adjustment: hasFullData ? item : null,
                 requiresSupervision: props.requiresSupervision,

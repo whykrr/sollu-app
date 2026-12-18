@@ -86,6 +86,9 @@ class StockConsumptionController extends Controller
                 'created_by',
                 'approved_by',
                 'approved_at',
+                'rejected_by',
+                'rejected_at',
+                'rejection_reason',
                 'voided_at',
                 'created_at',
             ])
@@ -93,12 +96,17 @@ class StockConsumptionController extends Controller
                 'outlet:id,name',
                 'creator:id,name',
                 'approver:id,name',
+                'rejector:id,name',
             ])
             ->withCount('items')
             ->filters($filterData)
             ->sortable($sort, $direction)
             ->paginate(max(1, min(100, (int) $request->input('per_page', 20))))
             ->withQueryString();
+
+        $consumptions->getCollection()->each(function (StockConsumption $item) use ($user, $business): void {
+            $this->appendActionCapabilities($item, $user, $business);
+        });
 
         $requiresSupervision = $business !== null
             && ! $this->sodService->canBypass($business, $user)
@@ -199,6 +207,7 @@ class StockConsumptionController extends Controller
             ->findOrFail($consumption);
 
         $this->assertOutletAccess($user, (string) $model->outlet_id);
+        $this->appendActionCapabilities($model, $user, Business::findCached((string) $user->business_id));
 
         return response()->json(['data' => $model]);
     }
@@ -234,19 +243,36 @@ class StockConsumptionController extends Controller
 
     public function destroy(string $consumption): RedirectResponse
     {
-        Gate::authorize(PermissionEnum::INVENTORY_CONSUMPTION_DELETE->value);
+        $user = Auth::user();
         $fallback = route('inventory.consumptions.index');
 
         try {
             $model = StockConsumption::query()
-                ->where('business_id', Auth::user()->business_id)
+                ->where('business_id', $user->business_id)
                 ->findOrFail($consumption);
 
-            $this->service->delete($model, Auth::user());
+            $isRejected = $model->status === StockConsumptionStatus::Rejected;
+            if ($isRejected) {
+                $this->sodService->assertCanDeleteRejectedDocument(
+                    $user,
+                    $model->created_by,
+                    PermissionEnum::INVENTORY_CONSUMPTION_CREATE,
+                    PermissionEnum::INVENTORY_CONSUMPTION_DELETE,
+                    Business::findCached((string) $user->business_id) ?? $user->business,
+                );
+            } else {
+                Gate::authorize(PermissionEnum::INVENTORY_CONSUMPTION_DELETE->value);
+            }
+
+            $this->service->delete($model, $user);
+
+            $message = $isRejected
+                ? 'Dokumen pemakaian internal yang ditolak berhasil dihapus.'
+                : 'Draf pemakaian internal berhasil dihapus.';
 
             return redirect()->back(fallback: $fallback)->with(
                 FlashDataVariable::SUCCESS->value,
-                'Draf pemakaian internal berhasil dihapus.'
+                $message
             );
         } catch (ValidationException|HttpExceptionInterface $e) {
             throw $e;
@@ -260,6 +286,38 @@ class StockConsumptionController extends Controller
                 'Terjadi kendala saat menghapus pemakaian internal. Silakan coba lagi.'
             );
         }
+    }
+
+    private function appendActionCapabilities(StockConsumption $item, $user, ?Business $business): void
+    {
+        $resolvedBusiness = $business ?? $user->business;
+
+        $canEdit = match ($item->status) {
+            StockConsumptionStatus::Draft => (bool) ($user->is_root_user || $user->can(PermissionEnum::INVENTORY_CONSUMPTION_UPDATE->value)),
+            StockConsumptionStatus::Rejected => $this->sodService->canEditRejectedDocument(
+                $user,
+                $item->created_by,
+                PermissionEnum::INVENTORY_CONSUMPTION_CREATE,
+                PermissionEnum::INVENTORY_CONSUMPTION_UPDATE,
+                $resolvedBusiness,
+            ),
+            default => false,
+        };
+
+        $canDelete = match ($item->status) {
+            StockConsumptionStatus::Draft => (bool) ($user->is_root_user || $user->can(PermissionEnum::INVENTORY_CONSUMPTION_DELETE->value)),
+            StockConsumptionStatus::Rejected => $this->sodService->canDeleteRejectedDocument(
+                $user,
+                $item->created_by,
+                PermissionEnum::INVENTORY_CONSUMPTION_CREATE,
+                PermissionEnum::INVENTORY_CONSUMPTION_DELETE,
+                $resolvedBusiness,
+            ),
+            default => false,
+        };
+
+        $item->setAttribute('can_edit', $canEdit);
+        $item->setAttribute('can_delete', $canDelete);
     }
 
     public function approve(string $consumption): RedirectResponse

@@ -106,16 +106,25 @@
                 <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
                     <button
                         v-if="
-                            row.status === $enums.OpeningBalanceStatus.Draft &&
-                            can($enums.PermissionEnum.INVENTORY_OPENING_BALANCE_UPDATE)
+                            (row.status === $enums.OpeningBalanceStatus.Draft &&
+                                can($enums.PermissionEnum.INVENTORY_OPENING_BALANCE_UPDATE)) ||
+                            (row.status === $enums.OpeningBalanceStatus.Rejected && row.can_edit)
                         "
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
-                        title="Edit atau Ajukan Draf"
+                        :title="
+                            row.status === $enums.OpeningBalanceStatus.Rejected
+                                ? 'Revisi & Ajukan Ulang'
+                                : 'Edit atau Ajukan Draf'
+                        "
                         @click="openForm(row)"
                     >
                         <FontAwesomeIcon :icon="faPencil" />
-                        <span>Edit</span>
+                        <span>{{
+                            row.status === $enums.OpeningBalanceStatus.Rejected
+                                ? 'Revisi'
+                                : 'Edit'
+                        }}</span>
                     </button>
 
                     <button
@@ -198,12 +207,16 @@ const props = defineProps({
 
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
-const { can } = useAuth()
+const { can, selectedOutlet } = useAuth()
 const { getLabel, getColor } = useEnum()
 
-const lockedOutlets = computed(() =>
-    (props.outlets || []).filter(o => Boolean(o.opening_balance_locked_at))
-)
+const lockedOutlets = computed(() => {
+    const all = props.outlets || []
+    const scoped = selectedOutlet.value
+        ? all.filter(o => String(o.id) === String(selectedOutlet.value.id))
+        : all
+    return scoped.filter(o => Boolean(o.opening_balance_locked_at))
+})
 
 const headers = computed(() => {
     const cols = [
@@ -263,9 +276,12 @@ useModuleDraftResume({
 
 const openForm = (item = null) => {
     if (item?.id) {
+        const isRejected = item.status === 'rejected'
         const hasFullData = Array.isArray(item.items)
         popUpStore.open({
-            title: 'Edit Draf Saldo Awal & Koreksi Migrasi',
+            title: isRejected
+                ? 'Revisi Saldo Awal & Koreksi Migrasi'
+                : 'Edit Draf Saldo Awal & Koreksi Migrasi',
             subTitle: item.document_number ? `#${item.document_number}` : undefined,
             size: '2xl',
             component: OpeningBalanceFormPopUp,
@@ -355,6 +371,9 @@ const openImport = () => {
 
 const openLockModal = () => {
     const targetOutlet =
+        (selectedOutlet.value
+            ? props.outlets.find(o => String(o.id) === String(selectedOutlet.value.id))
+            : null) ||
         props.outlets.find(o => String(o.id) === String(props.filters.outlet_id)) ||
         props.outlets[0]
     if (!targetOutlet) return

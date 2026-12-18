@@ -17,7 +17,7 @@
                 Alasan: <span class="font-medium">{{ purchase.rejection_reason }}</span>
             </div>
             <div class="text-[11px] text-red-700">
-                Silakan perbaiki rincian pesanan lalu simpan sebagai draf atau ajukan ulang.
+                Silakan perbaiki rincian pesanan lalu ajukan ulang.
             </div>
         </div>
 
@@ -503,7 +503,7 @@
     <DraftFormFooter
         :processing="form.processing"
         :saving-draft="savingDraft"
-        :show-draft-button="canUseDraft"
+        :show-draft-button="canUseDraft && !isRevisingRejected"
         @cancel="handleCancel"
         @save-draft="saveDraft()"
     >
@@ -548,7 +548,7 @@ const { outlets: userOutlets, selectedOutlet, hasFeature, can } = useAuth()
 const { enums } = useEnum()
 
 const hasPOFeature = computed(() => {
-    return hasFeature(enums.FeatureEnum?.PURCHASE_ORDER)
+    return hasFeature(enums.value.FeatureEnum?.PURCHASE_ORDER)
 })
 
 const props = defineProps({
@@ -587,14 +587,14 @@ const isReady = ref(false)
 const showItemPicker = ref(false)
 const purchaseMode = ref(!hasPOFeature.value ? 'direct' : props.initialMode || 'po')
 const effectiveCanViewCost = computed(
-    () => props.canViewCost && can(enums.PermissionEnum?.INVENTORY_VIEW_COST)
+    () => props.canViewCost && can(enums.value.PermissionEnum?.INVENTORY_VIEW_COST)
 )
 
 const primarySubmitLabel = computed(() => {
     if (purchaseMode.value === 'direct') {
         return 'Beli Langsung'
     }
-    if (props.purchase?.status === enums.PurchaseOrderStatus?.Rejected) {
+    if (props.purchase?.status === enums.value.PurchaseOrderStatus?.Rejected) {
         return props.supervisionEnabled ? 'Ajukan Ulang' : 'Pesan Sekarang'
     }
     if (props.supervisionEnabled) {
@@ -651,6 +651,7 @@ const form = useForm({
 })
 
 const isEditMode = computed(() => Boolean(props.purchase?.id))
+const isRevisingRejected = computed(() => props.purchase?.status === 'rejected')
 
 const {
     draftMeta,

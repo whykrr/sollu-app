@@ -25,6 +25,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class StockAdjustmentController extends Controller
 {
@@ -47,7 +48,7 @@ class StockAdjustmentController extends Controller
         $adjustments = StockAdjustment::query()
             ->where('business_id', $businessId)
             ->where('status', '!=', AdjustmentStatus::Draft->value)
-            ->with(['outlet:id,name,opening_balance_locked_at', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'reclassifiedBy:id,name'])
+            ->with(['outlet:id,name,opening_balance_locked_at', 'creator:id,name', 'approver:id,name', 'rejector:id,name', 'voidedBy:id,name', 'reclassifiedBy:id,name'])
             ->withCount('items')
             ->withSum([
                 'inventoryMovements as pnl_impact_sum' => fn ($q) => $q->where('accounting_impact', InventoryAccountingImpact::OperatingPnl->value),
@@ -56,6 +57,10 @@ class StockAdjustmentController extends Controller
             ->sortable($sort, $direction)
             ->paginate($request->input('per_page', 20))
             ->withQueryString();
+
+        $adjustments->getCollection()->each(function (StockAdjustment $adj) use ($user, $sodService) {
+            $this->appendActionCapabilities($adj, $user, $sodService);
+        });
 
         $params = [
             ...$filterData,
@@ -104,13 +109,14 @@ class StockAdjustmentController extends Controller
     /**
      * Display a specific adjustment detail for Axios loading.
      */
-    public function show($id)
+    public function show($id, InventorySodService $sodService)
     {
         Gate::authorize(PermissionEnum::INVENTORY_ADJUST_VIEW->value);
 
-        $businessId = Auth::user()->business_id;
+        $user = Auth::user();
+        $businessId = $user->business_id;
 
-        $adjustmentDetail = StockAdjustment::with(['outlet:id,name,opening_balance_locked_at', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'reclassifiedBy:id,name', 'items.inventoryItem.uom:id,name,code'])
+        $adjustmentDetail = StockAdjustment::with(['outlet:id,name,opening_balance_locked_at', 'creator:id,name', 'approver:id,name', 'rejector:id,name', 'voidedBy:id,name', 'reclassifiedBy:id,name', 'items.inventoryItem.uom:id,name,code'])
             ->withSum([
                 'inventoryMovements as pnl_impact_sum' => fn ($q) => $q->where('accounting_impact', InventoryAccountingImpact::OperatingPnl->value),
             ], 'pnl_effect_amount')
@@ -128,15 +134,18 @@ class StockAdjustmentController extends Controller
             $item->setAttribute('current_stock', (float) ($balances[$item->inventory_item_id] ?? 0));
         });
 
+        $this->appendActionCapabilities($adjustmentDetail, $user, $sodService);
+
         return response()->json($adjustmentDetail);
     }
 
     /**
-     * Update a draft stock adjustment.
+     * Update a draft or rejected stock adjustment.
      */
     public function update(UpdateStockAdjustmentRequest $request, StockAdjustment $stock_adjustment, StockAdjustmentService $service)
     {
         abort_if($stock_adjustment->business_id !== Auth::user()->business_id, 404);
+        $wasRejected = $stock_adjustment->status === AdjustmentStatus::Rejected;
 
         try {
             $adjustment = $service->update($stock_adjustment, $request->validated(), Auth::user());
@@ -146,9 +155,11 @@ class StockAdjustmentController extends Controller
             ]);
         }
 
-        $message = match ($adjustment->status) {
-            AdjustmentStatus::Approved => 'Penyesuaian stok berhasil diperbarui dan diterapkan.',
-            AdjustmentStatus::PendingApproval => 'Penyesuaian stok berhasil diajukan dan menunggu persetujuan.',
+        $message = match (true) {
+            $wasRejected && $adjustment->status === AdjustmentStatus::Approved => 'Penyesuaian stok berhasil direvisi dan diterapkan.',
+            $wasRejected && $adjustment->status === AdjustmentStatus::PendingApproval => 'Penyesuaian stok berhasil direvisi dan diajukan ulang.',
+            $adjustment->status === AdjustmentStatus::Approved => 'Penyesuaian stok berhasil diperbarui dan diterapkan.',
+            $adjustment->status === AdjustmentStatus::PendingApproval => 'Penyesuaian stok berhasil diajukan dan menunggu persetujuan.',
             default => 'Draf penyesuaian stok berhasil diperbarui.',
         };
 
@@ -156,20 +167,69 @@ class StockAdjustmentController extends Controller
     }
 
     /**
-     * Delete a draft stock adjustment.
+     * Delete a draft or rejected stock adjustment.
      */
-    public function destroy(StockAdjustment $stock_adjustment, StockAdjustmentService $service)
+    public function destroy(StockAdjustment $stock_adjustment, StockAdjustmentService $service, InventorySodService $sodService)
     {
-        Gate::authorize(PermissionEnum::INVENTORY_ADJUST_DELETE->value);
-        abort_if($stock_adjustment->business_id !== Auth::user()->business_id, 404);
+        $user = Auth::user();
+        abort_if($stock_adjustment->business_id !== $user->business_id, 404);
+
+        $isRejected = $stock_adjustment->status === AdjustmentStatus::Rejected;
+        if ($isRejected) {
+            $sodService->assertCanDeleteRejectedDocument(
+                $user,
+                $stock_adjustment->created_by,
+                PermissionEnum::INVENTORY_ADJUST_CREATE,
+                PermissionEnum::INVENTORY_ADJUST_DELETE,
+                $user->business,
+            );
+        } else {
+            Gate::authorize(PermissionEnum::INVENTORY_ADJUST_DELETE->value);
+        }
 
         try {
-            $service->delete($stock_adjustment, Auth::user());
+            $service->delete($stock_adjustment, $user);
 
-            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Draf penyesuaian stok berhasil dihapus.');
+            $message = $isRejected
+                ? 'Dokumen penyesuaian stok yang ditolak berhasil dihapus.'
+                : 'Draf penyesuaian stok berhasil dihapus.';
+
+            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, $message);
+        } catch (HttpExceptionInterface $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
+    }
+
+    private function appendActionCapabilities(StockAdjustment $adjustment, $user, InventorySodService $sodService): void
+    {
+        $canEdit = match ($adjustment->status) {
+            AdjustmentStatus::Draft => (bool) ($user->is_root_user || $user->can(PermissionEnum::INVENTORY_ADJUST_UPDATE->value)),
+            AdjustmentStatus::Rejected => $sodService->canEditRejectedDocument(
+                $user,
+                $adjustment->created_by,
+                PermissionEnum::INVENTORY_ADJUST_CREATE,
+                PermissionEnum::INVENTORY_ADJUST_UPDATE,
+                $user->business,
+            ),
+            default => false,
+        };
+
+        $canDelete = match ($adjustment->status) {
+            AdjustmentStatus::Draft => (bool) ($user->is_root_user || $user->can(PermissionEnum::INVENTORY_ADJUST_DELETE->value)),
+            AdjustmentStatus::Rejected => $sodService->canDeleteRejectedDocument(
+                $user,
+                $adjustment->created_by,
+                PermissionEnum::INVENTORY_ADJUST_CREATE,
+                PermissionEnum::INVENTORY_ADJUST_DELETE,
+                $user->business,
+            ),
+            default => false,
+        };
+
+        $adjustment->setAttribute('can_edit', $canEdit);
+        $adjustment->setAttribute('can_delete', $canDelete);
     }
 
     /**

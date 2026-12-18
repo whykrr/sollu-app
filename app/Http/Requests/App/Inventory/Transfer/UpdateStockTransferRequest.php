@@ -3,14 +3,33 @@
 namespace App\Http\Requests\App\Inventory\Transfer;
 
 use App\Enums\PermissionEnum;
+use App\Enums\StockTransferStatus;
 use App\Http\Requests\BaseInertiaFormRequest;
+use App\Models\Inventory\StockTransfer;
+use App\Services\App\Inventory\InventorySodService;
 use Illuminate\Validation\Rule;
 
 class UpdateStockTransferRequest extends BaseInertiaFormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value) ?? false;
+        $user = $this->user();
+        if (! $user) {
+            return false;
+        }
+
+        $transfer = $this->route('transfer');
+        if ($transfer instanceof StockTransfer && $transfer->status === StockTransferStatus::Rejected) {
+            return app(InventorySodService::class)->canEditRejectedDocument(
+                $user,
+                $transfer->requested_by,
+                PermissionEnum::INVENTORY_TRANSFER_CREATE,
+                PermissionEnum::INVENTORY_TRANSFER_UPDATE,
+                $transfer->business ?? $user->business,
+            );
+        }
+
+        return $user->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value);
     }
 
     public function rules(): array

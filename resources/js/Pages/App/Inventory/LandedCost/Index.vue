@@ -65,15 +65,18 @@
                 <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
                     <button
                         v-if="
-                            row.status === $enums.LandedCostStatus.Draft &&
-                            can($enums.PermissionEnum.PURCHASE_LANDED_COST_UPDATE)
+                            (row.status === $enums.LandedCostStatus.Draft &&
+                                can($enums.PermissionEnum.PURCHASE_LANDED_COST_UPDATE)) ||
+                            (row.status === $enums.LandedCostStatus.Rejected && row.can_edit)
                         "
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
                         @click="openForm(row)"
                     >
                         <FontAwesomeIcon :icon="faPencil" />
-                        <span>Edit</span>
+                        <span>{{
+                            row.status === $enums.LandedCostStatus.Rejected ? 'Revisi' : 'Edit'
+                        }}</span>
                     </button>
                     <button
                         v-if="
@@ -184,9 +187,12 @@ useModuleDraftResume({
 
 const openForm = (item = null, initialReceiptId = null, initialReceipt = null) => {
     if (item?.id) {
+        const isRejected = item.status === 'rejected'
         const hasFullData = Array.isArray(item.charges) || Array.isArray(item.allocations)
         popUpStore.open({
-            title: 'Edit Draf Biaya Tambahan',
+            title: isRejected
+                ? 'Revisi Biaya Tambahan'
+                : 'Edit Draf Biaya Tambahan',
             subTitle: item.landed_cost_number ? `#${item.landed_cost_number}` : undefined,
             size: '2xl',
             component: LandedCostFormPopUp,

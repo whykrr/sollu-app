@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class StockTransferController extends Controller
 {
@@ -95,6 +96,9 @@ class StockTransferController extends Controller
                 'stock_transfers.requires_approval',
                 'stock_transfers.notes',
                 'stock_transfers.requested_by',
+                'stock_transfers.rejected_by',
+                'stock_transfers.rejected_at',
+                'stock_transfers.rejection_reason',
                 'stock_transfers.created_at',
                 'from_outlets.name as _from_outlet_name',
                 'to_outlets.name as _to_outlet_name',
@@ -106,7 +110,7 @@ class StockTransferController extends Controller
             ->paginate($request->input('per_page', 20))
             ->withQueryString();
 
-        $transfers->getCollection()->each(function (StockTransfer $row) {
+        $transfers->getCollection()->each(function (StockTransfer $row) use ($user) {
             $row->setRelation(
                 'fromOutlet',
                 $row->from_outlet_id ? (new Outlet)->forceFill(['id' => $row->from_outlet_id, 'name' => $row->_from_outlet_name]) : null
@@ -119,6 +123,9 @@ class StockTransferController extends Controller
                 'requester',
                 $row->requested_by ? (new User)->forceFill(['id' => $row->requested_by, 'name' => $row->_requester_name])->makeHidden(['has_pin', 'has_web_access', 'photo_url']) : null
             );
+            $caps = $this->stockTransferService->resolveActionCapabilities($row, $user);
+            $row->setAttribute('can_edit', $caps['can_edit']);
+            $row->setAttribute('can_delete', $caps['can_delete']);
             $row->makeHidden(['_from_outlet_name', '_to_outlet_name', '_requester_name']);
         });
 
@@ -333,14 +340,18 @@ class StockTransferController extends Controller
     public function update(UpdateStockTransferRequest $request, StockTransfer $transfer)
     {
         abort_if($transfer->business_id !== Auth::user()->business_id, 404);
+        $wasRejected = $transfer->status === StockTransferStatus::Rejected;
 
         try {
             $updated = $this->stockTransferService->updateTransfer($transfer, $request->validated(), $request->user());
 
-            $message = match ($updated->status) {
-                StockTransferStatus::Completed => 'Mutasi stok berhasil diperbarui dan diselesaikan.',
-                StockTransferStatus::InTransit => 'Mutasi stok berhasil diperbarui dan barang dalam perjalanan.',
-                StockTransferStatus::Pending => 'Pengajuan mutasi stok berhasil diperbarui.',
+            $message = match (true) {
+                $wasRejected && $updated->status === StockTransferStatus::Completed => 'Mutasi stok berhasil direvisi dan diselesaikan.',
+                $wasRejected && $updated->status === StockTransferStatus::InTransit => 'Mutasi stok berhasil direvisi dan barang dalam perjalanan.',
+                $wasRejected && $updated->status === StockTransferStatus::Pending => 'Mutasi stok berhasil direvisi dan diajukan ulang.',
+                $updated->status === StockTransferStatus::Completed => 'Mutasi stok berhasil diperbarui dan diselesaikan.',
+                $updated->status === StockTransferStatus::InTransit => 'Mutasi stok berhasil diperbarui dan barang dalam perjalanan.',
+                $updated->status === StockTransferStatus::Pending => 'Pengajuan mutasi stok berhasil diperbarui.',
                 default => 'Draf mutasi stok berhasil diperbarui.',
             };
 
@@ -355,19 +366,36 @@ class StockTransferController extends Controller
         }
     }
 
-    public function destroy(StockTransfer $transfer)
+    public function destroy(StockTransfer $transfer, InventorySodService $sodService)
     {
-        Gate::authorize(PermissionEnum::INVENTORY_TRANSFER_DELETE->value);
-        abort_if($transfer->business_id !== Auth::user()->business_id, 404);
+        $user = Auth::user();
+        abort_if($transfer->business_id !== $user->business_id, 404);
+
+        $isRejected = $transfer->status === StockTransferStatus::Rejected;
+        if ($isRejected) {
+            $sodService->assertCanDeleteRejectedDocument(
+                $user,
+                $transfer->requested_by,
+                PermissionEnum::INVENTORY_TRANSFER_CREATE,
+                PermissionEnum::INVENTORY_TRANSFER_DELETE,
+                $this->resolveBusiness($user),
+            );
+        } else {
+            Gate::authorize(PermissionEnum::INVENTORY_TRANSFER_DELETE->value);
+        }
 
         try {
-            $this->stockTransferService->deleteDraft($transfer, Auth::user());
+            $this->stockTransferService->deleteDraft($transfer, $user);
+
+            $message = $isRejected
+                ? 'Dokumen mutasi stok yang ditolak berhasil dihapus.'
+                : 'Draf mutasi stok berhasil dihapus.';
 
             return redirect()->back()->with(
                 FlashDataVariable::SUCCESS->value,
-                'Draf mutasi stok berhasil dihapus.'
+                $message
             );
-        } catch (AuthorizationException|ValidationException $e) {
+        } catch (AuthorizationException|ValidationException|HttpExceptionInterface $e) {
             throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());

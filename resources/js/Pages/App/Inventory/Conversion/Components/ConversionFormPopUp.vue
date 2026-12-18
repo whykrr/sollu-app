@@ -7,6 +7,15 @@
 
         <template v-else>
             <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+            <div
+                v-if="isRevisingRejected"
+                class="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 space-y-0.5"
+            >
+                <div class="font-bold">Revisi Dokumen Ditolak</div>
+                <p v-if="rejectionBannerText" class="text-rose-700">
+                    Alasan sebelumnya: {{ rejectionBannerText }}
+                </p>
+            </div>
 
             <form class="space-y-3" @submit.prevent="submit()">
             <!-- Info Alur Aktif -->
@@ -1312,7 +1321,7 @@
         <DraftFormFooter
             :processing="form.processing"
             :saving-draft="savingDraft"
-            :show-draft-button="canUseDraft"
+            :show-draft-button="canUseDraft && !isRevisingRejected"
             @cancel="handleCancel"
             @save-draft="saveDraft()"
         >
@@ -1320,7 +1329,7 @@
                 <button
                     type="button"
                     class="btn btn-main cursor-pointer inline-flex items-center gap-1.5"
-                    :disabled="form.processing || !form.isDirty || !canSubmitForm"
+                    :disabled="form.processing || (!isRevisingRejected && !form.isDirty) || !canSubmitForm"
                     @click="submit()"
                 >
                     <FontAwesomeIcon
@@ -1412,6 +1421,10 @@ const toastStore = useToastStore()
 const isLoading = ref(false)
 const isReady = ref(false)
 const isEditMode = computed(() => Boolean(props.conversionId))
+const isRevisingRejected = computed(() => props.initialData?.status === 'rejected')
+const rejectionBannerText = computed(
+    () => props.initialData?.rejection_reason || props.initialData?.notes || ''
+)
 const isCrossOutlet = ref(false)
 const multiTemplateMeta = ref(null)
 const batchMultiplierEnabled = ref(true)
@@ -1596,6 +1609,9 @@ const activeFlowLabel = computed(() => {
 })
 
 const primaryActionLabel = computed(() => {
+    if (isRevisingRejected.value) {
+        return props.requiresSupervision ? 'Ajukan Ulang' : 'Revisi & Terapkan'
+    }
     return props.requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan Konversi'
 })
 

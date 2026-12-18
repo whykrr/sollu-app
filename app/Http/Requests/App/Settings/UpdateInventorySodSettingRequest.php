@@ -26,6 +26,8 @@ class UpdateInventorySodSettingRequest extends BaseInertiaFormRequest
         return [
             'enabled' => ['required', 'boolean'],
             'allow_owner_bypass' => ['nullable', 'boolean'],
+            'allow_non_owner_rejected_edit' => ['sometimes', 'boolean'],
+            'allow_non_owner_rejected_delete' => ['sometimes', 'boolean'],
             'rules' => ['nullable', 'array'],
             'rules.stock_adjustment' => ['nullable', 'boolean'],
             'rules.stock_opening_balance' => ['nullable', 'boolean'],

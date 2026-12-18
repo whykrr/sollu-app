@@ -64,15 +64,20 @@
                 <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
                     <button
                         v-if="
-                            row.status === $enums.StockConsumptionStatus.Draft &&
-                            can($enums.PermissionEnum.INVENTORY_CONSUMPTION_UPDATE)
+                            (row.status === $enums.StockConsumptionStatus.Draft &&
+                                can($enums.PermissionEnum.INVENTORY_CONSUMPTION_UPDATE)) ||
+                            (row.status === $enums.StockConsumptionStatus.Rejected && row.can_edit)
                         "
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
                         @click="openForm(row)"
                     >
                         <FontAwesomeIcon :icon="faPencil" />
-                        <span>Edit</span>
+                        <span>{{
+                            row.status === $enums.StockConsumptionStatus.Rejected
+                                ? 'Revisi'
+                                : 'Edit'
+                        }}</span>
                     </button>
                     <button
                         v-if="
@@ -150,9 +155,12 @@ const headers = computed(() => {
 
 const openForm = (item = null) => {
     if (item?.id) {
+        const isRejected = item.status === 'rejected'
         const hasFullData = Array.isArray(item.items)
         popUpStore.open({
-            title: 'Edit Draf Pemakaian Internal',
+            title: isRejected
+                ? 'Revisi Pemakaian Internal'
+                : 'Edit Draf Pemakaian Internal',
             subTitle: item.consumption_number ? `#${item.consumption_number}` : undefined,
             size: 'xl',
             component: ConsumptionFormPopUp,

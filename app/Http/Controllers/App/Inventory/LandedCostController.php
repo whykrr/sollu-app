@@ -88,6 +88,9 @@ class LandedCostController extends Controller
                 'created_by',
                 'approved_by',
                 'approved_at',
+                'rejected_by',
+                'rejected_at',
+                'rejection_reason',
                 'voided_at',
                 'created_at',
             ])
@@ -95,12 +98,17 @@ class LandedCostController extends Controller
                 'outlet:id,name',
                 'creator:id,name',
                 'approver:id,name',
+                'rejector:id,name',
             ])
             ->withCount(['receipts', 'charges'])
             ->filters($filterData)
             ->sortable($sort, $direction)
             ->paginate(max(1, min(100, (int) $request->input('per_page', 20))))
             ->withQueryString();
+
+        $documents->getCollection()->each(function (LandedCost $doc) use ($user, $business): void {
+            $this->appendActionCapabilities($doc, $user, $business);
+        });
 
         $requiresSupervision = $business !== null
             && ! $this->sodService->canBypass($business, $user)
@@ -291,6 +299,7 @@ class LandedCostController extends Controller
             ->findOrFail($landedCost);
 
         $this->assertOutletAccess($user, (string) $model->outlet_id);
+        $this->appendActionCapabilities($model, $user, Business::findCached((string) $user->business_id));
 
         return response()->json(['data' => $model]);
     }
@@ -326,19 +335,36 @@ class LandedCostController extends Controller
 
     public function destroy(string $landedCost): RedirectResponse
     {
-        Gate::authorize(PermissionEnum::PURCHASE_LANDED_COST_DELETE->value);
+        $user = Auth::user();
         $fallback = route('inventory.landed-costs.index');
 
         try {
             $model = LandedCost::query()
-                ->where('business_id', Auth::user()->business_id)
+                ->where('business_id', $user->business_id)
                 ->findOrFail($landedCost);
 
-            $this->service->delete($model, Auth::user());
+            $isRejected = $model->status === LandedCostStatus::Rejected;
+            if ($isRejected) {
+                $this->sodService->assertCanDeleteRejectedDocument(
+                    $user,
+                    $model->created_by,
+                    PermissionEnum::PURCHASE_LANDED_COST_CREATE,
+                    PermissionEnum::PURCHASE_LANDED_COST_DELETE,
+                    Business::findCached((string) $user->business_id) ?? $user->business,
+                );
+            } else {
+                Gate::authorize(PermissionEnum::PURCHASE_LANDED_COST_DELETE->value);
+            }
+
+            $this->service->delete($model, $user);
+
+            $message = $isRejected
+                ? 'Dokumen biaya tambahan pembelian yang ditolak berhasil dihapus.'
+                : 'Draf biaya tambahan pembelian berhasil dihapus.';
 
             return redirect()->back(fallback: $fallback)->with(
                 FlashDataVariable::SUCCESS->value,
-                'Draf biaya tambahan pembelian berhasil dihapus.'
+                $message
             );
         } catch (ValidationException|HttpExceptionInterface $e) {
             throw $e;
@@ -352,6 +378,38 @@ class LandedCostController extends Controller
                 'Terjadi kendala saat menghapus biaya tambahan pembelian. Silakan coba lagi.'
             );
         }
+    }
+
+    private function appendActionCapabilities(LandedCost $doc, $user, ?Business $business): void
+    {
+        $resolvedBusiness = $business ?? $user->business;
+
+        $canEdit = match ($doc->status) {
+            LandedCostStatus::Draft => (bool) ($user->is_root_user || $user->can(PermissionEnum::PURCHASE_LANDED_COST_UPDATE->value)),
+            LandedCostStatus::Rejected => $this->sodService->canEditRejectedDocument(
+                $user,
+                $doc->created_by,
+                PermissionEnum::PURCHASE_LANDED_COST_CREATE,
+                PermissionEnum::PURCHASE_LANDED_COST_UPDATE,
+                $resolvedBusiness,
+            ),
+            default => false,
+        };
+
+        $canDelete = match ($doc->status) {
+            LandedCostStatus::Draft => (bool) ($user->is_root_user || $user->can(PermissionEnum::PURCHASE_LANDED_COST_DELETE->value)),
+            LandedCostStatus::Rejected => $this->sodService->canDeleteRejectedDocument(
+                $user,
+                $doc->created_by,
+                PermissionEnum::PURCHASE_LANDED_COST_CREATE,
+                PermissionEnum::PURCHASE_LANDED_COST_DELETE,
+                $resolvedBusiness,
+            ),
+            default => false,
+        };
+
+        $doc->setAttribute('can_edit', $canEdit);
+        $doc->setAttribute('can_delete', $canDelete);
     }
 
     public function approve(string $landedCost): RedirectResponse

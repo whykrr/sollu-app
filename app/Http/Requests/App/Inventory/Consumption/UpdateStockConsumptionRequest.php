@@ -6,14 +6,38 @@ namespace App\Http\Requests\App\Inventory\Consumption;
 
 use App\Enums\PermissionEnum;
 use App\Enums\StockConsumptionCategory;
+use App\Enums\StockConsumptionStatus;
 use App\Http\Requests\BaseInertiaFormRequest;
+use App\Models\Business;
+use App\Models\Inventory\StockConsumption;
+use App\Services\App\Inventory\InventorySodService;
 use Illuminate\Validation\Rule;
 
 class UpdateStockConsumptionRequest extends BaseInertiaFormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can(PermissionEnum::INVENTORY_CONSUMPTION_UPDATE->value) ?? false;
+        $user = $this->user();
+        if (! $user) {
+            return false;
+        }
+
+        $routeVal = $this->route('consumption');
+        $model = $routeVal instanceof StockConsumption
+            ? $routeVal
+            : ($routeVal ? StockConsumption::query()->where('business_id', $user->business_id)->find($routeVal) : null);
+
+        if ($model && $model->status === StockConsumptionStatus::Rejected) {
+            return app(InventorySodService::class)->canEditRejectedDocument(
+                $user,
+                $model->created_by,
+                PermissionEnum::INVENTORY_CONSUMPTION_CREATE,
+                PermissionEnum::INVENTORY_CONSUMPTION_UPDATE,
+                Business::findCached((string) $user->business_id) ?? $user->business,
+            );
+        }
+
+        return $user->can(PermissionEnum::INVENTORY_CONSUMPTION_UPDATE->value);
     }
 
     public function rules(): array

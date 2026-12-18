@@ -3,8 +3,11 @@
 namespace App\Http\Requests\App\Inventory;
 
 use App\Enums\AdjustmentReason;
+use App\Enums\AdjustmentStatus;
 use App\Enums\PermissionEnum;
 use App\Http\Requests\BaseInertiaFormRequest;
+use App\Models\Inventory\StockAdjustment;
+use App\Services\App\Inventory\InventorySodService;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -16,7 +19,23 @@ class UpdateStockAdjustmentRequest extends BaseInertiaFormRequest
      */
     public function authorize(): bool
     {
-        return Auth::user()?->can(PermissionEnum::INVENTORY_ADJUST_UPDATE->value) ?? false;
+        $user = Auth::user();
+        if (! $user) {
+            return false;
+        }
+
+        $adjustment = $this->route('stock_adjustment');
+        if ($adjustment instanceof StockAdjustment && $adjustment->status === AdjustmentStatus::Rejected) {
+            return app(InventorySodService::class)->canEditRejectedDocument(
+                $user,
+                $adjustment->created_by,
+                PermissionEnum::INVENTORY_ADJUST_CREATE,
+                PermissionEnum::INVENTORY_ADJUST_UPDATE,
+                $user->business,
+            );
+        }
+
+        return $user->can(PermissionEnum::INVENTORY_ADJUST_UPDATE->value);
     }
 
     /**

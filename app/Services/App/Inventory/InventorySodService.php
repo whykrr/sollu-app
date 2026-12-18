@@ -28,6 +28,8 @@ class InventorySodService
         return [
             'enabled' => false,
             'allow_owner_bypass' => true,
+            'allow_non_owner_rejected_edit' => false,
+            'allow_non_owner_rejected_delete' => false,
             'rules' => [
                 'stock_adjustment' => true,
                 'stock_opening_balance' => true,
@@ -90,6 +92,14 @@ class InventorySodService
         return [
             'enabled' => $isSupervision,
             'allow_owner_bypass' => (bool) ($raw['allow_owner_bypass'] ?? $defaults['allow_owner_bypass']),
+            'allow_non_owner_rejected_edit' => filter_var(
+                $raw['allow_non_owner_rejected_edit'] ?? $defaults['allow_non_owner_rejected_edit'],
+                FILTER_VALIDATE_BOOLEAN
+            ),
+            'allow_non_owner_rejected_delete' => filter_var(
+                $raw['allow_non_owner_rejected_delete'] ?? $defaults['allow_non_owner_rejected_delete'],
+                FILTER_VALIDATE_BOOLEAN
+            ),
             'rules' => array_merge($defaults['rules'], (array) ($raw['rules'] ?? [])),
         ];
     }
@@ -108,6 +118,110 @@ class InventorySodService
     public function allowsOwnerBypass(?Business $business): bool
     {
         return $this->getSettings($business)['allow_owner_bypass'];
+    }
+
+    /**
+     * Cek apakah pengguna selain pemilik diizinkan merevisi dokumen berstatus Ditolak.
+     * Default/fallback: false (hanya pemilik & akun utama / root user).
+     */
+    public function allowsNonOwnerRejectedEdit(?Business $business): bool
+    {
+        return $this->getSettings($business)['allow_non_owner_rejected_edit'];
+    }
+
+    /**
+     * Cek apakah pengguna selain pemilik diizinkan menghapus dokumen berstatus Ditolak.
+     * Default/fallback: false (hanya pemilik & akun utama / root user).
+     */
+    public function allowsNonOwnerRejectedDelete(?Business $business): bool
+    {
+        return $this->getSettings($business)['allow_non_owner_rejected_delete'];
+    }
+
+    /**
+     * Evaluasi apakah pengguna diizinkan merevisi dokumen inventaris berstatus Ditolak.
+     * - is_root_user (Owner): selalu diizinkan.
+     * - Pemilik dokumen: wajib memiliki izin create atau update pada modul terkait.
+     * - Pengguna lain: wajib konfigurasi allow_non_owner_rejected_edit aktif DAN izin update.
+     */
+    public function canEditRejectedDocument(
+        User $user,
+        ?string $ownerUserId,
+        PermissionEnum $createPermission,
+        PermissionEnum $updatePermission,
+        ?Business $business = null
+    ): bool {
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        $isOwner = $ownerUserId !== null && $ownerUserId !== '' && $ownerUserId === (string) $user->id;
+        if ($isOwner) {
+            return $user->can($createPermission->value) || $user->can($updatePermission->value);
+        }
+
+        $resolvedBusiness = $business ?? $user->business;
+
+        return $this->allowsNonOwnerRejectedEdit($resolvedBusiness)
+            && $user->can($updatePermission->value);
+    }
+
+    /**
+     * Evaluasi apakah pengguna diizinkan menghapus dokumen inventaris berstatus Ditolak.
+     * - is_root_user (Owner): selalu diizinkan.
+     * - Pemilik dokumen: wajib memiliki izin create atau delete pada modul terkait.
+     * - Pengguna lain: wajib konfigurasi allow_non_owner_rejected_delete aktif DAN izin delete.
+     */
+    public function canDeleteRejectedDocument(
+        User $user,
+        ?string $ownerUserId,
+        PermissionEnum $createPermission,
+        PermissionEnum $deletePermission,
+        ?Business $business = null
+    ): bool {
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        $isOwner = $ownerUserId !== null && $ownerUserId !== '' && $ownerUserId === (string) $user->id;
+        if ($isOwner) {
+            return $user->can($createPermission->value) || $user->can($deletePermission->value);
+        }
+
+        $resolvedBusiness = $business ?? $user->business;
+
+        return $this->allowsNonOwnerRejectedDelete($resolvedBusiness)
+            && $user->can($deletePermission->value);
+    }
+
+    /**
+     * Penegakan otorisasi revisi dokumen inventaris berstatus Ditolak.
+     */
+    public function assertCanEditRejectedDocument(
+        User $user,
+        ?string $ownerUserId,
+        PermissionEnum $createPermission,
+        PermissionEnum $updatePermission,
+        ?Business $business = null
+    ): void {
+        if (! $this->canEditRejectedDocument($user, $ownerUserId, $createPermission, $updatePermission, $business)) {
+            abort(403, 'Kamu tidak memiliki izin untuk merevisi dokumen yang ditolak ini.');
+        }
+    }
+
+    /**
+     * Penegakan otorisasi penghapusan dokumen inventaris berstatus Ditolak.
+     */
+    public function assertCanDeleteRejectedDocument(
+        User $user,
+        ?string $ownerUserId,
+        PermissionEnum $createPermission,
+        PermissionEnum $deletePermission,
+        ?Business $business = null
+    ): void {
+        if (! $this->canDeleteRejectedDocument($user, $ownerUserId, $createPermission, $deletePermission, $business)) {
+            abort(403, 'Kamu tidak memiliki izin untuk menghapus dokumen yang ditolak ini.');
+        }
     }
 
     /**

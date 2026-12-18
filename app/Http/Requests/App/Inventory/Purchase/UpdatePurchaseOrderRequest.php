@@ -3,14 +3,37 @@
 namespace App\Http\Requests\App\Inventory\Purchase;
 
 use App\Enums\PermissionEnum;
+use App\Enums\PurchaseOrderStatus;
 use App\Http\Requests\BaseInertiaFormRequest;
+use App\Models\Inventory\PurchaseOrder;
+use App\Services\App\Inventory\InventorySodService;
 use Illuminate\Support\Facades\Auth;
 
 class UpdatePurchaseOrderRequest extends BaseInertiaFormRequest
 {
     public function authorize(): bool
     {
-        return Auth::user()?->can(PermissionEnum::PURCHASE_UPDATE->value) ?? false;
+        $user = Auth::user();
+        if (! $user) {
+            return false;
+        }
+
+        $poId = $this->route('id');
+        $po = $poId instanceof PurchaseOrder
+            ? $poId
+            : ($poId ? PurchaseOrder::query()->where('business_id', $user->business_id)->find($poId) : null);
+
+        if ($po && $po->status === PurchaseOrderStatus::Rejected) {
+            return app(InventorySodService::class)->canEditRejectedDocument(
+                $user,
+                $po->created_by,
+                PermissionEnum::PURCHASE_CREATE,
+                PermissionEnum::PURCHASE_UPDATE,
+                $po->business ?? $user->business,
+            );
+        }
+
+        return $user->can(PermissionEnum::PURCHASE_UPDATE->value);
     }
 
     public function rules(): array

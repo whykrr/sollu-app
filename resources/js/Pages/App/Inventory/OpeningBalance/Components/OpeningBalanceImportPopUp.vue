@@ -5,17 +5,18 @@
                 class="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600 space-y-2"
             >
                 <p>
-                    1. Pilih outlet dan <strong>Tanggal Efektif</strong>, lalu unduh template Excel
-                    (berisi daftar SKU aktif beserta snapshot stok &amp; HPP pada tanggal efektif
-                    tersebut).
+                    1. Tentukan
+                    <strong v-if="showOutletField">Outlet dan </strong>
+                    <strong>Tanggal Efektif</strong>, lalu unduh template Excel (berisi daftar
+                    barang &amp; produk aktif di outlet tersebut beserta snapshot stok &amp; HPP
+                    pada tanggal efektif tersebut).
                 </p>
                 <p>
                     2. Isi kolom <strong>Mode Input</strong> (<code>target</code>,
                     <code>delta</code>, atau <code>cost_only</code>),
                     <strong>Nilai Stok Target / Selisih</strong>, dan/atau
-                    <strong>HPP Baru</strong>. Baris yang kosong akan dilewati otomatis. Jika
-                    tanggal efektif mundur ke belakang, mutasi setelahnya akan dihitung ulang secara
-                    kronologis.
+                    <strong>HPP Baru</strong>. Baris kosong dilewati otomatis dan proses impor
+                    berjalan di latar belakang dengan notifikasi hasil.
                 </p>
                 <button
                     type="button"
@@ -28,8 +29,12 @@
                 </button>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div
+                class="grid grid-cols-1 gap-3"
+                :class="showOutletField ? 'sm:grid-cols-3' : 'sm:grid-cols-2'"
+            >
                 <SearchableDropdownField
+                    v-if="showOutletField"
                     id="imp_outlet_id"
                     v-model="form.outlet_id"
                     label="Outlet"
@@ -44,11 +49,11 @@
                     label="Tipe Dokumen"
                     :options="modeOptions"
                     :error="form.errors.mode"
-                    size="sm"
                     required
                 />
 
                 <EffectiveDateTimeField
+                    id="imp_effective_date"
                     v-model="form.effective_date"
                     :error="form.errors.effective_date"
                     required
@@ -56,18 +61,20 @@
             </div>
 
             <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">
+                <label for="imp_file" class="label block">
                     Berkas Excel / CSV <span class="text-danger">*</span>
                 </label>
                 <input
+                    id="imp_file"
                     type="file"
                     accept=".xlsx,.xls,.csv"
-                    class="w-full text-xs border border-slate-300 rounded-lg px-3 py-2 bg-white"
+                    class="form cursor-pointer"
+                    :class="{ 'is-invalid': form.errors.file }"
                     @change="e => (form.file = e.target.files?.[0] || null)"
                 />
-                <div v-if="form.errors.file" class="text-xs text-danger mt-1">
+                <span v-if="form.errors.file" class="block text-xs text-danger mt-1">
                     {{ form.errors.file }}
-                </div>
+                </span>
             </div>
 
             <TextareaField
@@ -129,6 +136,10 @@ onMounted(() => {
     isMounted.value = true
 })
 
+const showOutletField = computed(
+    () => !selectedOutlet.value && (props.outlets?.length ?? 0) > 1
+)
+
 const outletOptions = computed(() =>
     (props.outlets || []).map(o => ({ value: String(o.id), label: o.name }))
 )
@@ -137,7 +148,11 @@ const modeOptions = computed(() => getOptions('OpeningBalanceMode'))
 const now = new Date()
 
 const form = useForm({
-    outlet_id: selectedOutlet.value?.id || (props.outlets?.length === 1 ? props.outlets[0].id : ''),
+    outlet_id: selectedOutlet.value?.id
+        ? String(selectedOutlet.value.id)
+        : props.outlets?.length === 1
+          ? String(props.outlets[0].id)
+          : '',
     mode: 'migration_correction',
     effective_date: `${formatISODate(now)} ${formatISOTime(now)}`,
     is_draft: true,

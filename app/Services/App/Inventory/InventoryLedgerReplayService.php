@@ -178,6 +178,7 @@ class InventoryLedgerReplayService
         }
 
         $dirtyUpdates = [];
+        $dirtyBalanceUpdates = [];
         $finalStates = [];
         $lastCostLookup = array_flip($lastCostUpdatedItemIds);
 
@@ -203,12 +204,24 @@ class InventoryLedgerReplayService
 
             $balance = $lockedBalances->get($itemId);
             if ($balance !== null) {
-                $this->syncBalanceIfDirty($balance, $state, isset($lastCostLookup[$itemId]));
+                $balancePatch = $this->syncBalanceIfDirty($balance, $state, isset($lastCostLookup[$itemId]));
+                if ($balancePatch !== null) {
+                    $dirtyBalanceUpdates[] = $balancePatch;
+                }
             }
         }
 
         if ($dirtyUpdates !== []) {
             $this->batchUpdateMovements($dirtyUpdates);
+        }
+
+        if ($dirtyBalanceUpdates !== []) {
+            self::batchUpdateNumericColumns(
+                table: 'inventory_balances',
+                columns: ['current_stock', 'average_cost', 'last_cost', 'total_value'],
+                rows: $dirtyBalanceUpdates,
+                chunkSize: self::UPDATE_CHUNK_SIZE,
+            );
         }
 
         return $finalStates;
@@ -399,13 +412,15 @@ class InventoryLedgerReplayService
     }
 
     /**
-     * Synchronize InventoryBalance row only when replay produced different ending values.
+     * Synchronize InventoryBalance in memory and return dirty column patch for batch SQL flush.
+     *
+     * @return ?array{id: string, current_stock: float, average_cost: float, last_cost: float, total_value: float}
      */
     protected function syncBalanceIfDirty(
         InventoryBalance $balance,
         LedgerState $finalState,
         bool $forceUpdateLastCost = false,
-    ): void {
+    ): ?array {
         $nextLastCost = ($forceUpdateLastCost && $finalState->averageCost >= 0)
             ? $finalState->averageCost
             : ($finalState->lastCost > self::EPSILON ? $finalState->lastCost : (float) $balance->last_cost);
@@ -416,14 +431,21 @@ class InventoryLedgerReplayService
             || abs((float) $balance->last_cost - $nextLastCost) >= self::EPSILON;
 
         if (! $dirty) {
-            return;
+            return null;
         }
 
         $balance->current_stock = $finalState->stock;
         $balance->average_cost = $finalState->averageCost;
         $balance->last_cost = $nextLastCost;
         $balance->total_value = $finalState->totalValue;
-        $balance->save();
+
+        return [
+            'id' => (string) $balance->id,
+            'current_stock' => $finalState->stock,
+            'average_cost' => $finalState->averageCost,
+            'last_cost' => $nextLastCost,
+            'total_value' => $finalState->totalValue,
+        ];
     }
 
     /**
@@ -473,8 +495,8 @@ class InventoryLedgerReplayService
         $colList = implode(', ', ['id', ...$columns]);
         $rowPlaceholder = '('.implode(', ', array_fill(0, count($columns) + 1, '?')).')';
 
-        foreach (array_chunk($rows, $chunkSize) as $chunk) {
-            if ($isPgsql) {
+        if ($isPgsql) {
+            foreach (array_chunk($rows, $chunkSize) as $chunk) {
                 $placeholders = [];
                 $bindings = [];
 
@@ -491,17 +513,37 @@ class InventoryLedgerReplayService
                     "UPDATE {$table} AS t SET {$setSql} FROM (VALUES {$valuesSql}) AS v({$colList}) WHERE t.id = v.id::uuid",
                     $bindings
                 );
-
-                continue;
             }
 
-            foreach ($chunk as $row) {
-                $payload = [];
-                foreach ($columns as $col) {
-                    $payload[$col] = $row[$col];
+            return;
+        }
+
+        // Single-statement CASE update for SQLite/MySQL (bounded under SQLite's 999 parameter limit)
+        $safeChunkSize = max(1, min($chunkSize, (int) floor(800 / (count($columns) * 2 + 1))));
+        foreach (array_chunk($rows, $safeChunkSize) as $chunk) {
+            $ids = array_column($chunk, 'id');
+            $setClauses = [];
+            $bindings = [];
+
+            foreach ($columns as $col) {
+                $cases = [];
+                foreach ($chunk as $row) {
+                    $cases[] = 'WHEN ? THEN ?';
+                    $bindings[] = $row['id'];
+                    $bindings[] = $row[$col];
                 }
-                DB::table($table)->where('id', $row['id'])->update($payload);
+                $setClauses[] = "{$col} = CASE id ".implode(' ', $cases).' END';
             }
+
+            $idPlaceholders = implode(', ', array_fill(0, count($ids), '?'));
+            foreach ($ids as $id) {
+                $bindings[] = $id;
+            }
+
+            DB::update(
+                "UPDATE {$table} SET ".implode(', ', $setClauses)." WHERE id IN ({$idPlaceholders})",
+                $bindings
+            );
         }
     }
 }

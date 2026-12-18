@@ -114,17 +114,28 @@ class PurchaseOrderService
     public function updatePO(PurchaseOrder $po, array $data, User $updater, ?string $submitAction = null): PurchaseOrder
     {
         return DB::transaction(function () use ($po, $data, $updater, $submitAction) {
+            $isRejected = $po->status === PurchaseOrderStatus::Rejected;
             if (! in_array($po->status, [PurchaseOrderStatus::Draft, PurchaseOrderStatus::Rejected], true)) {
                 abort(403, 'Hanya PO berstatus Draf atau Ditolak yang dapat diubah.');
             }
 
-            $action = $data['submit_action'] ?? $submitAction;
+            $business = $po->business ?? $po->outlet?->business ?? $updater->business;
+            if ($isRejected) {
+                $this->sodService->assertCanEditRejectedDocument(
+                    $updater,
+                    $po->created_by,
+                    PermissionEnum::PURCHASE_CREATE,
+                    PermissionEnum::PURCHASE_UPDATE,
+                    $business,
+                );
+            }
+
+            $action = $isRejected ? 'submit' : ($data['submit_action'] ?? $submitAction);
             unset($data['submit_action']);
 
-            $business = $po->business ?? $po->outlet?->business ?? $updater->business;
             $isSupervision = $this->sodService->isRuleEnabled($business, 'purchase_order_approval');
 
-            if ($po->status === PurchaseOrderStatus::Rejected) {
+            if ($isRejected) {
                 $data['rejected_by'] = null;
                 $data['rejected_at'] = null;
                 $data['rejection_reason'] = null;
@@ -194,6 +205,16 @@ class PurchaseOrderService
             }
 
             $business = $po->business ?? $po->outlet?->business ?? $user->business;
+            if ($po->status === PurchaseOrderStatus::Rejected) {
+                $this->sodService->assertCanEditRejectedDocument(
+                    $user,
+                    $po->created_by,
+                    PermissionEnum::PURCHASE_CREATE,
+                    PermissionEnum::PURCHASE_UPDATE,
+                    $business,
+                );
+            }
+
             $isSupervision = $this->sodService->isRuleEnabled($business, 'purchase_order_approval');
 
             $po->rejected_by = null;

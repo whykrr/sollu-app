@@ -7,6 +7,7 @@ use App\Enums\AdjustmentReason;
 use App\Enums\AdjustmentStatus;
 use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
+use App\Enums\PermissionEnum;
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
@@ -91,18 +92,31 @@ class StockAdjustmentService
     }
 
     /**
-     * Update a draft stock adjustment, and optionally submit for approval or apply immediately.
+     * Update a draft or rejected stock adjustment.
+     * Drafts may remain draft, submit for approval, or apply immediately.
+     * Rejected documents are always resubmitted (never moved back to hidden Draft).
      */
     public function update(StockAdjustment $adjustment, array $data, User $user): StockAdjustment
     {
-        if ($adjustment->status !== AdjustmentStatus::Draft) {
-            throw new \DomainException('Hanya penyesuaian berstatus Draf yang dapat diubah.');
+        $isRejected = $adjustment->status === AdjustmentStatus::Rejected;
+        if (! in_array($adjustment->status, [AdjustmentStatus::Draft, AdjustmentStatus::Rejected], true)) {
+            throw new \DomainException('Hanya penyesuaian berstatus Draf atau Ditolak yang dapat diubah.');
         }
 
-        return DB::transaction(function () use ($adjustment, $data, $user) {
+        if ($isRejected) {
+            $this->inventorySodService->assertCanEditRejectedDocument(
+                $user,
+                $adjustment->created_by,
+                PermissionEnum::INVENTORY_ADJUST_CREATE,
+                PermissionEnum::INVENTORY_ADJUST_UPDATE,
+                $adjustment->business ?? $user->business,
+            );
+        }
+
+        return DB::transaction(function () use ($adjustment, $data, $user, $isRejected) {
             $outlet = Outlet::where('business_id', $user->business_id)->findOrFail($data['outlet_id']);
 
-            $saveAsDraft = (bool) ($data['is_draft'] ?? true);
+            $saveAsDraft = $isRejected ? false : (bool) ($data['is_draft'] ?? true);
             $requiresSupervision = ! $saveAsDraft
                 && ! $this->inventorySodService->canBypass($user->business, $user)
                 && $this->inventorySodService->isSupervisionEnabledFor($user->business, 'adjustment');
@@ -120,16 +134,19 @@ class StockAdjustmentService
                 'notes' => $data['notes'] ?? null,
                 'approved_by' => $status === AdjustmentStatus::Approved ? $user->id : null,
                 'approved_at' => $status === AdjustmentStatus::Approved ? now() : null,
+                'rejected_by' => null,
+                'rejected_at' => null,
+                'rejection_reason' => null,
             ]);
 
             $this->syncItems($adjustment, $data['items'], replace: true);
 
             match ($status) {
                 AdjustmentStatus::Draft => $this->activityLogService->log($adjustment, 'updated', $user),
-                AdjustmentStatus::PendingApproval => $this->activityLogService->log($adjustment, 'submitted', $user),
-                AdjustmentStatus::Approved => (function () use ($adjustment, $user) {
+                AdjustmentStatus::PendingApproval => $this->activityLogService->log($adjustment, $isRejected ? 'revised_and_submitted' : 'submitted', $user),
+                AdjustmentStatus::Approved => (function () use ($adjustment, $user, $isRejected) {
                     $this->applyStockMutations($adjustment, $user);
-                    $this->activityLogService->log($adjustment, 'updated_and_approved', $user);
+                    $this->activityLogService->log($adjustment, $isRejected ? 'revised_and_approved' : 'updated_and_approved', $user);
                 })(),
                 default => null,
             };
@@ -139,12 +156,23 @@ class StockAdjustmentService
     }
 
     /**
-     * Delete a draft stock adjustment permanently.
+     * Delete a draft or rejected stock adjustment permanently.
      */
     public function delete(StockAdjustment $adjustment, User $user): void
     {
-        if ($adjustment->status !== AdjustmentStatus::Draft) {
-            throw new \DomainException('Hanya penyesuaian berstatus Draf yang dapat dihapus.');
+        $isRejected = $adjustment->status === AdjustmentStatus::Rejected;
+        if (! in_array($adjustment->status, [AdjustmentStatus::Draft, AdjustmentStatus::Rejected], true)) {
+            throw new \DomainException('Hanya penyesuaian berstatus Draf atau Ditolak yang dapat dihapus.');
+        }
+
+        if ($isRejected) {
+            $this->inventorySodService->assertCanDeleteRejectedDocument(
+                $user,
+                $adjustment->created_by,
+                PermissionEnum::INVENTORY_ADJUST_CREATE,
+                PermissionEnum::INVENTORY_ADJUST_DELETE,
+                $adjustment->business ?? $user->business,
+            );
         }
 
         DB::transaction(function () use ($adjustment, $user) {
@@ -471,9 +499,11 @@ class StockAdjustmentService
             $adjustment->update([
                 'status' => AdjustmentStatus::Rejected,
                 'requires_approval' => true,
-                'notes' => $notes,
-                'approved_by' => $user->id,
-                'approved_at' => now(),
+                'rejected_by' => $user->id,
+                'rejected_at' => now(),
+                'rejection_reason' => $notes,
+                'approved_by' => null,
+                'approved_at' => null,
             ]);
 
             $this->activityLogService->log($adjustment, 'rejected', $user);

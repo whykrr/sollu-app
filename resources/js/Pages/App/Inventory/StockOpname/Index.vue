@@ -242,6 +242,9 @@ const openDetail = item => {
         requestKey: `opname:detail:${item.id}`,
         skeleton: 'detail',
         errorTitle: 'Gagal Memuat Detail Stok Opname',
+        events: {
+            reopened: doc => openForm(doc),
+        },
         loader: async ({ signal }) => {
             const response = await axios.get(route('inventory.opnames.show', item.id), { signal })
             const data = response.data?.data ?? response.data

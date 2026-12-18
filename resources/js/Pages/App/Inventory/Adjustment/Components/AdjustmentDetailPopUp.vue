@@ -32,9 +32,9 @@
                 }"
                 :is-rejected="adjustment.status === $enums.AdjustmentStatus.Rejected"
                 :reject-info="{
-                    rejected_at: adjustment.approved_at,
-                    rejected_by: adjustment.approver,
-                    notes: adjustment.notes,
+                    rejected_at: adjustment.rejected_at || adjustment.approved_at,
+                    rejected_by: adjustment.rejector || adjustment.approver,
+                    notes: adjustment.rejection_reason || adjustment.notes,
                 }"
             />
 
@@ -212,19 +212,35 @@
         </div>
 
         <Teleport v-if="isMounted" to="#popUpFooter">
-            <!-- Left action: Delete button when Draft -->
+            <!-- Left action: Delete button when Draft or Rejected -->
             <button
                 v-if="
-                    adjustment && adjustment.status === $enums.AdjustmentStatus.Draft && canDelete
+                    adjustment &&
+                    (adjustment.status === $enums.AdjustmentStatus.Draft ||
+                        adjustment.status === $enums.AdjustmentStatus.Rejected) &&
+                    canDeleteDoc
                 "
                 type="button"
                 class="btn btn-flat text-danger mr-auto cursor-pointer"
-                title="Hapus draf penyesuaian stok ini"
-                aria-label="Hapus Draf"
+                :title="
+                    adjustment.status === $enums.AdjustmentStatus.Rejected
+                        ? 'Hapus dokumen penyesuaian stok yang ditolak ini'
+                        : 'Hapus draf penyesuaian stok ini'
+                "
+                :aria-label="
+                    adjustment.status === $enums.AdjustmentStatus.Rejected
+                        ? 'Hapus'
+                        : 'Hapus Draf'
+                "
                 :disabled="isProcessing"
                 @click="confirmDelete"
             >
-                <FontAwesomeIcon :icon="faTrash" /> Hapus Draf
+                <FontAwesomeIcon :icon="faTrash" />
+                {{
+                    adjustment.status === $enums.AdjustmentStatus.Rejected
+                        ? 'Hapus'
+                        : 'Hapus Draf'
+                }}
             </button>
 
             <!-- Left action: Void button when Approved (Selesai) -->
@@ -300,17 +316,35 @@
                 Tutup
             </button>
 
-            <!-- Right action: Edit Draft -->
+            <!-- Right action: Edit Draft / Revise Rejected -->
             <button
-                v-if="adjustment && adjustment.status === $enums.AdjustmentStatus.Draft && canEdit"
+                v-if="
+                    adjustment &&
+                    (adjustment.status === $enums.AdjustmentStatus.Draft ||
+                        adjustment.status === $enums.AdjustmentStatus.Rejected) &&
+                    canEditDoc
+                "
                 type="button"
                 class="btn btn-main cursor-pointer"
-                title="Edit atau ajukan draf penyesuaian stok ini"
-                aria-label="Edit Draf"
+                :title="
+                    adjustment.status === $enums.AdjustmentStatus.Rejected
+                        ? 'Revisi dan ajukan ulang penyesuaian stok ini'
+                        : 'Edit atau ajukan draf penyesuaian stok ini'
+                "
+                :aria-label="
+                    adjustment.status === $enums.AdjustmentStatus.Rejected
+                        ? 'Revisi'
+                        : 'Edit Draf'
+                "
                 :disabled="isProcessing"
                 @click="openEdit"
             >
-                <FontAwesomeIcon :icon="faPencil" /> Edit Draf
+                <FontAwesomeIcon :icon="faPencil" />
+                {{
+                    adjustment.status === $enums.AdjustmentStatus.Rejected
+                        ? 'Revisi'
+                        : 'Edit Draf'
+                }}
             </button>
 
             <!-- Right actions: Reject & Approve when PendingApproval (Pengajuan) -->
@@ -401,6 +435,22 @@ const canApprove = computed(() =>
 const canDelete = computed(() =>
     can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_DELETE || 'inventory.adjust.delete')
 )
+const canEditDoc = computed(() => {
+    if (!props.adjustment) return false
+    if (typeof props.adjustment.can_edit === 'boolean') return props.adjustment.can_edit
+    return (
+        props.adjustment.status === (enums.value?.AdjustmentStatus?.Draft || 'draft') &&
+        canEdit.value
+    )
+})
+const canDeleteDoc = computed(() => {
+    if (!props.adjustment) return false
+    if (typeof props.adjustment.can_delete === 'boolean') return props.adjustment.can_delete
+    return (
+        props.adjustment.status === (enums.value?.AdjustmentStatus?.Draft || 'draft') &&
+        canDelete.value
+    )
+})
 const canVoid = computed(() =>
     can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_DELETE || 'inventory.adjust.delete')
 )
@@ -439,11 +489,17 @@ const openEdit = () => {
 }
 
 const confirmDelete = () => {
+    const isRejected =
+        props.adjustment?.status === (enums.value?.AdjustmentStatus?.Rejected || 'rejected')
     modalStore.confirm({
-        title: 'Hapus Draf Penyesuaian Stok',
-        message: 'Draf penyesuaian stok ini akan dihapus secara permanen. Lanjutkan?',
+        title: isRejected
+            ? 'Hapus Penyesuaian Stok yang Ditolak'
+            : 'Hapus Draf Penyesuaian Stok',
+        message: isRejected
+            ? 'Dokumen penyesuaian stok yang ditolak ini akan dihapus secara permanen. Lanjutkan?'
+            : 'Draf penyesuaian stok ini akan dihapus secara permanen. Lanjutkan?',
         type: 'danger',
-        confirmText: 'Ya, Hapus Draf',
+        confirmText: isRejected ? 'Ya, Hapus' : 'Ya, Hapus Draf',
         onConfirm: () => {
             isProcessing.value = true
             router.delete(route('inventory.adjustments.destroy', props.adjustment.id), {

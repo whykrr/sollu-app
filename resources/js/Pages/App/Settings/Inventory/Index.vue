@@ -568,6 +568,63 @@
                     </div>
                 </div>
 
+                <!-- Rejected Document Policy Card -->
+                <div class="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+                    <div class="border-b border-slate-100 pb-3">
+                        <h4 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                            <FontAwesomeIcon :icon="faRotateLeft" class="text-main" />
+                            <span>Penanganan Dokumen Ditolak</span>
+                        </h4>
+                        <p class="text-xs text-slate-500 mt-0.5">
+                            Pemilik dokumen dan akun utama (Owner) selalu dapat merevisi atau
+                            menghapus pengajuan inventaris yang ditolak. Atur apakah pengguna lain
+                            di outlet terkait juga diizinkan.
+                        </p>
+                    </div>
+
+                    <label
+                        for="inventory_allow_non_owner_rejected_edit"
+                        class="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 cursor-pointer select-none hover:bg-slate-50/80 transition-colors"
+                    >
+                        <div class="space-y-1">
+                            <div class="text-xs font-bold text-slate-800">
+                                Izinkan pengguna lain merevisi dokumen ditolak
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                Jika diaktifkan, staf lain yang memiliki izin Edit di outlet terkait
+                                dapat merevisi dan mengajukan ulang dokumen berstatus Ditolak milik
+                                pengguna lain. Default nonaktif demi akuntabilitas pengaju.
+                            </p>
+                        </div>
+                        <Switch
+                            id="inventory_allow_non_owner_rejected_edit"
+                            v-model="formSod.allow_non_owner_rejected_edit"
+                            size="md"
+                        />
+                    </label>
+
+                    <label
+                        for="inventory_allow_non_owner_rejected_delete"
+                        class="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 cursor-pointer select-none hover:bg-slate-50/80 transition-colors"
+                    >
+                        <div class="space-y-1">
+                            <div class="text-xs font-bold text-slate-800">
+                                Izinkan pengguna lain menghapus dokumen ditolak
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                Jika diaktifkan, staf lain yang memiliki izin Hapus di outlet
+                                terkait dapat menghapus dokumen berstatus Ditolak milik pengguna
+                                lain (misal pengaju sudah tidak aktif). Default nonaktif.
+                            </p>
+                        </div>
+                        <Switch
+                            id="inventory_allow_non_owner_rejected_delete"
+                            v-model="formSod.allow_non_owner_rejected_delete"
+                            size="md"
+                        />
+                    </label>
+                </div>
+
                 <!-- Sticky Bottom Action Bar (Tab Persetujuan) -->
                 <div
                     class="flex items-center justify-between sticky bottom-4 z-10 bg-white/95 backdrop-blur-xs p-4 rounded-xl border border-slate-200"
@@ -1190,6 +1247,8 @@ const props = defineProps({
         default: () => ({
             enabled: false,
             allow_owner_bypass: true,
+            allow_non_owner_rejected_edit: false,
+            allow_non_owner_rejected_delete: false,
         }),
     },
     conversionSettings: {
@@ -1258,12 +1317,18 @@ const saveStockSettings = () => {
 const formSod = useForm({
     enabled: props.sodSettings?.enabled ?? false,
     allow_owner_bypass: props.sodSettings?.allow_owner_bypass ?? true,
+    allow_non_owner_rejected_edit: props.sodSettings?.allow_non_owner_rejected_edit ?? false,
+    allow_non_owner_rejected_delete: props.sodSettings?.allow_non_owner_rejected_delete ?? false,
 })
 
 const hasSodChanges = computed(() => {
     return (
         formSod.enabled !== (props.sodSettings?.enabled ?? false) ||
-        formSod.allow_owner_bypass !== (props.sodSettings?.allow_owner_bypass ?? true)
+        formSod.allow_owner_bypass !== (props.sodSettings?.allow_owner_bypass ?? true) ||
+        formSod.allow_non_owner_rejected_edit !==
+            (props.sodSettings?.allow_non_owner_rejected_edit ?? false) ||
+        formSod.allow_non_owner_rejected_delete !==
+            (props.sodSettings?.allow_non_owner_rejected_delete ?? false)
     )
 })
 

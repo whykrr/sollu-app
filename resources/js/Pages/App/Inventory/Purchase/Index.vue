@@ -89,8 +89,7 @@
 
                     <!-- Revisi PO Ditolak -->
                     <button
-                        v-if="row.status === $enums.PurchaseOrderStatus.Rejected"
-                        v-can="$enums.PermissionEnum.PURCHASE_UPDATE"
+                        v-if="row.status === $enums.PurchaseOrderStatus.Rejected && row.can_edit"
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
                         title="Revisi PO yang ditolak"
@@ -132,10 +131,10 @@
                     <!-- Hapus Draf / Ditolak PO -->
                     <button
                         v-if="
-                            row.status === $enums.PurchaseOrderStatus.Draft ||
-                            row.status === $enums.PurchaseOrderStatus.Rejected
+                            (row.status === $enums.PurchaseOrderStatus.Draft ||
+                                row.status === $enums.PurchaseOrderStatus.Rejected) &&
+                            row.can_delete
                         "
-                        v-can="$enums.PermissionEnum.PURCHASE_DELETE"
                         type="button"
                         class="btn btn-flat btn-sm text-danger h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
                         title="Hapus Dokumen"

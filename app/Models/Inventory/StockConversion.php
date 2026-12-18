@@ -43,6 +43,9 @@ class StockConversion extends Model
         'created_by',
         'approved_by',
         'approved_at',
+        'rejected_by',
+        'rejected_at',
+        'rejection_reason',
         'received_by',
         'received_at',
         'voided_by',
@@ -64,6 +67,7 @@ class StockConversion extends Model
             'requires_approval' => 'boolean',
             'yield_percentage' => 'float',
             'approved_at' => 'datetime',
+            'rejected_at' => 'datetime',
             'received_at' => 'datetime',
             'voided_at' => 'datetime',
         ];
@@ -133,6 +137,11 @@ class StockConversion extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function rejector(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'rejected_by');
     }
 
     public function receiver(): BelongsTo

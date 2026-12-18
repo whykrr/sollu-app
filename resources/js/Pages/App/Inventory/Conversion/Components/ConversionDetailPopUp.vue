@@ -24,9 +24,9 @@
                 }"
                 :is-rejected="conversion.status === $enums.StockConversionStatus.Rejected"
                 :reject-info="{
-                    rejected_at: conversion.approved_at,
-                    rejected_by: conversion.approver,
-                    notes: conversion.notes,
+                    rejected_at: conversion.rejected_at || conversion.approved_at,
+                    rejected_by: conversion.rejector || conversion.approver,
+                    notes: conversion.rejection_reason || conversion.notes,
                 }"
             />
 
@@ -495,14 +495,23 @@
                 </div>
 
                 <div class="flex items-center gap-2">
-                    <template v-if="conversion.status === $enums.StockConversionStatus.Draft">
+                    <template
+                        v-if="
+                            conversion.status === $enums.StockConversionStatus.Draft ||
+                            conversion.status === $enums.StockConversionStatus.Rejected
+                        "
+                    >
                         <button
                             v-if="canDeleteDraft"
                             type="button"
                             class="btn btn-outline-danger btn-sm h-[30px] cursor-pointer"
                             @click="confirmDelete"
                         >
-                            Hapus Draf
+                            {{
+                                conversion.status === $enums.StockConversionStatus.Rejected
+                                    ? 'Hapus'
+                                    : 'Hapus Draf'
+                            }}
                         </button>
                         <button
                             v-if="canEditDraft"
@@ -510,7 +519,11 @@
                             class="btn btn-main btn-sm h-[30px] cursor-pointer"
                             @click="emit('openEdit', conversion)"
                         >
-                            Edit Draf
+                            {{
+                                conversion.status === $enums.StockConversionStatus.Rejected
+                                    ? 'Revisi'
+                                    : 'Edit Draf'
+                            }}
                         </button>
                     </template>
 
@@ -835,11 +848,18 @@ const confirmVoid = () => {
 }
 
 const confirmDelete = () => {
+    const isRejected =
+        conversion.value?.status ===
+        (enums.value?.StockConversionStatus?.Rejected || 'rejected')
     modalStore.confirm({
-        title: 'Hapus Draf Konversi Ini?',
-        message: 'Draf yang dihapus tidak dapat dikembalikan lagi.',
+        title: isRejected
+            ? 'Hapus Konversi Stok yang Ditolak?'
+            : 'Hapus Draf Konversi Ini?',
+        message: isRejected
+            ? 'Dokumen konversi stok yang ditolak ini akan dihapus secara permanen.'
+            : 'Draf yang dihapus tidak dapat dikembalikan lagi.',
         type: 'danger',
-        confirmText: 'Hapus Draf',
+        confirmText: isRejected ? 'Ya, Hapus' : 'Hapus Draf',
         cancelText: 'Batal',
         onConfirm: () => {
             router.delete(route('inventory.conversions.destroy', conversion.value.id), {

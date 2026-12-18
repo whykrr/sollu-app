@@ -153,16 +153,23 @@
                 <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
                     <button
                         v-if="
-                            row.status === $enums.StockConversionStatus.Draft &&
-                            can($enums.PermissionEnum.INVENTORY_CONVERSION_UPDATE)
+                            (row.status === $enums.StockConversionStatus.Draft &&
+                                can($enums.PermissionEnum.INVENTORY_CONVERSION_UPDATE)) ||
+                            (row.status === $enums.StockConversionStatus.Rejected && row.can_edit)
                         "
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
-                        title="Edit atau Terapkan Draf Konversi"
+                        :title="
+                            row.status === $enums.StockConversionStatus.Rejected
+                                ? 'Revisi & Ajukan Ulang Konversi'
+                                : 'Edit atau Terapkan Draf Konversi'
+                        "
                         @click="openForm(row)"
                     >
                         <FontAwesomeIcon :icon="faPencil" />
-                        <span>Edit</span>
+                        <span>{{
+                            row.status === $enums.StockConversionStatus.Rejected ? 'Revisi' : 'Edit'
+                        }}</span>
                     </button>
 
                     <button
@@ -343,15 +350,20 @@ useModuleDraftResume({
 
 const openForm = (row = null) => {
     if (row?.id) {
+        const isRejected = row.status === 'rejected'
         popUpStore.open({
             title: row.conversion_number
-                ? `Edit Draf ${row.conversion_number}`
-                : 'Edit Draf Konversi Stok',
+                ? `${isRejected ? 'Revisi' : 'Edit Draf'} ${row.conversion_number}`
+                : isRejected
+                  ? 'Revisi Konversi Stok'
+                  : 'Edit Draf Konversi Stok',
             size: '2xl',
             component: markRaw(ConversionFormPopUp),
             requestKey: `conversion:edit:${row.id}`,
             skeleton: 'form',
-            errorTitle: 'Gagal Memuat Draf Konversi Stok',
+            errorTitle: isRejected
+                ? 'Gagal Memuat Konversi Stok'
+                : 'Gagal Memuat Draf Konversi Stok',
             props: {
                 conversionId: row.id,
                 requiresSupervision: props.requiresSupervision,
@@ -366,11 +378,14 @@ const openForm = (row = null) => {
             loader: async ({ signal }) => {
                 const res = await axios.get(route('inventory.conversions.show', row.id), { signal })
                 const data = res.data?.data ?? null
+                const rejected = data?.status === 'rejected'
                 return {
                     props: { initialData: data },
                     title: data?.conversion_number
-                        ? `Edit Draf ${data.conversion_number}`
-                        : 'Edit Draf Konversi Stok',
+                        ? `${rejected ? 'Revisi' : 'Edit Draf'} ${data.conversion_number}`
+                        : rejected
+                          ? 'Revisi Konversi Stok'
+                          : 'Edit Draf Konversi Stok',
                 }
             },
         })

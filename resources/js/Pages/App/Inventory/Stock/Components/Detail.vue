@@ -356,7 +356,7 @@ const itemId = computed(() => props.item?.inventory_item_id || props.item?.id)
 const effectiveCanViewCost = computed(() =>
     serverCanViewCost.value !== null
         ? serverCanViewCost.value
-        : props.canViewCost && can(enums.PermissionEnum?.INVENTORY_VIEW_COST)
+        : props.canViewCost && can(enums.value.PermissionEnum?.INVENTORY_VIEW_COST)
 )
 
 const uomLabel = computed(

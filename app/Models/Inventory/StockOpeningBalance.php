@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Support\Facades\DB;
 
 class StockOpeningBalance extends Model
 {
@@ -132,17 +133,21 @@ class StockOpeningBalance extends Model
         return $builder->when(
             $filters['search'] ?? false,
             function (Builder $q, string $value): void {
-                $q->where(function (Builder $sub) use ($value): void {
-                    $sub->whereLike('document_number', '%'.$value.'%')
-                        ->orWhereLike('notes', '%'.$value.'%')
-                        ->orWhereHas('items.inventoryItem', function (Builder $itemQ) use ($value): void {
-                            $itemQ->where(function (Builder $iq) use ($value): void {
-                                $iq->whereLike('inventory_items.name', '%'.$value.'%')
-                                    ->orWhereHas('productItem', function (Builder $pi) use ($value): void {
-                                        $pi->whereLike('sku', '%'.$value.'%')
-                                            ->orWhereLike('barcode', '%'.$value.'%');
-                                    });
-                            });
+                $like = '%'.$value.'%';
+                $q->where(function (Builder $sub) use ($like): void {
+                    $sub->whereLike('document_number', $like)
+                        ->orWhereLike('notes', $like)
+                        ->orWhereExists(function ($exists) use ($like): void {
+                            $exists->select(DB::raw(1))
+                                ->from('stock_opening_balance_items as sobi')
+                                ->join('inventory_items as ii', 'sobi.inventory_item_id', '=', 'ii.id')
+                                ->leftJoin('product_items as pi', 'ii.product_item_id', '=', 'pi.id')
+                                ->whereColumn('sobi.stock_opening_balance_id', 'stock_opening_balances.id')
+                                ->where(function ($iq) use ($like): void {
+                                    $iq->whereLike('ii.name', $like)
+                                        ->orWhereLike('pi.sku', $like)
+                                        ->orWhereLike('pi.barcode', $like);
+                                });
                         });
                 });
             }

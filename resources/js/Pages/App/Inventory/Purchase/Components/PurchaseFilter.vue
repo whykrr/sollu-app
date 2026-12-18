@@ -158,17 +158,17 @@ const supplierOptions = computed(() => {
 
 const statusOptions = computed(() => [
     {
-        value: enums.PurchaseOrderStatus?.PendingApproval || 'pending_approval',
+        value: enums.value.PurchaseOrderStatus?.PendingApproval || 'pending_approval',
         label: 'Menunggu Persetujuan',
     },
-    { value: enums.PurchaseOrderStatus?.Ordered || 'ordered', label: 'Dipesan' },
+    { value: enums.value.PurchaseOrderStatus?.Ordered || 'ordered', label: 'Dipesan' },
     {
-        value: enums.PurchaseOrderStatus?.PartialReceived || 'partial_received',
+        value: enums.value.PurchaseOrderStatus?.PartialReceived || 'partial_received',
         label: 'Diterima Sebagian',
     },
-    { value: enums.PurchaseOrderStatus?.Received || 'received', label: 'Selesai' },
-    { value: enums.PurchaseOrderStatus?.Rejected || 'rejected', label: 'Ditolak' },
-    { value: enums.PurchaseOrderStatus?.Cancelled || 'cancelled', label: 'Dibatalkan' },
+    { value: enums.value.PurchaseOrderStatus?.Received || 'received', label: 'Selesai' },
+    { value: enums.value.PurchaseOrderStatus?.Rejected || 'rejected', label: 'Ditolak' },
+    { value: enums.value.PurchaseOrderStatus?.Cancelled || 'cancelled', label: 'Dibatalkan' },
 ])
 
 const activeFilters = computed(() => props.params || props.filters || {})
@@ -225,8 +225,8 @@ const createActionItems = computed(() => {
     const items = []
 
     if (
-        hasFeature(enums.FeatureEnum?.PURCHASE_ORDER) &&
-        can(enums.PermissionEnum?.PURCHASE_CREATE)
+        hasFeature(enums.value.FeatureEnum?.PURCHASE_ORDER) &&
+        can(enums.value.PermissionEnum?.PURCHASE_CREATE)
     ) {
         items.push({
             label: 'Pesanan Pembelian (PO)',
@@ -237,7 +237,7 @@ const createActionItems = computed(() => {
         })
     }
 
-    if (can(enums.PermissionEnum?.PURCHASE_CREATE_DIRECT)) {
+    if (can(enums.value.PermissionEnum?.PURCHASE_CREATE_DIRECT)) {
         items.push({
             label: 'Beli Langsung (Direct Purchase)',
             buttonLabel: 'Beli Langsung',

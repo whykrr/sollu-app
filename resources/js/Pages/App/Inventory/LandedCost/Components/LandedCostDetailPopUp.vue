@@ -188,13 +188,20 @@
 
         <Teleport v-if="isMounted" to="#popUpFooter">
             <button
-                v-if="document.status === $enums.LandedCostStatus.Draft && canDelete"
+                v-if="
+                    (document.status === $enums.LandedCostStatus.Draft ||
+                        document.status === $enums.LandedCostStatus.Rejected) &&
+                    canDeleteDoc
+                "
                 type="button"
                 class="btn btn-flat text-danger mr-auto cursor-pointer"
                 :disabled="isProcessing"
                 @click="remove"
             >
-                <FontAwesomeIcon :icon="faTrash" /> Hapus Draf
+                <FontAwesomeIcon :icon="faTrash" />
+                {{
+                    document.status === $enums.LandedCostStatus.Rejected ? 'Hapus' : 'Hapus Draf'
+                }}
             </button>
             <button
                 v-else-if="document.status === $enums.LandedCostStatus.Approved && canDelete"
@@ -220,13 +227,19 @@
             </button>
 
             <button
-                v-if="document.status === $enums.LandedCostStatus.Draft && canUpdate"
+                v-if="
+                    (document.status === $enums.LandedCostStatus.Draft ||
+                        document.status === $enums.LandedCostStatus.Rejected) &&
+                    canEditDoc
+                "
                 type="button"
                 class="btn btn-main cursor-pointer inline-flex items-center gap-1.5"
                 @click="$emit('edit', document)"
             >
                 <FontAwesomeIcon :icon="faPencil" />
-                <span>Edit Draf</span>
+                <span>{{
+                    document.status === $enums.LandedCostStatus.Rejected ? 'Revisi' : 'Edit Draf'
+                }}</span>
             </button>
 
             <button
@@ -294,6 +307,16 @@ const permEnum = computed(() => enums.value?.PermissionEnum || {})
 const canUpdate = computed(() => can(permEnum.value.PURCHASE_LANDED_COST_UPDATE))
 const canValidate = computed(() => can(permEnum.value.PURCHASE_LANDED_COST_VALIDATE))
 const canDelete = computed(() => can(permEnum.value.PURCHASE_LANDED_COST_DELETE))
+const canEditDoc = computed(() => {
+    if (!props.document) return false
+    if (typeof props.document.can_edit === 'boolean') return props.document.can_edit
+    return props.document.status === statusEnum.value.Draft && canUpdate.value
+})
+const canDeleteDoc = computed(() => {
+    if (!props.document) return false
+    if (typeof props.document.can_delete === 'boolean') return props.document.can_delete
+    return props.document.status === statusEnum.value.Draft && canDelete.value
+})
 
 const linkedReceiptLabels = computed(() =>
     (props.document?.receipts || [])
@@ -418,11 +441,16 @@ const voidDoc = () => {
 }
 
 const remove = () => {
+    const isRejected = props.document?.status === statusEnum.value.Rejected
     modalStore.confirm({
-        title: 'Hapus Draf Biaya Tambahan',
-        message: `Hapus draf ${props.document.landed_cost_number}?`,
+        title: isRejected
+            ? 'Hapus Biaya Tambahan yang Ditolak'
+            : 'Hapus Draf Biaya Tambahan',
+        message: isRejected
+            ? `Hapus dokumen ${props.document.landed_cost_number} yang ditolak secara permanen?`
+            : `Hapus draf ${props.document.landed_cost_number}?`,
         type: 'danger',
-        confirmText: 'Ya, Hapus Draf',
+        confirmText: isRejected ? 'Ya, Hapus' : 'Ya, Hapus Draf',
         onConfirm: () => {
             isProcessing.value = true
             router.delete(route('inventory.landed-costs.destroy', props.document.id), {

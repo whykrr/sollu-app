@@ -121,13 +121,22 @@
 
         <Teleport v-if="isMounted" to="#popUpFooter">
             <button
-                v-if="document.status === $enums.StockConsumptionStatus.Draft && canDelete"
+                v-if="
+                    (document.status === $enums.StockConsumptionStatus.Draft ||
+                        document.status === $enums.StockConsumptionStatus.Rejected) &&
+                    canDeleteDoc
+                "
                 type="button"
                 class="btn btn-flat text-danger mr-auto cursor-pointer"
                 :disabled="isProcessing"
                 @click="remove"
             >
-                <FontAwesomeIcon :icon="faTrash" /> Hapus Draf
+                <FontAwesomeIcon :icon="faTrash" />
+                {{
+                    document.status === $enums.StockConsumptionStatus.Rejected
+                        ? 'Hapus'
+                        : 'Hapus Draf'
+                }}
             </button>
             <button
                 v-else-if="document.status === $enums.StockConsumptionStatus.Approved && canDelete"
@@ -153,13 +162,21 @@
             </button>
 
             <button
-                v-if="document.status === $enums.StockConsumptionStatus.Draft && canUpdate"
+                v-if="
+                    (document.status === $enums.StockConsumptionStatus.Draft ||
+                        document.status === $enums.StockConsumptionStatus.Rejected) &&
+                    canEditDoc
+                "
                 type="button"
                 class="btn btn-main cursor-pointer inline-flex items-center gap-1.5"
                 @click="$emit('edit', document)"
             >
                 <FontAwesomeIcon :icon="faPencil" />
-                <span>Edit Draf</span>
+                <span>{{
+                    document.status === $enums.StockConsumptionStatus.Rejected
+                        ? 'Revisi'
+                        : 'Edit Draf'
+                }}</span>
             </button>
 
             <button
@@ -230,6 +247,16 @@ const permEnum = computed(() => enums.value?.PermissionEnum || {})
 const canUpdate = computed(() => can(permEnum.value.INVENTORY_CONSUMPTION_UPDATE))
 const canValidate = computed(() => can(permEnum.value.INVENTORY_CONSUMPTION_VALIDATE))
 const canDelete = computed(() => can(permEnum.value.INVENTORY_CONSUMPTION_DELETE))
+const canEditDoc = computed(() => {
+    if (!props.document) return false
+    if (typeof props.document.can_edit === 'boolean') return props.document.can_edit
+    return props.document.status === statusEnum.value.Draft && canUpdate.value
+})
+const canDeleteDoc = computed(() => {
+    if (!props.document) return false
+    if (typeof props.document.can_delete === 'boolean') return props.document.can_delete
+    return props.document.status === statusEnum.value.Draft && canDelete.value
+})
 
 const showStepper = computed(() => {
     const s = props.document?.status
@@ -348,11 +375,16 @@ const voidDoc = () => {
 }
 
 const remove = () => {
+    const isRejected = props.document?.status === statusEnum.value.Rejected
     modalStore.confirm({
-        title: 'Hapus Draf Pemakaian Internal',
-        message: `Hapus draf ${props.document.consumption_number}?`,
+        title: isRejected
+            ? 'Hapus Pemakaian Internal yang Ditolak'
+            : 'Hapus Draf Pemakaian Internal',
+        message: isRejected
+            ? `Hapus dokumen ${props.document.consumption_number} yang ditolak secara permanen?`
+            : `Hapus draf ${props.document.consumption_number}?`,
         type: 'danger',
-        confirmText: 'Ya, Hapus Draf',
+        confirmText: isRejected ? 'Ya, Hapus' : 'Ya, Hapus Draf',
         onConfirm: () => {
             isProcessing.value = true
             router.delete(route('inventory.consumptions.destroy', props.document.id), {

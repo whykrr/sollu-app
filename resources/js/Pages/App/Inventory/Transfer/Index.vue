@@ -138,20 +138,27 @@
             </template>
             <template #actions="{ row }">
                 <div class="flex items-center gap-1.5 whitespace-nowrap" @click.stop>
-                    <!-- Edit Draf -->
+                    <!-- Edit Draf / Revisi Ditolak -->
                     <button
                         v-if="
-                            row.status === $enums.StockTransferStatus.Draft &&
-                            can($enums.PermissionEnum.INVENTORY_TRANSFER_UPDATE) &&
-                            hasOutletAccess(row.from_outlet_id)
+                            (row.status === $enums.StockTransferStatus.Draft &&
+                                can($enums.PermissionEnum.INVENTORY_TRANSFER_UPDATE) &&
+                                hasOutletAccess(row.from_outlet_id)) ||
+                            (row.status === $enums.StockTransferStatus.Rejected && row.can_edit)
                         "
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
-                        title="Edit atau Terapkan Draf Mutasi"
+                        :title="
+                            row.status === $enums.StockTransferStatus.Rejected
+                                ? 'Revisi & Ajukan Ulang Mutasi'
+                                : 'Edit atau Terapkan Draf Mutasi'
+                        "
                         @click="openEditFromRow(row)"
                     >
                         <FontAwesomeIcon :icon="faPencil" />
-                        <span>Edit</span>
+                        <span>{{
+                            row.status === $enums.StockTransferStatus.Rejected ? 'Revisi' : 'Edit'
+                        }}</span>
                     </button>
 
                     <!-- Terima Barang Mutasi -->
@@ -333,8 +340,11 @@ const headers = computed(() => {
 })
 
 const openForm = (transferData = null) => {
+    const isRejected = transferData?.status === 'rejected'
     popUpStore.open({
-        title: transferData ? `Edit Mutasi (${transferData.transfer_number})` : 'Buat Mutasi Stok',
+        title: transferData
+            ? `${isRejected ? 'Revisi' : 'Edit'} Mutasi (${transferData.transfer_number})`
+            : 'Buat Mutasi Stok',
         size: 'xl',
         component: TransferForm,
         props: {
@@ -377,8 +387,13 @@ useModuleDraftResume({
 
 const openEditFromRow = row => {
     if (!row?.id) return
+    const isRejected = row.status === 'rejected'
     popUpStore.open({
-        title: row.transfer_number ? `Edit Mutasi (${row.transfer_number})` : 'Edit Mutasi Stok',
+        title: row.transfer_number
+            ? `${isRejected ? 'Revisi' : 'Edit'} Mutasi (${row.transfer_number})`
+            : isRejected
+              ? 'Revisi Mutasi Stok'
+              : 'Edit Mutasi Stok',
         size: 'xl',
         component: TransferForm,
         requestKey: `transfer:edit:${row.id}`,

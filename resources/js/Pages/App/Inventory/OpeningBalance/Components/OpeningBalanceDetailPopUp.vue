@@ -151,13 +151,23 @@
 
         <Teleport v-if="isMounted" to="#popUpFooter">
             <button
-                v-if="document && document.status === $enums.OpeningBalanceStatus.Draft && canDelete"
+                v-if="
+                    document &&
+                    (document.status === $enums.OpeningBalanceStatus.Draft ||
+                        document.status === $enums.OpeningBalanceStatus.Rejected) &&
+                    canDeleteDoc
+                "
                 type="button"
                 class="btn btn-flat text-danger mr-auto cursor-pointer"
                 :disabled="isProcessing"
                 @click="confirmDelete"
             >
-                <FontAwesomeIcon :icon="faTrash" /> Hapus Draf
+                <FontAwesomeIcon :icon="faTrash" />
+                {{
+                    document.status === $enums.OpeningBalanceStatus.Rejected
+                        ? 'Hapus'
+                        : 'Hapus Draf'
+                }}
             </button>
             <button
                 v-else-if="document && document.status === $enums.OpeningBalanceStatus.Approved && canDelete"
@@ -184,12 +194,22 @@
             </button>
 
             <button
-                v-if="document && document.status === $enums.OpeningBalanceStatus.Draft && canUpdate"
+                v-if="
+                    document &&
+                    (document.status === $enums.OpeningBalanceStatus.Draft ||
+                        document.status === $enums.OpeningBalanceStatus.Rejected) &&
+                    canEditDoc
+                "
                 type="button"
                 class="btn btn-main cursor-pointer"
                 @click="emit('edit', document)"
             >
-                <FontAwesomeIcon :icon="faPencil" /> Edit Draf
+                <FontAwesomeIcon :icon="faPencil" />
+                {{
+                    document.status === $enums.OpeningBalanceStatus.Rejected
+                        ? 'Revisi'
+                        : 'Edit Draf'
+                }}
             </button>
 
             <template v-if="document && document.status === $enums.OpeningBalanceStatus.PendingApproval && canValidate">
@@ -240,6 +260,16 @@ onMounted(() => {
 const canUpdate = computed(() => can(enums.value?.PermissionEnum?.INVENTORY_OPENING_BALANCE_UPDATE || 'inventory.opening_balance.update'))
 const canValidate = computed(() => can(enums.value?.PermissionEnum?.INVENTORY_OPENING_BALANCE_VALIDATE || 'inventory.opening_balance.validate'))
 const canDelete = computed(() => can(enums.value?.PermissionEnum?.INVENTORY_OPENING_BALANCE_DELETE || 'inventory.opening_balance.delete'))
+const canEditDoc = computed(() => {
+    if (!props.document) return false
+    if (typeof props.document.can_edit === 'boolean') return props.document.can_edit
+    return props.document.status === 'draft' && canUpdate.value
+})
+const canDeleteDoc = computed(() => {
+    if (!props.document) return false
+    if (typeof props.document.can_delete === 'boolean') return props.document.can_delete
+    return props.document.status === 'draft' && canDelete.value
+})
 
 const showStepper = computed(() => {
     if (!props.document) return false
@@ -267,11 +297,14 @@ const exportPdf = () => {
 }
 
 const confirmDelete = () => {
+    const isRejected = props.document?.status === 'rejected'
     modalStore.confirm({
-        title: 'Hapus Draf Dokumen',
-        message: 'Draf dokumen saldo awal ini akan dihapus permanen. Lanjutkan?',
+        title: isRejected ? 'Hapus Saldo Awal yang Ditolak' : 'Hapus Draf Dokumen',
+        message: isRejected
+            ? 'Dokumen saldo awal yang ditolak ini akan dihapus permanen. Lanjutkan?'
+            : 'Draf dokumen saldo awal ini akan dihapus permanen. Lanjutkan?',
         type: 'danger',
-        confirmText: 'Ya, Hapus Draf',
+        confirmText: isRejected ? 'Ya, Hapus' : 'Ya, Hapus Draf',
         onConfirm: () => {
             isProcessing.value = true
             router.delete(route('inventory.opening-balances.destroy', props.document.id), {

@@ -9,36 +9,43 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Inventory\StockOpname\StoreStockOpnameRequest;
 use App\Http\Requests\App\Inventory\StockOpname\UpdateStockOpnameRequest;
 use App\Models\Inventory\StockOpname;
+use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockOpnameService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class StockOpnameController extends Controller
 {
     /**
      * Display a listing of the resource.
      */
-    public function index(Request $request)
+    public function index(Request $request, InventorySodService $sodService)
     {
         $this->authorize(PermissionEnum::INVENTORY_OPNAME_VIEW->value);
 
+        $user = $request->user();
         $sort = $request->query('sort', 'created_at');
         $direction = $request->query('direction', 'desc');
 
         $filterKeys = ['search', 'status', 'outlet_id', 'date_from', 'date_to'];
         $filters = $request->only($filterKeys);
-        $filters['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId($request->user(), $filters['outlet_id'] ?? null);
+        $filters['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId($user, $filters['outlet_id'] ?? null);
 
         $opnames = StockOpname::query()
             ->currentBusiness()
-            ->with(['outlet'])
+            ->with(['outlet', 'rejector:id,name'])
             ->withCount('items')
             ->filters($filters)
             ->sortable($sort, $direction)
             ->paginate($request->query('per_page', 20))
             ->withQueryString();
+
+        $opnames->getCollection()->each(function (StockOpname $opname) use ($user, $sodService) {
+            $this->appendActionCapabilities($opname, $user, $sodService);
+        });
 
         // Determine if we show Create Opname Form immediately
         $showForm = $request->query('action') === 'create';
@@ -57,15 +64,17 @@ class StockOpnameController extends Controller
     /**
      * Fetch a specific stock opname detail via Axios.
      */
-    public function show($id)
+    public function show($id, InventorySodService $sodService)
     {
         $this->authorize(PermissionEnum::INVENTORY_OPNAME_VIEW->value);
 
+        $user = Auth::user();
         $opname = StockOpname::query()
             ->currentBusiness()
-            ->with(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom:id,name,code'])
+            ->with(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'rejector:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom:id,name,code'])
             ->findOrFail($id);
 
+        $this->appendActionCapabilities($opname, $user, $sodService);
         $payload = $opname->toArray();
 
         // Enforce Blind Count server-side while counting is still in progress
@@ -109,21 +118,91 @@ class StockOpnameController extends Controller
         return redirect()->back()->with('success', $message);
     }
 
-    public function destroy(string $id)
+    public function reopen(string $id, StockOpnameService $service, InventorySodService $sodService)
     {
-        $this->authorize(PermissionEnum::INVENTORY_OPNAME_DELETE->value);
+        $user = Auth::user();
         $opname = StockOpname::query()->currentBusiness()->findOrFail($id);
 
-        try {
-            if ($opname->status !== StockOpnameStatus::InProgress) {
-                return redirect()->back()->with('failed', 'Hanya sesi opname yang sedang berjalan yang dapat dibatalkan.');
-            }
-            $opname->delete();
+        $sodService->assertCanEditRejectedDocument(
+            $user,
+            $opname->created_by,
+            PermissionEnum::INVENTORY_OPNAME_CREATE,
+            PermissionEnum::INVENTORY_OPNAME_UPDATE,
+            $user->business,
+        );
 
-            return redirect()->back()->with('success', 'Sesi stock opname berhasil dibatalkan.');
-        } catch (\Exception $e) {
+        try {
+            $service->reopenRejectedOpname($opname, $user);
+
+            return redirect()->back()->with('success', 'Dokumen stock opname dibuka kembali untuk revisi dan penghitungan ulang.');
+        } catch (HttpExceptionInterface $e) {
+            throw $e;
+        } catch (\Throwable $e) {
             return redirect()->back()->with('failed', $e->getMessage());
         }
+    }
+
+    public function destroy(string $id, StockOpnameService $service, InventorySodService $sodService)
+    {
+        $user = Auth::user();
+        $opname = StockOpname::query()->currentBusiness()->findOrFail($id);
+
+        $isRejected = $opname->status === StockOpnameStatus::Rejected;
+        if ($isRejected) {
+            $sodService->assertCanDeleteRejectedDocument(
+                $user,
+                $opname->created_by,
+                PermissionEnum::INVENTORY_OPNAME_CREATE,
+                PermissionEnum::INVENTORY_OPNAME_DELETE,
+                $user->business,
+            );
+        } else {
+            $this->authorize(PermissionEnum::INVENTORY_OPNAME_DELETE->value);
+        }
+
+        try {
+            $service->deleteOpname($opname, $user);
+
+            $message = $isRejected
+                ? 'Dokumen stock opname yang ditolak berhasil dihapus.'
+                : 'Sesi stock opname berhasil dibatalkan.';
+
+            return redirect()->back()->with('success', $message);
+        } catch (HttpExceptionInterface $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            return redirect()->back()->with('failed', $e->getMessage());
+        }
+    }
+
+    private function appendActionCapabilities(StockOpname $opname, $user, InventorySodService $sodService): void
+    {
+        $canEdit = match ($opname->status) {
+            StockOpnameStatus::InProgress => (bool) ($user->is_root_user || $user->can(PermissionEnum::INVENTORY_OPNAME_UPDATE->value)),
+            StockOpnameStatus::Rejected => $sodService->canEditRejectedDocument(
+                $user,
+                $opname->created_by,
+                PermissionEnum::INVENTORY_OPNAME_CREATE,
+                PermissionEnum::INVENTORY_OPNAME_UPDATE,
+                $user->business,
+            ),
+            default => false,
+        };
+
+        $canDelete = match ($opname->status) {
+            StockOpnameStatus::InProgress => (bool) ($user->is_root_user || $user->can(PermissionEnum::INVENTORY_OPNAME_DELETE->value)),
+            StockOpnameStatus::Rejected => $sodService->canDeleteRejectedDocument(
+                $user,
+                $opname->created_by,
+                PermissionEnum::INVENTORY_OPNAME_CREATE,
+                PermissionEnum::INVENTORY_OPNAME_DELETE,
+                $user->business,
+            ),
+            default => false,
+        };
+
+        $opname->setAttribute('can_edit', $canEdit);
+        $opname->setAttribute('can_delete', $canDelete);
     }
 
     public function approve(UpdateStockOpnameRequest $request, string $id, StockOpnameService $service)

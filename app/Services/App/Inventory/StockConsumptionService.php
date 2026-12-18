@@ -9,6 +9,7 @@ use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\AuditModuleEnum;
 use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
+use App\Enums\PermissionEnum;
 use App\Enums\StockConsumptionCategory;
 use App\Enums\StockConsumptionStatus;
 use App\Helpers\SelectedOutlet;
@@ -101,17 +102,29 @@ class StockConsumptionService
     {
         $this->assertOutletAccess($actor, (string) $consumption->outlet_id);
 
-        if ($consumption->status !== StockConsumptionStatus::Draft) {
-            throw new \DomainException('Hanya dokumen pemakaian internal berstatus Draf yang dapat diubah.');
+        $isRejected = $consumption->status === StockConsumptionStatus::Rejected;
+        if (! in_array($consumption->status, [StockConsumptionStatus::Draft, StockConsumptionStatus::Rejected], true)) {
+            throw new \DomainException('Hanya dokumen pemakaian internal berstatus Draf atau Ditolak yang dapat diubah.');
         }
 
-        return DB::transaction(function () use ($consumption, $data, $actor): StockConsumption {
+        if ($isRejected) {
+            $businessForAuth = Business::findCached((string) $actor->business_id) ?? $actor->business;
+            $this->sodService->assertCanEditRejectedDocument(
+                $actor,
+                $consumption->created_by,
+                PermissionEnum::INVENTORY_CONSUMPTION_CREATE,
+                PermissionEnum::INVENTORY_CONSUMPTION_UPDATE,
+                $businessForAuth,
+            );
+        }
+
+        return DB::transaction(function () use ($consumption, $data, $actor, $isRejected): StockConsumption {
             $locked = StockConsumption::query()->where('id', $consumption->id)->lockForUpdate()->firstOrFail();
             $business = Business::findCached((string) $actor->business_id) ?? $actor->business;
             $outlet = Outlet::query()->where('business_id', $actor->business_id)->findOrFail($data['outlet_id'] ?? $locked->outlet_id);
             $this->assertOutletAccess($actor, (string) $outlet->id);
 
-            $saveAsDraft = filter_var($data['is_draft'] ?? true, FILTER_VALIDATE_BOOLEAN);
+            $saveAsDraft = $isRejected ? false : filter_var($data['is_draft'] ?? true, FILTER_VALIDATE_BOOLEAN);
             $requiresSupervision = ! $saveAsDraft
                 && ! $this->sodService->canBypass($business, $actor)
                 && $this->sodService->isSupervisionEnabledFor($business, 'stock_consumption');
@@ -133,6 +146,9 @@ class StockConsumptionService
                 'notes' => $data['notes'] ?? null,
                 'approved_by' => $status === StockConsumptionStatus::Approved ? $actor->id : null,
                 'approved_at' => $status === StockConsumptionStatus::Approved ? now() : null,
+                'rejected_by' => null,
+                'rejected_at' => null,
+                'rejection_reason' => null,
             ]);
 
             $this->syncItems($locked, $data['items'], (string) $actor->business_id);
@@ -141,9 +157,16 @@ class StockConsumptionService
                 $this->applyStockMutations($locked, $outlet, $actor);
             }
 
+            $action = match (true) {
+                $isRejected && $status === StockConsumptionStatus::Approved => 'stock_consumption.revised_and_approved',
+                $isRejected => 'stock_consumption.revised_and_submitted',
+                $status === StockConsumptionStatus::Approved => 'stock_consumption.updated_and_approved',
+                default => 'stock_consumption.updated',
+            };
+
             $this->auditLogger->log(
                 module: AuditModuleEnum::INVENTORY->value,
-                action: $status === StockConsumptionStatus::Approved ? 'stock_consumption.updated_and_approved' : 'stock_consumption.updated',
+                action: $action,
                 description: "Memperbarui dokumen pemakaian internal {$locked->consumption_number}.",
                 subject: $locked,
                 causer: $actor,
@@ -161,6 +184,17 @@ class StockConsumptionService
 
         if (! in_array($consumption->status, [StockConsumptionStatus::Draft, StockConsumptionStatus::Rejected], true)) {
             throw new \DomainException('Hanya dokumen pemakaian internal berstatus Draf atau Ditolak yang dapat dihapus.');
+        }
+
+        if ($consumption->status === StockConsumptionStatus::Rejected) {
+            $businessForAuth = Business::findCached((string) $actor->business_id) ?? $actor->business;
+            $this->sodService->assertCanDeleteRejectedDocument(
+                $actor,
+                $consumption->created_by,
+                PermissionEnum::INVENTORY_CONSUMPTION_CREATE,
+                PermissionEnum::INVENTORY_CONSUMPTION_DELETE,
+                $businessForAuth,
+            );
         }
 
         DB::transaction(function () use ($consumption, $actor): void {

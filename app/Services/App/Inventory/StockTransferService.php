@@ -128,13 +128,24 @@ class StockTransferService
     public function updateTransfer(StockTransfer $transfer, array $data, ?User $user = null): StockTransfer
     {
         return DB::transaction(function () use ($transfer, $data, $user) {
-            if (! in_array($transfer->status, [StockTransferStatus::Draft, StockTransferStatus::Pending], true)) {
-                abort(403, 'Hanya mutasi stok berstatus Draf atau Pengajuan yang dapat diubah.');
+            $isRejected = $transfer->status === StockTransferStatus::Rejected;
+            if (! in_array($transfer->status, [StockTransferStatus::Draft, StockTransferStatus::Pending, StockTransferStatus::Rejected], true)) {
+                abort(403, 'Hanya mutasi stok berstatus Draf, Pengajuan, atau Ditolak yang dapat diubah.');
             }
 
             $business = $transfer->relationLoaded('business') && $transfer->business
                 ? $transfer->business
                 : ($user ? $this->resolveBusiness($user) : Business::find($transfer->business_id));
+
+            if ($isRejected && $user !== null) {
+                $this->inventorySodService->assertCanEditRejectedDocument(
+                    $user,
+                    $transfer->requested_by,
+                    PermissionEnum::INVENTORY_TRANSFER_CREATE,
+                    PermissionEnum::INVENTORY_TRANSFER_UPDATE,
+                    $business,
+                );
+            }
 
             $fromOutletId = (string) ($data['from_outlet_id'] ?? $transfer->from_outlet_id);
             $toOutletId = (string) ($data['to_outlet_id'] ?? $transfer->to_outlet_id);
@@ -155,8 +166,10 @@ class StockTransferService
                 toOutletId: $toOutletId,
             );
 
-            $submitAction = (string) ($data['submit_action'] ?? ($transfer->status === StockTransferStatus::Draft ? 'draft' : 'submit'));
-            $saveAsDraft = $submitAction === 'draft' || (isset($data['is_draft']) && (bool) $data['is_draft']);
+            $submitAction = $isRejected
+                ? 'submit'
+                : (string) ($data['submit_action'] ?? ($transfer->status === StockTransferStatus::Draft ? 'draft' : 'submit'));
+            $saveAsDraft = ! $isRejected && ($submitAction === 'draft' || (isset($data['is_draft']) && (bool) $data['is_draft']));
 
             $configuredMode = $business?->getStockTransferMode() ?? StockTransferMode::DIRECT;
             $hasToAccess = $user === null || $this->userHasOutletAccess($user, $business, $toOutlet->id);
@@ -194,6 +207,9 @@ class StockTransferService
                 'requires_approval' => $requiresSupervision || $nextStatus === StockTransferStatus::Pending,
                 'notes' => array_key_exists('notes', $data) ? (filled($data['notes']) ? $data['notes'] : null) : $transfer->notes,
                 'approved_by' => in_array($nextStatus, [StockTransferStatus::Completed, StockTransferStatus::InTransit], true) ? $user?->id : null,
+                'rejected_by' => null,
+                'rejected_at' => null,
+                'rejection_reason' => null,
                 'shipped_by' => $nextStatus === StockTransferStatus::InTransit ? $user?->id : null,
                 'shipped_at' => $nextStatus === StockTransferStatus::InTransit ? $timestamp : null,
                 'received_by' => $nextStatus === StockTransferStatus::Completed ? $user?->id : null,
@@ -216,16 +232,21 @@ class StockTransferService
 
             if ($nextStatus === StockTransferStatus::Completed && $user !== null) {
                 $this->executeDirectTransfer($transfer, $business, $fromOutlet, $toOutlet, $itemsInput, $user);
-                $this->logAudit($transfer, 'stock_transfer.updated_and_completed', 'Mutasi stok diperbarui dan diselesaikan seketika', $user);
+                $this->logAudit($transfer, $isRejected ? 'stock_transfer.revised_and_completed' : 'stock_transfer.updated_and_completed', 'Mutasi stok diperbarui dan diselesaikan seketika', $user);
             } elseif ($nextStatus === StockTransferStatus::InTransit && $user !== null) {
                 $this->executeTwoStepShipment($transfer, $business, $fromOutlet, $toOutlet, $itemsInput, $user);
-                $this->logAudit($transfer, 'stock_transfer.updated_and_shipped', 'Mutasi stok diperbarui dan dikirim (dalam perjalanan)', $user);
+                $this->logAudit($transfer, $isRejected ? 'stock_transfer.revised_and_shipped' : 'stock_transfer.updated_and_shipped', 'Mutasi stok diperbarui dan dikirim (dalam perjalanan)', $user);
             } else {
                 if (isset($data['items'])) {
                     $this->insertTransferItems($transfer, $itemsInput);
                 }
                 if ($user !== null) {
-                    $this->logAudit($transfer, 'stock_transfer.updated', 'Mutasi stok diperbarui', $user);
+                    $this->logAudit(
+                        $transfer,
+                        $isRejected ? 'stock_transfer.revised_and_submitted' : 'stock_transfer.updated',
+                        $isRejected ? 'Mutasi stok yang ditolak direvisi dan diajukan ulang' : 'Mutasi stok diperbarui',
+                        $user
+                    );
                 }
             }
 
@@ -236,24 +257,43 @@ class StockTransferService
     public function deleteDraft(StockTransfer $transfer, User $user): void
     {
         DB::transaction(function () use ($transfer, $user) {
-            if ($transfer->status !== StockTransferStatus::Draft) {
-                abort(403, 'Hanya mutasi stok berstatus Draf yang dapat dihapus.');
+            $isRejected = $transfer->status === StockTransferStatus::Rejected;
+            if (! in_array($transfer->status, [StockTransferStatus::Draft, StockTransferStatus::Rejected], true)) {
+                abort(403, 'Hanya mutasi stok berstatus Draf atau Ditolak yang dapat dihapus.');
             }
 
             $business = $transfer->relationLoaded('business') && $transfer->business
                 ? $transfer->business
                 : $this->resolveBusiness($user);
 
+            if ($isRejected) {
+                $this->inventorySodService->assertCanDeleteRejectedDocument(
+                    $user,
+                    $transfer->requested_by,
+                    PermissionEnum::INVENTORY_TRANSFER_CREATE,
+                    PermissionEnum::INVENTORY_TRANSFER_DELETE,
+                    $business,
+                );
+            }
+
             $this->assertUserHasOutletAccess(
                 $user,
                 $business,
-                'Anda tidak memiliki akses ke outlet asal untuk menghapus draf mutasi stok ini.',
+                $isRejected
+                    ? 'Anda tidak memiliki akses ke outlet asal untuk menghapus dokumen mutasi stok yang ditolak ini.'
+                    : 'Anda tidak memiliki akses ke outlet asal untuk menghapus draf mutasi stok ini.',
                 (string) $transfer->from_outlet_id
             );
 
-            $this->logAudit($transfer, 'stock_transfer.deleted', 'Draf mutasi stok dihapus', $user, [
-                'transfer_number' => $transfer->transfer_number,
-            ]);
+            $this->logAudit(
+                $transfer,
+                'stock_transfer.deleted',
+                $isRejected ? 'Dokumen mutasi stok yang ditolak dihapus' : 'Draf mutasi stok dihapus',
+                $user,
+                [
+                    'transfer_number' => $transfer->transfer_number,
+                ]
+            );
 
             $transfer->items()->delete();
             $transfer->delete();
@@ -818,13 +858,29 @@ class StockTransferService
 
         $canView = $user->can(PermissionEnum::INVENTORY_TRANSFER_VIEW->value) && ($hasFromAccess || $hasToAccess);
 
-        $canEdit = in_array($status, [StockTransferStatus::Draft, StockTransferStatus::Pending], true)
-            && $user->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value)
-            && $hasFromAccess;
+        $canEdit = match ($status) {
+            StockTransferStatus::Draft, StockTransferStatus::Pending => $user->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value) && $hasFromAccess,
+            StockTransferStatus::Rejected => $hasFromAccess && $this->inventorySodService->canEditRejectedDocument(
+                $user,
+                $transfer->requested_by,
+                PermissionEnum::INVENTORY_TRANSFER_CREATE,
+                PermissionEnum::INVENTORY_TRANSFER_UPDATE,
+                $business,
+            ),
+            default => false,
+        };
 
-        $canDelete = $status === StockTransferStatus::Draft
-            && $user->can(PermissionEnum::INVENTORY_TRANSFER_DELETE->value)
-            && $hasFromAccess;
+        $canDelete = match ($status) {
+            StockTransferStatus::Draft => $user->can(PermissionEnum::INVENTORY_TRANSFER_DELETE->value) && $hasFromAccess,
+            StockTransferStatus::Rejected => $hasFromAccess && $this->inventorySodService->canDeleteRejectedDocument(
+                $user,
+                $transfer->requested_by,
+                PermissionEnum::INVENTORY_TRANSFER_CREATE,
+                PermissionEnum::INVENTORY_TRANSFER_DELETE,
+                $business,
+            ),
+            default => false,
+        };
 
         $sodSupervision = $business !== null && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer_approval');
         $canBypassSod = $business !== null && $this->inventorySodService->canBypass($business, $user);

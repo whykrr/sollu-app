@@ -23,9 +23,9 @@
                     void_reason: opname.void_reason,
                 }"
                 :reject-info="{
-                    rejected_at: opname.approved_at,
-                    rejected_by: opname.approver,
-                    notes: opname.notes,
+                    rejected_at: opname.rejected_at || opname.approved_at,
+                    rejected_by: opname.rejector || opname.approver,
+                    notes: opname.rejection_reason || opname.notes,
                 }"
             />
 
@@ -195,6 +195,21 @@
             <button
                 v-else-if="
                     opname &&
+                    opname.status === $enums.StockOpnameStatus.Rejected &&
+                    canDeleteDoc
+                "
+                type="button"
+                class="btn btn-flat text-danger mr-auto cursor-pointer"
+                title="Hapus dokumen stock opname yang ditolak ini"
+                aria-label="Hapus"
+                :disabled="isProcessing"
+                @click="confirmDeleteRejected"
+            >
+                <FontAwesomeIcon :icon="faTrash" /> Hapus
+            </button>
+            <button
+                v-else-if="
+                    opname &&
                     opname.status === $enums.StockOpnameStatus.Approved &&
                     canDelete
                 "
@@ -220,9 +235,26 @@
                 Tutup
             </button>
 
-            <!-- Right action: Setujui when PendingApproval -->
+            <!-- Right action: Revisi & Hitung Ulang when Rejected -->
             <button
                 v-if="
+                    opname &&
+                    opname.status === $enums.StockOpnameStatus.Rejected &&
+                    canEditDoc
+                "
+                type="button"
+                class="btn btn-main cursor-pointer"
+                title="Buka kembali opname untuk revisi & hitung ulang"
+                aria-label="Revisi & Hitung Ulang"
+                :disabled="isProcessing"
+                @click="reopenForRevision"
+            >
+                <FontAwesomeIcon :icon="faRotateLeft" /> Revisi &amp; Hitung Ulang
+            </button>
+
+            <!-- Right action: Setujui when PendingApproval -->
+            <button
+                v-else-if="
                     opname &&
                     opname.status === $enums.StockOpnameStatus.PendingApproval &&
                     canApprove
@@ -244,7 +276,14 @@
 import { ref, computed, onMounted } from 'vue'
 import { router, usePage } from '@inertiajs/vue3'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faBan, faCheck, faTimes, faFilePdf } from '@fortawesome/free-solid-svg-icons'
+import {
+    faBan,
+    faCheck,
+    faTimes,
+    faFilePdf,
+    faTrash,
+    faRotateLeft,
+} from '@fortawesome/free-solid-svg-icons'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import ReasonPromptModal from '@/Components/Modals/ReasonPromptModal.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
@@ -261,10 +300,10 @@ const props = defineProps({
 })
 
 const page = usePage()
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'reopened'])
 const popUpStore = usePopUpStore()
 const modalStore = useModalStore()
-const { getLabel, getColor } = useEnum()
+const { enums, getLabel, getColor } = useEnum()
 
 const isMounted = ref(false)
 const isProcessing = ref(false)
@@ -286,6 +325,22 @@ const canApprove = computed(
     () => can('inventory.opname.validate') || can('inventory.opname.approve')
 )
 const canDelete = computed(() => can('inventory.opname.delete'))
+const canEditDoc = computed(() => {
+    if (!props.opname) return false
+    if (typeof props.opname.can_edit === 'boolean') return props.opname.can_edit
+    return (
+        props.opname.status === (enums.value?.StockOpnameStatus?.InProgress || 'in_progress') &&
+        can('inventory.opname.update')
+    )
+})
+const canDeleteDoc = computed(() => {
+    if (!props.opname) return false
+    if (typeof props.opname.can_delete === 'boolean') return props.opname.can_delete
+    return (
+        props.opname.status === (enums.value?.StockOpnameStatus?.InProgress || 'in_progress') &&
+        canDelete.value
+    )
+})
 
 const summary = computed(() => {
     let totalItems = 0
@@ -334,6 +389,58 @@ const formatDifference = diff => {
 
 const exportPdf = id => {
     window.open(route('inventory.opnames.export.pdf', id), '_blank')
+}
+
+const reopenForRevision = () => {
+    if (!props.opname) return
+    modalStore.confirm({
+        title: 'Revisi & Hitung Ulang Opname',
+        message: `Dokumen ${props.opname.opname_number} akan dibuka kembali ke status Sedang Dihitung agar kamu dapat memperbaiki hasil fisik dan mengajukan ulang.`,
+        confirmText: 'Ya, Buka Ulang',
+        onConfirm: () => {
+            isProcessing.value = true
+            router.post(
+                route('inventory.opnames.reopen', props.opname.id),
+                {},
+                {
+                    preserveScroll: true,
+                    onSuccess: page => {
+                        if (!page.props.app?.flash?.failed) {
+                            const id = props.opname.id
+                            const number = props.opname.opname_number
+                            close()
+                            emit('reopened', { id, opname_number: number })
+                        }
+                    },
+                    onFinish: () => {
+                        isProcessing.value = false
+                    },
+                }
+            )
+        },
+    })
+}
+
+const confirmDeleteRejected = () => {
+    if (!props.opname) return
+    modalStore.confirm({
+        title: 'Hapus Stock Opname yang Ditolak',
+        message: `Dokumen stock opname ${props.opname.opname_number} yang ditolak akan dihapus secara permanen. Lanjutkan?`,
+        type: 'danger',
+        confirmText: 'Ya, Hapus',
+        onConfirm: () => {
+            isProcessing.value = true
+            router.delete(route('inventory.opnames.destroy', props.opname.id), {
+                preserveScroll: true,
+                onSuccess: page => {
+                    if (!page.props.app?.flash?.failed) close()
+                },
+                onFinish: () => {
+                    isProcessing.value = false
+                },
+            })
+        },
+    })
 }
 
 const close = () => {

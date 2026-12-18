@@ -5,6 +5,7 @@ namespace App\Services\App\Inventory;
 use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
+use App\Enums\PermissionEnum;
 use App\Enums\StockOpnameStatus;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryMovement;
@@ -292,13 +293,73 @@ class StockOpnameService
             }
 
             $opname->status = StockOpnameStatus::Rejected;
-            $opname->notes = $data['notes'] ?? $opname->notes;
-            $opname->approved_by = $rejecter->id;
+            $opname->rejected_by = $rejecter->id;
+            $opname->rejected_at = now();
+            $opname->rejection_reason = $data['notes'] ?? null;
+            $opname->approved_by = null;
             $opname->save();
 
             $this->activityLog->log($opname, 'rejected', $rejecter, ['notes' => $data['notes'] ?? null]);
 
             return $opname;
+        });
+    }
+
+    /**
+     * Reopen a rejected stock opname back to InProgress so the owner (or authorized user) can recount and resubmit.
+     */
+    public function reopenRejectedOpname(StockOpname $opname, User $actor): StockOpname
+    {
+        return DB::transaction(function () use ($opname, $actor) {
+            if ($opname->status !== StockOpnameStatus::Rejected) {
+                abort(403, 'Hanya stock opname berstatus Ditolak yang dapat dibuka ulang untuk revisi.');
+            }
+
+            $this->inventorySodService->assertCanEditRejectedDocument(
+                $actor,
+                $opname->created_by,
+                PermissionEnum::INVENTORY_OPNAME_CREATE,
+                PermissionEnum::INVENTORY_OPNAME_UPDATE,
+                $opname->business ?? $actor->business,
+            );
+
+            $opname->status = StockOpnameStatus::InProgress;
+            $opname->rejected_by = null;
+            $opname->rejected_at = null;
+            $opname->rejection_reason = null;
+            $opname->approved_by = null;
+            $opname->save();
+
+            $this->activityLog->log($opname, 'reopened_for_revision', $actor);
+
+            return $opname->fresh();
+        });
+    }
+
+    /**
+     * Permanently delete an InProgress or Rejected stock opname.
+     */
+    public function deleteOpname(StockOpname $opname, User $actor): void
+    {
+        DB::transaction(function () use ($opname, $actor) {
+            $isRejected = $opname->status === StockOpnameStatus::Rejected;
+            if (! in_array($opname->status, [StockOpnameStatus::InProgress, StockOpnameStatus::Rejected], true)) {
+                throw new \DomainException('Hanya sesi opname yang sedang berjalan atau ditolak yang dapat dihapus.');
+            }
+
+            if ($isRejected) {
+                $this->inventorySodService->assertCanDeleteRejectedDocument(
+                    $actor,
+                    $opname->created_by,
+                    PermissionEnum::INVENTORY_OPNAME_CREATE,
+                    PermissionEnum::INVENTORY_OPNAME_DELETE,
+                    $opname->business ?? $actor->business,
+                );
+            }
+
+            $this->activityLog->log($opname, 'deleted', $actor);
+            $opname->items()->delete();
+            $opname->delete();
         });
     }
 

@@ -30,12 +30,16 @@ use Illuminate\Support\Carbon;
  * @property string $created_by
  * @property string|null $approved_by
  * @property Carbon|null $approved_at
+ * @property string|null $rejected_by
+ * @property Carbon|null $rejected_at
+ * @property string|null $rejection_reason
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Business $business
  * @property-read Outlet $outlet
  * @property-read User $creator
  * @property-read User|null $approver
+ * @property-read User|null $rejector
  * @property-read Collection|StockAdjustmentItem[] $items
  * @property-read Collection|InventoryMovement[] $inventoryMovements
  *
@@ -59,6 +63,9 @@ class StockAdjustment extends Model
         'created_by',
         'approved_by',
         'approved_at',
+        'rejected_by',
+        'rejected_at',
+        'rejection_reason',
         'voided_at',
         'voided_by',
         'void_reason',
@@ -80,6 +87,7 @@ class StockAdjustment extends Model
             'accounting_impact' => InventoryAccountingImpact::class,
             'requires_approval' => 'boolean',
             'approved_at' => 'datetime',
+            'rejected_at' => 'datetime',
             'voided_at' => 'datetime',
             'reclassified_at' => 'datetime',
         ];
@@ -103,6 +111,11 @@ class StockAdjustment extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function rejector(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'rejected_by');
     }
 
     public function voidedBy(): BelongsTo

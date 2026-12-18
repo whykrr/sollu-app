@@ -11,6 +11,7 @@ use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Enums\LandedCostAllocationMethod;
 use App\Enums\LandedCostStatus;
+use App\Enums\PermissionEnum;
 use App\Helpers\SelectedOutlet;
 use App\Models\Business;
 use App\Models\Inventory\GoodsReceipt;
@@ -221,17 +222,29 @@ class LandedCostService
     {
         $this->assertOutletAccess($actor, (string) $landedCost->outlet_id);
 
-        if ($landedCost->status !== LandedCostStatus::Draft) {
-            throw new \DomainException('Hanya dokumen biaya tambahan berstatus Draf yang dapat diubah.');
+        $isRejected = $landedCost->status === LandedCostStatus::Rejected;
+        if (! in_array($landedCost->status, [LandedCostStatus::Draft, LandedCostStatus::Rejected], true)) {
+            throw new \DomainException('Hanya dokumen biaya tambahan berstatus Draf atau Ditolak yang dapat diubah.');
         }
 
-        return DB::transaction(function () use ($landedCost, $data, $actor): LandedCost {
+        if ($isRejected) {
+            $businessForAuth = Business::findCached((string) $actor->business_id) ?? $actor->business;
+            $this->sodService->assertCanEditRejectedDocument(
+                $actor,
+                $landedCost->created_by,
+                PermissionEnum::PURCHASE_LANDED_COST_CREATE,
+                PermissionEnum::PURCHASE_LANDED_COST_UPDATE,
+                $businessForAuth,
+            );
+        }
+
+        return DB::transaction(function () use ($landedCost, $data, $actor, $isRejected): LandedCost {
             $locked = LandedCost::query()->where('id', $landedCost->id)->lockForUpdate()->firstOrFail();
             $business = Business::findCached((string) $actor->business_id) ?? $actor->business;
             $outlet = Outlet::query()->where('business_id', $actor->business_id)->findOrFail($data['outlet_id'] ?? $locked->outlet_id);
             $this->assertOutletAccess($actor, (string) $outlet->id);
 
-            $saveAsDraft = filter_var($data['is_draft'] ?? true, FILTER_VALIDATE_BOOLEAN);
+            $saveAsDraft = $isRejected ? false : filter_var($data['is_draft'] ?? true, FILTER_VALIDATE_BOOLEAN);
             $requiresSupervision = ! $saveAsDraft
                 && ! $this->sodService->canBypass($business, $actor)
                 && $this->sodService->isSupervisionEnabledFor($business, 'landed_cost');
@@ -270,6 +283,9 @@ class LandedCostService
                 'notes' => $data['notes'] ?? null,
                 'approved_by' => $status === LandedCostStatus::Approved ? $actor->id : null,
                 'approved_at' => $status === LandedCostStatus::Approved ? now() : null,
+                'rejected_by' => null,
+                'rejected_at' => null,
+                'rejection_reason' => null,
             ]);
 
             $this->syncChildren($locked, $receiptIds, $charges, $preview['allocations']);
@@ -278,9 +294,16 @@ class LandedCostService
                 $this->applyLandedCost($locked, $outlet, $actor);
             }
 
+            $action = match (true) {
+                $isRejected && $status === LandedCostStatus::Approved => 'landed_cost.revised_and_approved',
+                $isRejected => 'landed_cost.revised_and_submitted',
+                $status === LandedCostStatus::Approved => 'landed_cost.updated_and_approved',
+                default => 'landed_cost.updated',
+            };
+
             $this->auditLogger->log(
                 module: AuditModuleEnum::INVENTORY->value,
-                action: $status === LandedCostStatus::Approved ? 'landed_cost.updated_and_approved' : 'landed_cost.updated',
+                action: $action,
                 description: "Memperbarui dokumen biaya tambahan pembelian {$locked->landed_cost_number}.",
                 subject: $locked,
                 causer: $actor,
@@ -298,6 +321,17 @@ class LandedCostService
 
         if (! in_array($landedCost->status, [LandedCostStatus::Draft, LandedCostStatus::Rejected], true)) {
             throw new \DomainException('Hanya dokumen biaya tambahan berstatus Draf atau Ditolak yang dapat dihapus.');
+        }
+
+        if ($landedCost->status === LandedCostStatus::Rejected) {
+            $businessForAuth = Business::findCached((string) $actor->business_id) ?? $actor->business;
+            $this->sodService->assertCanDeleteRejectedDocument(
+                $actor,
+                $landedCost->created_by,
+                PermissionEnum::PURCHASE_LANDED_COST_CREATE,
+                PermissionEnum::PURCHASE_LANDED_COST_DELETE,
+                $businessForAuth,
+            );
         }
 
         DB::transaction(function () use ($landedCost, $actor): void {

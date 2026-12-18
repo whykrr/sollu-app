@@ -218,7 +218,7 @@ const props = defineProps({
 })
 
 const showCostColumns = computed(
-    () => props.canViewCost && can(enums.PermissionEnum?.INVENTORY_VIEW_COST)
+    () => props.canViewCost && can(enums.value.PermissionEnum?.INVENTORY_VIEW_COST)
 )
 
 const headers = computed(() => {

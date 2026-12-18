@@ -145,6 +145,7 @@ Route::prefix('inventories')->group(function () {
                 Route::delete('stock-opnames/{id}', [StockOpnameController::class, 'destroy'])->name('opnames.destroy');
                 Route::post('stock-opnames/{id}/approve', [StockOpnameController::class, 'approve'])->name('opnames.approve');
                 Route::post('stock-opnames/{id}/reject', [StockOpnameController::class, 'reject'])->name('opnames.reject');
+                Route::post('stock-opnames/{id}/reopen', [StockOpnameController::class, 'reopen'])->name('opnames.reopen');
                 Route::post('stock-opnames/{id}/void', [StockOpnameController::class, 'void'])->name('opnames.void');
                 Route::get('stock-opnames/{id}/pdf', [StockOpnameController::class, 'exportPdf'])->name('opnames.export.pdf');
                 Route::get('stock-opnames/{id}', [StockOpnameController::class, 'show'])->name('opnames.show');

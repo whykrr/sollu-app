@@ -319,7 +319,10 @@ class StockAdjustmentServiceTest extends TestCase
         $rejectedAdj = $this->service->reject($adj, 'Wrong items', $user);
 
         $this->assertEquals(AdjustmentStatus::Rejected, $rejectedAdj->status);
-        $this->assertEquals('Wrong items', $rejectedAdj->notes);
+        $this->assertEquals('Wrong items', $rejectedAdj->rejection_reason);
+        $this->assertEquals($user->id, $rejectedAdj->rejected_by);
+        $this->assertNotNull($rejectedAdj->rejected_at);
+        $this->assertNull($rejectedAdj->approved_by);
     }
 
     public function test_it_voids_approved_stock_adjustment()

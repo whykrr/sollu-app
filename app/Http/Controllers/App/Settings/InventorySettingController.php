@@ -110,8 +110,18 @@ class InventorySettingController extends Controller
 
         $settings['inventory_sod'] = [
             'enabled' => (bool) $validated['enabled'],
-            'allow_owner_bypass' => (bool) ($validated['allow_owner_bypass'] ?? true),
-            'rules' => $validated['rules'] ?? [],
+            'allow_owner_bypass' => array_key_exists('allow_owner_bypass', $validated)
+                ? (bool) $validated['allow_owner_bypass']
+                : (bool) ($oldSod['allow_owner_bypass'] ?? true),
+            'allow_non_owner_rejected_edit' => array_key_exists('allow_non_owner_rejected_edit', $validated)
+                ? (bool) $validated['allow_non_owner_rejected_edit']
+                : (bool) ($oldSod['allow_non_owner_rejected_edit'] ?? false),
+            'allow_non_owner_rejected_delete' => array_key_exists('allow_non_owner_rejected_delete', $validated)
+                ? (bool) $validated['allow_non_owner_rejected_delete']
+                : (bool) ($oldSod['allow_non_owner_rejected_delete'] ?? false),
+            'rules' => array_key_exists('rules', $validated)
+                ? ($validated['rules'] ?? [])
+                : ($oldSod['rules'] ?? []),
         ];
 
         $business->settings = $settings;

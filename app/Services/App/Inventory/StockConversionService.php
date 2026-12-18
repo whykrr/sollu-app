@@ -180,15 +180,28 @@ class StockConversionService
     }
 
     /**
-     * Update a draft stock conversion, optionally submitting or applying it immediately.
+     * Update a draft or rejected stock conversion, optionally submitting or applying it immediately.
+     * Rejected documents are always resubmitted (never reverted to hidden Draft).
      */
     public function update(StockConversion $conversion, array $data, User $user): StockConversion
     {
-        if ($conversion->status !== StockConversionStatus::Draft) {
-            throw new \DomainException('Hanya konversi stok berstatus Draf yang dapat diubah.');
+        $isRejected = $conversion->status === StockConversionStatus::Rejected;
+        if (! in_array($conversion->status, [StockConversionStatus::Draft, StockConversionStatus::Rejected], true)) {
+            throw new \DomainException('Hanya konversi stok berstatus Draf atau Ditolak yang dapat diubah.');
         }
 
-        return DB::transaction(function () use ($conversion, $data, $user) {
+        if ($isRejected) {
+            $businessForAuth = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($user);
+            $this->inventorySodService->assertCanEditRejectedDocument(
+                $user,
+                $conversion->created_by,
+                PermissionEnum::INVENTORY_CONVERSION_CREATE,
+                PermissionEnum::INVENTORY_CONVERSION_UPDATE,
+                $businessForAuth,
+            );
+        }
+
+        return DB::transaction(function () use ($conversion, $data, $user, $isRejected) {
             /** @var Business $business */
             $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($user);
 
@@ -231,7 +244,7 @@ class StockConversionService
             }
 
             $conversionMode = $this->resolveEffectiveConversionMode($business, $fromOutlet, $toOutlet, $user);
-            $saveAsDraft = (bool) ($data['is_draft'] ?? true);
+            $saveAsDraft = $isRejected ? false : (bool) ($data['is_draft'] ?? true);
             $requiresSupervision = ! $saveAsDraft
                 && ! $this->inventorySodService->canBypass($business, $user)
                 && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_conversion');
@@ -283,6 +296,9 @@ class StockConversionService
                 'notes' => filled($data['notes'] ?? null) ? $data['notes'] : null,
                 'approved_by' => in_array($nextStatus, [StockConversionStatus::Completed, StockConversionStatus::WaitingReceipt], true) ? $user->id : null,
                 'approved_at' => in_array($nextStatus, [StockConversionStatus::Completed, StockConversionStatus::WaitingReceipt], true) ? now() : null,
+                'rejected_by' => null,
+                'rejected_at' => null,
+                'rejection_reason' => null,
                 'received_by' => $nextStatus === StockConversionStatus::Completed ? $user->id : null,
                 'received_at' => $nextStatus === StockConversionStatus::Completed ? now() : null,
             ]);
@@ -297,12 +313,12 @@ class StockConversionService
 
             if ($nextStatus === StockConversionStatus::Completed) {
                 $this->applyDirectConversion($conversion, $user);
-                $this->activityLogService->log($conversion, 'updated_and_completed', $user);
+                $this->activityLogService->log($conversion, $isRejected ? 'revised_and_completed' : 'updated_and_completed', $user);
             } elseif ($nextStatus === StockConversionStatus::WaitingReceipt) {
                 $this->applySourceDeduction($conversion, $user);
-                $this->activityLogService->log($conversion, 'updated_and_applied', $user);
+                $this->activityLogService->log($conversion, $isRejected ? 'revised_and_applied' : 'updated_and_applied', $user);
             } elseif ($nextStatus === StockConversionStatus::PendingApproval) {
-                $this->activityLogService->log($conversion, 'submitted', $user);
+                $this->activityLogService->log($conversion, $isRejected ? 'revised_and_submitted' : 'submitted', $user);
             } else {
                 $this->activityLogService->log($conversion, 'updated', $user);
             }
@@ -312,19 +328,32 @@ class StockConversionService
     }
 
     /**
-     * Permanently delete a draft stock conversion.
+     * Permanently delete a draft or rejected stock conversion.
      */
     public function delete(StockConversion $conversion, User $user): void
     {
-        if ($conversion->status !== StockConversionStatus::Draft) {
-            throw new \DomainException('Hanya konversi stok berstatus Draf yang dapat dihapus.');
+        $isRejected = $conversion->status === StockConversionStatus::Rejected;
+        if (! in_array($conversion->status, [StockConversionStatus::Draft, StockConversionStatus::Rejected], true)) {
+            throw new \DomainException('Hanya konversi stok berstatus Draf atau Ditolak yang dapat dihapus.');
         }
 
         $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($user);
+        if ($isRejected) {
+            $this->inventorySodService->assertCanDeleteRejectedDocument(
+                $user,
+                $conversion->created_by,
+                PermissionEnum::INVENTORY_CONVERSION_CREATE,
+                PermissionEnum::INVENTORY_CONVERSION_DELETE,
+                $business,
+            );
+        }
+
         $this->assertUserHasOutletAccess(
             $user,
             $business,
-            'Anda tidak memiliki akses ke outlet asal untuk menghapus draf konversi stok ini.',
+            $isRejected
+                ? 'Anda tidak memiliki akses ke outlet asal untuk menghapus dokumen konversi stok yang ditolak ini.'
+                : 'Anda tidak memiliki akses ke outlet asal untuk menghapus draf konversi stok ini.',
             (string) $conversion->from_outlet_id
         );
 
@@ -432,9 +461,11 @@ class StockConversionService
             $conversion->update([
                 'status' => StockConversionStatus::Rejected,
                 'requires_approval' => true,
-                'notes' => $notes,
-                'approved_by' => $rejecter->id,
-                'approved_at' => now(),
+                'rejected_by' => $rejecter->id,
+                'rejected_at' => now(),
+                'rejection_reason' => $notes,
+                'approved_by' => null,
+                'approved_at' => null,
             ]);
 
             $this->activityLogService->log($conversion, 'rejected', $rejecter, [
@@ -1325,13 +1356,29 @@ class StockConversionService
 
         $canView = $user->can(PermissionEnum::INVENTORY_CONVERSION_VIEW->value) && ($hasFromAccess || $hasToAccess);
 
-        $canEdit = $status === StockConversionStatus::Draft
-            && $user->can(PermissionEnum::INVENTORY_CONVERSION_UPDATE->value)
-            && $hasFromAccess;
+        $canEdit = match ($status) {
+            StockConversionStatus::Draft => $user->can(PermissionEnum::INVENTORY_CONVERSION_UPDATE->value) && $hasFromAccess,
+            StockConversionStatus::Rejected => $hasFromAccess && $this->inventorySodService->canEditRejectedDocument(
+                $user,
+                $conversion->created_by,
+                PermissionEnum::INVENTORY_CONVERSION_CREATE,
+                PermissionEnum::INVENTORY_CONVERSION_UPDATE,
+                $business,
+            ),
+            default => false,
+        };
 
-        $canDelete = $status === StockConversionStatus::Draft
-            && $user->can(PermissionEnum::INVENTORY_CONVERSION_DELETE->value)
-            && $hasFromAccess;
+        $canDelete = match ($status) {
+            StockConversionStatus::Draft => $user->can(PermissionEnum::INVENTORY_CONVERSION_DELETE->value) && $hasFromAccess,
+            StockConversionStatus::Rejected => $hasFromAccess && $this->inventorySodService->canDeleteRejectedDocument(
+                $user,
+                $conversion->created_by,
+                PermissionEnum::INVENTORY_CONVERSION_CREATE,
+                PermissionEnum::INVENTORY_CONVERSION_DELETE,
+                $business,
+            ),
+            default => false,
+        };
 
         $sodSupervision = $business !== null && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_conversion');
         $canBypassSod = $business !== null && $this->inventorySodService->canBypass($business, $user);

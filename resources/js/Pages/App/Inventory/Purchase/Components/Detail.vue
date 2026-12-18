@@ -563,9 +563,9 @@
             v-if="
                 purchase &&
                 (purchase.status === $enums.PurchaseOrderStatus?.Draft ||
-                    purchase.status === $enums.PurchaseOrderStatus?.Rejected)
+                    purchase.status === $enums.PurchaseOrderStatus?.Rejected) &&
+                purchase.can_delete !== false
             "
-            v-can="$enums.PermissionEnum?.PURCHASE_DELETE"
             type="button"
             class="btn btn-flat text-danger mr-auto cursor-pointer"
             title="Hapus dokumen pesanan pembelian ini"
@@ -634,11 +634,11 @@
             v-if="
                 purchase &&
                 (purchase.status === $enums.PurchaseOrderStatus?.Draft ||
-                    purchase.status === $enums.PurchaseOrderStatus?.Rejected)
+                    purchase.status === $enums.PurchaseOrderStatus?.Rejected) &&
+                purchase.can_edit !== false
             "
         >
             <button
-                v-can="$enums.PermissionEnum?.PURCHASE_UPDATE"
                 type="button"
                 class="btn btn-outline-secondary cursor-pointer inline-flex items-center gap-1"
                 :title="
@@ -661,7 +661,6 @@
                 }}</span>
             </button>
             <button
-                v-can="$enums.PermissionEnum?.PURCHASE_UPDATE"
                 type="button"
                 class="btn btn-main cursor-pointer inline-flex items-center gap-1"
                 :title="
@@ -788,8 +787,8 @@ const usesApprovalFlow = computed(() => {
     if (!props.purchase) return false
     return (
         Boolean(props.purchase.requires_approval) ||
-        props.purchase.status === enums.PurchaseOrderStatus?.PendingApproval ||
-        props.purchase.status === enums.PurchaseOrderStatus?.Rejected
+        props.purchase.status === enums.value.PurchaseOrderStatus?.PendingApproval ||
+        props.purchase.status === enums.value.PurchaseOrderStatus?.Rejected
     )
 })
 
@@ -797,7 +796,7 @@ const showProgressStepper = computed(() => {
     if (!props.purchase) return false
     if (
         props.purchase.is_direct_purchase &&
-        props.purchase.status !== enums.PurchaseOrderStatus?.Cancelled &&
+        props.purchase.status !== enums.value.PurchaseOrderStatus?.Cancelled &&
         !props.purchase.voided_at
     ) {
         return false
@@ -824,17 +823,17 @@ const stepperSteps = computed(() => {
 const currentStepperStep = computed(() => {
     const status = props.purchase?.status
     if (
-        status === enums.PurchaseOrderStatus?.Received ||
-        status === enums.PurchaseOrderStatus?.PartialReceived
+        status === enums.value.PurchaseOrderStatus?.Received ||
+        status === enums.value.PurchaseOrderStatus?.PartialReceived
     ) {
         return 'received'
     }
-    if (status === enums.PurchaseOrderStatus?.Ordered) {
+    if (status === enums.value.PurchaseOrderStatus?.Ordered) {
         return 'ordered'
     }
     if (
-        status === enums.PurchaseOrderStatus?.PendingApproval ||
-        status === enums.PurchaseOrderStatus?.Rejected
+        status === enums.value.PurchaseOrderStatus?.PendingApproval ||
+        status === enums.value.PurchaseOrderStatus?.Rejected
     ) {
         return 'pending_approval'
     }
@@ -845,8 +844,8 @@ const canReceive = computed(() => {
     if (!props.purchase) return false
     const status = props.purchase.status
     return (
-        status === enums.PurchaseOrderStatus?.Ordered ||
-        status === enums.PurchaseOrderStatus?.PartialReceived
+        status === enums.value.PurchaseOrderStatus?.Ordered ||
+        status === enums.value.PurchaseOrderStatus?.PartialReceived
     )
 })
 
@@ -854,8 +853,8 @@ const canVoidPurchase = computed(() => {
     if (!props.purchase) return false
     const status = props.purchase.status
     return (
-        status === enums.PurchaseOrderStatus?.Received ||
-        status === enums.PurchaseOrderStatus?.PartialReceived
+        status === enums.value.PurchaseOrderStatus?.Received ||
+        status === enums.value.PurchaseOrderStatus?.PartialReceived
     )
 })
 

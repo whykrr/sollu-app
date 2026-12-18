@@ -1,6 +1,15 @@
 <template>
     <div>
         <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+        <div
+            v-if="isRevisingRejected"
+            class="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 space-y-0.5"
+        >
+            <div class="font-bold">Revisi Dokumen Ditolak</div>
+            <p v-if="rejectionBannerText" class="text-rose-700">
+                Alasan sebelumnya: {{ rejectionBannerText }}
+            </p>
+        </div>
         <form class="space-y-4" @submit.prevent="submit()">
             <!-- Info Banner Non-P&L -->
             <div
@@ -15,9 +24,12 @@
             </div>
 
             <!-- Header Metadata -->
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div
+                class="grid grid-cols-1 gap-3"
+                :class="showOutletField ? 'md:grid-cols-3' : 'md:grid-cols-2'"
+            >
                 <SearchableDropdownField
-                    v-if="!selectedOutlet || outlets.length > 1"
+                    v-if="showOutletField"
                     id="ob_outlet_id"
                     v-model="form.outlet_id"
                     label="Outlet"
@@ -349,7 +361,7 @@
         <DraftFormFooter
             :processing="form.processing"
             :saving-draft="savingDraft"
-            :show-draft-button="canUseDraft"
+            :show-draft-button="canUseDraft && !isRevisingRejected"
             @cancel="handleCancel"
             @save-draft="saveDraft()"
         >
@@ -360,7 +372,7 @@
                     :disabled="form.processing || form.items.length === 0"
                     @click="submit()"
                 >
-                    {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
+                    {{ primaryButtonLabel }}
                 </button>
             </template>
         </DraftFormFooter>
@@ -407,6 +419,14 @@ const { getOptions } = useEnum()
 
 const showItemPicker = ref(false)
 const isEditMode = computed(() => Boolean(props.document?.id))
+const isRevisingRejected = computed(() => props.document?.status === 'rejected')
+const rejectionBannerText = computed(() => props.document?.rejection_reason || '')
+const primaryButtonLabel = computed(() => {
+    if (isRevisingRejected.value) {
+        return props.requiresSupervision ? 'Ajukan Ulang' : 'Revisi & Terapkan'
+    }
+    return props.requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan'
+})
 const affectedSalesPreview = ref({ transaction_count: 0, item_line_count: 0 })
 
 const now = new Date()
@@ -415,16 +435,23 @@ const initialEffectiveDate = props.document?.effective_date
     ? `${formatISODate(props.document.effective_date)} ${formatISOTime(props.document.effective_date) || '23:59'}`
     : `${today} ${formatISOTime(now)}`
 
+const showOutletField = computed(
+    () => !selectedOutlet.value && (props.outlets?.length ?? 0) > 1
+)
+
 const outletOptions = computed(() =>
     (props.outlets || []).map(o => ({ value: String(o.id), label: o.name }))
 )
 const modeOptions = computed(() => getOptions('OpeningBalanceMode'))
 
 const form = useForm({
-    outlet_id:
-        props.document?.outlet_id ||
-        selectedOutlet.value?.id ||
-        (props.outlets?.length === 1 ? props.outlets[0].id : ''),
+    outlet_id: props.document?.outlet_id
+        ? String(props.document.outlet_id)
+        : selectedOutlet.value?.id
+          ? String(selectedOutlet.value.id)
+          : props.outlets?.length === 1
+            ? String(props.outlets[0].id)
+            : '',
     mode: props.document?.mode || 'migration_correction',
     effective_date: initialEffectiveDate,
     is_draft: false,

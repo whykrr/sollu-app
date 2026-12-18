@@ -17,7 +17,9 @@ use App\Enums\SubscriptionStatus;
 use App\Enums\TransactionStatus;
 use App\Exceptions\Transaction\InsufficientStockException;
 use App\Exports\Inventory\OpeningBalanceTemplateExport;
+use App\Helpers\SelectedOutlet;
 use App\Helpers\SummaryUser;
+use App\Jobs\Inventory\ImportStockOpeningBalanceJob;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\CogsRecalculationLog;
@@ -34,6 +36,7 @@ use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\Uom;
 use App\Models\User;
+use App\Notifications\ExcelImportCompleted;
 use App\Services\App\Inventory\InventoryCostingService;
 use App\Services\App\Inventory\InventoryLedgerReplayService;
 use App\Services\App\Inventory\StockOpeningBalanceImportService;
@@ -46,6 +49,8 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -161,6 +166,7 @@ class StockOpeningBalanceTest extends TestCase
             'track_inventory' => true,
             'is_active' => true,
         ]);
+        $product->outlets()->attach($this->outlet->id, ['is_enabled' => true, 'is_available' => true]);
         $this->product = $product;
         $productItem = ProductItem::create([
             'business_id' => $this->business->id,
@@ -411,6 +417,7 @@ class StockOpeningBalanceTest extends TestCase
                 'track_inventory' => true,
                 'is_active' => true,
             ]);
+            $prod->outlets()->attach($this->outlet->id, ['is_enabled' => true, 'is_available' => true]);
             $pi = ProductItem::create([
                 'business_id' => $this->business->id,
                 'product_id' => $prod->id,
@@ -940,6 +947,7 @@ class StockOpeningBalanceTest extends TestCase
                 'track_inventory' => true,
                 'is_active' => true,
             ]);
+            $prod->outlets()->attach($this->outlet->id, ['is_enabled' => true, 'is_available' => true]);
             $pi = ProductItem::create([
                 'business_id' => $this->business->id,
                 'product_id' => $prod->id,
@@ -1039,6 +1047,7 @@ class StockOpeningBalanceTest extends TestCase
             'track_inventory' => true,
             'is_active' => true,
         ]);
+        $prod->outlets()->attach($this->outlet->id, ['is_enabled' => true, 'is_available' => true]);
         $pi = ProductItem::create([
             'business_id' => $this->business->id,
             'product_id' => $prod->id,
@@ -1056,5 +1065,356 @@ class StockOpeningBalanceTest extends TestCase
             'uom_id' => $this->uom->id,
             'is_active' => true,
         ]);
+    }
+
+    public function test_only_active_outlet_products_and_active_raw_materials_are_eligible_for_migration(): void
+    {
+        $this->owner->givePermissionTo([
+            PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value,
+            PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE->value,
+        ]);
+
+        $outletB = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Outlet B OB',
+            'is_active' => true,
+        ]);
+
+        // 1. Product enabled only in Outlet B (disabled in Outlet A)
+        $prodB = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Matcha Outlet B',
+            'product_type' => 'basic',
+            'track_inventory' => true,
+        ]);
+        $prodB->outlets()->attach($this->outlet->id, ['is_enabled' => false, 'is_available' => false]);
+        $prodB->outlets()->attach($outletB->id, ['is_enabled' => true, 'is_available' => true]);
+        $piB = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $prodB->id,
+            'name' => 'Matcha Outlet B',
+            'sku' => 'MATCHA-B',
+            'item_type' => 'variant_sku',
+            'track_inventory' => true,
+            'is_active' => true,
+        ]);
+        $invB = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $piB->id,
+            'name' => 'Matcha Outlet B',
+            'uom_id' => $this->uom->id,
+            'is_active' => true,
+        ]);
+
+        // 2. Product enabled in Outlet A, but its variant SKU is inactive
+        $prodInactiveSku = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Nonaktif SKU',
+            'product_type' => 'basic',
+            'track_inventory' => true,
+        ]);
+        $prodInactiveSku->outlets()->attach($this->outlet->id, ['is_enabled' => true, 'is_available' => true]);
+        $piInactive = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $prodInactiveSku->id,
+            'name' => 'Nonaktif SKU',
+            'sku' => 'INACT-001',
+            'item_type' => 'variant_sku',
+            'track_inventory' => true,
+            'is_active' => false,
+        ]);
+        $invInactive = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $piInactive->id,
+            'name' => 'Nonaktif SKU',
+            'uom_id' => $this->uom->id,
+            'is_active' => true,
+        ]);
+
+        // 3. Active business-wide Raw Material (no product_id)
+        $piRaw = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => null,
+            'name' => 'Susu UHT Bahan Baku',
+            'sku' => 'RAW-SUSU',
+            'item_type' => 'raw_material',
+            'track_inventory' => true,
+            'is_active' => true,
+        ]);
+        $invRaw = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $piRaw->id,
+            'name' => 'Susu UHT Bahan Baku',
+            'uom_id' => $this->uom->id,
+            'is_active' => true,
+        ]);
+
+        // Search Outlet A: must include KOPI-001 & RAW-SUSU, exclude MATCHA-B & INACT-001
+        $resA = $this->actingAs($this->owner, 'business')
+            ->getJson(route('inventory.opening-balances.search-items', ['outlet_id' => $this->outlet->id]))
+            ->assertOk();
+        $idsA = collect($resA->json())->pluck('id')->all();
+        $this->assertContains($this->item->id, $idsA);
+        $this->assertContains($invRaw->id, $idsA);
+        $this->assertNotContains($invB->id, $idsA);
+        $this->assertNotContains($invInactive->id, $idsA);
+
+        // Search Outlet B: must include MATCHA-B & RAW-SUSU, exclude KOPI-001
+        $resB = $this->actingAs($this->owner, 'business')
+            ->getJson(route('inventory.opening-balances.search-items', ['outlet_id' => $outletB->id]))
+            ->assertOk();
+        $idsB = collect($resB->json())->pluck('id')->all();
+        $this->assertContains($invB->id, $idsB);
+        $this->assertContains($invRaw->id, $idsB);
+        $this->assertNotContains($this->item->id, $idsB);
+
+        // Template export for Outlet A must match active outlet scope
+        $templateSkusA = collect((new OpeningBalanceTemplateExport((string) $this->business->id, (string) $this->outlet->id))->array())
+            ->skip(1)
+            ->pluck(0)
+            ->all();
+        $this->assertContains('KOPI-001', $templateSkusA);
+        $this->assertContains('RAW-SUSU', $templateSkusA);
+        $this->assertNotContains('MATCHA-B', $templateSkusA);
+        $this->assertNotContains('INACT-001', $templateSkusA);
+
+        // Submitting disabled outlet product manually to Outlet A must fail 422
+        $this->actingAs($this->owner, 'business')
+            ->postJson(route('inventory.opening-balances.store'), [
+                'outlet_id' => $this->outlet->id,
+                'mode' => OpeningBalanceMode::Initial->value,
+                'is_draft' => false,
+                'items' => [
+                    ['inventory_item_id' => $invB->id, 'input_mode' => 'target', 'target_qty' => 5],
+                ],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['items']);
+    }
+
+    public function test_sidebar_selected_outlet_automatically_scopes_opening_balance_index(): void
+    {
+        $this->owner->givePermissionTo(PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value);
+
+        $outletB = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Outlet B Scope',
+            'is_active' => true,
+        ]);
+        $itemB = $this->createExtraTrackedItem('Teh Outlet B', 'TEH-B');
+        $prodB = Product::find($itemB->productItem->product_id);
+        $prodB->outlets()->attach($outletB->id, ['is_enabled' => true, 'is_available' => true]);
+
+        $docA = $this->service->create([
+            'outlet_id' => $this->outlet->id,
+            'mode' => OpeningBalanceMode::Initial->value,
+            'is_draft' => false,
+            'items' => [['inventory_item_id' => $this->item->id, 'input_mode' => 'target', 'target_qty' => 10]],
+        ], $this->owner);
+
+        $docB = $this->service->create([
+            'outlet_id' => $outletB->id,
+            'mode' => OpeningBalanceMode::Initial->value,
+            'is_draft' => false,
+            'items' => [['inventory_item_id' => $itemB->id, 'input_mode' => 'target', 'target_qty' => 10]],
+        ], $this->owner);
+
+        // Select Outlet A via sidebar
+        SelectedOutlet::flushMemoization();
+        SelectedOutlet::make($this->owner)->change((string) $this->outlet->id);
+
+        $response = $this->actingAs($this->owner, 'business')
+            ->get(route('inventory.opening-balances.index', ['outlet_id' => $outletB->id]));
+
+        $response->assertOk();
+        $pageProps = $response->original->getData()['page']['props'];
+        $returnedIds = collect($pageProps['documents']['data'])->pluck('id')->all();
+
+        $this->assertContains($docA->id, $returnedIds);
+        $this->assertNotContains($docB->id, $returnedIds);
+        $this->assertSame((string) $this->outlet->id, (string) $pageProps['filters']['outlet_id']);
+
+        SelectedOutlet::make($this->owner)->all();
+    }
+
+    public function test_async_import_dispatches_job_and_handles_partial_success(): void
+    {
+        $this->owner->givePermissionTo([
+            PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE->value,
+            PermissionEnum::INVENTORY_OPENING_BALANCE_VIEW->value,
+        ]);
+
+        // 1. Controller dispatches job asynchronously onto 'imports' queue
+        Queue::fake();
+        Storage::fake('local');
+
+        $spreadsheet = new Spreadsheet;
+        $spreadsheet->getActiveSheet()->fromArray([
+            ['SKU', 'Nama Barang', 'Satuan', 'Stok Sistem', 'HPP Saat Ini', 'Mode Input', 'Nilai', 'HPP Baru', 'Catatan'],
+            ['KOPI-001', 'Kopi Bubuk', 'Pcs', 0, 0, 'target', 25, 12000, 'Valid'],
+        ], null, 'A1');
+
+        $path = storage_path('framework/testing/ob_async_dispatch.xlsx');
+        @mkdir(dirname($path), 0777, true);
+        (new Xlsx($spreadsheet))->save($path);
+        $spreadsheet->disconnectWorksheets();
+        unset($spreadsheet);
+
+        $file = new UploadedFile($path, 'ob_async_dispatch.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+
+        $this->actingAs($this->owner, 'business')
+            ->post(route('inventory.opening-balances.import'), [
+                'outlet_id' => $this->outlet->id,
+                'mode' => OpeningBalanceMode::MigrationCorrection->value,
+                'is_draft' => false,
+                'file' => $file,
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        @unlink($path);
+
+        Queue::assertPushedOn('imports', ImportStockOpeningBalanceJob::class);
+
+        // 2. Execute ImportStockOpeningBalanceJob with partial success (2 valid + 3 invalid rows)
+        Notification::fake();
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $outletOther = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Outlet Other Import',
+            'is_active' => true,
+        ]);
+        $prodOther = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Produk Outlet Lain',
+            'product_type' => 'basic',
+            'track_inventory' => true,
+        ]);
+        $prodOther->outlets()->attach($outletOther->id, ['is_enabled' => true, 'is_available' => true]);
+        $piOther = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $prodOther->id,
+            'name' => 'Produk Outlet Lain',
+            'sku' => 'OTHER-OUT',
+            'item_type' => 'variant_sku',
+            'track_inventory' => true,
+            'is_active' => true,
+        ]);
+        InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $piOther->id,
+            'name' => 'Produk Outlet Lain',
+            'uom_id' => $this->uom->id,
+            'is_active' => true,
+        ]);
+
+        $piRaw = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => null,
+            'name' => 'Gula Aren Cair',
+            'sku' => 'RAW-AREN',
+            'item_type' => 'raw_material',
+            'track_inventory' => true,
+            'is_active' => true,
+        ]);
+        InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $piRaw->id,
+            'name' => 'Gula Aren Cair',
+            'uom_id' => $this->uom->id,
+            'is_active' => true,
+        ]);
+
+        $partialSheet = new Spreadsheet;
+        $partialSheet->getActiveSheet()->fromArray([
+            ['SKU', 'Nama Barang', 'Satuan', 'Stok Sistem', 'HPP Saat Ini', 'Mode Input', 'Nilai', 'HPP Baru', 'Catatan'],
+            ['KOPI-001', 'Kopi Bubuk', 'Pcs', 0, 0, 'target', 40, 14000, 'Valid 1'],
+            ['RAW-AREN', 'Gula Aren Cair', 'Pcs', 0, 0, 'target', 15, 22000, 'Valid 2'],
+            ['OTHER-OUT', 'Produk Outlet Lain', 'Pcs', 0, 0, 'target', 10, 5000, 'Gagal: beda outlet'],
+            ['KOPI-001', 'Kopi Bubuk', 'Pcs', 0, 0, 'target', 50, 14000, 'Gagal: duplikat'],
+            ['RAW-AREN', 'Gula Aren Cair', 'Pcs', 0, 0, 'target', -5, 1000, 'Gagal: negatif'],
+        ], null, 'A1');
+
+        $storedRelative = 'imports/partial_ob_test.xlsx';
+        $localAbsPath = Storage::disk('local')->path($storedRelative);
+        @mkdir(dirname($localAbsPath), 0777, true);
+        (new Xlsx($partialSheet))->save($localAbsPath);
+        $partialSheet->disconnectWorksheets();
+        unset($partialSheet);
+
+        $job = new ImportStockOpeningBalanceJob(
+            user: $this->owner,
+            filePath: $storedRelative,
+            outletId: (string) $this->outlet->id,
+            modeValue: OpeningBalanceMode::MigrationCorrection->value,
+            saveAsDraft: false,
+            effectiveDate: now()->toDateString(),
+            notes: 'Async Partial Import',
+        );
+
+        app()->call([$job, 'handle']);
+
+        // Temp file cleaned up
+        Storage::disk('local')->assertMissing($storedRelative);
+
+        // 1 document created with the 2 valid rows
+        $createdDoc = StockOpeningBalance::where('source', 'excel_import')->latest('created_at')->first();
+        $this->assertNotNull($createdDoc);
+        $this->assertSame(OpeningBalanceStatus::Approved, $createdDoc->status);
+        $this->assertSame(2, $createdDoc->items()->count());
+
+        // Error Excel generated in public/exports/
+        $exportedFiles = Storage::disk('public')->files('exports');
+        $this->assertCount(1, $exportedFiles);
+        $this->assertStringStartsWith('exports/failed_import_opening_balance_', $exportedFiles[0]);
+
+        // User notified with accurate counts and download link
+        Notification::assertSentTo($this->owner, ExcelImportCompleted::class, function (ExcelImportCompleted $notification): bool {
+            return $notification->meta['success_count'] === 2
+                && $notification->meta['failed_count'] === 3
+                && $notification->actionUrl !== null;
+        });
+    }
+
+    public function test_batch_apply_and_void_use_constant_bounded_queries(): void
+    {
+        $itemsPayload = [];
+        for ($i = 1; $i <= 25; $i++) {
+            $inv = $this->createExtraTrackedItem("Batch Item {$i}", sprintf('BTH-%03d', $i));
+            $itemsPayload[] = [
+                'inventory_item_id' => $inv->id,
+                'input_mode' => 'target',
+                'target_qty' => 10 + $i,
+                'new_average_cost' => 5000 + ($i * 100),
+            ];
+        }
+
+        $applyQueries = 0;
+        $listener = function () use (&$applyQueries): void {
+            $applyQueries++;
+        };
+        DB::listen($listener);
+
+        $doc = $this->service->create([
+            'outlet_id' => $this->outlet->id,
+            'mode' => OpeningBalanceMode::Initial->value,
+            'effective_date' => now()->toDateString(),
+            'is_draft' => false,
+            'items' => $itemsPayload,
+        ], $this->owner);
+
+        $this->assertSame(OpeningBalanceStatus::Approved, $doc->status);
+        $this->assertLessThan(40, $applyQueries, "Expected < 40 queries for 25-item batch apply, got {$applyQueries}");
+
+        $voidQueries = 0;
+        DB::listen(function () use (&$voidQueries): void {
+            $voidQueries++;
+        });
+
+        $voided = $this->service->void($doc, $this->owner, 'Batal batch');
+        $this->assertSame(OpeningBalanceStatus::Voided, $voided->status);
+        $this->assertLessThan(80, $voidQueries, "Expected bounded queries for 25-item batch void, got {$voidQueries}");
     }
 }

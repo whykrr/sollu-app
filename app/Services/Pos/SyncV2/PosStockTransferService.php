@@ -407,11 +407,23 @@ class PosStockTransferService
         $this->assertFeatureEnabled($business);
 
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
-        if (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_TRANSFER_UPDATE->value])) {
+        $transfer = $this->findOriginOutletTransfer($outlet, $id);
+        $isRejected = $transfer->status === StockTransferStatus::Rejected;
+
+        if ($isRejected) {
+            if (! $this->sodService->canEditRejectedDocument(
+                $actor,
+                $transfer->requested_by,
+                PermissionEnum::INVENTORY_TRANSFER_CREATE,
+                PermissionEnum::INVENTORY_TRANSFER_UPDATE,
+                $business,
+            )) {
+                throw new AuthorizationException('Anda tidak memiliki izin untuk merevisi mutasi stok yang ditolak ini.');
+            }
+        } elseif (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_TRANSFER_UPDATE->value])) {
             throw new AuthorizationException('Anda tidak memiliki izin untuk mengubah mutasi stok.');
         }
 
-        $transfer = $this->findOriginOutletTransfer($outlet, $id);
         $toOutletId = (string) ($data['to_outlet_id'] ?? $transfer->to_outlet_id);
         if ($toOutletId === '' || $toOutletId === $outlet->id) {
             throw ValidationException::withMessages([
@@ -422,8 +434,8 @@ class PosStockTransferService
         $payload = [
             'from_outlet_id' => $outlet->id,
             'to_outlet_id' => $toOutletId,
-            'submit_action' => $data['submit_action'] ?? (! empty($data['is_draft']) ? 'draft' : 'submit'),
-            'is_draft' => (bool) ($data['is_draft'] ?? false),
+            'submit_action' => $isRejected ? 'submit' : ($data['submit_action'] ?? (! empty($data['is_draft']) ? 'draft' : 'submit')),
+            'is_draft' => $isRejected ? false : (bool) ($data['is_draft'] ?? false),
             'notes' => $data['notes'] ?? null,
             'items' => $data['items'] ?? [],
         ];
@@ -447,7 +459,7 @@ class PosStockTransferService
     }
 
     /**
-     * Delete a draft stock transfer.
+     * Delete a draft or rejected stock transfer.
      *
      * @return array<string, mixed>
      */
@@ -458,11 +470,23 @@ class PosStockTransferService
         $this->assertFeatureEnabled($business);
 
         $actor = $this->resolveActor($device, $actorId);
-        if (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_TRANSFER_DELETE->value])) {
+        $transfer = $this->findOriginOutletTransfer($outlet, $id);
+        $isRejected = $transfer->status === StockTransferStatus::Rejected;
+
+        if ($isRejected) {
+            if (! $this->sodService->canDeleteRejectedDocument(
+                $actor,
+                $transfer->requested_by,
+                PermissionEnum::INVENTORY_TRANSFER_CREATE,
+                PermissionEnum::INVENTORY_TRANSFER_DELETE,
+                $business,
+            )) {
+                throw new AuthorizationException('Anda tidak memiliki izin untuk menghapus mutasi stok yang ditolak ini.');
+            }
+        } elseif (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_TRANSFER_DELETE->value])) {
             throw new AuthorizationException('Anda tidak memiliki izin untuk menghapus draf mutasi stok.');
         }
 
-        $transfer = $this->findOriginOutletTransfer($outlet, $id);
         $this->transferService->deleteDraft($transfer, $actor);
 
         return [

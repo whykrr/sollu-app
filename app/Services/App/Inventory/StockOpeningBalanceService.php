@@ -12,6 +12,7 @@ use App\Enums\InventoryAccountingImpact;
 use App\Enums\InventoryMovementType;
 use App\Enums\OpeningBalanceMode;
 use App\Enums\OpeningBalanceStatus;
+use App\Enums\PermissionEnum;
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
@@ -88,15 +89,27 @@ class StockOpeningBalanceService
     }
 
     /**
-     * Update a draft Opening Balance document, optionally submitting or applying immediately.
+     * Update a draft or rejected Opening Balance document.
+     * Rejected documents are always resubmitted (never moved back to hidden Draft).
      */
     public function update(StockOpeningBalance $doc, array $data, User $user): StockOpeningBalance
     {
-        if ($doc->status !== OpeningBalanceStatus::Draft) {
-            throw new \DomainException('Hanya dokumen berstatus Draf yang dapat diubah.');
+        $isRejected = $doc->status === OpeningBalanceStatus::Rejected;
+        if (! in_array($doc->status, [OpeningBalanceStatus::Draft, OpeningBalanceStatus::Rejected], true)) {
+            throw new \DomainException('Hanya dokumen berstatus Draf atau Ditolak yang dapat diubah.');
         }
 
-        return DB::transaction(function () use ($doc, $data, $user): StockOpeningBalance {
+        if ($isRejected) {
+            $this->inventorySodService->assertCanEditRejectedDocument(
+                $user,
+                $doc->created_by,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_UPDATE,
+                $doc->business ?? $user->business,
+            );
+        }
+
+        return DB::transaction(function () use ($doc, $data, $user, $isRejected): StockOpeningBalance {
             $outlet = Outlet::query()->where('business_id', $user->business_id)->findOrFail($data['outlet_id'] ?? $doc->outlet_id);
             $business = $user->business;
 
@@ -104,6 +117,9 @@ class StockOpeningBalanceService
 
             $timestamp = now();
             $mode = OpeningBalanceMode::from((string) ($data['mode'] ?? $doc->mode->value));
+            if ($isRejected) {
+                $data['is_draft'] = false;
+            }
             $ctx = $this->prepareDocumentWriteContext($business, $outlet, $user, $data, $doc->effective_date, $timestamp);
 
             $doc->update([
@@ -118,6 +134,9 @@ class StockOpeningBalanceService
                 'notes' => array_key_exists('notes', $data) ? (filled($data['notes']) ? $data['notes'] : null) : $doc->notes,
                 'approved_by' => $ctx['status'] === OpeningBalanceStatus::Approved ? $user->id : null,
                 'approved_at' => $ctx['status'] === OpeningBalanceStatus::Approved ? $timestamp : null,
+                'rejected_by' => null,
+                'rejected_at' => null,
+                'rejection_reason' => null,
             ]);
 
             if (isset($data['items'])) {
@@ -131,16 +150,32 @@ class StockOpeningBalanceService
     }
 
     /**
-     * Permanently delete a draft document.
+     * Permanently delete a draft or rejected document.
      */
     public function delete(StockOpeningBalance $doc, User $user): void
     {
-        if ($doc->status !== OpeningBalanceStatus::Draft) {
-            throw new \DomainException('Hanya dokumen berstatus Draf yang dapat dihapus.');
+        $isRejected = $doc->status === OpeningBalanceStatus::Rejected;
+        if (! in_array($doc->status, [OpeningBalanceStatus::Draft, OpeningBalanceStatus::Rejected], true)) {
+            throw new \DomainException('Hanya dokumen berstatus Draf atau Ditolak yang dapat dihapus.');
         }
 
-        DB::transaction(function () use ($doc, $user): void {
-            $this->logAudit($doc, 'opening_balance.deleted', 'Draf dokumen saldo awal dihapus', $user);
+        if ($isRejected) {
+            $this->inventorySodService->assertCanDeleteRejectedDocument(
+                $user,
+                $doc->created_by,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_DELETE,
+                $doc->business ?? $user->business,
+            );
+        }
+
+        DB::transaction(function () use ($doc, $user, $isRejected): void {
+            $this->logAudit(
+                $doc,
+                'opening_balance.deleted',
+                $isRejected ? 'Dokumen saldo awal yang ditolak dihapus' : 'Draf dokumen saldo awal dihapus',
+                $user
+            );
             $doc->items()->delete();
             $doc->delete();
         });
@@ -225,7 +260,7 @@ class StockOpeningBalanceService
             $this->stockFreezeService->assertNotFrozen($outlet);
 
             $allItemIds = $doc->items->pluck('inventory_item_id')->filter()->values()->all();
-            $lockedBalances = $this->stockAvailabilityService->lockBalances($outlet, $allItemIds);
+            $lockedBalances = $this->ensureAndLockBalances($business, $outlet, $allItemIds);
 
             $minEffectiveAt = InventoryMovement::query()
                 ->where('business_id', $business->id)
@@ -262,7 +297,10 @@ class StockOpeningBalanceService
                 );
             }
 
+            $now = now();
+            $movementRows = [];
             $affectedItemIds = [];
+
             foreach ($doc->items as $item) {
                 $invItem = $item->inventoryItem;
                 if (! $invItem) {
@@ -275,60 +313,99 @@ class StockOpeningBalanceService
                 $appliedCost = (float) $item->effective_unit_cost;
                 $reasonSuffix = $reason ? ' - Alasan: '.$reason : '';
 
-                if ($qtyDelta > 0.0001) {
-                    $this->costingService->recordOutgoingStock(
-                        business: $business,
-                        outlet: $outlet,
-                        item: $invItem,
-                        qty: $qtyDelta,
-                        movementType: InventoryMovementType::OpeningCorrectionOut,
-                        reference: $doc,
-                        description: 'Void '.$doc->document_number.$reasonSuffix,
-                        user: $user,
-                        preloadedBalance: $balance,
-                        accountingImpact: InventoryAccountingImpact::OpeningEquity,
-                        pnlEffectAmount: 0.0,
-                        effectiveAt: $effectiveAt,
-                    );
-                } elseif ($qtyDelta < -0.0001) {
-                    $this->costingService->recordIncomingStock(
-                        business: $business,
-                        outlet: $outlet,
-                        item: $invItem,
-                        qty: abs($qtyDelta),
-                        unitCost: $appliedCost,
-                        movementType: InventoryMovementType::OpeningCorrectionIn,
-                        reference: $doc,
-                        description: 'Void '.$doc->document_number.$reasonSuffix,
-                        user: $user,
-                        preloadedBalance: $balance,
-                        accountingImpact: InventoryAccountingImpact::OpeningEquity,
-                        pnlEffectAmount: 0.0,
-                        effectiveAt: $effectiveAt,
-                    );
-                }
+                $stockBefore = (float) ($balance?->current_stock ?? 0.0);
+                $currentAvg = (float) ($balance?->average_cost ?? 0.0);
+                $workingStock = $stockBefore;
+                $workingAvg = $currentAvg;
 
-                if ($balance === null) {
-                    $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
+                if ($qtyDelta > 0.0001) {
+                    $unitCogs = $workingAvg > 0 ? $workingAvg : (float) ($balance?->last_cost ?? 0.0);
+                    $stockAfter = $workingStock - $qtyDelta;
+                    $totalCogs = $qtyDelta * $unitCogs;
+                    $totalValueAfter = max(0.0, $stockAfter * $workingAvg);
+
+                    $movementRows[] = $this->buildMovementRow(
+                        businessId: (string) $business->id,
+                        outletId: (string) $outlet->id,
+                        inventoryItemId: (string) $invItem->id,
+                        movementType: InventoryMovementType::OpeningCorrectionOut,
+                        qtyChange: -$qtyDelta,
+                        stockBefore: $workingStock,
+                        stockAfter: $stockAfter,
+                        unitCost: $unitCogs,
+                        totalCost: $totalCogs,
+                        balanceValueAfter: $totalValueAfter,
+                        referenceId: (string) $doc->id,
+                        description: 'Void '.$doc->document_number.$reasonSuffix,
+                        userId: $user->id,
+                        createdAt: $now,
+                        effectiveAt: $effectiveAt,
+                    );
+
+                    $workingStock = $stockAfter;
+                } elseif ($qtyDelta < -0.0001) {
+                    $incomingQty = abs($qtyDelta);
+                    $stockAfter = $workingStock + $incomingQty;
+                    $newAvg = InventoryCostingService::computeMovingAverage(
+                        $workingStock,
+                        $workingAvg,
+                        $incomingQty,
+                        $appliedCost,
+                    );
+                    $totalCost = $incomingQty * $appliedCost;
+                    $totalValueAfter = max(0.0, $stockAfter * $newAvg);
+
+                    $movementRows[] = $this->buildMovementRow(
+                        businessId: (string) $business->id,
+                        outletId: (string) $outlet->id,
+                        inventoryItemId: (string) $invItem->id,
+                        movementType: InventoryMovementType::OpeningCorrectionIn,
+                        qtyChange: $incomingQty,
+                        stockBefore: $workingStock,
+                        stockAfter: $stockAfter,
+                        unitCost: $appliedCost,
+                        totalCost: $totalCost,
+                        balanceValueAfter: $totalValueAfter,
+                        referenceId: (string) $doc->id,
+                        description: 'Void '.$doc->document_number.$reasonSuffix,
+                        userId: $user->id,
+                        createdAt: $now,
+                        effectiveAt: $effectiveAt,
+                    );
+
+                    $workingStock = $stockAfter;
+                    $workingAvg = $newAvg;
                 }
 
                 // Restore average_cost at effective_at to pre-document value when cost changed
-                if (abs($appliedCost - $oldCost) >= 0.0001 || abs((float) $balance->average_cost - $oldCost) >= 0.0001) {
-                    $this->costingService->recordCostRevaluation(
-                        business: $business,
-                        outlet: $outlet,
-                        item: $invItem,
-                        newAverageCost: $oldCost,
-                        accountingImpact: InventoryAccountingImpact::OpeningEquity,
-                        reference: $doc,
+                if (abs($appliedCost - $oldCost) >= 0.0001 || abs($workingAvg - $oldCost) >= 0.0001) {
+                    $oldTotalValue = max(0.0, $workingStock * $workingAvg);
+                    $newTotalValue = max(0.0, $workingStock * $oldCost);
+
+                    $movementRows[] = $this->buildMovementRow(
+                        businessId: (string) $business->id,
+                        outletId: (string) $outlet->id,
+                        inventoryItemId: (string) $invItem->id,
+                        movementType: InventoryMovementType::CostRevaluation,
+                        qtyChange: 0.0,
+                        stockBefore: $workingStock,
+                        stockAfter: $workingStock,
+                        unitCost: $oldCost,
+                        totalCost: $newTotalValue - $oldTotalValue,
+                        balanceValueAfter: $newTotalValue,
+                        referenceId: (string) $doc->id,
                         description: 'Pemulihan HPP Void '.$doc->document_number.$reasonSuffix,
-                        user: $user,
-                        preloadedBalance: $balance,
+                        userId: $user->id,
+                        createdAt: $now,
                         effectiveAt: $effectiveAt,
                     );
                 }
 
                 $affectedItemIds[] = (string) $invItem->id;
+            }
+
+            foreach (array_chunk($movementRows, 500) as $chunk) {
+                DB::table('inventory_movements')->insert($chunk);
             }
 
             if ($affectedItemIds !== []) {
@@ -705,6 +782,8 @@ class StockOpeningBalanceService
             ->values()
             ->all();
 
+        $this->assertItemsActiveInOutlet((string) $outlet->business_id, (string) $outlet->id, $itemIds);
+
         $effectiveAt = $this->resolveEffectiveAt($doc->effective_date);
         $anchorStates = $this->ledgerReplayService->getStatesAt(
             (string) $outlet->business_id,
@@ -773,7 +852,8 @@ class StockOpeningBalanceService
     }
 
     /**
-     * Atomically apply stock & HPP mutations at effective_date, then chronologically replay all subsequent movements.
+     * Atomically apply stock & HPP mutations at effective_date in O(1) batch SQL queries,
+     * then chronologically replay all subsequent movements.
      */
     protected function applyDocument(
         StockOpeningBalance $doc,
@@ -784,7 +864,7 @@ class StockOpeningBalanceService
         $doc->load(['items.inventoryItem.uom']);
 
         $allItemIds = $doc->items->pluck('inventory_item_id')->filter()->values()->all();
-        $lockedBalances = $this->stockAvailabilityService->lockBalances($outlet, $allItemIds);
+        $lockedBalances = $this->ensureAndLockBalances($business, $outlet, $allItemIds);
         $effectiveAt = $this->resolveEffectiveAt($doc->effective_date);
         $anchorStates = $this->ledgerReplayService->getStatesAt(
             (string) $business->id,
@@ -835,6 +915,8 @@ class StockOpeningBalanceService
             );
         }
 
+        $now = now();
+        $movementRows = [];
         $revaluedCostsByItemId = [];
         $affectedItemIds = [];
         $lastCostUpdatedItemIds = [];
@@ -847,7 +929,6 @@ class StockOpeningBalanceService
                 continue;
             }
 
-            $balance = $lockedBalances->get($invItem->id);
             $anchor = $anchorStates[$invItem->id] ?? LedgerState::zero();
             $stockBefore = $anchor->stock;
             $oldCost = $anchor->effectiveUnitCost();
@@ -863,102 +944,127 @@ class StockOpeningBalanceService
                     ? InventoryMovementType::OpeningStock
                     : InventoryMovementType::OpeningCorrectionIn;
 
-                $this->costingService->recordIncomingStock(
-                    business: $business,
-                    outlet: $outlet,
-                    item: $invItem,
-                    qty: $qtyDelta,
-                    unitCost: $effectiveUnitCost,
-                    movementType: $movementType,
-                    reference: $doc,
-                    description: $description,
-                    user: $user,
-                    preloadedBalance: $balance,
-                    accountingImpact: InventoryAccountingImpact::OpeningEquity,
-                    pnlEffectAmount: 0.0,
-                    effectiveAt: $effectiveAt,
-                );
-
-                if ($balance === null) {
-                    $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
-                }
-
                 $projectedAvgAtEffective = InventoryCostingService::computeMovingAverage(
                     $stockBefore,
                     $oldCost,
                     $qtyDelta,
                     $effectiveUnitCost,
                 );
+                $totalCost = $qtyDelta * $effectiveUnitCost;
+                $totalValueAfter = max(0.0, $stockAfter * $projectedAvgAtEffective);
+
+                $movementRows[] = $this->buildMovementRow(
+                    businessId: (string) $business->id,
+                    outletId: (string) $outlet->id,
+                    inventoryItemId: (string) $invItem->id,
+                    movementType: $movementType,
+                    qtyChange: $qtyDelta,
+                    stockBefore: $stockBefore,
+                    stockAfter: $stockAfter,
+                    unitCost: $effectiveUnitCost,
+                    totalCost: $totalCost,
+                    balanceValueAfter: $totalValueAfter,
+                    referenceId: (string) $doc->id,
+                    description: $description,
+                    userId: $user->id,
+                    createdAt: $now,
+                    effectiveAt: $effectiveAt,
+                );
+
                 $finalAvgAtEffective = $projectedAvgAtEffective;
 
                 if ($newCostTarget !== null && abs($projectedAvgAtEffective - $newCostTarget) >= 0.0001) {
-                    $this->costingService->recordCostRevaluation(
-                        business: $business,
-                        outlet: $outlet,
-                        item: $invItem,
-                        newAverageCost: $newCostTarget,
-                        accountingImpact: InventoryAccountingImpact::OpeningEquity,
-                        reference: $doc,
+                    $oldTotalVal = max(0.0, $stockAfter * $projectedAvgAtEffective);
+                    $newTotalVal = max(0.0, $stockAfter * $newCostTarget);
+
+                    $movementRows[] = $this->buildMovementRow(
+                        businessId: (string) $business->id,
+                        outletId: (string) $outlet->id,
+                        inventoryItemId: (string) $invItem->id,
+                        movementType: InventoryMovementType::CostRevaluation,
+                        qtyChange: 0.0,
+                        stockBefore: $stockAfter,
+                        stockAfter: $stockAfter,
+                        unitCost: $newCostTarget,
+                        totalCost: $newTotalVal - $oldTotalVal,
+                        balanceValueAfter: $newTotalVal,
+                        referenceId: (string) $doc->id,
                         description: 'Penyelarasan HPP '.$doc->document_number,
-                        user: $user,
-                        preloadedBalance: $balance,
-                        updateLastCost: $isInitialMode,
+                        userId: $user->id,
+                        createdAt: $now,
                         effectiveAt: $effectiveAt,
                     );
+
                     $finalAvgAtEffective = $newCostTarget;
                 }
             } elseif ($qtyDelta < -0.0001) {
-                $this->costingService->recordOutgoingStock(
-                    business: $business,
-                    outlet: $outlet,
-                    item: $invItem,
-                    qty: abs($qtyDelta),
+                $outQty = abs($qtyDelta);
+                $totalCogs = $outQty * $oldCost;
+                $totalValueAfter = max(0.0, $stockAfter * $oldCost);
+
+                $movementRows[] = $this->buildMovementRow(
+                    businessId: (string) $business->id,
+                    outletId: (string) $outlet->id,
+                    inventoryItemId: (string) $invItem->id,
                     movementType: InventoryMovementType::OpeningCorrectionOut,
-                    reference: $doc,
+                    qtyChange: -$outQty,
+                    stockBefore: $stockBefore,
+                    stockAfter: $stockAfter,
+                    unitCost: $oldCost,
+                    totalCost: $totalCogs,
+                    balanceValueAfter: $totalValueAfter,
+                    referenceId: (string) $doc->id,
                     description: $description,
-                    user: $user,
-                    preloadedBalance: $balance,
-                    accountingImpact: InventoryAccountingImpact::OpeningEquity,
-                    pnlEffectAmount: 0.0,
+                    userId: $user->id,
+                    createdAt: $now,
                     effectiveAt: $effectiveAt,
                 );
 
-                if ($balance === null) {
-                    $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
-                }
-
                 if ($newCostTarget !== null && abs($oldCost - $newCostTarget) >= 0.0001) {
-                    $this->costingService->recordCostRevaluation(
-                        business: $business,
-                        outlet: $outlet,
-                        item: $invItem,
-                        newAverageCost: $newCostTarget,
-                        accountingImpact: InventoryAccountingImpact::OpeningEquity,
-                        reference: $doc,
+                    $oldTotalVal = max(0.0, $stockAfter * $oldCost);
+                    $newTotalVal = max(0.0, $stockAfter * $newCostTarget);
+
+                    $movementRows[] = $this->buildMovementRow(
+                        businessId: (string) $business->id,
+                        outletId: (string) $outlet->id,
+                        inventoryItemId: (string) $invItem->id,
+                        movementType: InventoryMovementType::CostRevaluation,
+                        qtyChange: 0.0,
+                        stockBefore: $stockAfter,
+                        stockAfter: $stockAfter,
+                        unitCost: $newCostTarget,
+                        totalCost: $newTotalVal - $oldTotalVal,
+                        balanceValueAfter: $newTotalVal,
+                        referenceId: (string) $doc->id,
                         description: 'Revaluasi HPP '.$doc->document_number,
-                        user: $user,
-                        preloadedBalance: $balance,
+                        userId: $user->id,
+                        createdAt: $now,
                         effectiveAt: $effectiveAt,
                     );
+
                     $finalAvgAtEffective = $newCostTarget;
                 }
             } elseif ($newCostTarget !== null && abs($oldCost - $newCostTarget) >= 0.0001) {
-                $this->costingService->recordCostRevaluation(
-                    business: $business,
-                    outlet: $outlet,
-                    item: $invItem,
-                    newAverageCost: $newCostTarget,
-                    accountingImpact: InventoryAccountingImpact::OpeningEquity,
-                    reference: $doc,
+                $oldTotalVal = max(0.0, $stockBefore * $oldCost);
+                $newTotalVal = max(0.0, $stockBefore * $newCostTarget);
+
+                $movementRows[] = $this->buildMovementRow(
+                    businessId: (string) $business->id,
+                    outletId: (string) $outlet->id,
+                    inventoryItemId: (string) $invItem->id,
+                    movementType: InventoryMovementType::CostRevaluation,
+                    qtyChange: 0.0,
+                    stockBefore: $stockBefore,
+                    stockAfter: $stockBefore,
+                    unitCost: $newCostTarget,
+                    totalCost: $newTotalVal - $oldTotalVal,
+                    balanceValueAfter: $newTotalVal,
+                    referenceId: (string) $doc->id,
                     description: $description,
-                    user: $user,
-                    preloadedBalance: $balance,
+                    userId: $user->id,
+                    createdAt: $now,
                     effectiveAt: $effectiveAt,
                 );
-
-                if ($balance === null) {
-                    $balance = $this->refreshLockedBalance($lockedBalances, $outlet->id, $invItem->id);
-                }
 
                 $finalAvgAtEffective = $newCostTarget;
             }
@@ -987,6 +1093,10 @@ class StockOpeningBalanceService
             if ($isInitialMode) {
                 $lastCostUpdatedItemIds[] = (string) $invItem->id;
             }
+        }
+
+        foreach (array_chunk($movementRows, 500) as $chunk) {
+            DB::table('inventory_movements')->insert($chunk);
         }
 
         InventoryLedgerReplayService::batchUpdateNumericColumns(
@@ -1029,21 +1139,126 @@ class StockOpeningBalanceService
     }
 
     /**
-     * Keep balance collection synchronized after row creation/mutation inside the same transaction.
+     * Validate that all referenced inventory items are active and enabled for the target outlet in O(1) queries.
      *
-     * @param  Collection<string, InventoryBalance>  $lockedBalances
+     * @param  array<int, string>  $itemIds
      */
-    protected function refreshLockedBalance($lockedBalances, string $outletId, string $inventoryItemId): InventoryBalance
+    protected function assertItemsActiveInOutlet(string $businessId, string $outletId, array $itemIds): void
     {
-        $fresh = InventoryBalance::query()
-            ->where('outlet_id', $outletId)
-            ->where('inventory_item_id', $inventoryItemId)
-            ->lockForUpdate()
-            ->firstOrFail();
+        if ($itemIds === []) {
+            return;
+        }
 
-        $lockedBalances->put($inventoryItemId, $fresh);
+        $activeIds = [];
+        foreach (array_chunk($itemIds, 500) as $chunkIds) {
+            $query = DB::table('inventory_items')
+                ->join('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
+                ->whereIn('inventory_items.id', $chunkIds);
 
-        return $fresh;
+            InventoryItemSearchService::applyActiveOutletScope($query, $businessId, $outletId, true);
+
+            foreach ($query->pluck('inventory_items.id') as $id) {
+                $activeIds[(string) $id] = true;
+            }
+        }
+
+        $inactiveIds = array_values(array_filter($itemIds, fn (string $id): bool => ! isset($activeIds[$id])));
+        if ($inactiveIds !== []) {
+            throw new \InvalidArgumentException('Terdapat barang yang tidak aktif atau tidak diaktifkan pada outlet ini sehingga tidak dapat dimigrasi.');
+        }
+    }
+
+    /**
+     * Ensure every item has an InventoryBalance row in the outlet (race-safe) and lock all in deterministic UUID order.
+     *
+     * @param  array<int, string>  $itemIds
+     * @return Collection<string, InventoryBalance>
+     */
+    protected function ensureAndLockBalances(Business $business, Outlet $outlet, array $itemIds): Collection
+    {
+        $uniqueIds = array_values(array_unique(array_filter(array_map('strval', $itemIds))));
+        if ($uniqueIds === []) {
+            return collect();
+        }
+
+        $existingIds = [];
+        foreach (array_chunk($uniqueIds, 500) as $chunkIds) {
+            $found = DB::table('inventory_balances')
+                ->where('outlet_id', $outlet->id)
+                ->whereIn('inventory_item_id', $chunkIds)
+                ->pluck('inventory_item_id');
+
+            foreach ($found as $id) {
+                $existingIds[(string) $id] = true;
+            }
+        }
+
+        $missingIds = array_values(array_filter($uniqueIds, fn (string $id): bool => ! isset($existingIds[$id])));
+        if ($missingIds !== []) {
+            $now = now();
+            $insertRows = array_map(static fn (string $itemId): array => [
+                'id' => (string) Str::uuid(),
+                'business_id' => $business->id,
+                'outlet_id' => $outlet->id,
+                'inventory_item_id' => $itemId,
+                'current_stock' => 0,
+                'average_cost' => 0,
+                'last_cost' => 0,
+                'total_value' => 0,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ], $missingIds);
+
+            foreach (array_chunk($insertRows, 500) as $chunk) {
+                DB::table('inventory_balances')->insertOrIgnore($chunk);
+            }
+        }
+
+        return $this->stockAvailabilityService->lockBalances($outlet, $uniqueIds);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function buildMovementRow(
+        string $businessId,
+        string $outletId,
+        string $inventoryItemId,
+        InventoryMovementType $movementType,
+        float $qtyChange,
+        float $stockBefore,
+        float $stockAfter,
+        float $unitCost,
+        float $totalCost,
+        float $balanceValueAfter,
+        string $referenceId,
+        string $description,
+        ?string $userId,
+        Carbon $createdAt,
+        Carbon $effectiveAt,
+    ): array {
+        return [
+            'id' => (string) Str::orderedUuid(),
+            'business_id' => $businessId,
+            'outlet_id' => $outletId,
+            'inventory_item_id' => $inventoryItemId,
+            'movement_type' => $movementType->value,
+            'accounting_impact' => InventoryAccountingImpact::OpeningEquity->value,
+            'qty_change' => $qtyChange,
+            'stock_before' => $stockBefore,
+            'stock_after' => $stockAfter,
+            'cost' => $unitCost,
+            'unit_cost' => $unitCost,
+            'total_cost' => $totalCost,
+            'pnl_effect_amount' => 0.0,
+            'balance_value_after' => $balanceValueAfter,
+            'reference_id' => $referenceId,
+            'reference_type' => StockOpeningBalance::class,
+            'description' => $description,
+            'created_by' => $userId,
+            'created_at' => $createdAt,
+            'effective_at' => $effectiveAt,
+        ];
     }
 
     /**

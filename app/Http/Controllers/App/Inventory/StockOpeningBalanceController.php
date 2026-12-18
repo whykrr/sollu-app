@@ -20,13 +20,14 @@ use App\Http\Requests\App\Inventory\OpeningBalance\StoreStockOpeningBalanceReque
 use App\Http\Requests\App\Inventory\OpeningBalance\ToggleOpeningBalanceLockRequest;
 use App\Http\Requests\App\Inventory\OpeningBalance\UpdateStockOpeningBalanceRequest;
 use App\Http\Requests\App\Inventory\OpeningBalance\VoidStockOpeningBalanceRequest;
+use App\Jobs\Inventory\ImportStockOpeningBalanceJob;
 use App\Models\Inventory\StockOpeningBalance;
 use App\Models\Outlet;
 use App\Services\App\Inventory\InventoryItemSearchService;
 use App\Services\App\Inventory\InventoryLedgerReplayService;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockCogsRecalculationService;
-use App\Services\App\Inventory\StockOpeningBalanceImportService;
+use App\Services\App\Inventory\StockFreezeService;
 use App\Services\App\Inventory\StockOpeningBalanceService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
@@ -36,10 +37,13 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Maatwebsite\Excel\Facades\Excel;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class StockOpeningBalanceController extends Controller
 {
@@ -67,9 +71,29 @@ class StockOpeningBalanceController extends Controller
         $filterData = $request->only(['search', 'status', 'mode', 'source', 'outlet_id', 'date_from', 'date_to']);
         $filterData['outlet_id'] = SelectedOutlet::resolveEffectiveOutletId($user, $filterData['outlet_id'] ?? null);
 
+        $outletsQuery = $user->is_root_user
+            ? Outlet::query()->where('business_id', $businessId)->active()
+            : $user->outlets()->where('outlets.business_id', $businessId)->where('outlets.is_active', true);
+
+        $outlets = $outletsQuery
+            ->orderBy('outlets.name')
+            ->get([
+                'outlets.id',
+                'outlets.name',
+                'outlets.is_stock_frozen',
+                'outlets.opening_balance_locked_at',
+                'outlets.opening_balance_lock_reason',
+            ]);
+
+        $accessibleOutletIds = $outlets->pluck('id')->all();
+
         $documents = StockOpeningBalance::query()
             ->where('business_id', $businessId)
             ->where('status', '!=', OpeningBalanceStatus::Draft->value)
+            ->when(
+                ! $filterData['outlet_id'] && ! $user->is_root_user,
+                fn ($q) => $q->whereIn('outlet_id', $accessibleOutletIds)
+            )
             ->select([
                 'id',
                 'business_id',
@@ -85,6 +109,9 @@ class StockOpeningBalanceController extends Controller
                 'created_by',
                 'approved_by',
                 'approved_at',
+                'rejected_by',
+                'rejected_at',
+                'rejection_reason',
                 'voided_at',
                 'created_at',
             ])
@@ -92,6 +119,7 @@ class StockOpeningBalanceController extends Controller
                 'outlet:id,name,opening_balance_locked_at',
                 'creator:id,name',
                 'approver:id,name',
+                'rejectedBy:id,name',
             ])
             ->withCount('items')
             ->withSum('items', 'value_delta')
@@ -100,11 +128,9 @@ class StockOpeningBalanceController extends Controller
             ->paginate(max(1, min(100, (int) $request->input('per_page', 20))))
             ->withQueryString();
 
-        $outlets = Outlet::query()
-            ->where('business_id', $businessId)
-            ->active()
-            ->orderBy('name')
-            ->get(['id', 'name', 'is_stock_frozen', 'opening_balance_locked_at', 'opening_balance_lock_reason']);
+        $documents->getCollection()->each(function (StockOpeningBalance $doc) use ($user, $business): void {
+            $this->appendActionCapabilities($doc, $user, $business);
+        });
 
         $params = [
             ...$filterData,
@@ -175,6 +201,8 @@ class StockOpeningBalanceController extends Controller
             ])
             ->findOrFail($id);
 
+        $this->appendActionCapabilities($document, $user, $user->business);
+
         return response()->json($document);
     }
 
@@ -227,6 +255,7 @@ class StockOpeningBalanceController extends Controller
             search: (string) $request->input('search', ''),
             limit: (int) $request->input('limit', 25),
             includeCost: $canViewCost,
+            onlyActiveInOutlet: true,
         );
 
         if ($items->isEmpty()) {
@@ -347,16 +376,65 @@ class StockOpeningBalanceController extends Controller
 
     public function destroy(StockOpeningBalance $openingBalance): RedirectResponse
     {
-        Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_DELETE->value);
-        abort_if($openingBalance->business_id !== Auth::user()->business_id, 404);
+        $user = Auth::user();
+        abort_if($openingBalance->business_id !== $user->business_id, 404);
+
+        $isRejected = $openingBalance->status === OpeningBalanceStatus::Rejected;
+        if ($isRejected) {
+            $this->sodService->assertCanDeleteRejectedDocument(
+                $user,
+                $openingBalance->created_by,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_DELETE,
+                $user->business,
+            );
+        } else {
+            Gate::authorize(PermissionEnum::INVENTORY_OPENING_BALANCE_DELETE->value);
+        }
 
         try {
-            $this->service->delete($openingBalance, Auth::user());
+            $this->service->delete($openingBalance, $user);
 
-            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Draf dokumen saldo awal berhasil dihapus.');
+            $message = $isRejected
+                ? 'Dokumen saldo awal yang ditolak berhasil dihapus.'
+                : 'Draf dokumen saldo awal berhasil dihapus.';
+
+            return redirect()->back()->with(FlashDataVariable::SUCCESS->value, $message);
+        } catch (HttpExceptionInterface $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }
+    }
+
+    private function appendActionCapabilities(StockOpeningBalance $doc, $user, $business): void
+    {
+        $canEdit = match ($doc->status) {
+            OpeningBalanceStatus::Draft => (bool) ($user->is_root_user || $user->can(PermissionEnum::INVENTORY_OPENING_BALANCE_UPDATE->value)),
+            OpeningBalanceStatus::Rejected => $this->sodService->canEditRejectedDocument(
+                $user,
+                $doc->created_by,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_UPDATE,
+                $business,
+            ),
+            default => false,
+        };
+
+        $canDelete = match ($doc->status) {
+            OpeningBalanceStatus::Draft => (bool) ($user->is_root_user || $user->can(PermissionEnum::INVENTORY_OPENING_BALANCE_DELETE->value)),
+            OpeningBalanceStatus::Rejected => $this->sodService->canDeleteRejectedDocument(
+                $user,
+                $doc->created_by,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_CREATE,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_DELETE,
+                $business,
+            ),
+            default => false,
+        };
+
+        $doc->setAttribute('can_edit', $canEdit);
+        $doc->setAttribute('can_delete', $canDelete);
     }
 
     public function approve(StockOpeningBalance $openingBalance): RedirectResponse
@@ -440,29 +518,54 @@ class StockOpeningBalanceController extends Controller
         );
     }
 
-    public function import(ImportStockOpeningBalanceRequest $request, StockOpeningBalanceImportService $importService): RedirectResponse
+    public function import(ImportStockOpeningBalanceRequest $request): RedirectResponse
     {
+        $user = Auth::user();
         $validated = $request->validated();
+        $outlet = Outlet::query()
+            ->where('business_id', $user->business_id)
+            ->findOrFail($validated['outlet_id']);
+
+        $saveAsDraft = (bool) ($validated['is_draft'] ?? true);
 
         try {
-            $doc = $importService->import(
-                file: $request->file('file'),
-                outletId: $validated['outlet_id'],
-                mode: OpeningBalanceMode::from($validated['mode']),
-                user: Auth::user(),
-                saveAsDraft: (bool) ($validated['is_draft'] ?? true),
-                effectiveDate: $validated['effective_date'] ?? null,
-                notes: $validated['notes'] ?? null,
-            );
-        } catch (ValidationException $e) {
-            throw $e;
+            $this->service->assertOutletNotLocked($outlet);
+
+            if (! $saveAsDraft) {
+                $requiresSupervision = ! $this->sodService->canBypass($user->business, $user)
+                    && $this->sodService->isSupervisionEnabledFor($user->business, 'stock_opening_balance');
+
+                if (! $requiresSupervision) {
+                    app(StockFreezeService::class)->assertNotFrozen($outlet);
+                }
+            }
         } catch (\InvalidArgumentException|\DomainException $e) {
             throw ValidationException::withMessages(['file' => $e->getMessage()]);
         }
 
+        $uploadedFile = $request->file('file');
+        $ext = strtolower((string) ($uploadedFile->getClientOriginalExtension() ?: $uploadedFile->extension() ?: 'xlsx'));
+        $path = $uploadedFile->storeAs('imports', (string) Str::uuid().'.'.$ext, 'local');
+
+        try {
+            ImportStockOpeningBalanceJob::dispatch(
+                user: $user,
+                filePath: $path,
+                outletId: (string) $outlet->id,
+                modeValue: OpeningBalanceMode::from($validated['mode'])->value,
+                saveAsDraft: $saveAsDraft,
+                effectiveDate: $validated['effective_date'] ?? null,
+                notes: $validated['notes'] ?? null,
+            );
+        } catch (\Throwable $e) {
+            Storage::disk('local')->delete($path);
+
+            throw $e;
+        }
+
         return redirect()->back()->with(
             FlashDataVariable::SUCCESS->value,
-            "Impor berhasil diproses ke dokumen {$doc->document_number} ({$doc->status->label()})."
+            'Proses impor saldo awal sedang berjalan di latar belakang. Anda akan menerima notifikasi setelah selesai.'
         );
     }
 
@@ -502,8 +605,10 @@ class StockOpeningBalanceController extends Controller
                 'outlet:id,name,address',
                 'creator:id,name',
                 'approver:id,name',
-                'items.inventoryItem:id,name,uom_id',
+                'items.inventoryItem:id,name,uom_id,product_item_id',
                 'items.inventoryItem.uom:id,name,code',
+                'items.inventoryItem.productItem:id,sku,uom_id',
+                'items.inventoryItem.productItem.uom:id,name,code',
             ])
             ->findOrFail($id);
 

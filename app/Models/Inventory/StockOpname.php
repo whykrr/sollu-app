@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Outlet $outlet
  * @property-read User|null $creator
  * @property-read User|null $approver
+ * @property-read User|null $rejector
  * @property-read Collection|StockOpnameItem[] $items
  *
  * @mixin \Eloquent
@@ -44,6 +45,9 @@ class StockOpname extends Model
         'notes',
         'created_by',
         'approved_by',
+        'rejected_by',
+        'rejected_at',
+        'rejection_reason',
         'voided_at',
         'voided_by',
         'void_reason',
@@ -70,6 +74,7 @@ class StockOpname extends Model
             'is_blind_count' => 'boolean',
             'snapshot_at' => 'datetime',
             'auto_froze_outlet' => 'boolean',
+            'rejected_at' => 'datetime',
             'voided_at' => 'datetime',
         ];
     }
@@ -99,6 +104,11 @@ class StockOpname extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function rejector(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'rejected_by');
     }
 
     public function voidedBy(): BelongsTo

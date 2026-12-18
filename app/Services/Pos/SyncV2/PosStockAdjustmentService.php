@@ -44,8 +44,8 @@ class PosStockAdjustmentService
         $outlet = $device->outlet;
         $this->assertFeatureEnabled($outlet);
 
-        if (! empty($filters['actor_id'])) {
-            $actor = $this->resolveActor($device, (string) $filters['actor_id']);
+        $actor = ! empty($filters['actor_id']) ? $this->resolveActor($device, (string) $filters['actor_id']) : null;
+        if ($actor !== null) {
             if (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_ADJUST_VIEW->value])) {
                 throw new AuthorizationException('Anda tidak memiliki izin untuk melihat penyesuaian stok.');
             }
@@ -70,7 +70,7 @@ class PosStockAdjustmentService
             ->where('business_id', $outlet->business_id)
             ->where('outlet_id', $outlet->id)
             ->when($excludeDrafts, fn ($q) => $q->where('status', '!=', AdjustmentStatus::Draft->value))
-            ->with(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
+            ->with(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'rejector:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
             ->withCount('items')
             ->filters($filterData)
             ->sortable($sort, $direction)
@@ -90,7 +90,7 @@ class PosStockAdjustmentService
             : collect();
 
         $adjustments = collect($paginator->items())
-            ->map(fn (StockAdjustment $adj): array => $this->serializeAdjustment($adj, $balances))
+            ->map(fn (StockAdjustment $adj): array => $this->serializeAdjustment($adj, $balances, $actor))
             ->values()
             ->all();
 
@@ -117,6 +117,7 @@ class PosStockAdjustmentService
         $outlet = $device->outlet;
         $this->assertFeatureEnabled($outlet);
 
+        $actor = null;
         if ($actorId !== null && $actorId !== '') {
             $actor = $this->resolveActor($device, $actorId);
             if (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_ADJUST_VIEW->value])) {
@@ -125,7 +126,7 @@ class PosStockAdjustmentService
         }
 
         $adjustment = StockAdjustment::query()
-            ->with(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
+            ->with(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'rejector:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
             ->withCount('items')
             ->where('business_id', $outlet->business_id)
             ->where('outlet_id', $outlet->id)
@@ -141,7 +142,7 @@ class PosStockAdjustmentService
             : collect();
 
         return [
-            'adjustment' => $this->serializeAdjustment($adjustment, $balances),
+            'adjustment' => $this->serializeAdjustment($adjustment, $balances, $actor),
             'policy' => $this->buildPolicySnapshot($outlet),
         ];
     }
@@ -187,14 +188,14 @@ class PosStockAdjustmentService
             );
         }
 
-        $adjustment->load(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
+        $adjustment->load(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'rejector:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
             ->loadCount('items');
 
         $itemIds = $adjustment->items->pluck('inventory_item_id')->unique()->values()->all();
         $balances = $this->fetchBalancesMap($outlet, $itemIds);
 
         return [
-            'adjustment' => $this->serializeAdjustment($adjustment, $balances),
+            'adjustment' => $this->serializeAdjustment($adjustment, $balances, $actor),
             'updated_inventory_balances' => $adjustment->status === AdjustmentStatus::Approved
                 ? $this->collectUpdatedBalances($outlet->id, $itemIds)
                 : [],
@@ -203,7 +204,7 @@ class PosStockAdjustmentService
     }
 
     /**
-     * Update an existing draft stock adjustment.
+     * Update an existing draft or rejected stock adjustment.
      *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
@@ -215,16 +216,27 @@ class PosStockAdjustmentService
         $this->freezeService->assertNotFrozen($outlet);
 
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
-        if (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_ADJUST_UPDATE->value])) {
+        $adjustment = $this->findOutletAdjustment($outlet, $id);
+        $isRejected = $adjustment->status === AdjustmentStatus::Rejected;
+
+        if ($isRejected) {
+            if (! $this->sodService->canEditRejectedDocument(
+                $actor,
+                $adjustment->created_by,
+                PermissionEnum::INVENTORY_ADJUST_CREATE,
+                PermissionEnum::INVENTORY_ADJUST_UPDATE,
+                $outlet->business,
+            )) {
+                throw new AuthorizationException('Anda tidak memiliki izin untuk merevisi penyesuaian stok yang ditolak ini.');
+            }
+        } elseif (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_ADJUST_UPDATE->value])) {
             throw new AuthorizationException('Anda tidak memiliki izin untuk mengubah draf penyesuaian stok.');
         }
-
-        $adjustment = $this->findOutletAdjustment($outlet, $id);
 
         $payload = [
             'outlet_id' => $outlet->id,
             'notes' => $data['notes'] ?? null,
-            'is_draft' => (bool) ($data['is_draft'] ?? false),
+            'is_draft' => $isRejected ? false : (bool) ($data['is_draft'] ?? false),
             'items' => $data['items'],
         ];
 
@@ -234,14 +246,14 @@ class PosStockAdjustmentService
             throw ValidationException::withMessages(['items' => $e->getMessage()]);
         }
 
-        $updated->load(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
+        $updated->load(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'rejector:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
             ->loadCount('items');
 
         $itemIds = $updated->items->pluck('inventory_item_id')->unique()->values()->all();
         $balances = $this->fetchBalancesMap($outlet, $itemIds);
 
         return [
-            'adjustment' => $this->serializeAdjustment($updated, $balances),
+            'adjustment' => $this->serializeAdjustment($updated, $balances, $actor),
             'updated_inventory_balances' => $updated->status === AdjustmentStatus::Approved
                 ? $this->collectUpdatedBalances($outlet->id, $itemIds)
                 : [],
@@ -250,7 +262,7 @@ class PosStockAdjustmentService
     }
 
     /**
-     * Delete a draft stock adjustment.
+     * Delete a draft or rejected stock adjustment.
      *
      * @return array<string, mixed>
      */
@@ -260,11 +272,23 @@ class PosStockAdjustmentService
         $this->assertFeatureEnabled($outlet);
 
         $actor = $this->resolveActor($device, $actorId);
-        if (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_ADJUST_DELETE->value])) {
+        $adjustment = $this->findOutletAdjustment($outlet, $id);
+        $isRejected = $adjustment->status === AdjustmentStatus::Rejected;
+
+        if ($isRejected) {
+            if (! $this->sodService->canDeleteRejectedDocument(
+                $actor,
+                $adjustment->created_by,
+                PermissionEnum::INVENTORY_ADJUST_CREATE,
+                PermissionEnum::INVENTORY_ADJUST_DELETE,
+                $outlet->business,
+            )) {
+                throw new AuthorizationException('Anda tidak memiliki izin untuk menghapus penyesuaian stok yang ditolak ini.');
+            }
+        } elseif (! $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_ADJUST_DELETE->value])) {
             throw new AuthorizationException('Anda tidak memiliki izin untuk menghapus draf penyesuaian stok.');
         }
 
-        $adjustment = $this->findOutletAdjustment($outlet, $id);
         $this->adjustmentService->delete($adjustment, $actor);
 
         return [
@@ -296,14 +320,14 @@ class PosStockAdjustmentService
         );
 
         $approved = $this->adjustmentService->approve($adjustment, $effectiveApprover);
-        $approved->load(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
+        $approved->load(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'rejector:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
             ->loadCount('items');
 
         $itemIds = $approved->items->pluck('inventory_item_id')->unique()->values()->all();
         $balances = $this->fetchBalancesMap($outlet, $itemIds);
 
         return [
-            'adjustment' => $this->serializeAdjustment($approved, $balances),
+            'adjustment' => $this->serializeAdjustment($approved, $balances, $actor),
             'updated_inventory_balances' => $this->collectUpdatedBalances($outlet->id, $itemIds),
             'policy' => $this->buildPolicySnapshot($outlet),
         ];
@@ -331,14 +355,14 @@ class PosStockAdjustmentService
         );
 
         $rejected = $this->adjustmentService->reject($adjustment, (string) $data['notes'], $effectiveReviewer);
-        $rejected->load(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
+        $rejected->load(['outlet:id,name', 'creator:id,name', 'approver:id,name', 'rejector:id,name', 'voidedBy:id,name', 'items.inventoryItem.uom'])
             ->loadCount('items');
 
         $itemIds = $rejected->items->pluck('inventory_item_id')->unique()->values()->all();
         $balances = $this->fetchBalancesMap($outlet, $itemIds);
 
         return [
-            'adjustment' => $this->serializeAdjustment($rejected, $balances),
+            'adjustment' => $this->serializeAdjustment($rejected, $balances, $actor),
             'policy' => $this->buildPolicySnapshot($outlet),
         ];
     }
@@ -449,7 +473,7 @@ class PosStockAdjustmentService
      * @param  Collection<string, mixed>|null  $balances
      * @return array<string, mixed>
      */
-    public function serializeAdjustment(StockAdjustment $adjustment, ?Collection $balances = null): array
+    public function serializeAdjustment(StockAdjustment $adjustment, ?Collection $balances = null, ?User $actor = null): array
     {
         $statusValue = $adjustment->status instanceof AdjustmentStatus
             ? $adjustment->status->value
@@ -500,10 +524,40 @@ class PosStockAdjustmentService
             'approved_by' => $adjustment->approved_by,
             'approver_name' => $adjustment->approver?->name,
             'approved_at' => $adjustment->approved_at?->toIso8601String(),
+            'rejected_by' => $adjustment->rejected_by,
+            'rejecter_name' => $adjustment->rejector?->name,
+            'rejected_at' => $adjustment->rejected_at?->toIso8601String(),
+            'rejection_reason' => $adjustment->rejection_reason,
             'voided_by' => $adjustment->voided_by,
             'voided_by_name' => $adjustment->voidedBy?->name,
             'voided_at' => $adjustment->voided_at?->toIso8601String(),
             'void_reason' => $adjustment->void_reason,
+            'can_edit' => $actor !== null
+                ? match ($adjustment->status) {
+                    AdjustmentStatus::Draft => $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_ADJUST_UPDATE->value]),
+                    AdjustmentStatus::Rejected => $this->sodService->canEditRejectedDocument(
+                        $actor,
+                        $adjustment->created_by,
+                        PermissionEnum::INVENTORY_ADJUST_CREATE,
+                        PermissionEnum::INVENTORY_ADJUST_UPDATE,
+                        $adjustment->business ?? $actor->business,
+                    ),
+                    default => false,
+                }
+                : null,
+            'can_delete' => $actor !== null
+                ? match ($adjustment->status) {
+                    AdjustmentStatus::Draft => $this->userHasAnyPermission($actor, [PermissionEnum::INVENTORY_ADJUST_DELETE->value]),
+                    AdjustmentStatus::Rejected => $this->sodService->canDeleteRejectedDocument(
+                        $actor,
+                        $adjustment->created_by,
+                        PermissionEnum::INVENTORY_ADJUST_CREATE,
+                        PermissionEnum::INVENTORY_ADJUST_DELETE,
+                        $adjustment->business ?? $actor->business,
+                    ),
+                    default => false,
+                }
+                : null,
             'items_count' => (int) ($adjustment->items_count ?? count($items)),
             'created_at' => $adjustment->created_at?->toIso8601String(),
             'updated_at' => $adjustment->updated_at?->toIso8601String(),

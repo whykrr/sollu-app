@@ -6,15 +6,39 @@ namespace App\Http\Requests\App\Inventory\LandedCost;
 
 use App\Enums\LandedCostAllocationMethod;
 use App\Enums\LandedCostChargeType;
+use App\Enums\LandedCostStatus;
 use App\Enums\PermissionEnum;
 use App\Http\Requests\BaseInertiaFormRequest;
+use App\Models\Business;
+use App\Models\Inventory\LandedCost;
+use App\Services\App\Inventory\InventorySodService;
 use Illuminate\Validation\Rule;
 
 class UpdateLandedCostRequest extends BaseInertiaFormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can(PermissionEnum::PURCHASE_LANDED_COST_UPDATE->value) ?? false;
+        $user = $this->user();
+        if (! $user) {
+            return false;
+        }
+
+        $routeVal = $this->route('landedCost');
+        $model = $routeVal instanceof LandedCost
+            ? $routeVal
+            : ($routeVal ? LandedCost::query()->where('business_id', $user->business_id)->find($routeVal) : null);
+
+        if ($model && $model->status === LandedCostStatus::Rejected) {
+            return app(InventorySodService::class)->canEditRejectedDocument(
+                $user,
+                $model->created_by,
+                PermissionEnum::PURCHASE_LANDED_COST_CREATE,
+                PermissionEnum::PURCHASE_LANDED_COST_UPDATE,
+                Business::findCached((string) $user->business_id) ?? $user->business,
+            );
+        }
+
+        return $user->can(PermissionEnum::PURCHASE_LANDED_COST_UPDATE->value);
     }
 
     public function rules(): array

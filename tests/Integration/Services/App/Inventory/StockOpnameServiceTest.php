@@ -273,8 +273,10 @@ class StockOpnameServiceTest extends TestCase
         $rejectedOpname = $this->service->rejectOpname($opname, ['notes' => 'Invalid count'], $user);
 
         $this->assertEquals(StockOpnameStatus::Rejected, $rejectedOpname->status);
-        $this->assertEquals('Invalid count', $rejectedOpname->notes);
-        $this->assertEquals($user->id, $rejectedOpname->approved_by);
+        $this->assertEquals('Invalid count', $rejectedOpname->rejection_reason);
+        $this->assertEquals($user->id, $rejectedOpname->rejected_by);
+        $this->assertNotNull($rejectedOpname->rejected_at);
+        $this->assertNull($rejectedOpname->approved_by);
     }
 
     public function test_it_fails_to_reject_non_pending_opname()

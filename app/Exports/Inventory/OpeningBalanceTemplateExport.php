@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Exports\Inventory;
 
+use App\Services\App\Inventory\InventoryItemSearchService;
 use App\Services\App\Inventory\InventoryLedgerReplayService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -47,16 +48,18 @@ class OpeningBalanceTemplateExport implements FromArray, ShouldAutoSize, WithSty
             'Catatan',
         ]];
 
-        $items = DB::table('inventory_items')
+        $itemsQuery = DB::table('inventory_items')
             ->join('product_items', 'inventory_items.product_item_id', '=', 'product_items.id')
             ->leftJoin('uoms', 'inventory_items.uom_id', '=', 'uoms.id')
             ->leftJoin('inventory_balances', function ($join): void {
                 $join->on('inventory_balances.inventory_item_id', '=', 'inventory_items.id')
+                    ->where('inventory_balances.business_id', '=', $this->businessId)
                     ->where('inventory_balances.outlet_id', '=', $this->outletId);
-            })
-            ->where('inventory_items.business_id', $this->businessId)
-            ->where('inventory_items.is_active', true)
-            ->where('product_items.track_inventory', true)
+            });
+
+        InventoryItemSearchService::applyActiveOutletScope($itemsQuery, $this->businessId, $this->outletId, true);
+
+        $items = $itemsQuery
             ->orderBy('inventory_items.name')
             ->get([
                 'inventory_items.id',

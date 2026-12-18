@@ -8,6 +8,15 @@
         </div>
 
         <DraftBanner :draft-meta="draftMeta" :stale-warnings="staleWarnings" />
+        <div
+            v-if="isRevisingRejected"
+            class="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 space-y-0.5"
+        >
+            <div class="font-bold">Revisi Dokumen Ditolak</div>
+            <p v-if="rejectionBannerText" class="text-rose-700">
+                Alasan sebelumnya: {{ rejectionBannerText }}
+            </p>
+        </div>
 
         <form class="space-y-3" @submit.prevent="submit()">
             <!-- Outlet hanya tampil jika buat baru, multi-outlet, & tidak ada selectedOutlet aktif -->
@@ -285,7 +294,7 @@
         <DraftFormFooter
             :processing="form.processing"
             :saving-draft="savingDraft"
-            :show-draft-button="canUseDraft"
+            :show-draft-button="canUseDraft && !isRevisingRejected"
             @cancel="handleCancel"
             @save-draft="saveDraft()"
         >
@@ -296,7 +305,7 @@
                     :disabled="isSubmitDisabled"
                     @click="submit()"
                 >
-                    {{ requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan' }}
+                    {{ primaryButtonLabel }}
                 </button>
             </template>
         </DraftFormFooter>
@@ -342,6 +351,14 @@ const showItemPicker = ref(false)
 const errorMessage = ref('')
 
 const isEditMode = computed(() => Boolean(props.document?.id))
+const isRevisingRejected = computed(() => props.document?.status === 'rejected')
+const rejectionBannerText = computed(() => props.document?.rejection_reason || '')
+const primaryButtonLabel = computed(() => {
+    if (isRevisingRejected.value) {
+        return props.requiresSupervision ? 'Ajukan Ulang' : 'Revisi & Terapkan'
+    }
+    return props.requiresSupervision ? 'Ajukan Persetujuan' : 'Simpan & Terapkan'
+})
 
 const toDateTimeLocal = value => {
     if (!value) return ''
