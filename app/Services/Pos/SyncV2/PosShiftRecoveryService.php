@@ -63,10 +63,10 @@ class PosShiftRecoveryService
         $shift->load([
             'user:id,name',
             'outletDevice:id,device_name',
-            'cashLogs' => fn ($query) => $query->orderBy('created_at'),
+            'cashLogs' => fn ($query) => $query->with('user:id,name')->orderBy('created_at'),
         ]);
 
-        $transactions = Transaction::with(['items', 'payments', 'promos'])
+        $transactions = Transaction::with(['items', 'payments', 'promos', 'creator:id,name'])
             ->where('outlet_id', $device->outlet_id)
             ->where('shift_id', $shift->id)
             ->orderBy('transaction_date')
@@ -153,6 +153,8 @@ class PosShiftRecoveryService
             'user_id' => $shift->user_id,
             'user_name' => $shift->user?->name,
             'closed_by' => $shift->closed_by,
+            'is_force_closed' => (bool) ($shift->is_force_closed ?? false),
+            'force_closed_reason' => $shift->force_closed_reason,
             'previous_shift_id' => $shift->previous_shift_id,
             'shift_number' => $shift->shift_number,
             'opening_cash' => (float) ($shift->opening_cash ?? 0),
@@ -180,6 +182,8 @@ class PosShiftRecoveryService
                 return [
                     'id' => $log->id,
                     'shift_id' => $log->shift_id,
+                    'user_id' => $log->user_id,
+                    'user_name' => $log->user?->name,
                     'type' => $typeValue,
                     'amount' => (float) $log->amount,
                     'note' => $log->description,
@@ -216,6 +220,7 @@ class PosShiftRecoveryService
             'outlet_device_id' => $tx->outlet_device_id,
             'customer_id' => $tx->customer_id,
             'cashier_id' => $tx->cashier_id ?? $tx->created_by,
+            'cashier_name' => $tx->relationLoaded('creator') ? $tx->creator?->name : null,
             'channel' => $channelVal,
             'type' => $typeVal,
             'transaction_number' => $tx->transaction_number,

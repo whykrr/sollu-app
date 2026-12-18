@@ -39,7 +39,7 @@
             <template #cashier="{ item }">
                 <div class="flex flex-col">
                     <span class="font-medium text-slate-800 text-xs">
-                        {{ item.shift?.user?.name || item.creator?.name || '-' }}
+                        {{ item.creator?.name || item.shift?.user?.name || '-' }}
                     </span>
                     <span v-if="item.shift?.shift_number" class="text-[10px] text-slate-500">
                         {{ item.shift.shift_number }}

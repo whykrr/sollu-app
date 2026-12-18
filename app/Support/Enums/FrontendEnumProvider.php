@@ -33,6 +33,7 @@ use App\Enums\PaymentTermEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
 use App\Enums\PosDiscountModeEnum;
+use App\Enums\PosIdleLockPolicyEnum;
 use App\Enums\ProductTypeEnum;
 use App\Enums\PromotionApplicationMode;
 use App\Enums\PromotionDiscountType;
@@ -50,6 +51,7 @@ use App\Enums\SalesReturnDisposition;
 use App\Enums\SalesReturnRefundMethod;
 use App\Enums\SalesReturnStatus;
 use App\Enums\ShiftCashLogType;
+use App\Enums\ShiftModeEnum;
 use App\Enums\ShiftStatus;
 use App\Enums\StockConsumptionCategory;
 use App\Enums\StockConsumptionStatus;
@@ -112,6 +114,7 @@ class FrontendEnumProvider
         PermissionEnum::class,
         PlanEnum::class,
         PosDiscountModeEnum::class,
+        PosIdleLockPolicyEnum::class,
         ProductTypeEnum::class,
         PromotionApplicationMode::class,
         PromotionDiscountType::class,
@@ -128,6 +131,7 @@ class FrontendEnumProvider
         SalesReturnDisposition::class,
         SalesReturnRefundMethod::class,
         SalesReturnStatus::class,
+        ShiftModeEnum::class,
         ShiftStatus::class,
         ShiftCashLogType::class,
         StockConsumptionCategory::class,

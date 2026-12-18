@@ -806,17 +806,22 @@ class TransactionService
                 ? $data['customer_id']
                 : null;
 
-            // Resolusi created_by (kasir)
+            // Resolusi created_by (kasir) — terisolasi ke business & outlet perangkat
             $cashierCandidateId = $data['cashier_id'] ?? $data['user_id'] ?? null;
             $user = null;
             if ($isValidUuid($cashierCandidateId)) {
-                $user = User::where('id', $cashierCandidateId)->first();
+                $user = User::where('id', $cashierCandidateId)
+                    ->where('business_id', $outlet->business_id)
+                    ->where(function ($query) use ($outletId): void {
+                        $query->where('is_root_user', true)
+                            ->orWhereHas('outlets', fn ($oq) => $oq->where('outlets.id', $outletId));
+                    })
+                    ->first();
             }
 
             if (! $user) {
                 $user = $outlet->business->users()->where('is_root_user', true)->first()
-                    ?? $outlet->users()->first()
-                    ?? User::first();
+                    ?? $outlet->users()->first();
             }
 
             if (! $user) {
@@ -1016,9 +1021,10 @@ class TransactionService
         string $reason,
         ?string $notes = null,
         ?User $supervisor = null,
-        ?string $supervisorPin = null
+        ?string $supervisorPin = null,
+        bool $supervisorPreAuthorized = false,
     ): Transaction {
-        return DB::transaction(function () use ($transaction, $user, $reason, $notes, $supervisor, $supervisorPin) {
+        return DB::transaction(function () use ($transaction, $user, $reason, $notes, $supervisor, $supervisorPin, $supervisorPreAuthorized) {
             $tx = Transaction::with(['items.inventoryItem', 'outlet.business'])
                 ->where('id', $transaction->id)
                 ->lockForUpdate()
@@ -1038,9 +1044,9 @@ class TransactionService
                 throw new InvalidArgumentException("Transaksi tidak dapat di-Void karena masih memiliki retur penjualan aktif ({$activeReturnNumber}). Batalkan (Void) retur terlebih dahulu.");
             }
 
-            // Validasi otorisasi SoD (Maker-Checker, permissions, supervisor PIN, root bypass)
+            // Validasi otorisasi SoD (Maker-Checker, permissions, supervisor PIN/HMAC proof, root bypass)
             $sodService = $this->sodService ?? app(TransactionSodService::class);
-            $authorizedUser = $sodService->assertCanVoid($tx, $user, $supervisor, $supervisorPin);
+            $authorizedUser = $sodService->assertCanVoid($tx, $user, $supervisor, $supervisorPin, $supervisorPreAuthorized);
 
             // 1. Reversal stok & nilai aset Moving Average
             $this->reverseStockForTransaction($tx, $authorizedUser);

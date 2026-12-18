@@ -66,17 +66,22 @@ class ShiftController extends Controller
             'outletDevice:id,device_name,device_type',
             'closedBy:id,name',
             'previousShift:id,shift_number,retained_cash,closed_at',
-            'cashLogs',
+            'cashLogs' => fn ($query) => $query->with('user:id,name')->orderBy('created_at'),
         ]);
 
         $statusVal = $shift->status instanceof \BackedEnum ? $shift->status->value : (string) $shift->status;
         $liveSummary = $statusVal === ShiftStatus::Open->value
             ? $this->forceCloseShiftService->calculateLiveSummary($shift)
             : null;
+        $paymentBreakdown = $liveSummary['payment_breakdown']
+            ?? $this->forceCloseShiftService->getPaymentBreakdown($shift);
 
         if ($liveSummary !== null) {
             $shift->setAttribute('live_summary', $liveSummary);
         }
+        $cashierBreakdown = $this->forceCloseShiftService->getCashierBreakdown($shift);
+        $shift->setAttribute('payment_breakdown', $paymentBreakdown);
+        $shift->setAttribute('cashier_breakdown', $cashierBreakdown);
 
         if ($request->wantsJson()) {
             return new ShiftResource($shift);
@@ -85,6 +90,7 @@ class ShiftController extends Controller
         return Inertia::render('Transactions/Shifts/Show', [
             'shift' => $shift,
             'liveSummary' => $liveSummary,
+            'cashierBreakdown' => $cashierBreakdown,
         ]);
     }
 

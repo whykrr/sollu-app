@@ -151,7 +151,8 @@ class TransactionSodService
         Transaction $transaction,
         User $actor,
         ?User $supervisor = null,
-        ?string $pin = null
+        ?string $pin = null,
+        bool $supervisorPreAuthorized = false,
     ): User {
         // 1. Root user bypass mutlak
         if ($actor->is_root_user) {
@@ -183,8 +184,8 @@ class TransactionSodService
                 ]);
             }
 
-            // Validasi supervisor PIN & permission
-            $this->assertSupervisorAuthorized($supervisor, $pin);
+            // Validasi supervisor PIN & permission (PIN check skipped only if HMAC proof was already verified)
+            $this->assertSupervisorAuthorized($supervisor, $pin, $supervisorPreAuthorized);
 
             return $supervisor;
         }
@@ -231,7 +232,7 @@ class TransactionSodService
      *
      * @throws ValidationException
      */
-    public function assertSupervisorAuthorized(User $supervisor, ?string $pin): void
+    public function assertSupervisorAuthorized(User $supervisor, ?string $pin, bool $supervisorPreAuthorized = false): void
     {
         // Root user memiliki wildcard '*' otorisasi
         if ($supervisor->is_root_user) {
@@ -250,8 +251,8 @@ class TransactionSodService
             ]);
         }
 
-        // 2. Periksa PIN supervisor
-        if (empty($pin) || empty($supervisor->pin) || ! Hash::check((string) $pin, $supervisor->pin)) {
+        // 2. Periksa PIN supervisor (dilewati hanya jika device-bound HMAC proof telah terverifikasi)
+        if (! $supervisorPreAuthorized && (empty($pin) || empty($supervisor->pin) || ! Hash::check((string) $pin, $supervisor->pin))) {
             throw ValidationException::withMessages([
                 'supervisor_pin' => 'PIN supervisor tidak valid.',
             ]);

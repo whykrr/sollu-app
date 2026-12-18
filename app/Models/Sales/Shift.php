@@ -28,6 +28,8 @@ class Shift extends Model
         'outlet_device_id',
         'user_id',
         'closed_by',
+        'is_force_closed',
+        'force_closed_reason',
         'previous_shift_id',
         'shift_number',
         'opening_cash',
@@ -69,6 +71,7 @@ class Shift extends Model
             'expected_cash' => 'float',
             'total_sales' => 'float',
             'status' => ShiftStatus::class,
+            'is_force_closed' => 'boolean',
             'closed_at' => 'datetime',
         ];
     }

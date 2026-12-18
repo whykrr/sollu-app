@@ -25,6 +25,113 @@ class ForceCloseShiftService
     ) {}
 
     /**
+     * Get net sales breakdown per payment method for a shift (handles split payments & cash change).
+     *
+     * @return array<int, array{
+     *   payment_method_id: ?string,
+     *   name: string,
+     *   type: string,
+     *   total_amount: float,
+     *   payment_count: int
+     * }>
+     */
+    public function getPaymentBreakdown(Shift $shift): array
+    {
+        $driver = DB::getDriverName();
+
+        $query = DB::table('transaction_payments')
+            ->join('transactions', function ($join) use ($driver): void {
+                $join->on('transaction_payments.transaction_id', '=', 'transactions.id');
+                if ($driver === 'pgsql') {
+                    $join->on('transaction_payments.transaction_date', '=', 'transactions.transaction_date');
+                }
+            })
+            ->leftJoin('payment_methods', 'transaction_payments.payment_method_id', '=', 'payment_methods.id')
+            ->where('transactions.outlet_id', $shift->outlet_id)
+            ->where('transactions.shift_id', $shift->id)
+            ->whereIn('transactions.status', [TransactionStatus::Completed->value, 'paid'])
+            ->selectRaw("
+                transaction_payments.payment_method_id as payment_method_id,
+                COALESCE(payment_methods.name, 'Tunai') as method_name,
+                COALESCE(payment_methods.type, 'cash') as method_type,
+                COUNT(transaction_payments.id) as payment_count,
+                COALESCE(SUM(
+                    CASE
+                        WHEN transaction_payments.amount > COALESCE(transaction_payments.change_amount, 0)
+                        THEN transaction_payments.amount - COALESCE(transaction_payments.change_amount, 0)
+                        ELSE 0
+                    END
+                ), 0) as total_amount
+            ")
+            ->groupBy('transaction_payments.payment_method_id', 'payment_methods.name', 'payment_methods.type')
+            ->get();
+
+        $priorityMap = [
+            'cash' => 1,
+            'qris' => 2,
+            'edc' => 3,
+            'debit' => 3,
+            'credit' => 3,
+            'ewallet' => 4,
+            'bank_transfer' => 5,
+            'transfer' => 5,
+        ];
+
+        return $query
+            ->map(function ($row): array {
+                return [
+                    'payment_method_id' => $row->payment_method_id ? (string) $row->payment_method_id : null,
+                    'name' => (string) ($row->method_name ?? 'Tunai'),
+                    'type' => strtolower((string) ($row->method_type ?? 'cash')),
+                    'total_amount' => round((float) ($row->total_amount ?? 0), 4),
+                    'payment_count' => (int) ($row->payment_count ?? 0),
+                ];
+            })
+            ->sort(function (array $a, array $b) use ($priorityMap): int {
+                $prioA = $priorityMap[$a['type']] ?? 6;
+                $prioB = $priorityMap[$b['type']] ?? 6;
+                if ($prioA !== $prioB) {
+                    return $prioA <=> $prioB;
+                }
+
+                return strcasecmp($a['name'], $b['name']);
+            })
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Aggregate completed transactions per cashier (created_by) within a shift.
+     * Essential for accountability when Shared Drawer mode allows multiple cashiers per shift.
+     *
+     * @return array<int, array{user_id: ?string, name: string, transaction_count: int, total_sales: float}>
+     */
+    public function getCashierBreakdown(Shift $shift): array
+    {
+        $rows = DB::table('transactions')
+            ->leftJoin('users', 'transactions.created_by', '=', 'users.id')
+            ->where('transactions.outlet_id', $shift->outlet_id)
+            ->where('transactions.shift_id', $shift->id)
+            ->whereIn('transactions.status', [TransactionStatus::Completed->value, 'paid'])
+            ->selectRaw("
+                transactions.created_by as user_id,
+                COALESCE(users.name, 'Tanpa Akun') as cashier_name,
+                COUNT(transactions.id) as transaction_count,
+                COALESCE(SUM(transactions.total), 0) as total_sales
+            ")
+            ->groupBy('transactions.created_by', 'users.name')
+            ->orderByDesc('total_sales')
+            ->get();
+
+        return $rows->map(static fn ($row): array => [
+            'user_id' => $row->user_id ? (string) $row->user_id : null,
+            'name' => (string) ($row->cashier_name ?? 'Tanpa Akun'),
+            'transaction_count' => (int) ($row->transaction_count ?? 0),
+            'total_sales' => round((float) ($row->total_sales ?? 0), 4),
+        ])->values()->all();
+    }
+
+    /**
      * Calculate live cash & sales summary for a shift directly from server DB.
      *
      * @return array{
@@ -35,7 +142,8 @@ class ForceCloseShiftService
      *   cash_in: float,
      *   cash_out: float,
      *   expected_cash: float,
-     *   transaction_count: int
+     *   transaction_count: int,
+     *   payment_breakdown: array<int, array{payment_method_id: ?string, name: string, type: string, total_amount: float, payment_count: int}>
      * }
      */
     public function calculateLiveSummary(Shift $shift): array
@@ -103,6 +211,7 @@ class ForceCloseShiftService
             'cash_out' => round($cashOut, 4),
             'expected_cash' => $expectedCash,
             'transaction_count' => $transactions->count(),
+            'payment_breakdown' => $this->getPaymentBreakdown($shift),
         ];
     }
 

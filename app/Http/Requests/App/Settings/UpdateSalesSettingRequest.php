@@ -4,8 +4,10 @@ namespace App\Http\Requests\App\Settings;
 
 use App\Enums\PermissionEnum;
 use App\Enums\PosDiscountModeEnum;
+use App\Enums\PosIdleLockPolicyEnum;
 use App\Enums\RetainedCashPolicyEnum;
 use App\Enums\SalesInvoiceTaxModeEnum;
+use App\Enums\ShiftModeEnum;
 use App\Http\Requests\BaseInertiaFormRequest;
 use Illuminate\Validation\Rule;
 
@@ -34,6 +36,13 @@ class UpdateSalesSettingRequest extends BaseInertiaFormRequest
             'default_retained_cash_amount' => ['sometimes', 'numeric', 'min:0'],
             'blind_close_shift' => ['sometimes', 'boolean'],
             'pos_discount_mode' => ['sometimes', 'string', Rule::in(PosDiscountModeEnum::values())],
+            'enable_split_payment' => ['sometimes', 'boolean'],
+            'enable_split_bill' => ['sometimes', 'boolean'],
+            'max_split_payments' => ['sometimes', 'nullable', 'integer', 'min:2', 'max:10'],
+            'shift_mode' => ['sometimes', 'string', Rule::in(ShiftModeEnum::values())],
+            'idle_lock_policy' => ['sometimes', 'string', Rule::in(PosIdleLockPolicyEnum::values())],
+            'idle_lock_timeout_minutes' => ['sometimes', 'integer', 'min:1', 'max:120'],
+            'require_explicit_payment_method' => ['sometimes', 'boolean'],
 
             // Sales Invoice Settings (prefix si_* or direct keys inside sales_invoice section)
             'sales_invoice' => ['sometimes', 'array'],

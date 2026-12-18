@@ -67,6 +67,156 @@
                     </span>
                 </div>
 
+                <!-- Mode Shift Kasir (Shared Drawer vs Dedicated Shift) -->
+                <div class="p-3.5 border border-slate-200 rounded-lg bg-slate-50/50 space-y-3">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="font-medium text-sm text-slate-700"
+                                >Mode Shift Kasir</span
+                            >
+                            <span class="badge badge-info text-[10px] px-1.5 py-0.2"
+                                >Akuntabilitas</span
+                            >
+                        </div>
+                        <div class="text-xs text-slate-500 mt-0.5">
+                            Pilih cara perangkat POS mengelola sesi laci kasir. Default sistem
+                            adalah <strong>Shared Drawer</strong> agar operasional tetap fleksibel.
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div
+                            v-for="mode in shiftModeOptions"
+                            :key="mode.value"
+                            class="flex items-start justify-between gap-2 p-3 border rounded-lg cursor-pointer transition-colors"
+                            :class="
+                                posForm.shift_mode === mode.value
+                                    ? 'border-main bg-main/5'
+                                    : 'border-slate-200 bg-white hover:bg-slate-50/80'
+                            "
+                            @click="posForm.shift_mode = mode.value"
+                        >
+                            <div>
+                                <div class="font-semibold text-xs text-slate-800">
+                                    {{ mode.label }}
+                                </div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">
+                                    {{ mode.desc }}
+                                </div>
+                            </div>
+                            <input
+                                type="radio"
+                                name="shift_mode"
+                                :value="mode.value"
+                                :checked="posForm.shift_mode === mode.value"
+                                class="radio radio-sm radio-primary mt-0.5 shrink-0"
+                                @click.stop="posForm.shift_mode = mode.value"
+                            />
+                        </div>
+                    </div>
+                    <div v-if="posForm.errors.shift_mode" class="text-xs text-rose-500 mt-1">
+                        {{ posForm.errors.shift_mode }}
+                    </div>
+                </div>
+
+                <!-- Kunci Layar Otomatis (Anti-Sharing PIN) -->
+                <div class="p-3.5 border border-slate-200 rounded-lg bg-slate-50/50 space-y-3">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="font-medium text-sm text-slate-700"
+                                >Penguncian Layar Otomatis POS</span
+                            >
+                            <span class="badge badge-warning text-[10px] px-1.5 py-0.2"
+                                >Anti-Sharing PIN</span
+                            >
+                        </div>
+                        <div class="text-xs text-slate-500 mt-0.5">
+                            Mencegah kasir lupa berganti akun saat mode Shared Drawer aktif. Kasir
+                            tetap dapat mengunci layar kapan saja dengan tombol Header atau
+                            <code>Ctrl+L</code>.
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div
+                            v-for="policy in idleLockPolicyOptions"
+                            :key="policy.value"
+                            class="flex items-start justify-between gap-2 p-3 border rounded-lg cursor-pointer transition-colors"
+                            :class="
+                                posForm.idle_lock_policy === policy.value
+                                    ? 'border-main bg-main/5'
+                                    : 'border-slate-200 bg-white hover:bg-slate-50/80'
+                            "
+                            @click="posForm.idle_lock_policy = policy.value"
+                        >
+                            <div>
+                                <div class="font-semibold text-xs text-slate-800">
+                                    {{ policy.label }}
+                                </div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">
+                                    {{ policy.desc }}
+                                </div>
+                            </div>
+                            <input
+                                type="radio"
+                                name="idle_lock_policy"
+                                :value="policy.value"
+                                :checked="posForm.idle_lock_policy === policy.value"
+                                class="radio radio-sm radio-primary mt-0.5 shrink-0"
+                                @click.stop="posForm.idle_lock_policy = policy.value"
+                            />
+                        </div>
+                    </div>
+
+                    <div v-if="posForm.idle_lock_policy === 'after_idle'" class="pt-1 space-y-1.5">
+                        <div class="text-xs font-semibold text-slate-700">
+                            Durasi Tidak Aktif Sebelum Terkunci
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            <button
+                                v-for="mins in idleTimeoutOptions"
+                                :key="mins"
+                                type="button"
+                                class="px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer"
+                                :class="
+                                    posForm.idle_lock_timeout_minutes === mins
+                                        ? 'border-main bg-main/10 text-main'
+                                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                "
+                                @click="posForm.idle_lock_timeout_minutes = mins"
+                            >
+                                {{ mins }} menit
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pencegahan Salah Metode Pembayaran -->
+                <label
+                    for="pos_require_explicit_payment_method"
+                    class="flex items-center justify-between p-3.5 border border-slate-200 rounded-lg cursor-pointer select-none hover:bg-slate-50/80 hover:border-slate-300 transition-colors"
+                >
+                    <div class="pr-4">
+                        <div class="flex items-center gap-2">
+                            <span class="font-medium text-sm text-slate-700"
+                                >Wajib Pilih Metode Pembayaran Secara Manual</span
+                            >
+                            <span class="badge badge-success text-[10px] px-1.5 py-0.2"
+                                >Preventif</span
+                            >
+                        </div>
+                        <div class="text-xs text-slate-500 mt-0.5">
+                            Nonaktifkan pilihan otomatis Tunai saat checkout agar kasir selalu
+                            memilih metode pembayaran secara sadar sebelum menyelesaikan transaksi.
+                        </div>
+                    </div>
+                    <Switch
+                        id="pos_require_explicit_payment_method"
+                        v-model="posForm.require_explicit_payment_method"
+                        size="md"
+                    />
+                </label>
+
                 <!-- Tipe Pesanan POS Aktif -->
                 <div class="p-3.5 border border-slate-200 rounded-lg bg-slate-50/50 space-y-2.5">
                     <div>
@@ -203,6 +353,100 @@
                     />
                 </label>
 
+                <!-- Pembayaran Split (Gated by SPLIT_PAYMENT) -->
+                <div
+                    v-feature.mask="$enums.FeatureEnum.SPLIT_PAYMENT"
+                    class="p-3.5 border border-slate-200 rounded-lg bg-slate-50/50 space-y-3"
+                >
+                    <label
+                        for="pos_enable_split_payment"
+                        class="flex items-center justify-between cursor-pointer select-none"
+                    >
+                        <div class="pr-4">
+                            <div class="flex items-center gap-2">
+                                <span class="font-medium text-sm text-slate-700"
+                                    >Aktifkan Pembayaran Split di Kasir POS</span
+                                >
+                                <span class="badge badge-primary text-[10px] px-1.5 py-0.2"
+                                    >Multi-Metode</span
+                                >
+                            </div>
+                            <div class="text-xs text-slate-500 mt-0.5">
+                                Izinkan kasir menerima kombinasi beberapa metode pembayaran dalam
+                                satu transaksi (mis. Tunai + QRIS atau 2 kartu EDC berbeda).
+                            </div>
+                        </div>
+                        <Switch
+                            id="pos_enable_split_payment"
+                            v-model="posForm.enable_split_payment"
+                            size="md"
+                        />
+                    </label>
+
+                    <div
+                        v-if="posForm.enable_split_payment"
+                        class="pt-3 border-t border-slate-200 space-y-3"
+                    >
+                        <!-- Sub-opsi Split Bill -->
+                        <label
+                            for="pos_enable_split_bill"
+                            class="flex items-center justify-between p-3 border border-slate-200 rounded-lg bg-white cursor-pointer select-none hover:bg-slate-50/80 transition-colors"
+                        >
+                            <div class="pr-4">
+                                <div class="font-semibold text-xs text-slate-800">
+                                    Izinkan Split Bill (Pisah Struk per Item)
+                                </div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">
+                                    Memungkinkan kasir memecah satu keranjang menjadi beberapa struk
+                                    terpisah berdasarkan item &amp; kuantitas (khusus mode kasir
+                                    Visual Touch).
+                                </div>
+                            </div>
+                            <Switch
+                                id="pos_enable_split_bill"
+                                v-model="posForm.enable_split_bill"
+                                size="sm"
+                            />
+                        </label>
+
+                        <!-- Sub-opsi Batas Maksimal Metode -->
+                        <div class="space-y-2">
+                            <div>
+                                <div class="font-semibold text-xs text-slate-800">
+                                    Batas Maksimal Metode per Transaksi
+                                </div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">
+                                    Batasi jumlah pecahan pembayaran dalam satu transaksi agar
+                                    rekonsiliasi kasir tetap ringkas.
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                <button
+                                    v-for="opt in maxSplitPaymentOptions"
+                                    :key="String(opt.value)"
+                                    type="button"
+                                    class="px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer text-center"
+                                    :class="
+                                        posForm.max_split_payments === opt.value
+                                            ? 'border-main bg-main/10 text-main'
+                                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                    "
+                                    @click="posForm.max_split_payments = opt.value"
+                                >
+                                    {{ opt.label }}
+                                </button>
+                            </div>
+                            <div
+                                v-if="posForm.errors.max_split_payments"
+                                class="text-xs text-rose-500 mt-1"
+                            >
+                                {{ posForm.errors.max_split_payments }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Tipe Diskon Manual Kasir -->
                 <div class="p-3.5 border border-slate-200 rounded-lg bg-slate-50/50 space-y-3">
                     <div>
@@ -289,9 +533,49 @@ const props = defineProps({
             default_retained_cash_amount: 0,
             blind_close_shift: false,
             pos_discount_mode: 'both',
+            enable_split_payment: true,
+            enable_split_bill: true,
+            max_split_payments: 3,
+            shift_mode: 'shared_drawer',
+            idle_lock_policy: 'off',
+            idle_lock_timeout_minutes: 5,
+            require_explicit_payment_method: false,
         }),
     },
 })
+
+const shiftModeOptions = [
+    {
+        value: 'shared_drawer',
+        label: 'Shared Drawer (Default)',
+        desc: '1 sesi laci aktif dapat dipakai bergantian oleh banyak kasir dengan PIN pribadi masing-masing.',
+    },
+    {
+        value: 'dedicated',
+        label: 'Dedicated Shift (1 Shift = 1 Kasir)',
+        desc: 'Layar POS terkunci untuk kasir lain hingga shift aktif ditutup pemilik shift atau Tutup Paksa oleh Supervisor.',
+    },
+]
+
+const idleLockPolicyOptions = [
+    {
+        value: 'off',
+        label: 'Tidak Aktif (Manual)',
+        desc: 'Ganti kasir atau kunci layar dilakukan manual lewat header POS.',
+    },
+    {
+        value: 'after_idle',
+        label: 'Setelah Tidak Aktif',
+        desc: 'Otomatis mengunci layar setelah durasi idle tertentu.',
+    },
+    {
+        value: 'after_transaction',
+        label: 'Setiap Transaksi',
+        desc: 'Kunci layar setiap transaksi selesai untuk keamanan tinggi.',
+    },
+]
+
+const idleTimeoutOptions = [3, 5, 10, 15]
 
 const retainedPolicyOptions = [
     {
@@ -347,6 +631,14 @@ const posDiscountModeOptions = [
     },
 ]
 
+const maxSplitPaymentOptions = [
+    { value: 2, label: '2 Metode' },
+    { value: 3, label: '3 Metode' },
+    { value: 4, label: '4 Metode' },
+    { value: 5, label: '5 Metode' },
+    { value: null, label: 'Tanpa Batas' },
+]
+
 const posForm = useForm({
     outlet_id: props.outlet?.id,
     enable_supervisor_pin: props.posSettings?.enable_supervisor_pin ?? false,
@@ -355,6 +647,16 @@ const posForm = useForm({
     default_retained_cash_amount: props.posSettings?.default_retained_cash_amount ?? 0,
     blind_close_shift: props.posSettings?.blind_close_shift ?? false,
     pos_discount_mode: props.posSettings?.pos_discount_mode || 'both',
+    enable_split_payment: props.posSettings?.enable_split_payment ?? true,
+    enable_split_bill: props.posSettings?.enable_split_bill ?? true,
+    max_split_payments:
+        props.posSettings?.max_split_payments === undefined
+            ? 3
+            : props.posSettings.max_split_payments,
+    shift_mode: props.posSettings?.shift_mode || 'shared_drawer',
+    idle_lock_policy: props.posSettings?.idle_lock_policy || 'off',
+    idle_lock_timeout_minutes: props.posSettings?.idle_lock_timeout_minutes ?? 5,
+    require_explicit_payment_method: props.posSettings?.require_explicit_payment_method ?? false,
 })
 
 const togglePosOrderType = type => {
@@ -383,6 +685,15 @@ watch(
         posForm.default_retained_cash_amount = newSettings?.default_retained_cash_amount ?? 0
         posForm.blind_close_shift = newSettings?.blind_close_shift ?? false
         posForm.pos_discount_mode = newSettings?.pos_discount_mode || 'both'
+        posForm.enable_split_payment = newSettings?.enable_split_payment ?? true
+        posForm.enable_split_bill = newSettings?.enable_split_bill ?? true
+        posForm.max_split_payments =
+            newSettings?.max_split_payments === undefined ? 3 : newSettings.max_split_payments
+        posForm.shift_mode = newSettings?.shift_mode || 'shared_drawer'
+        posForm.idle_lock_policy = newSettings?.idle_lock_policy || 'off'
+        posForm.idle_lock_timeout_minutes = newSettings?.idle_lock_timeout_minutes ?? 5
+        posForm.require_explicit_payment_method =
+            newSettings?.require_explicit_payment_method ?? false
     },
     { deep: true }
 )

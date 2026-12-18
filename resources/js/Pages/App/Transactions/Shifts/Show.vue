@@ -51,14 +51,32 @@
                         </div>
                         <div>
                             <span class="text-xs text-slate-500 block mb-0.5">Status</span>
-                            <span
-                                class="badge"
-                                :class="
-                                    $enums.ShiftStatus._meta[shift.status]?.color || 'badge-gray'
-                                "
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                    class="badge"
+                                    :class="
+                                        $enums.ShiftStatus._meta[shift.status]?.color ||
+                                        'badge-gray'
+                                    "
+                                >
+                                    {{
+                                        $enums.ShiftStatus._meta[shift.status]?.label ||
+                                        shift.status
+                                    }}
+                                </span>
+                                <span
+                                    v-if="shift.is_force_closed"
+                                    class="badge badge-danger text-[10px]"
+                                >
+                                    Tutup Paksa
+                                </span>
+                            </div>
+                            <p
+                                v-if="shift.is_force_closed && shift.force_closed_reason"
+                                class="text-[11px] text-rose-600 mt-1 italic"
                             >
-                                {{ $enums.ShiftStatus._meta[shift.status]?.label || shift.status }}
-                            </span>
+                                Alasan: {{ shift.force_closed_reason }}
+                            </p>
                         </div>
                         <div>
                             <span class="text-xs text-slate-500 block mb-0.5">Waktu Buka</span>
@@ -88,6 +106,9 @@
                                         Waktu
                                     </th>
                                     <th class="py-2.5 px-3 text-xs font-semibold text-slate-600">
+                                        Pelaku
+                                    </th>
+                                    <th class="py-2.5 px-3 text-xs font-semibold text-slate-600">
                                         Tipe
                                     </th>
                                     <th class="py-2.5 px-3 text-xs font-semibold text-slate-600">
@@ -104,6 +125,9 @@
                                 <tr v-for="log in shift.cashLogs || shift.cash_logs" :key="log.id">
                                     <td class="py-2 px-3 text-xs text-slate-600">
                                         {{ formatDateTimeSimple(log.created_at) }}
+                                    </td>
+                                    <td class="py-2 px-3 text-xs font-medium text-slate-700">
+                                        {{ log.user?.name || shift.user?.name || '-' }}
                                     </td>
                                     <td class="py-2 px-3">
                                         <span
@@ -133,8 +157,59 @@
                                     </td>
                                 </tr>
                                 <tr v-if="!(shift.cashLogs?.length || shift.cash_logs?.length)">
-                                    <td colspan="4" class="py-6 text-center text-xs text-slate-400">
+                                    <td colspan="5" class="py-6 text-center text-xs text-slate-400">
                                         Belum ada catatan pergerakan kas.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Per-Cashier Breakdown (Shared Drawer Accountability) -->
+                <div
+                    v-if="cashierBreakdown && cashierBreakdown.length > 0"
+                    class="bg-white rounded-lg border border-slate-200 p-4"
+                >
+                    <h3 class="text-xs font-semibold text-slate-700 uppercase tracking-wider mb-3">
+                        Ringkasan Penjualan per Kasir
+                    </h3>
+                    <div class="overflow-x-auto rounded-lg border border-slate-200">
+                        <table class="w-full text-left border-collapse text-sm">
+                            <thead>
+                                <tr class="bg-slate-50 border-b border-slate-200">
+                                    <th class="py-2 px-3 text-xs font-semibold text-slate-600">
+                                        Kasir
+                                    </th>
+                                    <th
+                                        class="py-2 px-3 text-xs font-semibold text-slate-600 text-center"
+                                    >
+                                        Jumlah Transaksi
+                                    </th>
+                                    <th
+                                        class="py-2 px-3 text-xs font-semibold text-slate-600 text-right"
+                                    >
+                                        Total Penjualan
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                <tr
+                                    v-for="row in cashierBreakdown"
+                                    :key="row.user_id || row.name"
+                                >
+                                    <td class="py-2 px-3 text-xs font-medium text-slate-800">
+                                        {{ row.name }}
+                                    </td>
+                                    <td
+                                        class="py-2 px-3 text-xs text-slate-600 text-center font-mono"
+                                    >
+                                        {{ row.transaction_count }}
+                                    </td>
+                                    <td
+                                        class="py-2 px-3 text-xs font-semibold text-slate-900 text-right font-mono"
+                                    >
+                                        {{ formatCurrency(row.total_sales) }}
                                     </td>
                                 </tr>
                             </tbody>
@@ -322,6 +397,10 @@ const props = defineProps({
     liveSummary: {
         type: Object,
         default: null,
+    },
+    cashierBreakdown: {
+        type: Array,
+        default: () => [],
     },
 })
 

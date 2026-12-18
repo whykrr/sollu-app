@@ -7,7 +7,9 @@ use App\Constants\ResourceMessage;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\PosDiscountModeEnum;
+use App\Enums\PosIdleLockPolicyEnum;
 use App\Enums\RetainedCashPolicyEnum;
+use App\Enums\ShiftModeEnum;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Settings\UpdateSalesSettingRequest;
@@ -50,6 +52,8 @@ class SalesSettingController extends Controller
 
         $targetOutlet = $outlets->firstWhere('id', $selectedOutletId) ?? $outlets->first();
 
+        $hasSplitPaymentFeature = (bool) $request->user()->business?->hasFeature(FeatureEnum::SPLIT_PAYMENT);
+
         $posSettings = [
             'enable_supervisor_pin' => false,
             'allow_negative_stock' => $targetOutlet ? $targetOutlet->isNegativeStockAllowed() : false,
@@ -58,6 +62,13 @@ class SalesSettingController extends Controller
             'default_retained_cash_amount' => 0.0,
             'blind_close_shift' => false,
             'pos_discount_mode' => PosDiscountModeEnum::Both->value,
+            'enable_split_payment' => $hasSplitPaymentFeature,
+            'enable_split_bill' => $hasSplitPaymentFeature,
+            'max_split_payments' => 3,
+            'shift_mode' => ShiftModeEnum::SharedDrawer->value,
+            'idle_lock_policy' => PosIdleLockPolicyEnum::Off->value,
+            'idle_lock_timeout_minutes' => 5,
+            'require_explicit_payment_method' => false,
         ];
 
         $taxSettings = [
@@ -101,6 +112,31 @@ class SalesSettingController extends Controller
                         $posSettings['pos_discount_mode'] = in_array($mode, PosDiscountModeEnum::values(), true)
                             ? $mode
                             : PosDiscountModeEnum::Both->value;
+                    } elseif ($setting->key === 'enable_split_payment') {
+                        $posSettings['enable_split_payment'] = $hasSplitPaymentFeature
+                            && filter_var($setting->value, FILTER_VALIDATE_BOOLEAN);
+                    } elseif ($setting->key === 'enable_split_bill') {
+                        $posSettings['enable_split_bill'] = $hasSplitPaymentFeature
+                            && filter_var($setting->value, FILTER_VALIDATE_BOOLEAN);
+                    } elseif ($setting->key === 'max_split_payments') {
+                        $rawMax = $setting->value;
+                        $posSettings['max_split_payments'] = ($rawMax === null || $rawMax === '')
+                            ? null
+                            : max(2, min(10, (int) $rawMax));
+                    } elseif ($setting->key === 'shift_mode') {
+                        $shiftMode = (string) $setting->value;
+                        $posSettings['shift_mode'] = in_array($shiftMode, ShiftModeEnum::values(), true)
+                            ? $shiftMode
+                            : ShiftModeEnum::SharedDrawer->value;
+                    } elseif ($setting->key === 'idle_lock_policy') {
+                        $lockPolicy = (string) $setting->value;
+                        $posSettings['idle_lock_policy'] = in_array($lockPolicy, PosIdleLockPolicyEnum::values(), true)
+                            ? $lockPolicy
+                            : PosIdleLockPolicyEnum::Off->value;
+                    } elseif ($setting->key === 'idle_lock_timeout_minutes') {
+                        $posSettings['idle_lock_timeout_minutes'] = max(1, min(120, (int) $setting->value));
+                    } elseif ($setting->key === 'require_explicit_payment_method') {
+                        $posSettings['require_explicit_payment_method'] = filter_var($setting->value, FILTER_VALIDATE_BOOLEAN);
                     }
                 } elseif ($setting->category === 'financial') {
                     if ($setting->key === 'tax') {
@@ -185,6 +221,72 @@ class SalesSettingController extends Controller
 
         if (array_key_exists('pos_discount_mode', $validated)) {
             $settingsArray[] = ['category' => 'pos', 'key' => 'pos_discount_mode', 'value' => $validated['pos_discount_mode']];
+        }
+
+        if (array_key_exists('shift_mode', $validated)) {
+            $settingsArray[] = ['category' => 'pos', 'key' => 'shift_mode', 'value' => $validated['shift_mode']];
+        }
+
+        if (array_key_exists('idle_lock_policy', $validated)) {
+            $settingsArray[] = ['category' => 'pos', 'key' => 'idle_lock_policy', 'value' => $validated['idle_lock_policy']];
+        }
+
+        if (array_key_exists('idle_lock_timeout_minutes', $validated)) {
+            $settingsArray[] = [
+                'category' => 'pos',
+                'key' => 'idle_lock_timeout_minutes',
+                'value' => max(1, min(120, (int) $validated['idle_lock_timeout_minutes'])),
+            ];
+        }
+
+        if (array_key_exists('require_explicit_payment_method', $validated)) {
+            $settingsArray[] = [
+                'category' => 'pos',
+                'key' => 'require_explicit_payment_method',
+                'value' => (bool) $validated['require_explicit_payment_method'],
+            ];
+        }
+
+        if (
+            array_key_exists('enable_split_payment', $validated)
+            || array_key_exists('enable_split_bill', $validated)
+            || array_key_exists('max_split_payments', $validated)
+        ) {
+            $hasSplitFeature = (bool) $outlet->business?->hasFeature(FeatureEnum::SPLIT_PAYMENT);
+            $wantsEnableSplit = (bool) ($validated['enable_split_payment'] ?? false);
+            $wantsEnableSplitBill = (bool) ($validated['enable_split_bill'] ?? false);
+
+            if (($wantsEnableSplit || $wantsEnableSplitBill) && ! $hasSplitFeature) {
+                abort(403, 'Fitur Pembayaran Split memerlukan paket langganan yang mendukung Split & Multi Pembayaran.');
+            }
+
+            if (array_key_exists('enable_split_payment', $validated)) {
+                $settingsArray[] = [
+                    'category' => 'pos',
+                    'key' => 'enable_split_payment',
+                    'value' => $hasSplitFeature && (bool) $validated['enable_split_payment'],
+                ];
+            }
+
+            if (array_key_exists('enable_split_bill', $validated)) {
+                $settingsArray[] = [
+                    'category' => 'pos',
+                    'key' => 'enable_split_bill',
+                    'value' => $hasSplitFeature && (bool) $validated['enable_split_bill'],
+                ];
+            }
+
+            if (array_key_exists('max_split_payments', $validated)) {
+                $rawMax = $validated['max_split_payments'];
+                $normalizedMax = ($rawMax === null || $rawMax === '')
+                    ? null
+                    : max(2, min(10, (int) $rawMax));
+                $settingsArray[] = [
+                    'category' => 'pos',
+                    'key' => 'max_split_payments',
+                    'value' => $normalizedMax,
+                ];
+            }
         }
 
         // 2. Sales Invoice settings (Feature Gated: SALES_INVOICE)

@@ -29,7 +29,7 @@ class PosDeviceTransactionHistoryService
         $isSingleDeviceOutlet = OutletDevice::where('outlet_id', $device->outlet_id)->count() <= 1;
 
         $query = Transaction::query()
-            ->with(['items', 'payments', 'promos'])
+            ->with(['items', 'payments', 'promos', 'creator:id,name'])
             ->where('outlet_id', $device->outlet_id)
             ->where(function (Builder $deviceQuery) use ($device, $isSingleDeviceOutlet): void {
                 $deviceQuery->where('outlet_device_id', $device->id)

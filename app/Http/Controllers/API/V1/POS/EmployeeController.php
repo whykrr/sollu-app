@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\API\V1\POS;
 
 use App\Http\Controllers\Controller;
+use App\Services\App\Inventory\InventorySodService;
 use App\Services\Auth\UserPermissionCacheService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -25,12 +26,18 @@ class EmployeeController extends Controller
         $cacheKey = "pos:outlet:{$outlet->id}:employees";
         $employees = Cache::remember($cacheKey, 3600, function () use ($outlet) {
             $permissionCacheService = app(UserPermissionCacheService::class);
+            $sodService = app(InventorySodService::class);
+            $business = $outlet->business;
 
-            return $outlet->users()
+            return $business->users()
                 ->with(['roles:id,name,label'])
+                ->where(function ($query) use ($outlet): void {
+                    $query->where('is_root_user', true)
+                        ->orWhereHas('outlets', fn ($oq) => $oq->where('outlets.id', $outlet->id));
+                })
                 ->select('users.id', 'users.name', 'users.email', 'users.pin', 'users.photo', 'users.is_root_user')
                 ->get()
-                ->map(function ($user) use ($outlet, $permissionCacheService) {
+                ->map(function ($user) use ($outlet, $business, $permissionCacheService, $sodService) {
                     $role = $user->roles->first();
 
                     return [
@@ -41,6 +48,7 @@ class EmployeeController extends Controller
                         'photo' => $user->photo,
                         'role' => $user->is_root_user ? 'Akun Utama' : ($role?->label ?? 'Kasir'),
                         'is_root_user' => (bool) $user->is_root_user,
+                        'is_owner' => $sodService->isOwnerCandidate($business, $user),
                         'permissions' => $permissionCacheService->getPermissions($user, $outlet->business_id),
                     ];
                 })

@@ -22,6 +22,10 @@ Route::prefix('transactions')->name('transactions.')->group(function () {
             Route::get('/{transaction}', [DirectSaleController::class, 'show'])
                 ->middleware('permission:transaction.view')
                 ->name('show');
+
+            Route::put('/{transaction}/payment-method', [DirectSaleController::class, 'updatePaymentMethod'])
+                ->middleware('permission:transaction.view')
+                ->name('payment-method.update');
         });
 
     // 2. Faktur Penjualan (Sales Invoice)

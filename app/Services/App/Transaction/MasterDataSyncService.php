@@ -191,8 +191,12 @@ class MasterDataSyncService
             $sodService = app(InventorySodService::class);
             $business = $outlet->business;
 
-            return $outlet->users()
+            return $business->users()
                 ->with(['roles:id,name,label'])
+                ->where(function ($query) use ($outlet): void {
+                    $query->where('is_root_user', true)
+                        ->orWhereHas('outlets', fn ($oq) => $oq->where('outlets.id', $outlet->id));
+                })
                 ->select('users.id', 'users.name', 'users.email', 'users.pin', 'users.photo', 'users.is_root_user')
                 ->get()
                 ->map(function ($user) use ($businessId, $business, $permissionCacheService, $sodService) {

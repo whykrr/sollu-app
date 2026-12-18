@@ -96,6 +96,27 @@
                 <span class="text-slate-500">Total Penjualan</span>
                 <span class="font-medium">{{ formatCurrency(shift.total_sales) }}</span>
             </div>
+            <div
+                v-if="paymentBreakdown.length > 0"
+                class="pl-3 py-1.5 border-l-2 border-slate-200 space-y-1 bg-slate-50/60 rounded-r-md pr-2"
+            >
+                <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    Rincian per Metode Pembayaran
+                </div>
+                <div
+                    v-for="item in paymentBreakdown"
+                    :key="item.payment_method_id || item.name"
+                    class="flex justify-between items-center text-xs"
+                >
+                    <span class="text-slate-600">
+                        {{ item.name }}
+                        <span class="text-[11px] text-slate-400">({{ item.payment_count }}x)</span>
+                    </span>
+                    <span class="font-medium text-slate-800">{{
+                        formatCurrency(item.total_amount)
+                    }}</span>
+                </div>
+            </div>
             <div class="flex justify-between">
                 <span class="text-slate-500">Total Kas Masuk (Cash In)</span>
                 <span class="font-medium text-success">+{{ formatCurrency(totalCashIn) }}</span>
@@ -288,6 +309,10 @@ const { enums } = useEnum()
 
 const isMounted = ref(false)
 const shift = computed(() => props.initialData)
+const paymentBreakdown = computed(() => {
+    const raw = shift.value?.payment_breakdown || shift.value?.live_summary?.payment_breakdown || []
+    return Array.isArray(raw) ? raw : []
+})
 
 const totalCashIn = computed(() => {
     const logs = shift.value?.cash_logs || shift.value?.cashLogs || []

@@ -6,6 +6,7 @@ namespace App\Services\Pos\SyncV2;
 
 use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Enums\AuditModuleEnum;
+use App\Enums\ShiftModeEnum;
 use App\Enums\ShiftStatus;
 use App\Enums\TransactionStatus;
 use App\Models\Inventory\InventoryBalance;
@@ -20,7 +21,9 @@ use App\Models\Sales\Transaction;
 use App\Models\Transactions\CashTransaction;
 use App\Models\User;
 use App\Services\App\Draft\DocumentDraftService;
+use App\Services\App\Transaction\TransactionPaymentCorrectionService;
 use App\Services\App\Transaction\TransactionService;
+use App\Services\Pos\PosSupervisorAuthService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -34,6 +37,8 @@ class PosSyncPushService
         private readonly ActivityLoggerInterface $auditLogger,
         private readonly PosStockAdjustmentService $posStockAdjustmentService,
         private readonly PosStockConversionService $posStockConversionService,
+        private readonly PosSupervisorAuthService $supervisorAuthService,
+        private readonly TransactionPaymentCorrectionService $paymentCorrectionService,
     ) {}
 
     /**
@@ -98,9 +103,11 @@ class PosSyncPushService
                         'shift.close' => $this->applyShiftClose($device, $entityId, $occurredAt, $payload),
                         'shift.cash_log' => $this->applyShiftCashLog($device, $entityId, $occurredAt, $payload),
                         'shift.cash_log.update' => $this->applyShiftCashLogUpdate($device, $entityId, $occurredAt, $payload),
-                        'shift.cash_log.delete' => $this->applyShiftCashLogDelete($device, $entityId),
+                        'shift.cash_log.delete' => $this->applyShiftCashLogDelete($device, $entityId, $payload),
                         'transaction.create' => $this->applyTransactionCreate($device, $entityId, $occurredAt, $payload),
                         'transaction.void' => $this->applyTransactionVoid($device, $entityId, $occurredAt, $payload),
+                        'transaction.payment_update' => $this->applyTransactionPaymentUpdate($device, $entityId, $occurredAt, $payload),
+                        'pos.audit_event' => $this->applyPosAuditEvent($device, $entityId, $occurredAt, $payload),
                         'stock_adjustment.create' => $this->applyStockAdjustmentCreate($device, $entityId, $occurredAt, $payload),
                         'stock_adjustment.update' => $this->applyStockAdjustmentUpdate($device, $entityId, $occurredAt, $payload),
                         'stock_adjustment.delete' => $this->applyStockAdjustmentDelete($device, $entityId, $occurredAt, $payload),
@@ -281,6 +288,21 @@ class PosSyncPushService
 
         $userId = $this->resolveUserId($device, $payload['user_id'] ?? null);
 
+        // In dedicated shift mode, offline open is still force-accepted to avoid blocking the queue,
+        // but we emit an audit warning if another shift is already open on the same device.
+        $shiftMode = (string) ($device->outlet->settings()
+            ->where('category', 'pos')
+            ->where('key', 'shift_mode')
+            ->value('value') ?? ShiftModeEnum::SharedDrawer->value);
+
+        $existingOpenShift = $shiftMode === ShiftModeEnum::Dedicated->value
+            ? Shift::where('outlet_id', $device->outlet_id)
+                ->where('outlet_device_id', $device->id)
+                ->where('status', ShiftStatus::Open->value)
+                ->where('user_id', '!=', $userId)
+                ->first()
+            : null;
+
         $shift = new Shift;
         $shift->id = $shiftId;
         $shift->created_at = $openedAt;
@@ -309,10 +331,30 @@ class PosSyncPushService
             properties: [
                 'shift_number' => $shift->shift_number,
                 'opening_cash' => $openingCash,
+                'shift_mode' => $shiftMode,
                 'outlet_device_id' => $device->id,
                 'device_name' => $device->device_name,
             ]
         );
+
+        if ($existingOpenShift !== null) {
+            $this->auditLogger->log(
+                module: AuditModuleEnum::POS->value,
+                action: 'shift.dedicated_conflict',
+                description: "Peringatan konflik mode Dedicated Shift: shift baru #{$shift->shift_number} dibuka saat shift #{$existingOpenShift->shift_number} masih terbuka.",
+                subject: $shift,
+                causer: $shift->user,
+                businessId: $device->outlet->business_id,
+                outletId: $device->outlet_id,
+                properties: [
+                    'new_shift_id' => $shift->id,
+                    'existing_open_shift_id' => $existingOpenShift->id,
+                    'existing_open_shift_number' => $existingOpenShift->shift_number,
+                    'existing_user_id' => $existingOpenShift->user_id,
+                    'outlet_device_id' => $device->id,
+                ]
+            );
+        }
 
         return ['status' => 'applied', 'entity_id' => $shift->id, 'inventory_item_ids' => []];
     }
@@ -356,6 +398,26 @@ class PosSyncPushService
             ? min($closingCash, max(0.0, (float) $payload['deposited_cash']))
             : max(0.0, round($closingCash - $retainedCash, 4));
         $closedBy = $this->resolveUserId($device, $payload['closed_by'] ?? $payload['user_id'] ?? null);
+        $isForceClosed = filter_var($payload['is_force_closed'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $forceClosedReason = isset($payload['force_closed_reason']) && trim((string) $payload['force_closed_reason']) !== ''
+            ? trim((string) $payload['force_closed_reason'])
+            : null;
+        $supervisor = ! empty($payload['supervisor_id'])
+            ? $this->supervisorAuthService->resolveOutletUser($device->outlet, $payload['supervisor_id'])
+            : null;
+
+        if ($isForceClosed && $supervisor !== null) {
+            $this->supervisorAuthService->verifySupervisorAuthorization(
+                device: $device,
+                supervisor: $supervisor,
+                action: 'shift.force_close',
+                entityId: $shift->id,
+                authPayload: $payload,
+                excludeActorId: $shift->user_id ? (string) $shift->user_id : null,
+                allowOwnerBypass: true,
+            );
+            $closedBy = $supervisor->id;
+        }
 
         $shift->update([
             'outlet_device_id' => $shift->outlet_device_id ?? $device->id,
@@ -367,8 +429,40 @@ class PosSyncPushService
             'closing_note' => $payload['closing_note'] ?? $shift->closing_note,
             'closed_at' => ! empty($payload['closed_at']) ? Carbon::parse((string) $payload['closed_at']) : $occurredAt,
             'closed_by' => $closedBy,
+            'is_force_closed' => $isForceClosed,
+            'force_closed_reason' => $forceClosedReason,
             'status' => 'closed',
         ]);
+
+        $closer = User::find($closedBy);
+        $action = $isForceClosed ? 'shift.force_closed' : 'shift.closed';
+        $desc = $isForceClosed
+            ? "Tutup paksa shift #{$shift->shift_number} dengan kas aktual Rp ".number_format($closingCash, 0, ',', '.').($forceClosedReason ? ". Alasan: {$forceClosedReason}" : '')
+            : "Tutup shift kasir #{$shift->shift_number} dengan kas aktual Rp ".number_format($closingCash, 0, ',', '.');
+
+        $this->auditLogger->log(
+            module: AuditModuleEnum::POS->value,
+            action: $action,
+            description: $desc,
+            subject: $shift,
+            causer: $closer,
+            businessId: $device->outlet->business_id,
+            outletId: $device->outlet_id,
+            properties: [
+                'shift_number' => $shift->shift_number,
+                'opening_cash' => (float) $shift->opening_cash,
+                'closing_cash' => $closingCash,
+                'expected_cash' => $shift->expected_cash !== null ? (float) $shift->expected_cash : null,
+                'retained_cash' => $retainedCash,
+                'deposited_cash' => $depositedCash,
+                'is_force_closed' => $isForceClosed,
+                'force_closed_reason' => $forceClosedReason,
+                'opener_id' => $shift->user_id,
+                'closed_by' => $closedBy,
+                'supervisor_id' => $supervisor?->id,
+                'outlet_device_id' => $device->id,
+            ]
+        );
 
         return ['status' => 'applied', 'entity_id' => $shift->id, 'inventory_item_ids' => []];
     }
@@ -394,16 +488,59 @@ class PosSyncPushService
             throw new InvalidArgumentException("Shift {$shiftId} tidak ditemukan untuk cash log.");
         }
 
+        $actorId = $this->resolveUserId($device, $payload['user_id'] ?? $payload['cashier_id'] ?? $shift->user_id);
+        $actor = User::find($actorId);
+        $type = (string) ($payload['type'] ?? 'cash_in');
+        $amount = (float) ($payload['amount'] ?? 0);
+        $description = $payload['note'] ?? $payload['description'] ?? null;
+
+        $supervisor = ! empty($payload['supervisor_id'])
+            ? $this->supervisorAuthService->resolveOutletUser($device->outlet, $payload['supervisor_id'])
+            : null;
+        if ($supervisor !== null && (! empty($payload['supervisor_auth_proof']) || ! empty($payload['supervisor_pin']))) {
+            $this->supervisorAuthService->verifySupervisorAuthorization(
+                device: $device,
+                supervisor: $supervisor,
+                action: 'shift.cash_log',
+                entityId: $logId,
+                authPayload: $payload,
+                allowOwnerBypass: true,
+            );
+        }
+
         $log = new ShiftCashLog;
         $log->id = $logId;
         $log->fill([
             'shift_id' => $shift->id,
-            'type' => (string) ($payload['type'] ?? 'cash_in'),
-            'amount' => (float) ($payload['amount'] ?? 0),
-            'description' => $payload['note'] ?? $payload['description'] ?? null,
+            'user_id' => $actorId,
+            'type' => $type,
+            'amount' => $amount,
+            'description' => $description,
         ]);
         $log->created_at = ! empty($payload['created_at']) ? Carbon::parse((string) $payload['created_at']) : $occurredAt;
         $log->save();
+
+        $action = $type === 'cash_out' ? 'cash_drawer.out' : 'cash_drawer.in';
+        $typeLabel = $type === 'cash_out' ? 'Kas keluar dari laci' : 'Kas masuk ke laci';
+        $this->auditLogger->log(
+            module: AuditModuleEnum::POS->value,
+            action: $action,
+            description: "{$typeLabel} sebesar Rp ".number_format($amount, 0, ',', '.').($description ? " ({$description})" : ''),
+            subject: $log,
+            causer: $actor,
+            businessId: $device->outlet->business_id,
+            outletId: $device->outlet_id,
+            properties: [
+                'shift_id' => $shift->id,
+                'shift_number' => $shift->shift_number,
+                'type' => $type,
+                'amount' => $amount,
+                'description' => $description,
+                'actor_id' => $actorId,
+                'supervisor_id' => $supervisor?->id,
+                'supervisor_name' => $supervisor?->name,
+            ]
+        );
 
         return ['status' => 'applied', 'entity_id' => $log->id, 'inventory_item_ids' => []];
     }
@@ -426,6 +563,28 @@ class PosSyncPushService
             throw new InvalidArgumentException("Cash log {$logId} tidak ditemukan untuk diperbarui.");
         }
 
+        $oldSnapshot = [
+            'type' => $log->type instanceof \BackedEnum ? $log->type->value : (string) $log->type,
+            'amount' => (float) $log->amount,
+            'description' => $log->description,
+        ];
+
+        $actorId = $this->resolveUserId($device, $payload['user_id'] ?? $payload['cashier_id'] ?? $log->user_id);
+        $actor = User::find($actorId);
+        $supervisor = ! empty($payload['supervisor_id'])
+            ? $this->supervisorAuthService->resolveOutletUser($device->outlet, $payload['supervisor_id'])
+            : null;
+        if ($supervisor !== null && (! empty($payload['supervisor_auth_proof']) || ! empty($payload['supervisor_pin']))) {
+            $this->supervisorAuthService->verifySupervisorAuthorization(
+                device: $device,
+                supervisor: $supervisor,
+                action: 'shift.cash_log.update',
+                entityId: $log->id,
+                authPayload: $payload,
+                allowOwnerBypass: true,
+            );
+        }
+
         $log->update([
             'type' => (string) ($payload['type'] ?? $log->type->value),
             'amount' => isset($payload['amount']) ? (float) $payload['amount'] : $log->amount,
@@ -434,13 +593,38 @@ class PosSyncPushService
                 : (array_key_exists('description', $payload) ? $payload['description'] : $log->description),
         ]);
 
+        $this->auditLogger->log(
+            module: AuditModuleEnum::POS->value,
+            action: 'cash_drawer.updated',
+            description: 'Mengubah catatan kas laci menjadi Rp '.number_format((float) $log->amount, 0, ',', '.'),
+            subject: $log,
+            causer: $actor,
+            businessId: $device->outlet->business_id,
+            outletId: $device->outlet_id,
+            properties: [
+                'old' => $oldSnapshot,
+                'new' => [
+                    'type' => $log->type instanceof \BackedEnum ? $log->type->value : (string) $log->type,
+                    'amount' => (float) $log->amount,
+                    'description' => $log->description,
+                ],
+                'metadata' => [
+                    'shift_id' => $log->shift_id,
+                    'actor_id' => $actorId,
+                    'supervisor_id' => $supervisor?->id,
+                    'supervisor_name' => $supervisor?->name,
+                ],
+            ]
+        );
+
         return ['status' => 'applied', 'entity_id' => $log->id, 'inventory_item_ids' => []];
     }
 
     /**
+     * @param  array<string, mixed>  $payload
      * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>}
      */
-    private function applyShiftCashLogDelete(OutletDevice $device, string $entityId): array
+    private function applyShiftCashLogDelete(OutletDevice $device, string $entityId, array $payload = []): array
     {
         $log = ShiftCashLog::where('id', $entityId)
             ->whereHas('shift', fn ($q) => $q->where('outlet_id', $device->outlet_id))
@@ -450,8 +634,49 @@ class PosSyncPushService
             return ['status' => 'duplicate', 'entity_id' => $entityId, 'inventory_item_ids' => []];
         }
 
+        $actorId = $this->resolveUserId($device, $payload['user_id'] ?? $payload['cashier_id'] ?? $log->user_id);
+        $actor = User::find($actorId);
+        $supervisor = ! empty($payload['supervisor_id'])
+            ? $this->supervisorAuthService->resolveOutletUser($device->outlet, $payload['supervisor_id'])
+            : null;
+        if ($supervisor !== null && (! empty($payload['supervisor_auth_proof']) || ! empty($payload['supervisor_pin']))) {
+            $this->supervisorAuthService->verifySupervisorAuthorization(
+                device: $device,
+                supervisor: $supervisor,
+                action: 'shift.cash_log.delete',
+                entityId: $log->id,
+                authPayload: $payload,
+                allowOwnerBypass: true,
+            );
+        }
+
+        $deletedSnapshot = [
+            'shift_id' => $log->shift_id,
+            'type' => $log->type instanceof \BackedEnum ? $log->type->value : (string) $log->type,
+            'amount' => (float) $log->amount,
+            'description' => $log->description,
+        ];
+
         CashTransaction::where('shift_cash_log_id', $log->id)->update(['shift_cash_log_id' => null]);
         $log->delete();
+
+        $this->auditLogger->log(
+            module: AuditModuleEnum::POS->value,
+            action: 'cash_drawer.deleted',
+            description: 'Menghapus catatan kas laci sebesar Rp '.number_format($deletedSnapshot['amount'], 0, ',', '.'),
+            causer: $actor,
+            businessId: $device->outlet->business_id,
+            outletId: $device->outlet_id,
+            properties: [
+                'old' => $deletedSnapshot,
+                'metadata' => [
+                    'deleted_log_id' => $entityId,
+                    'actor_id' => $actorId,
+                    'supervisor_id' => $supervisor?->id,
+                    'supervisor_name' => $supervisor?->name,
+                ],
+            ]
+        );
 
         return ['status' => 'applied', 'entity_id' => $entityId, 'inventory_item_ids' => []];
     }
@@ -520,9 +745,23 @@ class PosSyncPushService
         $userId = $this->resolveUserId($device, $payload['user_id'] ?? $payload['cashier_id'] ?? null);
         $user = User::findOrFail($userId);
 
-        $supervisor = ! empty($payload['supervisor_id']) && Str::isUuid((string) $payload['supervisor_id'])
-            ? User::find($payload['supervisor_id'])
+        $supervisor = ! empty($payload['supervisor_id'])
+            ? $this->supervisorAuthService->resolveOutletUser($device->outlet, $payload['supervisor_id'])
             : null;
+
+        $supervisorPreAuthorized = false;
+        if ($supervisor !== null && ! empty($payload['supervisor_auth_proof']) && ! empty($payload['supervisor_authorized_at'])) {
+            $this->supervisorAuthService->verifySupervisorAuthorization(
+                device: $device,
+                supervisor: $supervisor,
+                action: 'transaction.void',
+                entityId: $transaction->id,
+                authPayload: $payload,
+                excludeActorId: $transaction->created_by ? (string) $transaction->created_by : null,
+                allowOwnerBypass: false,
+            );
+            $supervisorPreAuthorized = true;
+        }
 
         $voided = $this->transactionService->voidTransaction(
             transaction: $transaction,
@@ -531,6 +770,7 @@ class PosSyncPushService
             notes: $payload['notes'] ?? null,
             supervisor: $supervisor,
             supervisorPin: $payload['supervisor_pin'] ?? null,
+            supervisorPreAuthorized: $supervisorPreAuthorized,
         );
 
         $inventoryItemIds = $voided->items
@@ -867,15 +1107,106 @@ class PosSyncPushService
         ];
     }
 
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>}
+     */
+    private function applyTransactionPaymentUpdate(OutletDevice $device, string $entityId, Carbon $occurredAt, array $payload): array
+    {
+        $txId = (string) ($payload['transaction_id'] ?? $entityId);
+        $transaction = Transaction::where('outlet_id', $device->outlet_id)
+            ->where('id', $txId)
+            ->first();
+
+        if (! $transaction) {
+            throw new InvalidArgumentException("Transaksi {$txId} tidak ditemukan untuk koreksi metode pembayaran.");
+        }
+
+        $actorId = $this->resolveUserId($device, $payload['cashier_id'] ?? $payload['user_id'] ?? null);
+        $actor = User::findOrFail($actorId);
+
+        $supervisor = ! empty($payload['supervisor_id'])
+            ? $this->supervisorAuthService->resolveOutletUser($device->outlet, $payload['supervisor_id'])
+            : null;
+
+        $payments = is_array($payload['payments'] ?? null) ? $payload['payments'] : [];
+        $reason = (string) ($payload['reason'] ?? '');
+
+        $updated = $this->paymentCorrectionService->correctPayments(
+            transaction: $transaction,
+            newPayments: $payments,
+            reason: $reason,
+            actor: $actor,
+            source: 'pos',
+            supervisor: $supervisor,
+            supervisorAuthPayload: $payload,
+            device: $device,
+        );
+
+        return [
+            'status' => 'applied',
+            'entity_id' => $updated->id,
+            'inventory_item_ids' => [],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{status: string, entity_id: string, inventory_item_ids: array<int, string>}
+     */
+    private function applyPosAuditEvent(OutletDevice $device, string $entityId, Carbon $occurredAt, array $payload): array
+    {
+        $allowedEvents = [
+            'shift.cashier_switched' => AuditModuleEnum::POS->value,
+            'pos.drawer_opened' => AuditModuleEnum::POS->value,
+            'transaction.discounted' => AuditModuleEnum::POS->value,
+            'transaction.price_overridden' => AuditModuleEnum::POS->value,
+            'shift.force_closed' => AuditModuleEnum::POS->value,
+            'auth.pin_lockout' => AuditModuleEnum::AUTH->value,
+        ];
+
+        $eventType = (string) ($payload['event_type'] ?? '');
+        if (! array_key_exists($eventType, $allowedEvents)) {
+            throw new InvalidArgumentException("Tipe event audit POS tidak didukung: {$eventType}");
+        }
+
+        $actorId = $this->resolveUserId($device, $payload['user_id'] ?? $payload['actor_id'] ?? null);
+        $actor = User::find($actorId);
+        $description = trim((string) ($payload['description'] ?? "Aktivitas POS: {$eventType}"));
+        $metadata = is_array($payload['metadata'] ?? null) ? $payload['metadata'] : [];
+        $metadata['occurred_at'] = $payload['occurred_at'] ?? $occurredAt->toIso8601String();
+        $metadata['outlet_device_id'] = $device->id;
+        $metadata['device_name'] = $device->device_name;
+        if (! empty($payload['shift_id'])) {
+            $metadata['shift_id'] = $payload['shift_id'];
+        }
+
+        $this->auditLogger->log(
+            module: $allowedEvents[$eventType],
+            action: $eventType,
+            description: $description,
+            causer: $actor,
+            businessId: (string) $device->outlet->business_id,
+            outletId: (string) $device->outlet_id,
+            properties: ['metadata' => $metadata],
+        );
+
+        return [
+            'status' => 'applied',
+            'entity_id' => $entityId,
+            'inventory_item_ids' => [],
+        ];
+    }
+
     private function resolveUserId(OutletDevice $device, mixed $candidate): string
     {
-        if (is_string($candidate) && Str::isUuid($candidate) && User::where('id', $candidate)->exists()) {
-            return $candidate;
+        $outletUser = $this->supervisorAuthService->resolveOutletUser($device->outlet, $candidate);
+        if ($outletUser !== null) {
+            return (string) $outletUser->id;
         }
 
         $fallback = $device->outlet->business->users()->where('is_root_user', true)->value('id')
-            ?? $device->outlet->users()->value('id')
-            ?? User::value('id');
+            ?? $device->outlet->users()->value('id');
 
         if (! $fallback) {
             throw new InvalidArgumentException('Tidak dapat mengidentifikasi user penanggung jawab.');

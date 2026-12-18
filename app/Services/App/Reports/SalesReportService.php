@@ -255,7 +255,13 @@ class SalesReportService
                 payment_methods.id as payment_id,
                 payment_methods.name as payment_name,
                 COUNT(transaction_payments.id) as total_transactions,
-                COALESCE(SUM(transaction_payments.amount), 0) as total_revenue
+                COALESCE(SUM(
+                    CASE
+                        WHEN transaction_payments.amount > COALESCE(transaction_payments.change_amount, 0)
+                        THEN transaction_payments.amount - COALESCE(transaction_payments.change_amount, 0)
+                        ELSE 0
+                    END
+                ), 0) as total_revenue
             ')
             ->groupBy('payment_methods.id', 'payment_methods.name')
             ->orderBy($sortColumn, $orderDir)
@@ -304,7 +310,13 @@ class SalesReportService
                 payment_methods.id as payment_id,
                 payment_methods.name as payment_name,
                 COUNT(transaction_payments.id) as total_transactions,
-                COALESCE(SUM(transaction_payments.amount), 0) as total_revenue
+                COALESCE(SUM(
+                    CASE
+                        WHEN transaction_payments.amount > COALESCE(transaction_payments.change_amount, 0)
+                        THEN transaction_payments.amount - COALESCE(transaction_payments.change_amount, 0)
+                        ELSE 0
+                    END
+                ), 0) as total_revenue
             ')
             ->groupBy('payment_methods.id', 'payment_methods.name')
             ->orderByDesc('total_transactions')

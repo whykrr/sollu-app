@@ -43,12 +43,13 @@ class TransactionResource extends JsonResource
             'updated_at' => $this->updated_at,
 
             // Relationships
-            'cashier_name' => $this->shift?->user?->name ?? $this->createdBy?->name ?? '-',
-            'created_by_name' => $this->createdBy?->name ?? null,
-            'creator' => $this->whenLoaded('createdBy', function () {
-                return $this->createdBy ? [
-                    'id' => $this->createdBy->id,
-                    'name' => $this->createdBy->name,
+            'cashier_name' => $this->creator?->name ?? $this->shift?->user?->name ?? '-',
+            'shift_opener_name' => $this->shift?->user?->name ?? null,
+            'created_by_name' => $this->creator?->name ?? null,
+            'creator' => $this->whenLoaded('creator', function () {
+                return $this->creator ? [
+                    'id' => $this->creator->id,
+                    'name' => $this->creator->name,
                 ] : null;
             }),
             'shift' => $this->whenLoaded('shift', function () {

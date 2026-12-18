@@ -32,6 +32,8 @@ class PushSyncV2Request extends FormRequest
                     'shift.cash_log.delete',
                     'transaction.create',
                     'transaction.void',
+                    'transaction.payment_update',
+                    'pos.audit_event',
                     'stock_adjustment.create',
                     'stock_adjustment.update',
                     'stock_adjustment.delete',

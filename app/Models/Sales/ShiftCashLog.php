@@ -3,6 +3,7 @@
 namespace App\Models\Sales;
 
 use App\Enums\ShiftCashLogType;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -17,6 +18,7 @@ class ShiftCashLog extends Model
 
     protected $fillable = [
         'shift_id',
+        'user_id',
         'type',
         'amount',
         'description',
@@ -33,5 +35,10 @@ class ShiftCashLog extends Model
     public function shift(): BelongsTo
     {
         return $this->belongsTo(Shift::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
     }
 }

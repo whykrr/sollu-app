@@ -6,8 +6,10 @@ namespace App\Services\Pos;
 
 use App\Enums\FeatureEnum;
 use App\Enums\PosDiscountModeEnum;
+use App\Enums\PosIdleLockPolicyEnum;
 use App\Enums\ReceiptLogoSourceEnum;
 use App\Enums\RetainedCashPolicyEnum;
+use App\Enums\ShiftModeEnum;
 use App\Models\Outlet;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Transaction\TransactionService;
@@ -168,10 +170,45 @@ class PosSettingsPayloadBuilder
             $outletSettings->where('category', 'pos')->firstWhere('key', 'blind_close_shift')?->value ?? false,
             FILTER_VALIDATE_BOOLEAN
         );
+        $shiftModeRaw = (string) ($outletSettings->where('category', 'pos')->firstWhere('key', 'shift_mode')?->value ?? ShiftModeEnum::SharedDrawer->value);
+        $shiftMode = in_array($shiftModeRaw, ShiftModeEnum::values(), true)
+            ? $shiftModeRaw
+            : ShiftModeEnum::SharedDrawer->value;
+        $idleLockPolicyRaw = (string) ($outletSettings->where('category', 'pos')->firstWhere('key', 'idle_lock_policy')?->value ?? PosIdleLockPolicyEnum::Off->value);
+        $idleLockPolicy = in_array($idleLockPolicyRaw, PosIdleLockPolicyEnum::values(), true)
+            ? $idleLockPolicyRaw
+            : PosIdleLockPolicyEnum::Off->value;
+        $idleLockTimeoutMinutes = max(
+            1,
+            min(120, (int) ($outletSettings->where('category', 'pos')->firstWhere('key', 'idle_lock_timeout_minutes')?->value ?? 5))
+        );
+        $requireExplicitPaymentMethod = filter_var(
+            $outletSettings->where('category', 'pos')->firstWhere('key', 'require_explicit_payment_method')?->value ?? false,
+            FILTER_VALIDATE_BOOLEAN
+        );
         $posDiscountModeRaw = (string) ($outletSettings->where('category', 'pos')->firstWhere('key', 'pos_discount_mode')?->value ?? PosDiscountModeEnum::Both->value);
         $posDiscountMode = in_array($posDiscountModeRaw, PosDiscountModeEnum::values(), true)
             ? $posDiscountModeRaw
             : PosDiscountModeEnum::Both->value;
+
+        $hasSplitPaymentFeature = (bool) $outlet->business?->hasFeature(FeatureEnum::SPLIT_PAYMENT);
+        $splitPaymentSettingRow = $outletSettings->where('category', 'pos')->firstWhere('key', 'enable_split_payment');
+        $splitBillSettingRow = $outletSettings->where('category', 'pos')->firstWhere('key', 'enable_split_bill');
+        $maxSplitSettingRow = $outletSettings->where('category', 'pos')->firstWhere('key', 'max_split_payments');
+
+        $enableSplitPayment = $hasSplitPaymentFeature
+            && ($splitPaymentSettingRow === null
+                ? true
+                : filter_var($splitPaymentSettingRow->value, FILTER_VALIDATE_BOOLEAN));
+        $enableSplitBill = $enableSplitPayment
+            && ($splitBillSettingRow === null
+                ? true
+                : filter_var($splitBillSettingRow->value, FILTER_VALIDATE_BOOLEAN));
+        $maxSplitPayments = $maxSplitSettingRow === null
+            ? 3
+            : (($maxSplitSettingRow->value === null || $maxSplitSettingRow->value === '')
+                ? null
+                : max(2, min(10, (int) $maxSplitSettingRow->value)));
 
         $activeFeatures = $outlet->business
             ? array_values(array_map(
@@ -207,7 +244,16 @@ class PosSettingsPayloadBuilder
             'retained_cash_policy' => $retainedCashPolicy,
             'default_retained_cash_amount' => $defaultRetainedCashAmount,
             'blind_close_shift' => $blindCloseShift,
+            'shift_mode' => $shiftMode,
+            'idle_lock_policy' => $idleLockPolicy,
+            'idle_lock_timeout_minutes' => $idleLockTimeoutMinutes,
+            'require_explicit_payment_method' => $requireExplicitPaymentMethod,
             'pos_discount_mode' => $posDiscountMode,
+            'split_payment' => [
+                'enabled' => $enableSplitPayment,
+                'allow_split_bill' => $enableSplitBill,
+                'max_payments' => $maxSplitPayments,
+            ],
             'receipt' => $receiptSetting,
         ];
     }
