@@ -322,7 +322,8 @@ class PosSyncV2Test extends TestCase
             ->assertJsonPath('data.summary.rejected', 1)
             ->assertJsonPath('data.results.0.status', 'applied')
             ->assertJsonPath('data.results.1.status', 'rejected')
-            ->assertJsonPath('data.results.1.error_code', 'VALIDATION_ERROR');
+            ->assertJsonPath('data.results.1.error_code', 'DEPENDENCY_MISSING')
+            ->assertJsonPath('data.results.1.retryable', true);
 
         // Valid shift was NOT rolled back by the sibling failure
         $this->assertDatabaseHas('shifts', ['id' => $shiftId]);

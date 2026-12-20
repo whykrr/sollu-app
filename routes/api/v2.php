@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\API\V2\POS\DocumentDraftController;
+use App\Http\Controllers\API\V2\POS\InventoryItemController;
 use App\Http\Controllers\API\V2\POS\StockAdjustmentController;
 use App\Http\Controllers\API\V2\POS\StockConversionController;
 use App\Http\Controllers\API\V2\POS\StockConversionTemplateController;
@@ -27,6 +28,14 @@ Route::prefix('pos')->name('pos.')->middleware(['auth:sanctum', 'pos.device'])->
     });
 
     Route::get('/transactions', [TransactionHistoryController::class, 'index'])->name('transactions.index');
+
+    Route::prefix('inventory/items')->name('inventory.items.')->group(function () {
+        Route::get('/', [InventoryItemController::class, 'index'])->name('index');
+        Route::get('/{id}', [InventoryItemController::class, 'show'])->whereUuid('id')->name('show');
+        Route::get('/{id}/movements', [InventoryItemController::class, 'movements'])->whereUuid('id')->name('movements');
+        Route::patch('/{id}/minimum-stock', [InventoryItemController::class, 'updateMinimumStock'])->whereUuid('id')->name('minimum-stock.update');
+        Route::patch('/{id}/toggle-tracking', [InventoryItemController::class, 'toggleTracking'])->whereUuid('id')->name('toggle-tracking');
+    });
 
     Route::prefix('drafts')->name('drafts.')->group(function () {
         Route::get('/', [DocumentDraftController::class, 'index'])->name('index');

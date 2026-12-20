@@ -1023,8 +1023,22 @@ class TransactionService
         ?User $supervisor = null,
         ?string $supervisorPin = null,
         bool $supervisorPreAuthorized = false,
+        ?Carbon $voidedAt = null,
+        bool $forceAcceptOffline = false,
+        ?array $anomalyContext = null,
     ): Transaction {
-        return DB::transaction(function () use ($transaction, $user, $reason, $notes, $supervisor, $supervisorPin, $supervisorPreAuthorized) {
+        return DB::transaction(function () use (
+            $transaction,
+            $user,
+            $reason,
+            $notes,
+            $supervisor,
+            $supervisorPin,
+            $supervisorPreAuthorized,
+            $voidedAt,
+            $forceAcceptOffline,
+            $anomalyContext,
+        ) {
             $tx = Transaction::with(['items.inventoryItem', 'outlet.business'])
                 ->where('id', $transaction->id)
                 ->lockForUpdate()
@@ -1045,15 +1059,19 @@ class TransactionService
             }
 
             // Validasi otorisasi SoD (Maker-Checker, permissions, supervisor PIN/HMAC proof, root bypass)
-            $sodService = $this->sodService ?? app(TransactionSodService::class);
-            $authorizedUser = $sodService->assertCanVoid($tx, $user, $supervisor, $supervisorPin, $supervisorPreAuthorized);
+            if ($forceAcceptOffline) {
+                $authorizedUser = $supervisor ?? $user;
+            } else {
+                $sodService = $this->sodService ?? app(TransactionSodService::class);
+                $authorizedUser = $sodService->assertCanVoid($tx, $user, $supervisor, $supervisorPin, $supervisorPreAuthorized);
+            }
 
             // 1. Reversal stok & nilai aset Moving Average
             $this->reverseStockForTransaction($tx, $authorizedUser);
 
-            // 2. Update status & metadata void
+            // 2. Update status & metadata void (awetkan occurred_at untuk void offline)
             $tx->status = TransactionStatus::Void;
-            $tx->voided_at = now();
+            $tx->voided_at = $voidedAt ?? now();
             $tx->void_reason = $reason;
             $tx->voided_by = $authorizedUser->id;
             $tx->updated_by = $user->id;
@@ -1077,8 +1095,28 @@ class TransactionService
                     'notes' => $notes,
                     'total' => (float) $tx->total,
                     'voided_at' => $tx->voided_at?->toIso8601String(),
+                    'force_accepted_offline' => $forceAcceptOffline,
                 ]
             );
+
+            if ($forceAcceptOffline) {
+                $logger->log(
+                    module: AuditModuleEnum::POS->value,
+                    action: 'sync.policy_anomaly',
+                    description: "Void offline transaksi #{$tx->transaction_number} diterima paksa (Tier-1 Force-Accept) setelah perubahan kebijakan SoD/otorisasi.",
+                    subject: $tx,
+                    causer: $authorizedUser,
+                    businessId: $tx->outlet->business_id,
+                    outletId: $tx->outlet_id,
+                    properties: array_merge([
+                        'operation_type' => 'transaction.void',
+                        'transaction_id' => $tx->id,
+                        'transaction_number' => $tx->transaction_number,
+                        'actor_id' => $user->id,
+                        'supervisor_id' => $supervisor?->id,
+                    ], $anomalyContext ?? [])
+                );
+            }
 
             return $tx;
         });

@@ -6,13 +6,17 @@ namespace App\Services\Pos\SyncV2;
 
 use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Enums\AuditModuleEnum;
+use App\Enums\PermissionEnum;
 use App\Enums\ShiftModeEnum;
 use App\Enums\ShiftStatus;
 use App\Enums\TransactionStatus;
+use App\Jobs\SendDiscordErrorAlertJob;
+use App\Logging\Processors\LogTraceContextProcessor;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\StockAdjustment;
 use App\Models\Inventory\StockConversion;
 use App\Models\OutletDevice;
+use App\Models\Pos\PosSyncDeadLetter;
 use App\Models\Pos\PosSyncIdempotencyKey;
 use App\Models\Pos\PosSyncLog;
 use App\Models\Sales\Shift;
@@ -21,13 +25,19 @@ use App\Models\Sales\Transaction;
 use App\Models\Transactions\CashTransaction;
 use App\Models\User;
 use App\Services\App\Draft\DocumentDraftService;
+use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Transaction\TransactionPaymentCorrectionService;
 use App\Services\App\Transaction\TransactionService;
+use App\Services\App\Transaction\TransactionSodService;
 use App\Services\Pos\PosSupervisorAuthService;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 class PosSyncPushService
@@ -39,6 +49,8 @@ class PosSyncPushService
         private readonly PosStockConversionService $posStockConversionService,
         private readonly PosSupervisorAuthService $supervisorAuthService,
         private readonly TransactionPaymentCorrectionService $paymentCorrectionService,
+        private readonly TransactionSodService $transactionSodService,
+        private readonly InventorySodService $inventorySodService,
     ) {}
 
     /**
@@ -58,12 +70,18 @@ class PosSyncPushService
         $outlet = $device->outlet;
         $outletId = $outlet->id;
         $businessId = $outlet->business_id;
+        $traceId = LogTraceContextProcessor::getTraceId();
+        $resolvedAppVersion = $appVersion ?? $device->app_version;
 
         $keys = collect($operations)->pluck('idempotency_key')->unique()->values()->all();
         $existingKeys = PosSyncIdempotencyKey::where('outlet_id', $outletId)
             ->whereIn('idempotency_key', $keys)
             ->get()
             ->keyBy('idempotency_key');
+        $pendingDlqIdsByKey = PosSyncDeadLetter::where('outlet_id', $outletId)
+            ->whereIn('idempotency_key', $keys)
+            ->where('status', PosSyncDeadLetter::STATUS_PENDING)
+            ->pluck('id', 'idempotency_key');
 
         $results = [];
         $affectedInventoryItemIds = [];
@@ -71,6 +89,8 @@ class PosSyncPushService
         $duplicateCount = 0;
         $failedCount = 0;
         $errors = [];
+        $resolvedDlqIds = [];
+        $dlqAlerts = [];
 
         foreach ($operations as $op) {
             $idempotencyKey = (string) $op['idempotency_key'];
@@ -157,6 +177,11 @@ class PosSyncPushService
                     'entity_id' => $opOutcome['entity_id'],
                 ]));
 
+                if ($pendingDlqIdsByKey->has($idempotencyKey)) {
+                    $resolvedDlqIds[] = (string) $pendingDlqIdsByKey->get($idempotencyKey);
+                    $pendingDlqIdsByKey->forget($idempotencyKey);
+                }
+
                 $results[] = array_filter([
                     'idempotency_key' => $idempotencyKey,
                     'type' => $type,
@@ -171,8 +196,25 @@ class PosSyncPushService
                 ], static fn ($v, $k) => $v !== null || in_array($k, ['error_code', 'error_message'], true), ARRAY_FILTER_USE_BOTH);
             } catch (Throwable $e) {
                 $failedCount++;
-                $errorCode = $e instanceof InvalidArgumentException ? 'VALIDATION_ERROR' : 'PROCESSING_ERROR';
-                $errorMessage = mb_substr($e->getMessage(), 0, 500);
+                $classified = $this->classifySyncException($e);
+                $errorCode = $classified['error_code'];
+                $retryable = $classified['retryable'];
+                $errorMessage = mb_substr($classified['error_message'], 0, 500);
+
+                $deadLetterId = $this->recordDeadLetter(
+                    device: $device,
+                    batchId: $batchId,
+                    traceId: $traceId,
+                    idempotencyKey: $idempotencyKey,
+                    operationType: $type,
+                    entityId: $entityId,
+                    occurredAt: $occurredAt,
+                    payload: $payload,
+                    errorCode: $errorCode,
+                    errorMessage: $errorMessage,
+                    exception: $e,
+                    appVersion: $resolvedAppVersion,
+                );
 
                 $errors[] = [
                     'idempotency_key' => $idempotencyKey,
@@ -180,6 +222,9 @@ class PosSyncPushService
                     'entity_id' => $entityId,
                     'error_code' => $errorCode,
                     'error_message' => $errorMessage,
+                    'retryable' => $retryable,
+                    'dead_letter_id' => $deadLetterId,
+                    'trace_id' => $traceId,
                 ];
 
                 $results[] = [
@@ -189,8 +234,29 @@ class PosSyncPushService
                     'status' => 'rejected',
                     'error_code' => $errorCode,
                     'error_message' => $errorMessage,
+                    'retryable' => $retryable,
+                    'dead_letter_id' => $deadLetterId,
+                    'trace_id' => $traceId,
                 ];
+
+                if (! $retryable) {
+                    $dlqAlerts[] = [
+                        'dead_letter_id' => $deadLetterId,
+                        'type' => $type,
+                        'error_code' => $errorCode,
+                        'error_message' => $errorMessage,
+                    ];
+                }
             }
+        }
+
+        if ($resolvedDlqIds !== []) {
+            PosSyncDeadLetter::whereIn('id', array_values(array_unique($resolvedDlqIds)))
+                ->update([
+                    'status' => PosSyncDeadLetter::STATUS_REPLAYED,
+                    'resolved_at' => now(),
+                    'resolution_note' => 'Auto-resolved by client retry',
+                ]);
         }
 
         // 3. Authoritative post-mutation inventory balances for affected items (1 query)
@@ -238,12 +304,35 @@ class PosSyncPushService
                 'anomaly_count' => $anomalyCount,
                 'duration_ms' => $durationMs,
                 'error_summary' => ! empty($errors) ? $errors : null,
-                'app_version' => $appVersion ?? $device->app_version,
+                'app_version' => $resolvedAppVersion,
             ]);
+
+            if ($dlqAlerts !== []) {
+                $firstAlert = $dlqAlerts[0];
+                SendDiscordErrorAlertJob::dispatchDeduplicated(
+                    fingerprint: "pos_sync_dlq|{$device->id}|{$firstAlert['type']}|{$firstAlert['error_code']}",
+                    title: '⚠️ POS Sync Dead-Letter Recorded',
+                    message: count($dlqAlerts)." operasi offline masuk antrean dead-letter. Pertama: [{$firstAlert['type']}] {$firstAlert['error_message']}",
+                    context: [
+                        'trace_id' => $traceId,
+                        'environment' => app()->environment(),
+                        'business_id' => $businessId,
+                        'outlet_id' => $outletId,
+                        'device' => "{$device->id} / {$device->device_name}",
+                        'app_version' => $resolvedAppVersion,
+                        'device_info' => [
+                            'batch_id' => $batchId,
+                            'dead_letter_ids' => array_values(array_filter(array_column($dlqAlerts, 'dead_letter_id'))),
+                            'error_code' => $firstAlert['error_code'],
+                        ],
+                    ],
+                );
+            }
         }
 
         return [
             'batch_id' => $batchId,
+            'trace_id' => $traceId,
             'server_time' => now()->toIso8601String(),
             'summary' => [
                 'total' => count($operations),
@@ -407,16 +496,39 @@ class PosSyncPushService
             : null;
 
         if ($isForceClosed && $supervisor !== null) {
-            $this->supervisorAuthService->verifySupervisorAuthorization(
-                device: $device,
-                supervisor: $supervisor,
-                action: 'shift.force_close',
-                entityId: $shift->id,
-                authPayload: $payload,
-                excludeActorId: $shift->user_id ? (string) $shift->user_id : null,
-                allowOwnerBypass: true,
-            );
-            $closedBy = $supervisor->id;
+            try {
+                $this->supervisorAuthService->verifySupervisorAuthorization(
+                    device: $device,
+                    supervisor: $supervisor,
+                    action: 'shift.force_close',
+                    entityId: $shift->id,
+                    authPayload: $payload,
+                    excludeActorId: $shift->user_id ? (string) $shift->user_id : null,
+                    allowOwnerBypass: true,
+                );
+                $closedBy = $supervisor->id;
+            } catch (ValidationException $e) {
+                if (! $this->isSoftPolicyDrift($e)) {
+                    throw $e;
+                }
+                $closedBy = $supervisor->id;
+                $this->auditLogger->log(
+                    module: AuditModuleEnum::POS->value,
+                    action: 'sync.policy_anomaly',
+                    description: "Tutup paksa shift offline #{$shift->shift_number} diterima paksa (Tier-1 Force-Accept) setelah perubahan kebijakan supervisi.",
+                    subject: $shift,
+                    causer: $supervisor,
+                    businessId: $device->outlet->business_id,
+                    outletId: $device->outlet_id,
+                    properties: [
+                        'operation_type' => 'shift.close',
+                        'shift_id' => $shift->id,
+                        'original_error' => implode('; ', collect($e->errors())->flatten()->all()),
+                        'supervisor_id' => $supervisor->id,
+                        'device_id' => $device->id,
+                    ],
+                );
+            }
         }
 
         $shift->update([
@@ -749,29 +861,83 @@ class PosSyncPushService
             ? $this->supervisorAuthService->resolveOutletUser($device->outlet, $payload['supervisor_id'])
             : null;
 
+        $business = $device->outlet->business;
+        $sodEnabled = $this->transactionSodService->isSupervisorPinEnabledForOutlet($device->outlet);
+        $allowOwnerBypass = $this->inventorySodService->allowsOwnerBypass($business);
+        $excludeActorId = ($sodEnabled && $transaction->created_by) ? (string) $transaction->created_by : null;
+
         $supervisorPreAuthorized = false;
+        $forceAcceptOffline = false;
+        $anomalyContext = null;
+
         if ($supervisor !== null && ! empty($payload['supervisor_auth_proof']) && ! empty($payload['supervisor_authorized_at'])) {
-            $this->supervisorAuthService->verifySupervisorAuthorization(
-                device: $device,
-                supervisor: $supervisor,
-                action: 'transaction.void',
-                entityId: $transaction->id,
-                authPayload: $payload,
-                excludeActorId: $transaction->created_by ? (string) $transaction->created_by : null,
-                allowOwnerBypass: false,
-            );
-            $supervisorPreAuthorized = true;
+            try {
+                $this->supervisorAuthService->verifySupervisorAuthorization(
+                    device: $device,
+                    supervisor: $supervisor,
+                    action: 'transaction.void',
+                    entityId: $transaction->id,
+                    authPayload: $payload,
+                    excludeActorId: $excludeActorId,
+                    requiredPermission: PermissionEnum::TRANSACTION_VOID->value,
+                    allowOwnerBypass: $allowOwnerBypass,
+                );
+                $supervisorPreAuthorized = true;
+            } catch (ValidationException $e) {
+                if (! $this->isSoftPolicyDrift($e)) {
+                    throw $e;
+                }
+                $supervisorPreAuthorized = true;
+                $forceAcceptOffline = true;
+                $anomalyContext = [
+                    'anomaly_reason' => 'supervisor_policy_drift',
+                    'original_error' => implode('; ', collect($e->errors())->flatten()->all()),
+                    'device_id' => $device->id,
+                    'payload_actor_id' => $payload['user_id'] ?? $payload['cashier_id'] ?? null,
+                    'payload_supervisor_id' => $payload['supervisor_id'] ?? null,
+                ];
+            }
         }
 
-        $voided = $this->transactionService->voidTransaction(
-            transaction: $transaction,
-            user: $user,
-            reason: (string) ($payload['reason'] ?? 'Void POS Offline'),
-            notes: $payload['notes'] ?? null,
-            supervisor: $supervisor,
-            supervisorPin: $payload['supervisor_pin'] ?? null,
-            supervisorPreAuthorized: $supervisorPreAuthorized,
-        );
+        try {
+            $voided = $this->transactionService->voidTransaction(
+                transaction: $transaction,
+                user: $user,
+                reason: (string) ($payload['reason'] ?? 'Void POS Offline'),
+                notes: $payload['notes'] ?? null,
+                supervisor: $supervisor,
+                supervisorPin: $payload['supervisor_pin'] ?? null,
+                supervisorPreAuthorized: $supervisorPreAuthorized,
+                voidedAt: $occurredAt,
+                forceAcceptOffline: $forceAcceptOffline,
+                anomalyContext: $anomalyContext,
+            );
+        } catch (ValidationException $e) {
+            if (! $this->isSoftPolicyDrift($e)) {
+                throw $e;
+            }
+
+            // Tier-1 Force-Accept: void happened offline legitimately on a paired device;
+            // only soft policy/role/setting drifted before sync reached cloud.
+            $voided = $this->transactionService->voidTransaction(
+                transaction: $transaction,
+                user: $user,
+                reason: (string) ($payload['reason'] ?? 'Void POS Offline'),
+                notes: $payload['notes'] ?? null,
+                supervisor: $supervisor,
+                supervisorPin: null,
+                supervisorPreAuthorized: true,
+                voidedAt: $occurredAt,
+                forceAcceptOffline: true,
+                anomalyContext: [
+                    'anomaly_reason' => 'void_sod_policy_drift',
+                    'original_error' => implode('; ', collect($e->errors())->flatten()->all()),
+                    'device_id' => $device->id,
+                    'payload_actor_id' => $payload['user_id'] ?? $payload['cashier_id'] ?? null,
+                    'payload_supervisor_id' => $payload['supervisor_id'] ?? null,
+                ],
+            );
+        }
 
         $inventoryItemIds = $voided->items
             ->pluck('inventory_item_id')
@@ -1141,6 +1307,7 @@ class PosSyncPushService
             supervisor: $supervisor,
             supervisorAuthPayload: $payload,
             device: $device,
+            forceAcceptOffline: true,
         );
 
         return [
@@ -1213,5 +1380,151 @@ class PosSyncPushService
         }
 
         return (string) $fallback;
+    }
+
+    /**
+     * Soft policy drift means only authorization/SoD/setting keys failed — NOT cryptographic proof or PIN tampering.
+     */
+    private function isSoftPolicyDrift(ValidationException $e): bool
+    {
+        $errorKeys = array_keys($e->errors());
+
+        return $errorKeys !== [] && array_diff($errorKeys, ['supervisor', 'authorization']) === [];
+    }
+
+    /**
+     * @return array{error_code: string, error_message: string, retryable: bool}
+     */
+    private function classifySyncException(Throwable $e): array
+    {
+        if ($e instanceof HttpExceptionInterface && $e->getStatusCode() === 403 && str_contains(strtolower($e->getMessage()), 'dibekukan')) {
+            return [
+                'error_code' => 'OUTLET_STOCK_FROZEN',
+                'error_message' => $e->getMessage(),
+                'retryable' => true,
+            ];
+        }
+
+        if ($e instanceof ValidationException) {
+            $flattened = collect($e->errors())->flatten()->filter()->values()->all();
+
+            return [
+                'error_code' => 'VALIDATION_ERROR',
+                'error_message' => $flattened !== [] ? implode(' | ', $flattened) : $e->getMessage(),
+                'retryable' => false,
+            ];
+        }
+
+        if ($e instanceof AuthorizationException) {
+            return [
+                'error_code' => 'AUTHORIZATION_ERROR',
+                'error_message' => $e->getMessage(),
+                'retryable' => false,
+            ];
+        }
+
+        if ($e instanceof ModelNotFoundException) {
+            return [
+                'error_code' => 'DEPENDENCY_MISSING',
+                'error_message' => $e->getMessage(),
+                'retryable' => true,
+            ];
+        }
+
+        if ($e instanceof InvalidArgumentException) {
+            $msg = $e->getMessage();
+            $isMissingDependency = str_contains($msg, 'tidak ditemukan untuk ');
+
+            return [
+                'error_code' => $isMissingDependency ? 'DEPENDENCY_MISSING' : 'VALIDATION_ERROR',
+                'error_message' => $msg,
+                'retryable' => $isMissingDependency,
+            ];
+        }
+
+        return [
+            'error_code' => 'PROCESSING_ERROR',
+            'error_message' => $e->getMessage() ?: class_basename($e),
+            'retryable' => false,
+        ];
+    }
+
+    /**
+     * Persist hard/unprocessed sync operations in server-side DLQ so zero offline data is orphaned.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function recordDeadLetter(
+        OutletDevice $device,
+        ?string $batchId,
+        string $traceId,
+        string $idempotencyKey,
+        string $operationType,
+        string $entityId,
+        Carbon $occurredAt,
+        array $payload,
+        string $errorCode,
+        string $errorMessage,
+        Throwable $exception,
+        ?string $appVersion,
+    ): ?string {
+        try {
+            $outlet = $device->outlet;
+            $safePayload = $payload;
+            // Never retain plaintext supervisor_pin inside DLQ table when proof exists or for security hygiene.
+            if (array_key_exists('supervisor_pin', $safePayload)) {
+                $safePayload['supervisor_pin'] = '[REDACTED]';
+            }
+
+            $existing = PosSyncDeadLetter::where('outlet_id', $outlet->id)
+                ->where('idempotency_key', $idempotencyKey)
+                ->first();
+
+            $truncatedTrace = mb_substr($exception->getTraceAsString(), 0, 4000);
+
+            if ($existing) {
+                $existing->update([
+                    'device_id' => $device->id,
+                    'batch_id' => $batchId,
+                    'trace_id' => $traceId,
+                    'payload' => $safePayload,
+                    'error_code' => $errorCode,
+                    'error_message' => $errorMessage,
+                    'exception_class' => $exception::class,
+                    'stack_trace' => $truncatedTrace,
+                    'app_version' => $appVersion,
+                    'status' => PosSyncDeadLetter::STATUS_PENDING,
+                    'attempts' => $existing->attempts + 1,
+                    'last_seen_at' => now(),
+                ]);
+
+                return (string) $existing->id;
+            }
+
+            $created = PosSyncDeadLetter::create([
+                'business_id' => $outlet->business_id,
+                'outlet_id' => $outlet->id,
+                'device_id' => $device->id,
+                'batch_id' => $batchId,
+                'trace_id' => $traceId,
+                'idempotency_key' => $idempotencyKey,
+                'operation_type' => $operationType,
+                'entity_id' => $entityId,
+                'occurred_at' => $occurredAt,
+                'payload' => $safePayload,
+                'error_code' => $errorCode,
+                'error_message' => $errorMessage,
+                'exception_class' => $exception::class,
+                'stack_trace' => $truncatedTrace,
+                'app_version' => $appVersion,
+                'status' => PosSyncDeadLetter::STATUS_PENDING,
+                'attempts' => 1,
+                'last_seen_at' => now(),
+            ]);
+
+            return (string) $created->id;
+        } catch (Throwable) {
+            return null;
+        }
     }
 }

@@ -55,6 +55,7 @@ class TransactionPaymentCorrectionService
         ?User $supervisor = null,
         ?array $supervisorAuthPayload = null,
         ?OutletDevice $device = null,
+        bool $forceAcceptOffline = false,
     ): Transaction {
         $trimmedReason = trim($reason);
         if ($trimmedReason === '') {
@@ -78,6 +79,7 @@ class TransactionPaymentCorrectionService
             $supervisor,
             $supervisorAuthPayload,
             $device,
+            $forceAcceptOffline,
         ): Transaction {
             $tx = Transaction::with(['payments.paymentMethod', 'shift', 'outlet.business'])
                 ->where('id', $transaction->id)
@@ -119,21 +121,58 @@ class TransactionPaymentCorrectionService
                 ? ($tx->shift->status instanceof \BackedEnum ? (string) $tx->shift->status->value : (string) $tx->shift->status)
                 : 'none';
 
+            $anomalies = [];
             if ($source === 'pos' && $shiftStatus === ShiftStatus::Closed->value) {
-                throw ValidationException::withMessages([
-                    'shift' => 'Shift transaksi ini sudah ditutup. Koreksi metode pembayaran tidak diizinkan dari POS.',
-                ]);
+                if (! $forceAcceptOffline) {
+                    throw ValidationException::withMessages([
+                        'shift' => 'Shift transaksi ini sudah ditutup. Koreksi metode pembayaran tidak diizinkan dari POS.',
+                    ]);
+                }
+                $anomalies[] = 'shift_already_closed';
             }
 
-            // Authorization checks
-            $this->authorizeCorrection(
-                tx: $tx,
-                actor: $actor,
-                source: $source,
-                supervisor: $supervisor,
-                supervisorAuthPayload: $supervisorAuthPayload,
-                device: $device,
-            );
+            // Authorization checks (allow soft-policy drift force-accept for offline POS sync, never bypass invalid proof/PIN)
+            try {
+                $this->authorizeCorrection(
+                    tx: $tx,
+                    actor: $actor,
+                    source: $source,
+                    supervisor: $supervisor,
+                    supervisorAuthPayload: $supervisorAuthPayload,
+                    device: $device,
+                );
+            } catch (ValidationException $e) {
+                $errorKeys = array_keys($e->errors());
+                $isSoftPolicyDrift = $forceAcceptOffline
+                    && $source === 'pos'
+                    && $errorKeys !== []
+                    && array_diff($errorKeys, ['supervisor', 'authorization']) === [];
+
+                if (! $isSoftPolicyDrift) {
+                    throw $e;
+                }
+
+                $anomalies[] = 'auth_policy_drift: '.implode('; ', collect($e->errors())->flatten()->all());
+            }
+
+            if ($anomalies !== []) {
+                $this->auditLogger->log(
+                    module: AuditModuleEnum::POS->value,
+                    action: 'sync.policy_anomaly',
+                    description: "Koreksi metode pembayaran offline transaksi #{$tx->transaction_number} diterima paksa (Tier-1 Force-Accept).",
+                    subject: $tx,
+                    causer: $supervisor ?? $actor,
+                    businessId: (string) $tx->business_id,
+                    outletId: (string) $tx->outlet_id,
+                    properties: [
+                        'operation_type' => 'transaction.payment_update',
+                        'transaction_id' => $tx->id,
+                        'anomalies' => $anomalies,
+                        'actor_id' => $actor->id,
+                        'supervisor_id' => $supervisor?->id,
+                    ],
+                );
+            }
 
             // Load and validate referenced payment methods in 1 query
             $existingMethodIds = $tx->payments->pluck('payment_method_id')->filter()->unique()->values()->all();

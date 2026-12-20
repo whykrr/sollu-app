@@ -13,6 +13,7 @@ use App\Enums\TransactionStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Outlet;
+use App\Models\OutletSetting;
 use App\Models\Sales\Transaction;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
@@ -97,6 +98,15 @@ class TransactionSodServiceTest extends TestCase
             'name' => 'Outlet SoD Test',
             'is_active' => true,
         ]);
+
+        OutletSetting::updateOrCreate(
+            [
+                'outlet_id' => $this->outlet->id,
+                'category' => 'pos',
+                'key' => 'enable_supervisor_pin',
+            ],
+            ['value' => true]
+        );
 
         // Kasir
         $this->cashier = User::factory()->create([
@@ -229,5 +239,61 @@ class TransactionSodServiceTest extends TestCase
         $this->assertEquals(TransactionStatus::Void, $voidedTx->status);
         $this->assertEquals($this->rootUser->id, $voidedTx->voided_by);
         $this->assertNotNull($voidedTx->voided_at);
+    }
+
+    public function test_cashier_with_void_permission_can_self_void_when_supervisor_pin_disabled(): void
+    {
+        OutletSetting::updateOrCreate(
+            [
+                'outlet_id' => $this->outlet->id,
+                'category' => 'pos',
+                'key' => 'enable_supervisor_pin',
+            ],
+            ['value' => false]
+        );
+
+        $voidPerm = Permission::firstOrCreate([
+            'name' => PermissionEnum::TRANSACTION_VOID->value,
+            'guard_name' => 'web',
+        ]);
+        $this->cashier->givePermissionTo($voidPerm);
+
+        $transaction = $this->createSampleTransaction();
+        $voidedTx = $this->transactionService->voidTransaction(
+            transaction: $transaction,
+            user: $this->cashier,
+            reason: 'Salah input saat setting PIN nonaktif',
+        );
+
+        $this->assertEquals(TransactionStatus::Void, $voidedTx->fresh()->status);
+        $this->assertEquals($this->cashier->id, $voidedTx->fresh()->voided_by);
+    }
+
+    public function test_supervisor_with_only_transaction_void_permission_can_authorize_void(): void
+    {
+        $voidOnlySpv = User::factory()->create([
+            'business_id' => $this->business->id,
+            'name' => 'Void Only Spv',
+            'email' => 'void_only_'.uniqid().'@test.com',
+            'pin' => Hash::make('111222'),
+            'is_root_user' => false,
+        ]);
+        $voidPerm = Permission::firstOrCreate([
+            'name' => PermissionEnum::TRANSACTION_VOID->value,
+            'guard_name' => 'web',
+        ]);
+        $voidOnlySpv->givePermissionTo($voidPerm);
+
+        $transaction = $this->createSampleTransaction();
+        $voidedTx = $this->transactionService->voidTransaction(
+            transaction: $transaction,
+            user: $this->cashier,
+            reason: 'Otorisasi supervisor berizin transaction.void',
+            supervisor: $voidOnlySpv,
+            supervisorPin: '111222',
+        );
+
+        $this->assertEquals(TransactionStatus::Void, $voidedTx->fresh()->status);
+        $this->assertEquals($voidOnlySpv->id, $voidedTx->fresh()->voided_by);
     }
 }

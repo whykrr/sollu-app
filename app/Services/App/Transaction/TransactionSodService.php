@@ -11,13 +11,15 @@ use App\Models\Inventory\InventoryBalance;
 use App\Models\Outlet;
 use App\Models\Sales\Transaction;
 use App\Models\User;
+use App\Services\App\Inventory\InventorySodService;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
 class TransactionSodService
 {
     /**
-     * Cek apakah fitur DOUBLE_AUTHORIZATION aktif pada bisnis.
+     * Cek apakah fitur DOUBLE_AUTHORIZATION aktif pada bisnis
+     * (menghormati Merchant Feature Personalization).
      */
     public function isDoubleAuthorizationEnabled(?Business $business): bool
     {
@@ -25,8 +27,32 @@ class TransactionSodService
             return false;
         }
 
-        return $business->hasFeature(FeatureEnum::DOUBLE_AUTHORIZATION)
-            || in_array(FeatureEnum::DOUBLE_AUTHORIZATION, $business->getAvailablePlanFeatures(), true);
+        return $business->hasFeature(FeatureEnum::DOUBLE_AUTHORIZATION);
+    }
+
+    /**
+     * Single Source of Truth untuk supervisi kasir/void pada suatu outlet:
+     * DOUBLE_AUTHORIZATION aktif DAN outlet_settings.pos.enable_supervisor_pin = true.
+     */
+    public function isSupervisorPinEnabledForOutlet(?Outlet $outlet): bool
+    {
+        if (! $outlet) {
+            return false;
+        }
+
+        $business = $outlet->relationLoaded('business') ? $outlet->business : $outlet->business()->first();
+        if (! $this->isDoubleAuthorizationEnabled($business)) {
+            return false;
+        }
+
+        $raw = $outlet->relationLoaded('settings')
+            ? $outlet->settings->first(fn ($s) => $s->category === 'pos' && $s->key === 'enable_supervisor_pin')?->value
+            : $outlet->settings()
+                ->where('category', 'pos')
+                ->where('key', 'enable_supervisor_pin')
+                ->value('value');
+
+        return filter_var($raw, FILTER_VALIDATE_BOOLEAN);
     }
 
     /**
@@ -43,15 +69,13 @@ class TransactionSodService
             return false;
         }
 
-        if ($featureEnabled === null) {
-            $business = ($transaction->relationLoaded('outlet') && $transaction->outlet)
-                ? $transaction->outlet->business
-                : ($transaction->business ?? $actor->business);
-
-            $featureEnabled = $this->isDoubleAuthorizationEnabled($business);
+        if ($featureEnabled !== null) {
+            return $featureEnabled;
         }
 
-        return (bool) $featureEnabled;
+        $outlet = $transaction->relationLoaded('outlet') ? $transaction->outlet : $transaction->outlet()->with('business')->first();
+
+        return $this->isSupervisorPinEnabledForOutlet($outlet);
     }
 
     /**
@@ -159,19 +183,22 @@ class TransactionSodService
             return $actor;
         }
 
-        // 2. Evaluasi apakah supervisi dibutuhkan
+        // 2. Evaluasi apakah supervisi PIN/SoD dibutuhkan pada outlet ini
         if ($this->requiresSupervisionForVoid($transaction, $actor)) {
+            $business = ($transaction->relationLoaded('outlet') && $transaction->outlet)
+                ? $transaction->outlet->business
+                : ($transaction->business ?? $actor->business);
+            $inventorySod = app(InventorySodService::class);
+            $allowOwnerBypass = $inventorySod->allowsOwnerBypass($business);
+
             // Jika supervisor tidak disertakan, gunakan $actor jika dia sendiri yang mengklaim sebagai supervisor
             $targetSupervisor = $supervisor ?? $actor;
+            $isOwnerSupervisor = $business ? $inventorySod->isOwnerCandidate($business, $targetSupervisor) : false;
+            $canBypassSelf = $targetSupervisor->is_root_user || ($allowOwnerBypass && $isOwnerSupervisor);
 
             // Proteksi Maker-Checker: Kasir atau pembuat transaksi dilarang mengesahkan dirinya sendiri
-            if ($targetSupervisor->id === $actor->id && $transaction->created_by === $actor->id) {
-                throw ValidationException::withMessages([
-                    'supervisor' => 'Pelanggaran SoD: Anda tidak dapat menyetujui atau mengotorisasi tindakan Anda sendiri.',
-                ]);
-            }
-
-            if ($targetSupervisor->id === $transaction->created_by) {
+            // kecuali root user atau owner saat allow_owner_bypass aktif
+            if (! $canBypassSelf && ($targetSupervisor->id === $transaction->created_by)) {
                 throw ValidationException::withMessages([
                     'supervisor' => 'Pelanggaran SoD: Anda tidak dapat menyetujui atau mengotorisasi tindakan Anda sendiri.',
                 ]);
@@ -239,11 +266,8 @@ class TransactionSodService
             return;
         }
 
-        // 1. Periksa izin Spatie / Cache
-        $hasPermission = $supervisor->can(PermissionEnum::TRANSACTION_VALIDATION_SUPERVISION->value)
-            || $supervisor->hasPermissionTo(PermissionEnum::TRANSACTION_VALIDATION_SUPERVISION->value, 'business')
-            || (method_exists($supervisor, 'hasCachedPermission') && $supervisor->hasCachedPermission(PermissionEnum::TRANSACTION_VALIDATION_SUPERVISION->value))
-            || ($supervisor->relationLoaded('permissions') && $supervisor->permissions->contains('name', PermissionEnum::TRANSACTION_VALIDATION_SUPERVISION->value));
+        // 1. Periksa izin Spatie / Cache (menerima transaction.validation_supervision ATAU transaction.void)
+        $hasPermission = $this->userHasVoidOrSupervisionPermission($supervisor);
 
         if (! $hasPermission) {
             throw ValidationException::withMessages([
@@ -257,5 +281,39 @@ class TransactionSodService
                 'supervisor_pin' => 'PIN supervisor tidak valid.',
             ]);
         }
+    }
+
+    /**
+     * Cek apakah user memiliki izin supervisi transaksi atau izin void transaksi secara eksplisit.
+     */
+    public function userHasVoidOrSupervisionPermission(User $user): bool
+    {
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        foreach ([
+            PermissionEnum::TRANSACTION_VALIDATION_SUPERVISION->value,
+            PermissionEnum::TRANSACTION_VOID->value,
+        ] as $permission) {
+            if ($user->can($permission)) {
+                return true;
+            }
+            if ($user->relationLoaded('permissions') && $user->permissions->contains('name', $permission)) {
+                return true;
+            }
+            if (method_exists($user, 'hasCachedPermission') && $user->hasCachedPermission($permission)) {
+                return true;
+            }
+            try {
+                if ($user->hasPermissionTo($permission, 'business')) {
+                    return true;
+                }
+            } catch (\Throwable) {
+                // Ignore missing guard permission lookups and continue checking alternatives.
+            }
+        }
+
+        return false;
     }
 }
