@@ -414,6 +414,14 @@ class InventorySodService
             return;
         }
 
+        if ($transfer->isPullRequest()) {
+            if ($transfer->shipped_by === $user->id || $transfer->approved_by === $user->id) {
+                throw new \Exception('Pemisahan tugas aktif: Validator atau pengirim gudang dilarang merangkap sebagai penerima barang permintaan di outlet tujuan.');
+            }
+
+            return;
+        }
+
         if ($transfer->shipped_by === $user->id || $transfer->requested_by === $user->id) {
             throw new \Exception('Pemisahan tugas aktif: Staf pengirim/pengaju transfer dilarang merangkap sebagai penerima transfer di outlet tujuan.');
         }
@@ -513,6 +521,14 @@ class InventorySodService
         }
 
         if ($this->canBypass($business, $user)) {
+            return;
+        }
+
+        if ($conversion->isPullRequest()) {
+            if ($conversion->approved_by === $user->id) {
+                throw new \Exception('Pemisahan tugas aktif: Validator atau pengirim gudang dilarang merangkap sebagai penerima hasil konversi permintaan di outlet tujuan.');
+            }
+
             return;
         }
 

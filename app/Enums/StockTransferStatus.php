@@ -5,6 +5,7 @@ namespace App\Enums;
 enum StockTransferStatus: string
 {
     case Draft = 'draft';
+    case Requested = 'requested';
     case Pending = 'pending';
     case Approved = 'approved'; // Legacy compatibility
     case InTransit = 'in_transit';
@@ -16,6 +17,7 @@ enum StockTransferStatus: string
     {
         return match ($this) {
             self::Draft => 'Draf',
+            self::Requested => 'Diminta',
             self::Pending => 'Pengajuan',
             self::Approved => 'Disetujui',
             self::InTransit => 'Dalam Perjalanan',
@@ -29,6 +31,7 @@ enum StockTransferStatus: string
     {
         return match ($this) {
             self::Draft => 'badge-neutral',
+            self::Requested => 'badge-info',
             self::Pending => 'badge-warning',
             self::Approved => 'badge-info',
             self::InTransit => 'badge-purple',

@@ -6,6 +6,7 @@ use App\Enums\FeatureEnum;
 use App\Models\BusinessType;
 use App\Models\Outlet;
 use App\Models\User;
+use App\Services\App\Settings\ReportVisibilityService;
 use App\Services\Auth\UserPermissionCacheService;
 use Illuminate\Support\Facades\Cache;
 
@@ -98,6 +99,7 @@ class SummaryUser
                             $query->where('item_type', 'plan_renewal');
                         })
                         ->exists(),
+                    'report_visibility' => app(ReportVisibilityService::class)->resolveEffectiveMap($user),
                 ];
             }
         );

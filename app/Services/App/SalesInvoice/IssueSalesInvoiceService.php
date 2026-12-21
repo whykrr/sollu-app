@@ -183,16 +183,35 @@ class IssueSalesInvoiceService
      */
     private function lockAndVerifyStock(Transaction $transaction, Outlet $outlet, bool $allowNegativeStock): Collection
     {
-        $transaction->loadMissing('items');
+        $transaction->loadMissing([
+            'items.product:id,business_id,product_type,track_inventory,has_recipe,has_variant',
+        ]);
 
         $demands = [];
         $invItemIds = [];
+        $recipeLines = [];
 
         foreach ($transaction->items as $item) {
             $meta = is_array($item->metadata) ? $item->metadata : [];
             if (isset($meta['track_inventory']) && ! $meta['track_inventory']) {
                 continue;
             }
+
+            $product = $item->product;
+            $productType = $product?->product_type?->value ?? (string) ($product?->product_type ?? '');
+            $isRecipeProduct = (bool) ($product?->has_recipe && ! in_array($productType, ['service', 'bundle'], true));
+
+            if ($isRecipeProduct) {
+                $recipeLines[] = [
+                    'key' => (string) $item->id,
+                    'product_id' => (string) $item->product_id,
+                    'product_item_id' => $item->product_item_id ? (string) $item->product_item_id : null,
+                    'qty' => (float) $item->qty,
+                ];
+
+                continue;
+            }
+
             if (! $item->inventory_item_id) {
                 continue;
             }
@@ -208,6 +227,18 @@ class IssueSalesInvoiceService
                     uomName: $item->uom_name,
                     trackInventory: true,
                 );
+            }
+        }
+
+        if ($recipeLines !== []) {
+            $resolvedRecipes = $this->stockAvailabilityService->resolveRecipeDemands($outlet, $recipeLines);
+            foreach ($resolvedRecipes as $recipeInfo) {
+                foreach ($recipeInfo['demands'] as $demand) {
+                    $invItemIds[] = $demand->inventoryItemId;
+                    if (! $allowNegativeStock) {
+                        $demands[] = $demand;
+                    }
+                }
             }
         }
 

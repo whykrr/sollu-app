@@ -5,9 +5,10 @@
                 title="Laporan Shift & Kasir"
                 description="Rekapitulasi shift kasir, saldo kas awal, penerimaan tunai sistem, kas aktual, dan selisih"
             />
+            <ReportHiddenBanner v-if="isHiddenFromMenu" />
         </template>
 
-        <template #widgets>
+        <template v-if="showSummary" #widgets>
             <CashierWidgets :summary="summary" />
         </template>
 
@@ -110,6 +111,7 @@ import Table from '@/Components/Tables/Table.vue'
 import Pagination from '@/Components/Tables/Pagination.vue'
 import CashierWidgets from './Components/CashierWidgets.vue'
 import CashierFilter from './Components/CashierFilter.vue'
+import ReportHiddenBanner from '../Components/ReportHiddenBanner.vue'
 import { formatIDR } from '@/Composable/currency-format'
 
 defineProps({
@@ -120,6 +122,14 @@ defineProps({
     summary: {
         type: Object,
         default: () => ({}),
+    },
+    showSummary: {
+        type: Boolean,
+        default: true,
+    },
+    isHiddenFromMenu: {
+        type: Boolean,
+        default: false,
     },
     shifts: {
         type: Object,

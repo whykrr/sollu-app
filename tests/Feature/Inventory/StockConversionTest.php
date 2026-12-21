@@ -12,6 +12,7 @@ use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
 use App\Enums\StockConversionType;
+use App\Enums\StockInitiationType;
 use App\Enums\SubscriptionStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
@@ -1344,5 +1345,122 @@ class StockConversionTest extends TestCase
             ]))
             ->assertOk()
             ->assertJsonPath("data.{$dada->id}.conversion_factor", 2);
+    }
+
+    public function test_pull_stock_conversion_request_gating_partial_psak14_and_sod(): void
+    {
+        // Requires allow_cross_outlet AND allow_stock_request
+        $this->setBusinessSettings(conversion: [
+            'allow_cross_outlet' => false,
+            'allow_stock_request' => true,
+        ]);
+        $this->assertFalse($this->business->fresh()->isConversionStockRequestEnabled());
+
+        $this->setBusinessSettings(
+            sod: [
+                'enabled' => true,
+                'allow_owner_bypass' => false,
+                'rules' => [
+                    'stock_conversion_approval' => true,
+                    'stock_conversion_receive' => true,
+                ],
+            ],
+            conversion: [
+                'workflow_mode' => StockConversionMode::WITH_RECEIPT->value,
+                'allow_cross_outlet' => true,
+                'allow_stock_request' => true,
+                'allow_partial_fulfillment' => true,
+            ]
+        );
+        $this->assertTrue($this->business->fresh()->isConversionStockRequestEnabled());
+
+        // Create pull conversion request: Cabang requests 2 Dus -> 48 Pcs from Gudang
+        $req = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->cabang->id,
+            'initiation_type' => StockInitiationType::PULL->value,
+            'is_draft' => false,
+            'items' => [
+                [
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $this->aquaPcs->id,
+                    'source_qty' => 2,
+                    'target_qty' => 48,
+                ],
+            ],
+        ], $this->staff);
+
+        $this->assertEquals(StockConversionStatus::Requested, $req->status);
+        $this->assertEquals(10.0, (float) InventoryBalance::where('outlet_id', $this->gudang->id)
+            ->where('inventory_item_id', $this->aquaDus->id)->value('current_stock'));
+
+        $item = $req->items->first();
+        $this->assertEquals(2.0, (float) $item->requested_source_qty);
+        $this->assertEquals(48.0, (float) $item->requested_target_qty);
+
+        // Picking List PDF hides HPP
+        $req->load(['fromOutlet', 'toOutlet', 'creator', 'items.sourceInventoryItem.uom', 'items.targetInventoryItem.uom']);
+        $pickingHtml = view('pdf.inventory.conversion-detail', [
+            'data' => $req,
+            'business' => $this->business,
+            'outlet' => $this->gudang,
+            'canViewHpp' => true,
+        ])->render();
+        $this->assertStringContainsString('PICKING LIST', strtoupper($pickingHtml));
+        $this->assertStringNotContainsString('Total HPP', $pickingHtml);
+
+        // Reject preserves original state & unlocks revise -> Requested
+        $rejected = $this->service->reject($req, 'Stok dus belum cukup', $this->supervisor);
+        $this->assertEquals(StockConversionStatus::Rejected, $rejected->status);
+
+        $revised = $this->service->update($rejected, [
+            'items' => [
+                [
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $this->aquaPcs->id,
+                    'source_qty' => 2,
+                    'target_qty' => 48,
+                ],
+            ],
+        ], $this->staff);
+        $this->assertEquals(StockConversionStatus::Requested, $revised->status);
+
+        // Warehouse partially fulfills: 1 Dus -> 24 Pcs (recalculates PSAK 14 unit cost = Rp 2.000/Pcs)
+        $revItem = $revised->items()->first();
+        $approved = $this->service->approve($revised, $this->supervisor, [
+            'items' => [
+                [
+                    'id' => $revItem->id,
+                    'source_qty' => 1,
+                    'target_qty' => 24,
+                    'fulfillment_note' => 'Kirim 1 dus dulu',
+                ],
+            ],
+        ]);
+        $this->assertEquals(StockConversionStatus::WaitingReceipt, $approved->status);
+        $revItem->refresh();
+        $this->assertEquals(2.0, (float) $revItem->requested_source_qty);
+        $this->assertEquals(1.0, (float) $revItem->source_qty);
+        $this->assertEquals(48.0, (float) $revItem->requested_target_qty);
+        $this->assertEquals(24.0, (float) $revItem->target_qty);
+        $this->assertEquals(2000.0, (float) $revItem->target_unit_cost);
+        $this->assertEquals('Kirim 1 dus dulu', $revItem->fulfillment_note);
+
+        // Pull-aware SoD: Approver cannot receive, Requester CAN receive
+        try {
+            $this->service->receive($approved, [
+                'items' => [['id' => $revItem->id, 'qty_received' => 24]],
+            ], $this->supervisor);
+            $this->fail('Expected SoD exception for approver receiving pull conversion');
+        } catch (\Exception $e) {
+            $this->assertStringContainsString('Pemisahan tugas aktif', $e->getMessage());
+        }
+
+        $completed = $this->service->receive($approved, [
+            'items' => [['id' => $revItem->id, 'qty_received' => 24]],
+        ], $this->staff);
+        $this->assertEquals(StockConversionStatus::Completed, $completed->status);
+        $this->assertEquals(24.0, (float) InventoryBalance::where('outlet_id', $this->cabang->id)
+            ->where('inventory_item_id', $this->aquaPcs->id)->value('current_stock'));
     }
 }

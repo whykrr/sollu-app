@@ -5,6 +5,7 @@ namespace App\Http\Requests\App\Inventory\Conversion;
 use App\Enums\PermissionEnum;
 use App\Enums\StockConversionAllocationMethod;
 use App\Enums\StockConversionType;
+use App\Enums\StockInitiationType;
 use App\Http\Requests\BaseInertiaFormRequest;
 use Illuminate\Validation\Rule;
 
@@ -28,6 +29,7 @@ class StoreStockConversionRequest extends BaseInertiaFormRequest
             'draft_id' => ['nullable', 'uuid'],
             'from_outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'to_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
+            'initiation_type' => ['nullable', 'string', Rule::enum(StockInitiationType::class)],
             'conversion_type' => ['required', 'string', Rule::enum(StockConversionType::class)],
             'allocation_method' => ['nullable', 'string', Rule::enum(StockConversionAllocationMethod::class)],
             'template_id' => ['nullable', 'uuid', 'exists:stock_conversion_templates,id'],

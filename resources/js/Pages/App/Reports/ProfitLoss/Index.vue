@@ -5,9 +5,10 @@
                 title="Laporan Laba Rugi"
                 description="Analisis profitabilitas Multi-Step (Pendapatan, HPP, Laba Kotor, Beban Operasional, hingga Laba Bersih)"
             />
+            <ReportHiddenBanner v-if="isHiddenFromMenu" />
         </template>
 
-        <template #widgets>
+        <template v-if="showSummary" #widgets>
             <ProfitLossWidgets :summary="summary" />
         </template>
 
@@ -145,6 +146,7 @@ import Pagination from '@/Components/Tables/Pagination.vue'
 import ProfitLossWidgets from './Components/ProfitLossWidgets.vue'
 import ProfitLossFilter from './Components/ProfitLossFilter.vue'
 import ProfitLossStatement from './Components/ProfitLossStatement.vue'
+import ReportHiddenBanner from '../Components/ReportHiddenBanner.vue'
 import { formatIDR } from '@/Composable/currency-format'
 import { formatNumber, formatNumberID } from '@/Composable/useNumberFormat'
 
@@ -160,6 +162,14 @@ const props = defineProps({
     summary: {
         type: Object,
         default: () => ({}),
+    },
+    showSummary: {
+        type: Boolean,
+        default: true,
+    },
+    isHiddenFromMenu: {
+        type: Boolean,
+        default: false,
     },
     statement: {
         type: Array,

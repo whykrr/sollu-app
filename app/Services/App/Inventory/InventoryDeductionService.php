@@ -10,6 +10,7 @@ use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\InventoryMovement;
+use App\Models\Master\RecipeVersion;
 use App\Models\Sales\Transaction;
 use App\Models\Sales\TransactionItem;
 use App\Models\User;
@@ -57,7 +58,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                 $itemQty = (float) $item->qty;
 
                 // 2. Skenario F&B: Produk Ber-Resep (BOM - Bill of Materials)
-                $activeRecipe = $item->product?->activeRecipeVersion ?? $item->product?->activeRecipe;
+                $activeRecipe = $this->resolveActiveRecipe($item);
                 $recipeItems = $activeRecipe ? ($activeRecipe->items ?? $activeRecipe->recipeItems ?? null) : null;
 
                 if ($activeRecipe && $recipeItems && $recipeItems->isNotEmpty()) {
@@ -190,7 +191,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                 $itemQty = (float) $item->qty;
 
                 // Skenario Resep F&B
-                $activeRecipe = $item->product?->activeRecipeVersion ?? $item->product?->activeRecipe;
+                $activeRecipe = $this->resolveActiveRecipe($item);
                 $recipeItems = $activeRecipe ? ($activeRecipe->items ?? $activeRecipe->recipeItems ?? null) : null;
 
                 if ($activeRecipe && $recipeItems && $recipeItems->isNotEmpty()) {
@@ -404,6 +405,47 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
         }
     }
 
+    private function resolveActiveRecipe(TransactionItem $item): ?RecipeVersion
+    {
+        if ($item->product_item_id && $item->productItem && $item->productItem->relationLoaded('recipeVersions')) {
+            $variantRecipe = $item->productItem->recipeVersions
+                ->where('is_active', true)
+                ->sortByDesc('version_number')
+                ->first();
+
+            if ($variantRecipe instanceof RecipeVersion) {
+                return $variantRecipe;
+            }
+        }
+
+        $product = $item->product;
+        if (! $product) {
+            return null;
+        }
+
+        $activeRecipe = $product->activeRecipeVersion ?? $product->activeRecipe;
+        if ($activeRecipe instanceof RecipeVersion && $activeRecipe->product_item_id === null) {
+            return $activeRecipe;
+        }
+
+        if ($activeRecipe instanceof RecipeVersion && $activeRecipe->product_item_id === $item->product_item_id) {
+            return $activeRecipe;
+        }
+
+        // Prevent cross-variant recipe bleed when Product::activeRecipe picked another variant's recipe
+        if ($product->has_recipe) {
+            return RecipeVersion::query()
+                ->with('items.productItem.inventoryItem')
+                ->where('product_id', $product->id)
+                ->whereNull('product_item_id')
+                ->where('is_active', true)
+                ->orderByDesc('version_number')
+                ->first();
+        }
+
+        return null;
+    }
+
     private function loadTransactionInventoryContext(Transaction $transaction): void
     {
         $transaction->loadMissing([
@@ -428,6 +470,11 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
         );
         if ($itemsWithRecipe->isNotEmpty()) {
             $itemsWithRecipe->loadMissing('product.activeRecipe.items.productItem.inventoryItem');
+
+            $variantRecipeItems = $itemsWithRecipe->filter(fn ($item) => ! empty($item->product_item_id));
+            if ($variantRecipeItems->isNotEmpty()) {
+                $variantRecipeItems->loadMissing('productItem.recipeVersions.items.productItem.inventoryItem');
+            }
         }
 
         $itemsNeedingFallback = $transaction->items->filter(

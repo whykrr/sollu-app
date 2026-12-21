@@ -3,6 +3,7 @@
 namespace App\Services\App\Reports;
 
 use App\Enums\DatePresetEnum;
+use App\Enums\ReportVisibilityKeyEnum;
 use App\Enums\SalesChannelEnum;
 use App\Enums\TransactionStatus;
 use App\Models\Outlet;
@@ -54,6 +55,7 @@ class DashboardService
      * @param  array<string, mixed>  $filters
      * @param  array<string>  $accessibleOutletIds
      * @param  array<string, bool>  $capabilities
+     * @param  array<string, bool>  $visibility
      * @return array<string, mixed>
      */
     public function getDashboardData(
@@ -62,7 +64,8 @@ class DashboardService
         array $accessibleOutletIds = [],
         bool $canViewCost = false,
         bool $restrictEmptyOutlets = false,
-        array $capabilities = []
+        array $capabilities = [],
+        array $visibility = []
     ): array {
         $period = (string) ($filters['period'] ?? 'today');
         $outletId = ! empty($filters['outlet']) ? (string) $filters['outlet'] : null;
@@ -73,10 +76,14 @@ class DashboardService
         ksort($resolvedCapabilities);
         $capsHash = substr(md5((string) json_encode($resolvedCapabilities)), 0, 10);
 
+        $resolvedVisibility = $this->resolveVisibility($visibility);
+        ksort($resolvedVisibility);
+        $visHash = substr(md5((string) json_encode($resolvedVisibility)), 0, 10);
+
         $version = (int) Cache::get(self::getVersionKey($businessId), 1);
         $accessibleKey = ! empty($accessibleOutletIds) ? implode(',', $accessibleOutletIds) : ($restrictEmptyOutlets ? 'none' : 'all');
         $costKey = $canViewCost ? 'cost1' : 'cost0';
-        $cacheKey = "app:dashboard:v{$version}:{$businessId}:{$period}:".($outletId ?? 'all').':'.($customStart ?? 'none').':'.($customEnd ?? 'none').":{$accessibleKey}:{$costKey}:{$capsHash}";
+        $cacheKey = "app:dashboard:v{$version}:{$businessId}:{$period}:".($outletId ?? 'all').':'.($customStart ?? 'none').':'.($customEnd ?? 'none').":{$accessibleKey}:{$costKey}:{$capsHash}:{$visHash}";
 
         return Cache::remember($cacheKey, self::CACHE_TTL_SECONDS, function () use (
             $businessId,
@@ -87,17 +94,18 @@ class DashboardService
             $accessibleOutletIds,
             $canViewCost,
             $restrictEmptyOutlets,
-            $resolvedCapabilities
+            $resolvedCapabilities,
+            $resolvedVisibility
         ) {
             [$startDate, $endDate, $prevStartDate, $prevEndDate, $periodLabel] = $this->resolveDateRanges($period, $customStart, $customEnd);
 
             if ($restrictEmptyOutlets && empty($accessibleOutletIds)) {
-                return $this->emptyDashboardPayload($period, $outletId, $startDate, $endDate, $periodLabel, $canViewCost, $resolvedCapabilities);
+                return $this->emptyDashboardPayload($period, $outletId, $startDate, $endDate, $periodLabel, $canViewCost, $resolvedCapabilities, $resolvedVisibility);
             }
 
             $outletIds = $this->resolveOutletIds($businessId, $outletId, $accessibleOutletIds);
             if (! empty($outletId) && empty($outletIds)) {
-                return $this->emptyDashboardPayload($period, $outletId, $startDate, $endDate, $periodLabel, $canViewCost, $resolvedCapabilities);
+                return $this->emptyDashboardPayload($period, $outletId, $startDate, $endDate, $periodLabel, $canViewCost, $resolvedCapabilities, $resolvedVisibility);
             }
 
             $canReportSales = (bool) ($resolvedCapabilities['report_sales'] ?? false);
@@ -105,7 +113,30 @@ class DashboardService
             $canInventory = (bool) ($resolvedCapabilities['inventory'] ?? false);
             $canCashFlow = (bool) ($resolvedCapabilities['cash_flow'] ?? false);
             $canMultiOutlet = (bool) ($resolvedCapabilities['multi_outlet'] ?? false);
-            $needOutletList = $canCashFlow || ($canReportSales && $canMultiOutlet && empty($outletId));
+
+            $showKpi = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_KPI_SUMMARY->value];
+            $showFlash = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_FLASH_SUMMARY->value];
+            $showFinancePulse = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_FINANCE_PULSE->value];
+            $showActionCenter = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_ACTION_CENTER->value];
+            $showSalesTrend = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_SALES_TREND->value];
+            $showPeakHours = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_PEAK_HOURS->value];
+            $showCategorySales = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_CATEGORY_SALES->value];
+            $showPaymentMethods = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_PAYMENT_METHODS->value];
+            $showOutletPerformance = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_OUTLET_PERFORMANCE->value];
+            $showMostSold = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_MOST_SOLD_PRODUCTS->value];
+            $showLowStock = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_LOW_STOCK_PRODUCTS->value];
+            $showNotSold = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_NOT_SOLD_PRODUCTS->value];
+            $showRecentTransactions = $resolvedVisibility[ReportVisibilityKeyEnum::OVERVIEW_RECENT_TRANSACTIONS->value];
+
+            $needSalesConsolidated = $canReportSales && ($showKpi || $showFlash || $showSalesTrend || $showPeakHours);
+            $needPaymentMethods = $canReportSales && $showPaymentMethods;
+            $needCogs = $canReportSales && $canViewCost && $showFlash;
+            $needCategories = $canReportProduct && $showCategorySales;
+            $needTopProducts = $canReportProduct && $showMostSold;
+            $needInventory = $canInventory && ($showKpi || $showLowStock || $showActionCenter);
+            $needFinancePulse = $showFinancePulse || $showActionCenter;
+            $needActiveShifts = ($resolvedCapabilities['shift'] ?? false) && $showActionCenter;
+            $needOutletList = ($needFinancePulse && $canCashFlow) || ($canReportSales && $canMultiOutlet && $showOutletPerformance && empty($outletId));
 
             $resolvedModuleOutletIds = ! empty($outletIds)
                 ? $outletIds
@@ -113,8 +144,8 @@ class DashboardService
 
             $isHourly = in_array($period, ['today', 'yesterday'], true) || ($startDate && $endDate && $startDate->isSameDay($endDate));
 
-            // 1. Consolidated sales metrics + sales trend + channel breakdown + peak hours (gated by report_sales)
-            if ($canReportSales) {
+            // 1. Consolidated sales metrics + sales trend + channel breakdown + peak hours (gated by report_sales & visibility)
+            if ($needSalesConsolidated) {
                 $consolidated = $this->queryConsolidatedSalesAndTrend(
                     $businessId,
                     $outletIds,
@@ -141,17 +172,22 @@ class DashboardService
                 $nowAov = $nowTotalTx > 0 ? $nowNetSales / $nowTotalTx : 0.0;
                 $prevAov = $prevTotalTx > 0 ? $prevNetSales / $prevTotalTx : 0.0;
 
-                $salesTrend = $this->buildSalesTrendSeries(
-                    $consolidated['nowTrend'],
-                    $consolidated['prevTrend'],
-                    $startDate,
-                    $endDate,
-                    $prevStartDate,
-                    $isHourly
-                );
-                $peakHours = $this->buildPeakHoursSeries($consolidated['hourlyBuckets']);
-                $channelBreakdown = $consolidated['channelBreakdown'];
-                $paymentMethodSummary = $this->getPaymentMethodSummary($businessId, $outletIds, $startDate, $endDate);
+                $salesTrend = $showSalesTrend
+                    ? $this->buildSalesTrendSeries(
+                        $consolidated['nowTrend'],
+                        $consolidated['prevTrend'],
+                        $startDate,
+                        $endDate,
+                        $prevStartDate,
+                        $isHourly
+                    )
+                    : ['label' => [], 'value' => []];
+                $peakHours = $showPeakHours
+                    ? $this->buildPeakHoursSeries($consolidated['hourlyBuckets'])
+                    : $this->buildPeakHoursSeries([]);
+                $channelBreakdown = $showFlash
+                    ? $consolidated['channelBreakdown']
+                    : $this->formatChannelBreakdown([], 0.0);
             } else {
                 $nowGrossSales = 0.0;
                 $nowDiscount = 0.0;
@@ -166,18 +202,21 @@ class DashboardService
                 $salesTrend = ['label' => [], 'value' => []];
                 $peakHours = $this->buildPeakHoursSeries([]);
                 $channelBreakdown = $this->formatChannelBreakdown([], 0.0);
-                $paymentMethodSummary = ['label' => [], 'value' => [], 'revenue' => []];
             }
 
+            $paymentMethodSummary = $needPaymentMethods
+                ? $this->getPaymentMethodSummary($businessId, $outletIds, $startDate, $endDate)
+                : ['label' => [], 'value' => [], 'revenue' => []];
+
             // 2. Consolidated Item Analytics CTE (COGS + Top 5 Categories + Top 5 Products in 1 query)
-            $needCogs = $canReportSales && $canViewCost;
             $itemAnalytics = $this->queryConsolidatedItemAnalytics(
                 $businessId,
                 $outletIds,
                 $startDate,
                 $endDate,
                 $needCogs,
-                $canReportProduct
+                $needCategories,
+                $needTopProducts
             );
 
             $nowCogs = $needCogs ? $itemAnalytics['totalCogs'] : null;
@@ -188,60 +227,120 @@ class DashboardService
 
             // 3. Consolidated Inventory Health & Top 5 Critical Low-Stock Items (1 CTE scan)
             $ops = $this->operations();
-            $inventoryData = $ops->getConsolidatedInventory(
-                $businessId,
-                $outletIds,
-                $canViewCost,
-                $canInventory
-            );
-            $inventoryHealth = $inventoryData['health'];
-            $lowStockSummary = [
-                'count' => $inventoryData['lowStockCount'],
-                'items' => $inventoryData['lowStockItems'],
-            ];
+            if ($needInventory) {
+                $inventoryData = $ops->getConsolidatedInventory(
+                    $businessId,
+                    $outletIds,
+                    $canViewCost,
+                    $canInventory
+                );
+                $inventoryHealth = $inventoryData['health'];
+                $lowStockSummary = [
+                    'count' => $inventoryData['lowStockCount'],
+                    'items' => $showLowStock ? $inventoryData['lowStockItems'] : [],
+                ];
+            } else {
+                $inventoryHealth = [
+                    'enabled' => $canInventory,
+                    'total_tracked_skus' => 0,
+                    'low_stock_count' => 0,
+                    'out_of_stock_count' => 0,
+                    'total_stock_value' => $canViewCost ? 0.0 : null,
+                ];
+                $lowStockSummary = [
+                    'count' => 0,
+                    'items' => [],
+                ];
+            }
 
             // 4. Finance Pulse (Cash Flow + Wholesale Receivables)
-            $financePulse = $ops->getFinancePulse(
-                $businessId,
-                $outletIds,
-                $resolvedModuleOutletIds,
-                $startDate,
-                $endDate,
-                $resolvedCapabilities
-            );
+            $financePulse = $needFinancePulse
+                ? $ops->getFinancePulse(
+                    $businessId,
+                    $outletIds,
+                    $resolvedModuleOutletIds,
+                    $startDate,
+                    $endDate,
+                    $resolvedCapabilities
+                )
+                : [
+                    'cash_flow' => [
+                        'enabled' => $resolvedCapabilities['cash_flow'] ?? false,
+                        'total_cash_in' => 0.0,
+                        'total_cash_out' => 0.0,
+                        'net_cash_flow' => 0.0,
+                        'pending_count' => 0,
+                    ],
+                    'receivables' => [
+                        'enabled' => $resolvedCapabilities['sales_invoice'] ?? false,
+                        'unpaid_amount' => 0.0,
+                        'unpaid_count' => 0,
+                        'overdue_amount' => 0.0,
+                        'overdue_count' => 0,
+                        'pending_approval_count' => 0,
+                    ],
+                ];
 
             // 5. Active Cashier Shifts & Operational Action Center
-            $activeShifts = $ops->getActiveShifts(
-                $businessId,
-                $outletIds,
-                $resolvedCapabilities['shift'] ?? false
-            );
-            $actionCenter = $ops->getActionCenter(
-                $businessId,
-                $outletIds,
-                $resolvedCapabilities,
-                $financePulse,
-                $inventoryHealth,
-                $lowStockSummary['count']
-            );
+            $activeShifts = $needActiveShifts
+                ? $ops->getActiveShifts(
+                    $businessId,
+                    $outletIds,
+                    $resolvedCapabilities['shift'] ?? false
+                )
+                : [
+                    'enabled' => $resolvedCapabilities['shift'] ?? false,
+                    'open_count' => 0,
+                    'total_opening_cash' => 0.0,
+                    'total_live_sales' => 0.0,
+                    'items' => [],
+                ];
+            $actionCenter = $showActionCenter
+                ? $ops->getActionCenter(
+                    $businessId,
+                    $outletIds,
+                    $resolvedCapabilities,
+                    $financePulse,
+                    $inventoryHealth,
+                    $lowStockSummary['count']
+                )
+                : [
+                    'counts' => [
+                        'overdue_invoices' => 0,
+                        'pending_invoices' => 0,
+                        'pending_cash_flows' => 0,
+                        'po_pending' => 0,
+                        'po_receivable' => 0,
+                        'opname_pending' => 0,
+                        'adjustment_pending' => 0,
+                        'transfer_pending' => 0,
+                        'conversion_pending' => 0,
+                        'low_stock' => 0,
+                        'out_of_stock' => 0,
+                    ],
+                    'total_pending' => 0,
+                ];
 
             // 6. Multi-Outlet Performance Leaderboard (only when report_sales + multi_outlet & viewing >1 outlet)
             $outletPerformance = $canReportSales
                 && $canMultiOutlet
+                && $showOutletPerformance
                 && empty($outletId)
                 && count($resolvedModuleOutletIds) > 1
                 ? $ops->getOutletPerformance($businessId, $outletIds, $startDate, $endDate, $this->completedStatuses())
                 : [];
 
             // 7. Recent 5 Transactions scoped by user channel permissions
-            $recentTransactions = $ops->getRecentTransactions(
-                $businessId,
-                $outletIds,
-                $startDate,
-                $endDate,
-                $this->completedStatuses(),
-                $resolvedCapabilities
-            );
+            $recentTransactions = $showRecentTransactions
+                ? $ops->getRecentTransactions(
+                    $businessId,
+                    $outletIds,
+                    $startDate,
+                    $endDate,
+                    $this->completedStatuses(),
+                    $resolvedCapabilities
+                )
+                : [];
 
             return [
                 'filters' => [
@@ -252,6 +351,7 @@ class DashboardService
                     'period_label' => $periodLabel,
                 ],
                 'capabilities' => $resolvedCapabilities,
+                'visibility' => $resolvedVisibility,
                 'totalSales' => [
                     'now' => $nowNetSales,
                     'previous' => $prevNetSales,
@@ -291,7 +391,7 @@ class DashboardService
                 'outletPerformance' => $outletPerformance,
                 'mostSoldProducts' => $itemAnalytics['mostSoldProducts'],
                 'lowStockProduct' => $lowStockSummary['items'],
-                'productNotSold' => $canReportProduct
+                'productNotSold' => ($canReportProduct && $showNotSold)
                     ? $this->getProductNotSold($businessId, $outletIds, $startDate, $endDate)
                     : [],
                 'recentTransactions' => $recentTransactions,
@@ -739,15 +839,17 @@ class DashboardService
         ?Carbon $startDate,
         ?Carbon $endDate,
         bool $needCogs,
-        bool $needProductAnalytics
+        bool $needCategories,
+        ?bool $needTopProducts = null
     ): array {
+        $needTopProducts ??= $needCategories;
         $empty = [
             'totalCogs' => 0.0,
             'categorySalesTrend' => ['label' => ['Belum Ada Data'], 'value' => [0.0]],
             'mostSoldProducts' => [],
         ];
 
-        if (! $needCogs && ! $needProductAnalytics) {
+        if (! $needCogs && ! $needCategories && ! $needTopProducts) {
             return $empty;
         }
 
@@ -822,7 +924,7 @@ class DashboardService
             $unionBranches[] = 'SELECT * FROM cogs_row';
         }
 
-        if ($needProductAnalytics) {
+        if ($needCategories) {
             $ctes[] = "top_categories AS (
                 SELECT
                     'category' AS section,
@@ -836,6 +938,10 @@ class DashboardService
                 ORDER BY metric_a DESC
                 LIMIT 5
             )";
+            $unionBranches[] = 'SELECT * FROM top_categories';
+        }
+
+        if ($needTopProducts) {
             $ctes[] = "top_products AS (
                 SELECT
                     'product' AS section,
@@ -848,7 +954,6 @@ class DashboardService
                 ORDER BY metric_a DESC
                 LIMIT 5
             )";
-            $unionBranches[] = 'SELECT * FROM top_categories';
             $unionBranches[] = 'SELECT * FROM top_products';
         }
 
@@ -1421,9 +1526,29 @@ class DashboardService
     }
 
     /**
+     * Normalize visibility preferences for the 13 Dashboard Overview section keys.
+     *
+     * @param  array<string, bool>  $visibility
+     * @return array<string, bool>
+     */
+    private function resolveVisibility(array $visibility): array
+    {
+        $resolved = [];
+        foreach (ReportVisibilityKeyEnum::overviewCases() as $case) {
+            $key = $case->value;
+            $resolved[$key] = array_key_exists($key, $visibility)
+                ? (bool) $visibility[$key]
+                : true;
+        }
+
+        return $resolved;
+    }
+
+    /**
      * Return safe empty payload when user has no accessible outlets.
      *
      * @param  array<string, bool>  $capabilities
+     * @param  array<string, bool>  $visibility
      * @return array<string, mixed>
      */
     private function emptyDashboardPayload(
@@ -1433,7 +1558,8 @@ class DashboardService
         ?Carbon $endDate,
         string $periodLabel,
         bool $canViewCost,
-        array $capabilities = []
+        array $capabilities = [],
+        array $visibility = []
     ): array {
         return [
             'filters' => [
@@ -1444,6 +1570,7 @@ class DashboardService
                 'period_label' => $periodLabel,
             ],
             'capabilities' => $capabilities,
+            'visibility' => $this->resolveVisibility($visibility),
             'totalSales' => ['now' => 0.0, 'previous' => 0.0, 'growth' => 0.0],
             'totalTransactions' => ['now' => 0, 'previous' => 0, 'growth' => 0.0],
             'averageSales' => ['now' => 0.0, 'previous' => 0.0, 'growth' => 0.0],

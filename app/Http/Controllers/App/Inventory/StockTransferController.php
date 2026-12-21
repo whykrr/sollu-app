@@ -6,10 +6,12 @@ use App\Constants\FlashDataVariable;
 use App\Enums\DatePresetEnum;
 use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\PermissionEnum;
+use App\Enums\StockInitiationType;
 use App\Enums\StockTransferStatus;
 use App\Helpers\SelectedOutlet;
 use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\App\Inventory\Transfer\ApproveStockTransferRequest;
 use App\Http\Requests\App\Inventory\Transfer\GetStockTransferRequest;
 use App\Http\Requests\App\Inventory\Transfer\ProcessStockTransferRequest;
 use App\Http\Requests\App\Inventory\Transfer\StoreStockTransferRequest;
@@ -20,6 +22,7 @@ use App\Models\Business;
 use App\Models\Inventory\StockTransfer;
 use App\Models\Outlet;
 use App\Models\User;
+use App\Services\App\Inventory\InterOutletWorkflowPolicy;
 use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockTransferService;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -70,7 +73,7 @@ class StockTransferController extends Controller
         );
 
         $filterData = array_merge(
-            $request->only(['search', 'status', 'transfer_mode', 'from_outlet_id', 'to_outlet_id', 'outlet_id', 'transfer_type']),
+            $request->only(['search', 'status', 'transfer_mode', 'initiation_type', 'from_outlet_id', 'to_outlet_id', 'outlet_id', 'transfer_type']),
             [
                 'preset' => $dateRange['preset'],
                 'date_from' => $dateRange['start_date'],
@@ -93,6 +96,7 @@ class StockTransferController extends Controller
                 'stock_transfers.transfer_number',
                 'stock_transfers.status',
                 'stock_transfers.transfer_mode',
+                'stock_transfers.initiation_type',
                 'stock_transfers.requires_approval',
                 'stock_transfers.notes',
                 'stock_transfers.requested_by',
@@ -140,7 +144,16 @@ class StockTransferController extends Controller
         $transferSettings = $business?->getInventoryTransferSettings() ?? [
             'transfer_mode' => 'direct',
             'show_hpp' => true,
+            'allow_stock_request' => false,
+            'allow_partial_fulfillment' => false,
         ];
+
+        $incomingRequestsCount = StockTransfer::query()
+            ->where('business_id', $businessId)
+            ->where('initiation_type', StockInitiationType::PULL->value)
+            ->where('status', StockTransferStatus::Requested->value)
+            ->when($filterData['outlet_id'] ?? null, fn ($q, $oid) => $q->where('from_outlet_id', $oid))
+            ->count();
 
         $accessibleOutletIds = $this->stockTransferService->getAccessibleOutletIds($user, $business);
 
@@ -151,6 +164,7 @@ class StockTransferController extends Controller
             'businessOutlets' => $businessOutlets->all(),
             'accessibleOutletIds' => $accessibleOutletIds,
             'transferSettings' => $transferSettings,
+            'incomingRequestsCount' => $incomingRequestsCount,
             'canViewHpp' => $business ? $business->canUserViewTransferHpp($user) : false,
             'isSupervisionEnabled' => $isSupervisionEnabled,
         ]);
@@ -175,8 +189,13 @@ class StockTransferController extends Controller
             $outletExists = SelectedOutlet::make($user)->outletExistsInBusiness($outletId, activeOnly: true);
 
             abort_if(! $outletExists, 403, 'Outlet tidak ditemukan atau tidak aktif.');
+
+            $initiationType = strtolower(trim((string) $request->input('initiation_type', 'push')));
+            $allowCrossOutletRequest = $initiationType === StockInitiationType::PULL->value
+                && ($business?->isTransferStockRequestEnabled() ?? false);
+
             abort_if(
-                ! $this->stockTransferService->userHasOutletAccess($user, $business, $outletId),
+                ! $allowCrossOutletRequest && ! $this->stockTransferService->userHasOutletAccess($user, $business, $outletId),
                 403,
                 'Anda tidak memiliki akses ke outlet asal yang dipilih.'
             );
@@ -281,6 +300,7 @@ class StockTransferController extends Controller
 
             $message = match ($transfer->status) {
                 StockTransferStatus::Draft => 'Draf mutasi stok berhasil disimpan.',
+                StockTransferStatus::Requested => 'Permintaan mutasi stok berhasil dikirim ke outlet penyedia.',
                 StockTransferStatus::Completed => 'Mutasi stok 1-langkah berhasil diselesaikan seketika.',
                 StockTransferStatus::InTransit => 'Mutasi stok berhasil dibuat dan barang langsung ditandai dalam perjalanan.',
                 default => 'Pengajuan mutasi stok berhasil dikirim. Menunggu persetujuan supervisor.',
@@ -346,9 +366,11 @@ class StockTransferController extends Controller
             $updated = $this->stockTransferService->updateTransfer($transfer, $request->validated(), $request->user());
 
             $message = match (true) {
+                $wasRejected && $updated->status === StockTransferStatus::Requested => 'Permintaan mutasi stok berhasil direvisi dan diajukan ulang ke outlet penyedia.',
                 $wasRejected && $updated->status === StockTransferStatus::Completed => 'Mutasi stok berhasil direvisi dan diselesaikan.',
                 $wasRejected && $updated->status === StockTransferStatus::InTransit => 'Mutasi stok berhasil direvisi dan barang dalam perjalanan.',
                 $wasRejected && $updated->status === StockTransferStatus::Pending => 'Mutasi stok berhasil direvisi dan diajukan ulang.',
+                $updated->status === StockTransferStatus::Requested => 'Permintaan mutasi stok berhasil diperbarui dan dikirim.',
                 $updated->status === StockTransferStatus::Completed => 'Mutasi stok berhasil diperbarui dan diselesaikan.',
                 $updated->status === StockTransferStatus::InTransit => 'Mutasi stok berhasil diperbarui dan barang dalam perjalanan.',
                 $updated->status === StockTransferStatus::Pending => 'Pengajuan mutasi stok berhasil diperbarui.',
@@ -402,23 +424,16 @@ class StockTransferController extends Controller
         }
     }
 
-    public function approve(StockTransfer $transfer, InventorySodService $sodService)
+    public function approve(ApproveStockTransferRequest $request, StockTransfer $transfer)
     {
         abort_if($transfer->business_id !== Auth::user()->business_id, 404);
-        $business = $this->resolveBusiness(Auth::user());
-
-        if ($sodService->isSupervisionEnabled($business)) {
-            abort_if(! Auth::user()?->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value), 403, 'Kamu tidak memiliki wewenang supervisi untuk memvalidasi mutasi stok ini.');
-        } else {
-            abort_if(
-                ! Auth::user()?->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value) &&
-                ! Auth::user()?->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value),
-                403
-            );
-        }
 
         try {
-            $approved = $this->stockTransferService->approveTransfer($transfer, Auth::user());
+            $approved = $this->stockTransferService->approveTransfer(
+                $transfer,
+                $request->user(),
+                $request->validated()
+            );
 
             $message = $approved->status === StockTransferStatus::InTransit
                 ? 'Mutasi stok disetujui dan barang langsung dikirim (Dalam Perjalanan).'
@@ -435,15 +450,28 @@ class StockTransferController extends Controller
         }
     }
 
-    public function reject(Request $request, StockTransfer $transfer)
+    public function reject(Request $request, StockTransfer $transfer, InventorySodService $sodService, InterOutletWorkflowPolicy $workflowPolicy)
     {
-        abort_if($transfer->business_id !== Auth::user()->business_id, 404);
-        $this->authorize(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value);
+        $user = Auth::user();
+        abort_if($transfer->business_id !== $user->business_id, 404);
+        $business = $this->resolveBusiness($user);
+
+        $sodEnabled = $sodService->isSupervisionEnabled($business);
+        abort_if(
+            ! $workflowPolicy->hasValidationPermission(
+                $user,
+                $sodEnabled,
+                PermissionEnum::INVENTORY_TRANSFER_VALIDATE,
+                PermissionEnum::INVENTORY_TRANSFER_UPDATE,
+            ),
+            403,
+            'Kamu tidak memiliki wewenang untuk menolak mutasi stok ini.'
+        );
 
         $request->validate(['notes' => 'required|string|max:500']);
 
         try {
-            $this->stockTransferService->rejectTransfer($transfer, $request->only('notes'), Auth::user());
+            $this->stockTransferService->rejectTransfer($transfer, $request->only('notes'), $user);
 
             return redirect()->back()->with(
                 FlashDataVariable::SUCCESS->value,

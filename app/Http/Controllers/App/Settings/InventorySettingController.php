@@ -165,12 +165,20 @@ class InventorySettingController extends Controller
         $settings = $business->settings ?? [];
         $oldConversion = $settings['inventory_conversion'] ?? [];
 
+        $allowCrossOutlet = $hasTransferFeature && (bool) ($validated['allow_cross_outlet'] ?? false);
+
         $settings['inventory_conversion'] = [
             'workflow_mode' => $validated['workflow_mode'],
-            'allow_cross_outlet' => $hasTransferFeature && (bool) ($validated['allow_cross_outlet'] ?? false),
+            'allow_cross_outlet' => $allowCrossOutlet,
             'show_hpp' => array_key_exists('show_hpp', $validated)
                 ? (bool) $validated['show_hpp']
                 : ($oldConversion['show_hpp'] ?? true),
+            'allow_stock_request' => $allowCrossOutlet && (array_key_exists('allow_stock_request', $validated)
+                ? (bool) $validated['allow_stock_request']
+                : (bool) ($oldConversion['allow_stock_request'] ?? false)),
+            'allow_partial_fulfillment' => $allowCrossOutlet && (array_key_exists('allow_partial_fulfillment', $validated)
+                ? (bool) $validated['allow_partial_fulfillment']
+                : (bool) ($oldConversion['allow_partial_fulfillment'] ?? false)),
         ];
 
         $business->settings = $settings;
@@ -219,6 +227,12 @@ class InventorySettingController extends Controller
             'show_hpp' => array_key_exists('show_hpp', $validated)
                 ? (bool) $validated['show_hpp']
                 : ($oldTransfer['show_hpp'] ?? true),
+            'allow_stock_request' => array_key_exists('allow_stock_request', $validated)
+                ? (bool) $validated['allow_stock_request']
+                : (bool) ($oldTransfer['allow_stock_request'] ?? false),
+            'allow_partial_fulfillment' => array_key_exists('allow_partial_fulfillment', $validated)
+                ? (bool) $validated['allow_partial_fulfillment']
+                : (bool) ($oldTransfer['allow_partial_fulfillment'] ?? false),
         ];
 
         $business->settings = $settings;

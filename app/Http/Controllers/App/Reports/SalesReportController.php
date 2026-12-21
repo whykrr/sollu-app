@@ -5,6 +5,7 @@ namespace App\Http\Controllers\App\Reports;
 use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\DatePresetEnum;
+use App\Enums\ReportVisibilityKeyEnum;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Reports\ExportReportRequest;
 use App\Http\Requests\App\Reports\GetSalesReportRequest;
@@ -13,6 +14,7 @@ use App\Jobs\Reports\Pdf\ExportSalesReportPdfJob;
 use App\Models\User;
 use App\Services\App\Reports\ReportOutletResolver;
 use App\Services\App\Reports\SalesReportService;
+use App\Services\App\Settings\ReportVisibilityService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
@@ -20,7 +22,7 @@ use Inertia\Response;
 
 class SalesReportController extends Controller
 {
-    public function index(GetSalesReportRequest $request, SalesReportService $service): Response
+    public function index(GetSalesReportRequest $request, SalesReportService $service, ReportVisibilityService $visibilityService): Response
     {
         /** @var User $user */
         $user = $request->user();
@@ -44,12 +46,18 @@ class SalesReportController extends Controller
             $validated['direction'] ?? null
         );
 
+        $showSummary = $visibilityService->isVisible($user, ReportVisibilityKeyEnum::REPORTS_SALES_SUMMARY);
+        $isHiddenFromMenu = ! $visibilityService->isVisible($user, ReportVisibilityKeyEnum::REPORTS_SALES);
+
         $data = $service->getReport(
             $businessId,
             $outletIds,
             $startDate,
             $endDate,
-            $validated
+            [
+                ...$validated,
+                'include_summary' => $showSummary,
+            ]
         );
 
         return Inertia::render('Reports/Sales/Index', [
@@ -62,6 +70,8 @@ class SalesReportController extends Controller
                 'sort' => $sort,
                 'direction' => $direction,
             ],
+            'showSummary' => $showSummary,
+            'isHiddenFromMenu' => $isHiddenFromMenu,
             'summary' => $data['summary'],
             'dailySales' => $data['daily_sales'],
             'paymentMethods' => $data['payment_methods'],

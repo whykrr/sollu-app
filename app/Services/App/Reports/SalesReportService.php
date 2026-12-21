@@ -87,8 +87,10 @@ class SalesReportService
         [, $dailyDefaultCol, $dailyDefaultDir] = $this->resolveSort('daily', null, null);
         [, $paymentDefaultCol, $paymentDefaultDir] = $this->resolveSort('payment', null, null);
 
+        $includeSummary = (bool) ($filters['include_summary'] ?? true);
+
         return [
-            'summary' => $this->getSummary($businessId, $outletIds, $startDate, $endDate),
+            'summary' => $includeSummary ? $this->getSummary($businessId, $outletIds, $startDate, $endDate) : null,
             'daily_sales' => $this->getDailySalesPaginated(
                 $businessId,
                 $outletIds,

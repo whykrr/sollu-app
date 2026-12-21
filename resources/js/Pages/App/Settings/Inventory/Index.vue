@@ -860,6 +860,22 @@
                     </div>
                 </div>
 
+                <!-- Toggle Permintaan Stok (Pull / Request) Konversi -->
+                <div v-feature.mask="$enums.FeatureEnum.STOCK_TRANSFERS">
+                    <StockRequestSettingsSection
+                        v-model:allow-stock-request="formConversion.allow_stock_request"
+                        v-model:allow-partial-fulfillment="formConversion.allow_partial_fulfillment"
+                        id-prefix="conversion"
+                        :disabled="!formConversion.allow_cross_outlet"
+                        :dependency-hint="
+                            !formConversion.allow_cross_outlet
+                                ? 'Aktifkan pengaturan Izinkan Konversi Stok Lintas Outlet terlebih dahulu untuk memakai alur permintaan stok.'
+                                : ''
+                        "
+                        title="Izinkan Permintaan Konversi Stok Antar-Outlet (Request)"
+                    />
+                </div>
+
                 <!-- Toggle Visibilitas HPP Konversi -->
                 <div class="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
                     <div class="flex items-start justify-between gap-4">
@@ -1094,6 +1110,14 @@
                     </div>
                 </div>
 
+                <!-- Toggle Permintaan Stok (Pull / Request) Mutasi -->
+                <StockRequestSettingsSection
+                    v-model:allow-stock-request="formTransfer.allow_stock_request"
+                    v-model:allow-partial-fulfillment="formTransfer.allow_partial_fulfillment"
+                    id-prefix="transfer"
+                    title="Izinkan Permintaan Mutasi Stok Antar-Outlet (Request)"
+                />
+
                 <!-- Toggle Visibilitas HPP Mutasi Stok -->
                 <div class="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
                     <div class="flex items-start justify-between gap-4">
@@ -1211,6 +1235,7 @@ import { useForm } from '@inertiajs/vue3'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
 import Switch from '@/Components/Form/Switch.vue'
+import StockRequestSettingsSection from '@/Components/Inventory/StockRequestSettingsSection.vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
     faBoxesStacked,
@@ -1257,6 +1282,8 @@ const props = defineProps({
             workflow_mode: 'direct',
             allow_cross_outlet: false,
             show_hpp: true,
+            allow_stock_request: false,
+            allow_partial_fulfillment: false,
         }),
     },
     transferSettings: {
@@ -1264,6 +1291,8 @@ const props = defineProps({
         default: () => ({
             transfer_mode: 'direct',
             show_hpp: true,
+            allow_stock_request: false,
+            allow_partial_fulfillment: false,
         }),
     },
     activeOutletsCount: {
@@ -1349,6 +1378,8 @@ const formConversion = useForm({
     workflow_mode: props.conversionSettings?.workflow_mode ?? 'direct',
     allow_cross_outlet: props.conversionSettings?.allow_cross_outlet ?? false,
     show_hpp: props.conversionSettings?.show_hpp ?? true,
+    allow_stock_request: props.conversionSettings?.allow_stock_request ?? false,
+    allow_partial_fulfillment: props.conversionSettings?.allow_partial_fulfillment ?? false,
 })
 
 const hasConversionChanges = computed(() => {
@@ -1356,11 +1387,19 @@ const hasConversionChanges = computed(() => {
         formConversion.workflow_mode !== (props.conversionSettings?.workflow_mode ?? 'direct') ||
         formConversion.allow_cross_outlet !==
             (props.conversionSettings?.allow_cross_outlet ?? false) ||
-        formConversion.show_hpp !== (props.conversionSettings?.show_hpp ?? true)
+        formConversion.show_hpp !== (props.conversionSettings?.show_hpp ?? true) ||
+        formConversion.allow_stock_request !==
+            (props.conversionSettings?.allow_stock_request ?? false) ||
+        formConversion.allow_partial_fulfillment !==
+            (props.conversionSettings?.allow_partial_fulfillment ?? false)
     )
 })
 
 const saveConversionSettings = () => {
+    if (!formConversion.allow_cross_outlet) {
+        formConversion.allow_stock_request = false
+        formConversion.allow_partial_fulfillment = false
+    }
     formConversion.put(route('settings.inventory.conversion.update'), {
         preserveScroll: true,
         onSuccess: () => {
@@ -1376,12 +1415,18 @@ const saveConversionSettings = () => {
 const formTransfer = useForm({
     transfer_mode: props.transferSettings?.transfer_mode ?? 'direct',
     show_hpp: props.transferSettings?.show_hpp ?? true,
+    allow_stock_request: props.transferSettings?.allow_stock_request ?? false,
+    allow_partial_fulfillment: props.transferSettings?.allow_partial_fulfillment ?? false,
 })
 
 const hasTransferChanges = computed(() => {
     return (
         formTransfer.transfer_mode !== (props.transferSettings?.transfer_mode ?? 'direct') ||
-        formTransfer.show_hpp !== (props.transferSettings?.show_hpp ?? true)
+        formTransfer.show_hpp !== (props.transferSettings?.show_hpp ?? true) ||
+        formTransfer.allow_stock_request !==
+            (props.transferSettings?.allow_stock_request ?? false) ||
+        formTransfer.allow_partial_fulfillment !==
+            (props.transferSettings?.allow_partial_fulfillment ?? false)
     )
 })
 

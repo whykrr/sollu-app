@@ -50,7 +50,7 @@ class StockTransferController extends Controller
     {
         $result = $this->service->searchItemsForDevice(
             device: $request->user(),
-            filters: $request->only(['actor_id', 'query', 'search', 'limit']),
+            filters: $request->only(['actor_id', 'outlet_id', 'initiation_type', 'query', 'search', 'limit']),
         );
 
         return $this->successResponse($result, 'Daftar barang berhasil diambil.');
@@ -77,6 +77,7 @@ class StockTransferController extends Controller
 
         $status = $result['transfer']['status'] ?? 'draft';
         $message = match ($status) {
+            'requested' => 'Permintaan mutasi stok berhasil dikirim ke outlet penyedia.',
             'completed' => 'Mutasi stok 1-langkah berhasil diselesaikan.',
             'in_transit' => 'Mutasi stok berhasil dibuat dan barang dalam perjalanan.',
             'pending' => 'Pengajuan mutasi stok berhasil dikirim.',
@@ -96,6 +97,7 @@ class StockTransferController extends Controller
 
         $status = $result['transfer']['status'] ?? 'draft';
         $message = match ($status) {
+            'requested' => 'Permintaan mutasi stok berhasil diperbarui dan diajukan ulang.',
             'completed' => 'Mutasi stok berhasil diperbarui dan diselesaikan.',
             'in_transit' => 'Mutasi stok berhasil diperbarui dan barang dalam perjalanan.',
             'pending' => 'Pengajuan mutasi stok berhasil diperbarui.',

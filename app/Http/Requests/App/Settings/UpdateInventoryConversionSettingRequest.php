@@ -29,6 +29,8 @@ class UpdateInventoryConversionSettingRequest extends BaseInertiaFormRequest
             'workflow_mode' => ['required', 'string', Rule::enum(StockConversionMode::class)],
             'allow_cross_outlet' => ['nullable', 'boolean'],
             'show_hpp' => ['nullable', 'boolean'],
+            'allow_stock_request' => ['nullable', 'boolean'],
+            'allow_partial_fulfillment' => ['nullable', 'boolean'],
         ];
     }
 }

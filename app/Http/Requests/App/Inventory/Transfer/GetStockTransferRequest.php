@@ -3,6 +3,7 @@
 namespace App\Http\Requests\App\Inventory\Transfer;
 
 use App\Enums\PermissionEnum;
+use App\Enums\StockInitiationType;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
 use App\Http\Requests\BaseInertiaFormRequest;
@@ -31,10 +32,11 @@ class GetStockTransferRequest extends BaseInertiaFormRequest
             'search' => ['nullable', 'string', 'max:255'],
             'status' => ['nullable', 'string', Rule::enum(StockTransferStatus::class)],
             'transfer_mode' => ['nullable', 'string', Rule::enum(StockTransferMode::class)],
+            'initiation_type' => ['nullable', 'string', Rule::enum(StockInitiationType::class)],
             'from_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
             'to_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
             'outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
-            'transfer_type' => ['nullable', 'string', 'in:incoming,outgoing,all'],
+            'transfer_type' => ['nullable', 'string', 'in:incoming,outgoing,incoming_requests,all'],
             'preset' => ['nullable', 'string'],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],

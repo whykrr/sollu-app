@@ -77,27 +77,33 @@
     </style>
 </head>
 <body>
-    @include('pdf.partials.header', [
-        'business' => $business ?? null,
-        'outlet' => $outlet ?? null,
-        'title' => 'BUKTI MUTASI STOK',
-        'subtitle' => 'No: ' . $data->transfer_number
-    ])
-
     @php
         $statusVal = is_object($data->status) ? $data->status->value : $data->status;
         $modeVal = is_object($data->transfer_mode) ? $data->transfer_mode->value : $data->transfer_mode;
-        $showHpp = (bool) ($canViewHpp ?? false);
+        $initiationVal = is_object($data->initiation_type) ? $data->initiation_type->value : ($data->initiation_type ?? 'push');
+        $isPull = $initiationVal === 'pull';
+        $isPickingList = $statusVal === 'requested';
+        $hasQtyAdjustment = $isPull && $data->items->contains(fn($i) => $i->qty_requested !== null && abs((float) $i->qty_requested - (float) $i->qty) > 0.0001);
+        $showHpp = (bool) ($canViewHpp ?? false) && ! $isPickingList;
         $isReceivedOrCompleted = ($statusVal === 'completed') || ($statusVal === 'void' && $data->received_at);
         $hasDiscrepancy = $data->items->contains(fn($i) => ($i->qty_difference ?? 0) > 0);
         $totalHppValue = $showHpp
             ? $data->items->sum(fn($i) => (float) ($i->qty ?? 0) * (float) ($i->unit_cost ?? 0))
             : 0;
         $colCount = 4
+            + ($isPickingList ? 1 : 0)
+            + ($hasQtyAdjustment ? 1 : 0)
             + ($isReceivedOrCompleted ? 1 : 0)
             + ($isReceivedOrCompleted && $hasDiscrepancy ? 1 : 0)
             + ($showHpp ? 2 : 0);
     @endphp
+
+    @include('pdf.partials.header', [
+        'business' => $business ?? null,
+        'outlet' => $outlet ?? null,
+        'title' => $isPickingList ? 'FORMULIR PERMINTAAN & PICKING LIST MUTASI STOK' : ($isPull ? 'BUKTI MUTASI STOK (REQUEST)' : 'BUKTI MUTASI STOK'),
+        'subtitle' => 'No: ' . $data->transfer_number
+    ])
 
     @if($statusVal === 'void')
     <div class="void-banner">
@@ -124,6 +130,7 @@
             <td class="label">Status</td>
             <td>:
                 @if($statusVal === 'draft') Draf
+                @elseif($statusVal === 'requested') Diminta (Menunggu Gudang)
                 @elseif($statusVal === 'pending') Pengajuan
                 @elseif($statusVal === 'approved') Disetujui
                 @elseif($statusVal === 'in_transit') Dalam Perjalanan
@@ -135,10 +142,14 @@
             </td>
         </tr>
         <tr>
-            <td class="label">Metode Mutasi</td>
-            <td>: {{ is_object($data->transfer_mode) ? $data->transfer_mode->label() : ($modeVal === 'two_step' ? 'Kirim & Terima (2-Langkah)' : 'Transfer Langsung (1-Langkah)') }}</td>
+            <td class="label">Inisiasi</td>
+            <td>: {{ $isPull ? 'Permintaan Stok (Request)' : 'Kirim Stok (Push)' }}</td>
             <td class="label">Catatan</td>
             <td>: {{ $data->notes ?? '-' }}</td>
+        </tr>
+        <tr>
+            <td class="label">Metode Mutasi</td>
+            <td colspan="3">: {{ is_object($data->transfer_mode) ? $data->transfer_mode->label() : ($modeVal === 'two_step' ? 'Kirim & Terima (2-Langkah)' : 'Transfer Langsung (1-Langkah)') }}</td>
         </tr>
     </table>
 
@@ -149,7 +160,15 @@
                 <th style="width: 5%">No</th>
                 <th>Nama Item</th>
                 <th style="width: 12%">Satuan</th>
+                @if($isPickingList)
+                <th class="text-right" style="width: 14%">Qty Diminta</th>
+                <th class="text-center" style="width: 22%">Cek Fisik / Qty Keluar</th>
+                @else
+                @if($hasQtyAdjustment)
+                <th class="text-right" style="width: 12%">Qty Diminta</th>
+                @endif
                 <th class="text-right" style="width: 12%">Qty Kirim</th>
+                @endif
                 @if($isReceivedOrCompleted)
                 <th class="text-right" style="width: 12%">Qty Terima</th>
                 @if($hasDiscrepancy)
@@ -172,6 +191,11 @@
                 <td>{{ $index + 1 }}</td>
                 <td>
                     {{ $item->inventoryItem->name ?? '-' }}
+                    @if($item->fulfillment_note)
+                    <div style="font-size: 10px; color: #92400e; font-style: italic;">
+                        Catatan Gudang: {{ $item->fulfillment_note }}
+                    </div>
+                    @endif
                     @if($hasDiscrepancy && ($item->qty_difference ?? 0) > 0 && $item->difference_reason)
                     <div style="font-size: 10px; color: #b91c1c; font-style: italic;">
                         Alasan: {{ $item->difference_reason }}
@@ -179,7 +203,15 @@
                     @endif
                 </td>
                 <td>{{ $item->inventoryItem->uom->name ?? '-' }}</td>
+                @if($isPickingList)
+                <td class="text-right" style="font-weight: bold;">{{ $item->qty_requested_formatted ?? $item->qty_formatted }}</td>
+                <td class="text-center" style="color: #64748b;">[ &nbsp; ] &nbsp; __________</td>
+                @else
+                @if($hasQtyAdjustment)
+                <td class="text-right" style="color: #64748b;">{{ $item->qty_requested_formatted ?? $item->qty_formatted }}</td>
+                @endif
                 <td class="text-right">{{ $item->qty_formatted }}</td>
+                @endif
                 @if($isReceivedOrCompleted)
                 <td class="text-right">{{ $item->qty_received_formatted }}</td>
                 @if($hasDiscrepancy)
@@ -202,7 +234,15 @@
         <tfoot>
             <tr>
                 <th colspan="3" class="text-right">Total:</th>
+                @if($isPickingList)
+                <th class="text-right">{{ app(\App\Models\Inventory\StockTransferItem::class)->formatQuantity($data->items->sum(fn($i) => $i->qty_requested ?? $i->qty)) }}</th>
+                <th class="text-center">&nbsp;</th>
+                @else
+                @if($hasQtyAdjustment)
+                <th class="text-right">{{ app(\App\Models\Inventory\StockTransferItem::class)->formatQuantity($data->items->sum(fn($i) => $i->qty_requested ?? $i->qty)) }}</th>
+                @endif
                 <th class="text-right">{{ app(\App\Models\Inventory\StockTransferItem::class)->formatQuantity($data->items->sum('qty')) }}</th>
+                @endif
                 @if($isReceivedOrCompleted)
                 <th class="text-right">{{ app(\App\Models\Inventory\StockTransferItem::class)->formatQuantity($data->items->sum('qty_received')) }}</th>
                 @if($hasDiscrepancy)

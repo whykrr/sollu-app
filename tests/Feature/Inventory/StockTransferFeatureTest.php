@@ -5,9 +5,11 @@ namespace Tests\Feature\Inventory;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
+use App\Enums\StockInitiationType;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
 use App\Enums\SubscriptionStatus;
+use App\Events\Pos\PosCatalogNudgeEvent;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryBalance;
@@ -17,8 +19,11 @@ use App\Models\Outlet;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
+use App\Notifications\InterOutletStockNotification;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Notification;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -314,7 +319,7 @@ class StockTransferFeatureTest extends TestCase
         ]);
     }
 
-    public function test_user_can_update_pending_stock_transfer(): void
+    public function test_pending_stock_transfer_is_strictly_immutable_until_rejected(): void
     {
         $transfer = StockTransfer::create([
             'business_id' => $this->business->id,
@@ -344,13 +349,10 @@ class StockTransferFeatureTest extends TestCase
             ->put(route('inventory.transfers.update', $transfer->id), $payload);
 
         $response->assertRedirect();
+        $response->assertSessionHas('failed');
         $this->assertDatabaseHas('stock_transfers', [
             'id' => $transfer->id,
-            'notes' => 'Updated transfer notes',
-        ]);
-        $this->assertDatabaseHas('stock_transfer_items', [
-            'stock_transfer_id' => $transfer->id,
-            'qty' => 15,
+            'notes' => 'Initial notes',
         ]);
     }
 
@@ -920,5 +922,179 @@ class StockTransferFeatureTest extends TestCase
             ])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['items.0.qty_received']);
+    }
+
+    public function test_pull_stock_request_lifecycle_notifications_partial_fulfillment_and_sod(): void
+    {
+        Notification::fake();
+        Event::fake([PosCatalogNudgeEvent::class]);
+
+        // Disabled by default -> pull request rejected
+        $this->actingAs($this->owner)
+            ->postJson(route('inventory.transfers.store'), [
+                'from_outlet_id' => $this->outletA->id,
+                'to_outlet_id' => $this->outletB->id,
+                'initiation_type' => StockInitiationType::PULL->value,
+                'items' => [['inventory_item_id' => $this->inventoryItem->id, 'qty' => 5]],
+            ])
+            ->assertStatus(403);
+
+        // Enable stock request & partial fulfillment in settings
+        $settings = $this->business->settings ?? [];
+        $settings['inventory_transfer'] = [
+            'transfer_mode' => StockTransferMode::TWO_STEP->value,
+            'allow_stock_request' => true,
+            'allow_partial_fulfillment' => true,
+            'show_hpp' => true,
+        ];
+        $settings['inventory_sod'] = [
+            'enabled' => true,
+            'allow_owner_bypass' => false,
+            'rules' => [
+                'stock_transfer_approval' => true,
+                'stock_transfer_receive' => true,
+            ],
+        ];
+        $this->business->settings = $settings;
+        $this->business->save();
+
+        // Give store staff access ONLY to outletB (requesting store)
+        $storeStaff = User::factory()->create([
+            'business_id' => $this->business->id,
+            'is_root_user' => false,
+        ]);
+        $storeStaff->outlets()->sync([$this->outletB->id]);
+        setPermissionsTeamId($this->business->id);
+        $storeStaff->givePermissionTo([
+            PermissionEnum::INVENTORY_TRANSFER_VIEW->value,
+            PermissionEnum::INVENTORY_TRANSFER_CREATE->value,
+            PermissionEnum::INVENTORY_TRANSFER_UPDATE->value,
+            PermissionEnum::INVENTORY_TRANSFER_RECEIVE->value,
+        ]);
+
+        // Warehouse has 20 units
+        InventoryBalance::updateOrCreate(
+            [
+                'business_id' => $this->business->id,
+                'outlet_id' => $this->outletA->id,
+                'inventory_item_id' => $this->inventoryItem->id,
+            ],
+            ['current_stock' => 20, 'average_cost' => 10000]
+        );
+
+        // Store staff can search Warehouse stock (without outletA access) & HPP stays hidden
+        $searchRes = $this->actingAs($storeStaff)
+            ->getJson(route('inventory.transfers.search-items', [
+                'outlet_id' => $this->outletA->id,
+                'initiation_type' => StockInitiationType::PULL->value,
+            ]))
+            ->assertOk();
+        $this->assertEquals(20, (float) $searchRes->json('data.0.current_stock'));
+        $this->assertNull($searchRes->json('data.0.average_cost'));
+
+        // Step 1: Store creates pull request for 8 units -> status Requested, zero stock deducted
+        $this->actingAs($storeStaff)
+            ->post(route('inventory.transfers.store'), [
+                'from_outlet_id' => $this->outletA->id,
+                'to_outlet_id' => $this->outletB->id,
+                'initiation_type' => StockInitiationType::PULL->value,
+                'notes' => 'Mohon kirim cepat',
+                'items' => [['inventory_item_id' => $this->inventoryItem->id, 'qty' => 8]],
+            ])
+            ->assertRedirect();
+
+        $requestDoc = StockTransfer::where('business_id', $this->business->id)
+            ->where('initiation_type', StockInitiationType::PULL->value)
+            ->latest('created_at')
+            ->firstOrFail();
+
+        $this->assertEquals(StockTransferStatus::Requested, $requestDoc->status);
+        $this->assertEquals(20.0, (float) InventoryBalance::where('outlet_id', $this->outletA->id)->value('current_stock'));
+        $this->assertEquals(8.0, (float) $requestDoc->items->first()->qty_requested);
+        Notification::assertSentTo($this->owner, InterOutletStockNotification::class);
+        Event::assertDispatched(PosCatalogNudgeEvent::class);
+
+        // Requested document is strictly immutable
+        $this->actingAs($storeStaff)
+            ->put(route('inventory.transfers.update', $requestDoc->id), [
+                'from_outlet_id' => $this->outletA->id,
+                'to_outlet_id' => $this->outletB->id,
+                'items' => [['inventory_item_id' => $this->inventoryItem->id, 'qty' => 5]],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('failed');
+        $this->assertEquals(8.0, (float) $requestDoc->items()->first()->qty);
+
+        // Step 2: Picking list Blade hides HPP even when canViewHpp=true
+        $requestDoc->load(['fromOutlet', 'toOutlet', 'requester', 'items.inventoryItem.uom']);
+        $pickingHtml = view('pdf.inventory.transfer-detail', [
+            'data' => $requestDoc,
+            'business' => $this->business,
+            'outlet' => $this->outletA,
+            'canViewHpp' => true,
+        ])->render();
+        $this->assertStringContainsString('PICKING LIST', strtoupper($pickingHtml));
+        $this->assertStringNotContainsString('HPP / Unit', $pickingHtml);
+
+        // Reject preserves original store notes, unlocks editing, revise -> back to Requested
+        $this->actingAs($this->supervisor)
+            ->post(route('inventory.transfers.reject', $requestDoc->id), [
+                'notes' => 'Kemasan besar habis, kurangi jumlah',
+            ])
+            ->assertRedirect();
+        $requestDoc->refresh();
+        $this->assertEquals(StockTransferStatus::Rejected, $requestDoc->status);
+        $this->assertEquals('Mohon kirim cepat', $requestDoc->notes);
+
+        $this->actingAs($storeStaff)
+            ->put(route('inventory.transfers.update', $requestDoc->id), [
+                'from_outlet_id' => $this->outletA->id,
+                'to_outlet_id' => $this->outletB->id,
+                'notes' => 'Revisi request',
+                'items' => [['inventory_item_id' => $this->inventoryItem->id, 'qty' => 6]],
+            ])
+            ->assertRedirect();
+        $requestDoc->refresh();
+        $this->assertEquals(StockTransferStatus::Requested, $requestDoc->status);
+        $this->assertEquals(6.0, (float) $requestDoc->items()->first()->qty_requested);
+
+        // Step 3: Warehouse partially fulfills (4 of 6) -> qty_requested remains 6
+        $item = $requestDoc->items()->first();
+        $this->actingAs($this->supervisor)
+            ->post(route('inventory.transfers.approve', $requestDoc->id), [
+                'items' => [[
+                    'id' => $item->id,
+                    'qty' => 4,
+                    'fulfillment_note' => 'Sisa stok gudang hanya 4',
+                ]],
+            ])
+            ->assertRedirect();
+
+        $requestDoc->refresh();
+        $item->refresh();
+        $this->assertEquals(StockTransferStatus::InTransit, $requestDoc->status);
+        $this->assertEquals(6.0, (float) $item->qty_requested);
+        $this->assertEquals(4.0, (float) $item->qty);
+        $this->assertEquals('Sisa stok gudang hanya 4', $item->fulfillment_note);
+        $this->assertEquals(16.0, (float) InventoryBalance::where('outlet_id', $this->outletA->id)->value('current_stock'));
+
+        // Step 4: Pull-aware SoD -> Warehouse validator CANNOT receive, Store requester CAN receive!
+        $this->actingAs($this->supervisor)
+            ->post(route('inventory.transfers.receive', $requestDoc->id), [
+                'items' => [['id' => $item->id, 'qty_received' => 4]],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('failed');
+        $this->assertEquals(StockTransferStatus::InTransit, $requestDoc->fresh()->status);
+
+        $this->actingAs($storeStaff)
+            ->post(route('inventory.transfers.receive', $requestDoc->id), [
+                'items' => [['id' => $item->id, 'qty_received' => 4]],
+            ])
+            ->assertRedirect();
+
+        $requestDoc->refresh();
+        $this->assertEquals(StockTransferStatus::Completed, $requestDoc->status);
+        $this->assertEquals(4.0, (float) InventoryBalance::where('outlet_id', $this->outletB->id)->value('current_stock'));
     }
 }

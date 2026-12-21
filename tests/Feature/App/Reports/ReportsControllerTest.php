@@ -6,7 +6,9 @@ use App\Constants\ResourceMessage;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
+use App\Enums\ReportVisibilityKeyEnum;
 use App\Enums\SubscriptionStatus;
+use App\Helpers\SummaryUser;
 use App\Jobs\Reports\ExportCashierReportJob;
 use App\Jobs\Reports\ExportProductReportJob;
 use App\Jobs\Reports\ExportPromotionReportJob;
@@ -368,5 +370,42 @@ class ReportsControllerTest extends TestCase
             ->where('filters.direction', 'asc')
             ->where('stocks.per_page', 20)
         );
+    }
+
+    public function test_hidden_report_remains_accessible_with_banner_flag_and_skips_summary(): void
+    {
+        $this->user->preferences = [
+            'report_visibility' => [
+                ReportVisibilityKeyEnum::REPORTS_SALES->value => false,
+                ReportVisibilityKeyEnum::REPORTS_SALES_SUMMARY->value => false,
+                ReportVisibilityKeyEnum::REPORTS_PRODUCTS_SUMMARY->value => false,
+                ReportVisibilityKeyEnum::REPORTS_STOCKS_SUMMARY->value => false,
+                ReportVisibilityKeyEnum::REPORTS_CASHIERS_SUMMARY->value => false,
+                ReportVisibilityKeyEnum::REPORTS_PROMOTIONS_SUMMARY->value => false,
+            ],
+        ];
+        $this->user->save();
+        SummaryUser::cacheDelete($this->user->id);
+
+        $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/reports/sales?period=this_month")
+            ->assertStatus(200)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Reports/Sales/Index')
+                ->where('showSummary', false)
+                ->where('isHiddenFromMenu', true)
+                ->where('summary', null)
+            );
+
+        foreach (['products', 'stocks', 'cashiers', 'promotions'] as $segment) {
+            $this->actingAs($this->user, 'business')
+                ->get("http://{$this->appDomain}/reports/{$segment}?period=this_month")
+                ->assertStatus(200)
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('showSummary', false)
+                    ->where('isHiddenFromMenu', false)
+                    ->where('summary', null)
+                );
+        }
     }
 }

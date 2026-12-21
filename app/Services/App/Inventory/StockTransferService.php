@@ -7,6 +7,7 @@ use App\DTOs\Inventory\StockDemandItem;
 use App\Enums\AuditModuleEnum;
 use App\Enums\InventoryMovementType;
 use App\Enums\PermissionEnum;
+use App\Enums\StockInitiationType;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
 use App\Models\Business;
@@ -37,7 +38,16 @@ class StockTransferService
         protected InventoryCostingService $costingService,
         protected InventorySodService $inventorySodService,
         protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
-    ) {}
+        protected ?InterOutletWorkflowPolicy $workflowPolicy = null,
+        protected ?InterOutletStockNotifier $stockNotifier = null,
+    ) {
+        $this->workflowPolicy ??= new InterOutletWorkflowPolicy;
+    }
+
+    protected function notifier(): InterOutletStockNotifier
+    {
+        return $this->stockNotifier ??= app(InterOutletStockNotifier::class);
+    }
 
     public function createTransfer(array $data, User $creator): StockTransfer
     {
@@ -50,28 +60,52 @@ class StockTransferService
                 toOutletId: (string) ($data['to_outlet_id'] ?? ''),
             );
 
-            $this->assertUserHasOutletAccess(
-                $creator,
+            $initiationType = $this->workflowPolicy->resolveInitiationType($data['initiation_type'] ?? null);
+            $isPull = $initiationType === StockInitiationType::PULL;
+
+            $this->workflowPolicy->assertRequestAllowed(
                 $business,
-                'Anda tidak memiliki akses ke outlet asal yang dipilih.',
-                $fromOutlet->id
+                'stock_transfer',
+                $initiationType,
+                $fromOutlet->id !== $toOutlet->id
             );
+
+            if ($isPull) {
+                $this->assertUserHasOutletAccess(
+                    $creator,
+                    $business,
+                    'Anda tidak memiliki akses ke outlet tujuan (peminta) yang dipilih.',
+                    $toOutlet->id
+                );
+            } else {
+                $this->assertUserHasOutletAccess(
+                    $creator,
+                    $business,
+                    'Anda tidak memiliki akses ke outlet asal yang dipilih.',
+                    $fromOutlet->id
+                );
+            }
 
             $submitAction = (string) ($data['submit_action'] ?? 'submit');
             $saveAsDraft = $submitAction === 'draft' || ! empty($data['is_draft']);
 
             $configuredMode = $business?->getStockTransferMode() ?? StockTransferMode::DIRECT;
-            $hasToAccess = $this->userHasOutletAccess($creator, $business, $toOutlet->id);
-            $effectiveMode = (! $hasToAccess && $configuredMode === StockTransferMode::DIRECT)
+            $hasCounterpartyAccess = $isPull
+                ? $this->userHasOutletAccess($creator, $business, $fromOutlet->id)
+                : $this->userHasOutletAccess($creator, $business, $toOutlet->id);
+            $effectiveMode = (! $hasCounterpartyAccess && $configuredMode === StockTransferMode::DIRECT)
                 ? StockTransferMode::TWO_STEP
                 : $configuredMode;
 
-            $requiresSupervision = ! $saveAsDraft
-                && ! $this->inventorySodService->canBypass($business, $creator)
-                && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer');
+            $requiresSupervision = $isPull
+                ? ! $saveAsDraft
+                : (! $saveAsDraft
+                    && ! $this->inventorySodService->canBypass($business, $creator)
+                    && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer'));
 
             $initialStatus = match (true) {
                 $saveAsDraft => StockTransferStatus::Draft,
+                $isPull => StockTransferStatus::Requested,
                 $requiresSupervision => StockTransferStatus::Pending,
                 $effectiveMode === StockTransferMode::DIRECT => StockTransferStatus::Completed,
                 default => StockTransferStatus::InTransit,
@@ -94,6 +128,7 @@ class StockTransferService
                 'transfer_number' => $transferNumber,
                 'status' => $initialStatus,
                 'transfer_mode' => $effectiveMode,
+                'initiation_type' => $initiationType,
                 'requires_approval' => $requiresSupervision,
                 'notes' => filled($data['notes'] ?? null) ? $data['notes'] : null,
                 'requested_by' => $creator->id,
@@ -113,12 +148,22 @@ class StockTransferService
                 $this->executeTwoStepShipment($transfer, $business, $fromOutlet, $toOutlet, $itemsInput, $creator);
                 $this->logAudit($transfer, 'stock_transfer.created_and_shipped', 'Mutasi stok 2-langkah dibuat dan barang dalam perjalanan', $creator);
             } else {
-                $this->insertTransferItems($transfer, $itemsInput);
-                $action = $initialStatus === StockTransferStatus::Pending ? 'stock_transfer.submitted' : 'stock_transfer.created';
-                $desc = $initialStatus === StockTransferStatus::Pending
-                    ? 'Pengajuan mutasi stok dibuat dan menunggu persetujuan supervisi'
-                    : 'Draf mutasi stok disimpan';
+                $this->insertTransferItems($transfer, $itemsInput, snapshotRequestedQty: $isPull);
+                $action = match ($initialStatus) {
+                    StockTransferStatus::Requested => 'stock_transfer.requested',
+                    StockTransferStatus::Pending => 'stock_transfer.submitted',
+                    default => 'stock_transfer.created',
+                };
+                $desc = match ($initialStatus) {
+                    StockTransferStatus::Requested => 'Permintaan mutasi stok dikirim ke outlet penyedia (gudang)',
+                    StockTransferStatus::Pending => 'Pengajuan mutasi stok dibuat dan menunggu persetujuan supervisi',
+                    default => 'Draf mutasi stok disimpan',
+                };
                 $this->logAudit($transfer, $action, $desc, $creator);
+
+                if ($initialStatus === StockTransferStatus::Requested) {
+                    $this->notifier()->notifyTransferEvent($transfer, 'requested', $creator);
+                }
             }
 
             return $transfer->load(['fromOutlet:id,name', 'toOutlet:id,name', 'items.inventoryItem.uom:id,name,code']);
@@ -129,9 +174,16 @@ class StockTransferService
     {
         return DB::transaction(function () use ($transfer, $data, $user) {
             $isRejected = $transfer->status === StockTransferStatus::Rejected;
-            if (! in_array($transfer->status, [StockTransferStatus::Draft, StockTransferStatus::Pending, StockTransferStatus::Rejected], true)) {
-                abort(403, 'Hanya mutasi stok berstatus Draf, Pengajuan, atau Ditolak yang dapat diubah.');
+            $statusValue = $transfer->status instanceof StockTransferStatus
+                ? $transfer->status->value
+                : (string) $transfer->status;
+
+            if (! $this->workflowPolicy->isDocumentEditable($statusValue)) {
+                abort(403, 'Hanya mutasi stok berstatus Draf atau Ditolak yang dapat diubah.');
             }
+
+            $initiationType = $this->workflowPolicy->resolveInitiationType($transfer->initiation_type);
+            $isPull = $initiationType === StockInitiationType::PULL;
 
             $business = $transfer->relationLoaded('business') && $transfer->business
                 ? $transfer->business
@@ -151,13 +203,23 @@ class StockTransferService
             $toOutletId = (string) ($data['to_outlet_id'] ?? $transfer->to_outlet_id);
 
             if ($user !== null) {
-                $this->assertUserHasOutletAccess(
-                    $user,
-                    $business,
-                    'Anda tidak memiliki akses ke outlet asal untuk mengubah mutasi stok ini.',
-                    (string) $transfer->from_outlet_id,
-                    $fromOutletId
-                );
+                if ($isPull) {
+                    $this->assertUserHasOutletAccess(
+                        $user,
+                        $business,
+                        'Anda tidak memiliki akses ke outlet tujuan (peminta) untuk mengubah permintaan mutasi stok ini.',
+                        (string) $transfer->to_outlet_id,
+                        $toOutletId
+                    );
+                } else {
+                    $this->assertUserHasOutletAccess(
+                        $user,
+                        $business,
+                        'Anda tidak memiliki akses ke outlet asal untuk mengubah mutasi stok ini.',
+                        (string) $transfer->from_outlet_id,
+                        $fromOutletId
+                    );
+                }
             }
 
             [$fromOutlet, $toOutlet] = $this->resolveOutlets(
@@ -172,21 +234,25 @@ class StockTransferService
             $saveAsDraft = ! $isRejected && ($submitAction === 'draft' || (isset($data['is_draft']) && (bool) $data['is_draft']));
 
             $configuredMode = $business?->getStockTransferMode() ?? StockTransferMode::DIRECT;
-            $hasToAccess = $user === null || $this->userHasOutletAccess($user, $business, $toOutlet->id);
-            $effectiveMode = (! $hasToAccess && $configuredMode === StockTransferMode::DIRECT)
+            $hasCounterpartyAccess = $user === null
+                || ($isPull
+                    ? $this->userHasOutletAccess($user, $business, $fromOutlet->id)
+                    : $this->userHasOutletAccess($user, $business, $toOutlet->id));
+            $effectiveMode = (! $hasCounterpartyAccess && $configuredMode === StockTransferMode::DIRECT)
                 ? StockTransferMode::TWO_STEP
                 : $configuredMode;
 
-            $requiresSupervision = ! $saveAsDraft
-                && $user !== null
-                && ! $this->inventorySodService->canBypass($business, $user)
-                && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer');
+            $requiresSupervision = $isPull
+                ? ! $saveAsDraft
+                : (! $saveAsDraft
+                    && $user !== null
+                    && ! $this->inventorySodService->canBypass($business, $user)
+                    && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer'));
 
-            // Preserve Pending status if document was already Pending and edited without drafting
             $nextStatus = match (true) {
                 $saveAsDraft && $transfer->status === StockTransferStatus::Draft => StockTransferStatus::Draft,
+                $isPull => StockTransferStatus::Requested,
                 $requiresSupervision => StockTransferStatus::Pending,
-                $transfer->status === StockTransferStatus::Pending => StockTransferStatus::Pending,
                 $effectiveMode === StockTransferMode::DIRECT => StockTransferStatus::Completed,
                 default => StockTransferStatus::InTransit,
             };
@@ -204,7 +270,7 @@ class StockTransferService
                 'to_outlet_id' => $toOutlet->id,
                 'transfer_mode' => $effectiveMode,
                 'status' => $nextStatus,
-                'requires_approval' => $requiresSupervision || $nextStatus === StockTransferStatus::Pending,
+                'requires_approval' => $requiresSupervision,
                 'notes' => array_key_exists('notes', $data) ? (filled($data['notes']) ? $data['notes'] : null) : $transfer->notes,
                 'approved_by' => in_array($nextStatus, [StockTransferStatus::Completed, StockTransferStatus::InTransit], true) ? $user?->id : null,
                 'rejected_by' => null,
@@ -238,15 +304,21 @@ class StockTransferService
                 $this->logAudit($transfer, $isRejected ? 'stock_transfer.revised_and_shipped' : 'stock_transfer.updated_and_shipped', 'Mutasi stok diperbarui dan dikirim (dalam perjalanan)', $user);
             } else {
                 if (isset($data['items'])) {
-                    $this->insertTransferItems($transfer, $itemsInput);
+                    $this->insertTransferItems($transfer, $itemsInput, snapshotRequestedQty: $isPull);
                 }
                 if ($user !== null) {
                     $this->logAudit(
                         $transfer,
                         $isRejected ? 'stock_transfer.revised_and_submitted' : 'stock_transfer.updated',
-                        $isRejected ? 'Mutasi stok yang ditolak direvisi dan diajukan ulang' : 'Mutasi stok diperbarui',
+                        $isRejected
+                            ? ($isPull ? 'Permintaan mutasi stok yang ditolak direvisi dan diajukan ulang' : 'Mutasi stok yang ditolak direvisi dan diajukan ulang')
+                            : 'Mutasi stok diperbarui',
                         $user
                     );
+
+                    if ($nextStatus === StockTransferStatus::Requested) {
+                        $this->notifier()->notifyTransferEvent($transfer, 'requested', $user);
+                    }
                 }
             }
 
@@ -276,13 +348,21 @@ class StockTransferService
                 );
             }
 
+            $initiationType = $this->workflowPolicy->resolveInitiationType($transfer->initiation_type);
+            $ownerOutletId = $this->workflowPolicy->resolveInitiatorOutletId(
+                $initiationType,
+                (string) $transfer->from_outlet_id,
+                (string) $transfer->to_outlet_id,
+            );
+            $outletLabel = $initiationType === StockInitiationType::PULL ? 'tujuan (peminta)' : 'asal';
+
             $this->assertUserHasOutletAccess(
                 $user,
                 $business,
                 $isRejected
-                    ? 'Anda tidak memiliki akses ke outlet asal untuk menghapus dokumen mutasi stok yang ditolak ini.'
-                    : 'Anda tidak memiliki akses ke outlet asal untuk menghapus draf mutasi stok ini.',
-                (string) $transfer->from_outlet_id
+                    ? "Anda tidak memiliki akses ke outlet {$outletLabel} untuk menghapus dokumen mutasi stok yang ditolak ini."
+                    : "Anda tidak memiliki akses ke outlet {$outletLabel} untuk menghapus draf mutasi stok ini.",
+                $ownerOutletId
             );
 
             $this->logAudit(
@@ -300,11 +380,19 @@ class StockTransferService
         });
     }
 
-    public function approveTransfer(StockTransfer $transfer, User $approver): StockTransfer
+    public function approveTransfer(StockTransfer $transfer, User $approver, array $fulfillmentData = []): StockTransfer
     {
-        return DB::transaction(function () use ($transfer, $approver) {
-            if ($transfer->status !== StockTransferStatus::Pending) {
-                abort(403, 'Hanya mutasi stok berstatus Pengajuan yang dapat disetujui.');
+        return DB::transaction(function () use ($transfer, $approver, $fulfillmentData) {
+            $statusValue = $transfer->status instanceof StockTransferStatus
+                ? $transfer->status->value
+                : (string) $transfer->status;
+            $initiationType = $this->workflowPolicy->resolveInitiationType($transfer->initiation_type);
+            $isPull = $initiationType === StockInitiationType::PULL;
+
+            if (! $this->workflowPolicy->canApproveOrRejectStatus($statusValue, $initiationType)) {
+                abort(403, $isPull
+                    ? 'Hanya permintaan mutasi stok berstatus Diminta yang dapat divalidasi.'
+                    : 'Hanya mutasi stok berstatus Pengajuan yang dapat disetujui.');
             }
 
             $transfer->load(['fromOutlet.business', 'toOutlet.business', 'items.inventoryItem.uom:id,name,code']);
@@ -318,6 +406,41 @@ class StockTransferService
             );
 
             $this->inventorySodService->assertCanApproveTransfer($transfer, $approver);
+
+            $isAdjusted = false;
+            if ($isPull && ! empty($fulfillmentData['items']) && is_array($fulfillmentData['items'])) {
+                $allowPartial = $business?->isTransferPartialFulfillmentEnabled() ?? false;
+                $itemsMap = collect($fulfillmentData['items'])->keyBy('id');
+
+                foreach ($transfer->items as $transferItem) {
+                    $input = $itemsMap->get($transferItem->id);
+                    if (! $input) {
+                        continue;
+                    }
+
+                    $requestedQty = (float) ($transferItem->qty_requested ?? $transferItem->qty);
+                    $fulfilledQty = (float) $input['qty'];
+                    $itemName = (string) ($transferItem->inventoryItem?->name ?? 'Barang');
+
+                    $this->workflowPolicy->assertFulfillmentQtyValid(
+                        $requestedQty,
+                        $fulfilledQty,
+                        $allowPartial,
+                        $itemName,
+                    );
+
+                    if (abs($fulfilledQty - $requestedQty) > InterOutletWorkflowPolicy::EPSILON) {
+                        $isAdjusted = true;
+                    }
+
+                    $transferItem->qty = $fulfilledQty;
+                    $transferItem->qty_requested = $requestedQty;
+                    if (array_key_exists('fulfillment_note', $input)) {
+                        $transferItem->fulfillment_note = filled($input['fulfillment_note']) ? (string) $input['fulfillment_note'] : null;
+                    }
+                    $transferItem->save();
+                }
+            }
 
             $fromOutlet = $transfer->fromOutlet;
             $toOutlet = $transfer->toOutlet;
@@ -397,7 +520,16 @@ class StockTransferService
                     'received_at' => $timestamp,
                 ]);
 
-                $this->logAudit($transfer, 'stock_transfer.approved_and_completed', 'Mutasi stok 1-langkah disetujui dan selesai seketika', $approver);
+                $this->logAudit($transfer, 'stock_transfer.approved_and_completed', 'Mutasi stok 1-langkah disetujui dan selesai seketika', $approver, [
+                    'is_adjusted' => $isAdjusted,
+                ]);
+
+                if ($isPull) {
+                    $this->notifier()->notifyTransferEvent($transfer, 'fulfilled', $approver, [
+                        'is_adjusted' => $isAdjusted,
+                        'is_completed_direct' => true,
+                    ]);
+                }
 
                 return $transfer;
             }
@@ -439,7 +571,16 @@ class StockTransferService
                 'shipped_at' => $timestamp,
             ]);
 
-            $this->logAudit($transfer, 'stock_transfer.approved_and_shipped', 'Mutasi stok 2-langkah disetujui dan barang dalam perjalanan', $approver);
+            $this->logAudit($transfer, 'stock_transfer.approved_and_shipped', 'Mutasi stok 2-langkah disetujui dan barang dalam perjalanan', $approver, [
+                'is_adjusted' => $isAdjusted,
+            ]);
+
+            if ($isPull) {
+                $this->notifier()->notifyTransferEvent($transfer, 'fulfilled', $approver, [
+                    'is_adjusted' => $isAdjusted,
+                    'is_completed_direct' => false,
+                ]);
+            }
 
             return $transfer;
         });
@@ -448,11 +589,19 @@ class StockTransferService
     public function rejectTransfer(StockTransfer $transfer, array $data, User $rejecter): StockTransfer
     {
         return DB::transaction(function () use ($transfer, $data, $rejecter) {
-            if ($transfer->status !== StockTransferStatus::Pending) {
-                abort(403, 'Hanya mutasi stok berstatus Pengajuan yang dapat ditolak.');
+            $statusValue = $transfer->status instanceof StockTransferStatus
+                ? $transfer->status->value
+                : (string) $transfer->status;
+            $initiationType = $this->workflowPolicy->resolveInitiationType($transfer->initiation_type);
+            $isPull = $initiationType === StockInitiationType::PULL;
+
+            if (! $this->workflowPolicy->canApproveOrRejectStatus($statusValue, $initiationType)) {
+                abort(403, $isPull
+                    ? 'Hanya permintaan mutasi stok berstatus Diminta yang dapat ditolak.'
+                    : 'Hanya mutasi stok berstatus Pengajuan yang dapat ditolak.');
             }
 
-            $transfer->loadMissing(['fromOutlet.business']);
+            $transfer->loadMissing(['fromOutlet.business', 'toOutlet:id,business_id,name']);
             $business = $transfer->business ?? $transfer->fromOutlet?->business ?? $this->resolveBusiness($rejecter);
 
             $this->assertUserHasOutletAccess(
@@ -471,12 +620,18 @@ class StockTransferService
                 'rejected_at' => now(),
                 'rejected_by' => $rejecter->id,
                 'rejection_reason' => $reason,
-                'notes' => $data['notes'] ?? $transfer->notes,
+                'notes' => $isPull ? $transfer->notes : ($data['notes'] ?? $transfer->notes),
             ]);
 
-            $this->logAudit($transfer, 'stock_transfer.rejected', 'Pengajuan mutasi stok ditolak', $rejecter, [
+            $this->logAudit($transfer, 'stock_transfer.rejected', $isPull ? 'Permintaan mutasi stok ditolak' : 'Pengajuan mutasi stok ditolak', $rejecter, [
                 'reason' => $reason,
             ]);
+
+            if ($isPull) {
+                $this->notifier()->notifyTransferEvent($transfer, 'rejected', $rejecter, [
+                    'reason' => (string) ($reason ?? ''),
+                ]);
+            }
 
             return $transfer;
         });
@@ -577,6 +732,7 @@ class StockTransferService
             $balances = $this->preloadBalances([$fromOutlet->id, $toOutlet->id], $itemIds);
 
             $itemsMap = collect($receivedData['items'] ?? [])->keyBy('id');
+            $hasDiscrepancy = false;
 
             foreach ($transfer->items as $transferItem) {
                 $itemInput = $itemsMap->get($transferItem->id);
@@ -584,6 +740,9 @@ class StockTransferService
                 $qtyToReceive = max(0, min($qtyToReceive, (float) $transferItem->qty));
                 $qtyDifference = (float) max(0, $transferItem->qty - $qtyToReceive);
                 $diffReason = ($qtyDifference > 0 && $itemInput) ? ($itemInput['difference_reason'] ?? null) : null;
+                if ($qtyDifference > InterOutletWorkflowPolicy::EPSILON) {
+                    $hasDiscrepancy = true;
+                }
 
                 $transferItem->qty_received = $qtyToReceive;
                 $transferItem->qty_difference = $qtyDifference;
@@ -643,7 +802,14 @@ class StockTransferService
 
             $this->logAudit($transfer, 'stock_transfer.received', 'Mutasi stok diterima di outlet tujuan', $receiver, [
                 'items_received' => count($receivedData['items'] ?? []),
+                'has_discrepancy' => $hasDiscrepancy,
             ]);
+
+            if ($transfer->isPullRequest()) {
+                $this->notifier()->notifyTransferEvent($transfer, 'received', $receiver, [
+                    'has_discrepancy' => $hasDiscrepancy,
+                ]);
+            }
 
             return $transfer;
         });
@@ -667,6 +833,12 @@ class StockTransferService
                     (string) $transfer->from_outlet_id,
                     (string) $transfer->to_outlet_id
                 );
+            } elseif ($transfer->status === StockTransferStatus::Requested) {
+                $hasAny = $this->userHasOutletAccess($user, $business, (string) $transfer->from_outlet_id)
+                    || $this->userHasOutletAccess($user, $business, (string) $transfer->to_outlet_id);
+                if (! $hasAny) {
+                    throw new AuthorizationException('Anda tidak memiliki akses ke outlet terkait untuk membatalkan permintaan mutasi stok ini.');
+                }
             } else {
                 $this->assertUserHasOutletAccess(
                     $user,
@@ -855,12 +1027,16 @@ class StockTransferService
 
         $hasFromAccess = $business !== null && $this->userHasOutletAccess($user, $business, (string) $transfer->from_outlet_id);
         $hasToAccess = $business !== null && $this->userHasOutletAccess($user, $business, (string) $transfer->to_outlet_id);
+        $initiationType = $this->workflowPolicy->resolveInitiationType($transfer->initiation_type);
+        $isPull = $initiationType === StockInitiationType::PULL;
+        $hasInitiatorAccess = $isPull ? $hasToAccess : $hasFromAccess;
+        $statusValue = $status?->value ?? (string) $transfer->status;
 
         $canView = $user->can(PermissionEnum::INVENTORY_TRANSFER_VIEW->value) && ($hasFromAccess || $hasToAccess);
 
         $canEdit = match ($status) {
-            StockTransferStatus::Draft, StockTransferStatus::Pending => $user->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value) && $hasFromAccess,
-            StockTransferStatus::Rejected => $hasFromAccess && $this->inventorySodService->canEditRejectedDocument(
+            StockTransferStatus::Draft => $user->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value) && $hasInitiatorAccess,
+            StockTransferStatus::Rejected => $hasInitiatorAccess && $this->inventorySodService->canEditRejectedDocument(
                 $user,
                 $transfer->requested_by,
                 PermissionEnum::INVENTORY_TRANSFER_CREATE,
@@ -871,8 +1047,8 @@ class StockTransferService
         };
 
         $canDelete = match ($status) {
-            StockTransferStatus::Draft => $user->can(PermissionEnum::INVENTORY_TRANSFER_DELETE->value) && $hasFromAccess,
-            StockTransferStatus::Rejected => $hasFromAccess && $this->inventorySodService->canDeleteRejectedDocument(
+            StockTransferStatus::Draft => $user->can(PermissionEnum::INVENTORY_TRANSFER_DELETE->value) && $hasInitiatorAccess,
+            StockTransferStatus::Rejected => $hasInitiatorAccess && $this->inventorySodService->canDeleteRejectedDocument(
                 $user,
                 $transfer->requested_by,
                 PermissionEnum::INVENTORY_TRANSFER_CREATE,
@@ -885,19 +1061,24 @@ class StockTransferService
         $sodSupervision = $business !== null && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer_approval');
         $canBypassSod = $business !== null && $this->inventorySodService->canBypass($business, $user);
 
-        $hasApprovePerm = $sodSupervision
-            ? $user->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value)
-            : ($user->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value) || $user->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value));
+        $hasApprovePerm = $this->workflowPolicy->hasValidationPermission(
+            $user,
+            $sodSupervision,
+            PermissionEnum::INVENTORY_TRANSFER_VALIDATE,
+            PermissionEnum::INVENTORY_TRANSFER_UPDATE,
+        );
 
         $notSelfRequesterForApprove = ! $sodSupervision || $canBypassSod || $transfer->requested_by !== $user->id;
-        $canApprove = $status === StockTransferStatus::Pending
+        $canValidateStatus = $this->workflowPolicy->canApproveOrRejectStatus($statusValue, $initiationType);
+
+        $canApprove = $canValidateStatus
             && $hasFromAccess
             && $hasApprovePerm
             && $notSelfRequesterForApprove;
 
-        $canReject = $status === StockTransferStatus::Pending
+        $canReject = $canValidateStatus
             && $hasFromAccess
-            && $user->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value)
+            && $hasApprovePerm
             && $notSelfRequesterForApprove;
 
         $canShip = $status === StockTransferStatus::Approved
@@ -905,7 +1086,9 @@ class StockTransferService
             && $user->can(PermissionEnum::INVENTORY_TRANSFER_UPDATE->value);
 
         $sodReceive = $business !== null && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_transfer_receive');
-        $notSelfSenderForReceive = ! $sodReceive || $canBypassSod || ($transfer->shipped_by !== $user->id && $transfer->requested_by !== $user->id);
+        $notSelfSenderForReceive = ! $sodReceive || $canBypassSod || ($isPull
+            ? ($transfer->shipped_by !== $user->id && $transfer->approved_by !== $user->id)
+            : ($transfer->shipped_by !== $user->id && $transfer->requested_by !== $user->id));
         $canReceive = $status === StockTransferStatus::InTransit
             && $hasToAccess
             && $user->can(PermissionEnum::INVENTORY_TRANSFER_RECEIVE->value)
@@ -914,19 +1097,24 @@ class StockTransferService
         $hasVoidPerm = $user->can(PermissionEnum::INVENTORY_TRANSFER_DELETE->value)
             || $user->can(PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value);
         $hasVoidOutletAccess = match ($status) {
+            StockTransferStatus::Requested => $hasFromAccess || $hasToAccess,
             StockTransferStatus::Pending, StockTransferStatus::Approved, StockTransferStatus::InTransit => $hasFromAccess,
             StockTransferStatus::Completed => $hasFromAccess && $hasToAccess,
             default => false,
         };
 
+        $allowPartial = $business?->isTransferPartialFulfillmentEnabled() ?? false;
+
         return [
             'has_from_access' => $hasFromAccess,
             'has_to_access' => $hasToAccess,
+            'is_pull_request' => $isPull,
             'can_view' => $canView,
             'can_edit' => $canEdit,
             'can_delete' => $canDelete,
             'can_approve' => $canApprove,
             'can_reject' => $canReject,
+            'can_adjust_fulfillment' => $canApprove && $isPull && $allowPartial,
             'can_ship' => $canShip,
             'can_receive' => $canReceive,
             'can_void' => $hasVoidPerm && $hasVoidOutletAccess,
@@ -1161,19 +1349,22 @@ class StockTransferService
         }
     }
 
-    protected function insertTransferItems(StockTransfer $transfer, array $itemsInput): void
+    protected function insertTransferItems(StockTransfer $transfer, array $itemsInput, bool $snapshotRequestedQty = false): void
     {
         $rows = [];
         foreach ($itemsInput as $itemData) {
+            $qty = (float) $itemData['qty'];
             $rows[] = [
                 'id' => (string) Str::uuid(),
                 'stock_transfer_id' => $transfer->id,
                 'inventory_item_id' => $itemData['inventory_item_id'],
-                'qty' => (float) $itemData['qty'],
+                'qty' => $qty,
+                'qty_requested' => $snapshotRequestedQty ? $qty : null,
                 'qty_received' => 0,
                 'unit_cost' => null,
                 'qty_difference' => 0,
                 'difference_reason' => null,
+                'fulfillment_note' => null,
             ];
         }
 
@@ -1342,6 +1533,7 @@ class StockTransferService
                 'from_outlet_id' => $transfer->from_outlet_id,
                 'to_outlet_id' => $transfer->to_outlet_id,
                 'status' => $transfer->status instanceof StockTransferStatus ? $transfer->status->value : $transfer->status,
+                'initiation_type' => $transfer->initiation_type instanceof StockInitiationType ? $transfer->initiation_type->value : ($transfer->initiation_type ?? StockInitiationType::PUSH->value),
             ], $properties)
         );
     }

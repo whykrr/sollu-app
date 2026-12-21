@@ -18,7 +18,8 @@ class UpdatePosStockTransferRequest extends FormRequest
     {
         return [
             'actor_id' => ['required', 'uuid'],
-            'to_outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
+            'from_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
+            'to_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
             'submit_action' => ['nullable', 'string', Rule::in(['draft', 'submit'])],
             'is_draft' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string', 'max:1000'],

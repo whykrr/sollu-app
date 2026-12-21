@@ -53,9 +53,10 @@ class StockAssetReportService
         bool $canViewCost = true
     ): array {
         $outletIds = array_values(array_filter($outletIds));
+        $includeSummary = (bool) ($filters['include_summary'] ?? true);
 
         return [
-            'summary' => $this->getValuationSummary($businessId, $outletIds, $startDate, $endDate, $canViewCost),
+            'summary' => $includeSummary ? $this->getValuationSummary($businessId, $outletIds, $startDate, $endDate, $canViewCost) : null,
             'items' => $this->getPaginatedReport($businessId, $outletIds, $startDate, $endDate, $filters, $canViewCost),
         ];
     }

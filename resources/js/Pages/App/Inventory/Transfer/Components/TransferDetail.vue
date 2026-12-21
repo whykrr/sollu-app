@@ -51,12 +51,15 @@
                 </div>
                 <div>
                     <span class="text-slate-500 font-medium">Status Dokumen</span>
-                    <div class="mt-0.5">
+                    <div class="mt-0.5 flex flex-wrap items-center gap-1">
                         <span
                             class="badge text-xs"
                             :class="getColor('StockTransferStatus', transferData.status)"
                         >
                             {{ getLabel('StockTransferStatus', transferData.status) }}
+                        </span>
+                        <span v-if="isPullRequest" class="badge badge-info text-[10px]">
+                            Request
                         </span>
                     </div>
                 </div>
@@ -183,7 +186,15 @@
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
                                 <th class="px-2.5 py-2 min-w-[200px]">Item / Bahan</th>
                                 <th class="px-2.5 py-2 min-w-[85px] text-center">Satuan</th>
-                                <th class="px-2.5 py-2 min-w-[100px] text-right">Qty Dikirim</th>
+                                <th
+                                    v-if="hasQtyAdjustment"
+                                    class="px-2.5 py-2 min-w-[100px] text-right"
+                                >
+                                    Qty Diminta
+                                </th>
+                                <th class="px-2.5 py-2 min-w-[100px] text-right">
+                                    {{ transferData.status === 'requested' ? 'Qty Diminta' : 'Qty Dikirim' }}
+                                </th>
                                 <th v-if="isReceived" class="px-2.5 py-2 min-w-[100px] text-right">
                                     Qty Diterima
                                 </th>
@@ -224,8 +235,21 @@
                                 <td class="px-2.5 py-2 text-center text-slate-600">
                                     {{ item.inventory_item?.uom?.name || '-' }}
                                 </td>
+                                <td
+                                    v-if="hasQtyAdjustment"
+                                    class="px-2.5 py-2 text-right text-slate-500"
+                                >
+                                    {{ item.qty_requested_formatted || item.qty_formatted }}
+                                </td>
                                 <td class="px-2.5 py-2 text-right font-medium text-slate-800">
                                     {{ item.qty_formatted }}
+                                    <div
+                                        v-if="item.fulfillment_note"
+                                        class="text-[10px] text-amber-700 italic mt-0.5 max-w-[160px] truncate ml-auto"
+                                        :title="item.fulfillment_note"
+                                    >
+                                        {{ item.fulfillment_note }}
+                                    </div>
                                 </td>
                                 <td
                                     v-if="isReceived"
@@ -281,6 +305,72 @@
                         </tbody>
                     </table>
                 </DrawerTableContainer>
+            </div>
+
+            <!-- In-place Fulfillment Adjustment Form (Warehouse Partial Fulfillment) -->
+            <div
+                v-if="showFulfillForm"
+                class="bg-sky-50/70 p-3 rounded-lg border border-sky-200 space-y-2.5"
+            >
+                <div class="flex items-center justify-between">
+                    <h4 class="text-xs font-bold text-sky-900 uppercase tracking-wider">
+                        Penyesuaian Kuantitas Pengiriman (Gudang)
+                    </h4>
+                    <span class="text-[11px] text-sky-700">
+                        Isi kuantitas aktual (maksimal sesuai permintaan)
+                    </span>
+                </div>
+                <div class="space-y-2">
+                    <div
+                        v-for="row in fulfillRows"
+                        :key="row.id"
+                        class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white border border-sky-100 rounded-lg p-2 text-xs"
+                    >
+                        <div class="sm:col-span-5">
+                            <div class="font-semibold text-slate-800 truncate">{{ row.name }}</div>
+                            <div class="text-[11px] text-slate-500">
+                                Diminta: <strong>{{ formatNumber(row.qty_requested) }}</strong>
+                                {{ row.uom }}
+                            </div>
+                        </div>
+                        <div class="sm:col-span-3">
+                            <input
+                                v-model.number="row.qty"
+                                type="number"
+                                step="any"
+                                min="0.01"
+                                :max="row.qty_requested"
+                                class="form-control form-control-sm text-right"
+                            />
+                        </div>
+                        <div class="sm:col-span-4">
+                            <input
+                                v-model="row.fulfillment_note"
+                                type="text"
+                                placeholder="Catatan pemenuhan (opsional)"
+                                class="form-control form-control-sm"
+                            />
+                        </div>
+                    </div>
+                </div>
+                <div class="flex justify-end gap-2 pt-1">
+                    <button
+                        type="button"
+                        class="btn btn-flat btn-sm"
+                        :disabled="actionForm.processing"
+                        @click="showFulfillForm = false"
+                    >
+                        Batal
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-main btn-sm"
+                        :disabled="actionForm.processing || !isFulfillValid"
+                        @click="submitFulfillApprove"
+                    >
+                        Validasi &amp; Kirim Barang
+                    </button>
+                </div>
             </div>
 
             <!-- In-place Reject Form -->
@@ -371,7 +461,12 @@
                         target="_blank"
                         class="btn btn-flat text-rose-600 btn-sm hover:bg-rose-50"
                     >
-                        <FontAwesomeIcon :icon="faFilePdf" /> Cetak PDF
+                        <FontAwesomeIcon :icon="faFilePdf" />
+                        {{
+                            transferData.status === 'requested'
+                                ? 'Cetak Picking List'
+                                : 'Cetak PDF'
+                        }}
                     </a>
                 </div>
 
@@ -400,19 +495,19 @@
                         </button>
                     </template>
 
-                    <!-- Actions for PENDING -->
-                    <template v-else-if="transferData.status === 'pending'">
+                    <!-- Actions for PENDING or REQUESTED (Locked: no Edit allowed until Rejected) -->
+                    <template
+                        v-else-if="
+                            transferData.status === 'pending' || transferData.status === 'requested'
+                        "
+                    >
                         <button
-                            v-if="capabilities?.can_edit && !showRejectForm && !showVoidForm"
-                            type="button"
-                            class="btn btn-outline-secondary btn-sm"
-                            :disabled="actionForm.processing"
-                            @click="emitEdit"
-                        >
-                            Edit
-                        </button>
-                        <button
-                            v-if="capabilities?.can_reject && !showRejectForm && !showVoidForm"
+                            v-if="
+                                capabilities?.can_reject &&
+                                !showRejectForm &&
+                                !showVoidForm &&
+                                !showFulfillForm
+                            "
                             type="button"
                             class="btn btn-danger btn-sm"
                             :disabled="actionForm.processing"
@@ -421,16 +516,25 @@
                             Tolak
                         </button>
                         <button
-                            v-if="capabilities?.can_approve && !showRejectForm && !showVoidForm"
+                            v-if="
+                                capabilities?.can_approve &&
+                                !showRejectForm &&
+                                !showVoidForm &&
+                                !showFulfillForm
+                            "
                             type="button"
                             class="btn btn-main btn-sm"
                             :disabled="actionForm.processing"
-                            @click="confirmApprove"
+                            @click="onApproveClick"
                         >
                             {{
-                                transferData.transfer_mode === 'two_step'
-                                    ? 'Setujui & Kirim'
-                                    : 'Setujui & Selesaikan'
+                                transferData.status === 'requested'
+                                    ? capabilities?.can_adjust_fulfillment
+                                        ? 'Validasi & Sesuaikan Qty'
+                                        : 'Validasi & Kirim'
+                                    : transferData.transfer_mode === 'two_step'
+                                      ? 'Setujui & Kirim'
+                                      : 'Setujui & Selesaikan'
                             }}
                         </button>
                     </template>
@@ -512,20 +616,44 @@ const loading = ref(false)
 const transferData = ref(props.initialData || null)
 const showRejectForm = ref(false)
 const showVoidForm = ref(false)
+const showFulfillForm = ref(false)
+const fulfillRows = ref([])
 
 const actionForm = useForm({})
 const rejectForm = useForm({ notes: '' })
 const voidForm = useForm({ void_reason: '' })
 
 const capabilities = computed(() => transferData.value?.capabilities || {})
+const isPullRequest = computed(() => transferData.value?.initiation_type === 'pull')
+const hasQtyAdjustment = computed(() =>
+    Boolean(
+        isPullRequest.value &&
+            (transferData.value?.items || []).some(
+                i =>
+                    i.qty_requested !== null &&
+                    i.qty_requested !== undefined &&
+                    Math.abs(Number(i.qty_requested) - Number(i.qty)) > 0.0001
+            )
+    )
+)
+
+const isFulfillValid = computed(
+    () =>
+        fulfillRows.value.length > 0 &&
+        fulfillRows.value.every(
+            r => Number(r.qty) > 0 && Number(r.qty) <= Number(r.qty_requested) + 0.0001
+        )
+)
 
 const showProgressStepper = computed(() => {
     if (!transferData.value) return false
     const status = transferData.value.status
     return (
+        isPullRequest.value ||
         transferData.value.requires_approval ||
         transferData.value.transfer_mode === 'two_step' ||
         status === 'draft' ||
+        status === 'requested' ||
         status === 'rejected' ||
         status === 'void'
     )
@@ -533,6 +661,14 @@ const showProgressStepper = computed(() => {
 
 const stepperSteps = computed(() => {
     if (!transferData.value) return []
+    if (isPullRequest.value) {
+        const steps = [{ key: 'requested', label: 'Diminta' }]
+        if (transferData.value.transfer_mode === 'two_step') {
+            steps.push({ key: 'in_transit', label: 'Dalam Perjalanan' })
+        }
+        steps.push({ key: 'completed', label: 'Selesai' })
+        return steps
+    }
     const steps = [{ key: 'draft', label: 'Draf' }]
     if (transferData.value.requires_approval) {
         steps.push({ key: 'pending', label: 'Pengajuan' })
@@ -637,6 +773,41 @@ const confirmDeleteDraft = () => {
             })
         },
     })
+}
+
+const onApproveClick = () => {
+    if (capabilities.value?.can_adjust_fulfillment) {
+        fulfillRows.value = (transferData.value?.items || []).map(item => ({
+            id: item.id,
+            name: item.inventory_item?.name || '-',
+            uom: item.inventory_item?.uom?.name || '',
+            qty_requested: Number(item.qty_requested ?? item.qty ?? 0),
+            qty: Number(item.qty ?? item.qty_requested ?? 0),
+            fulfillment_note: item.fulfillment_note || '',
+        }))
+        showFulfillForm.value = true
+        return
+    }
+    confirmApprove()
+}
+
+const submitFulfillApprove = () => {
+    actionForm
+        .transform(() => ({
+            items: fulfillRows.value.map(r => ({
+                id: r.id,
+                qty: Number(r.qty),
+                fulfillment_note: r.fulfillment_note || null,
+            })),
+        }))
+        .post(route('inventory.transfers.approve', props.transferId), {
+            preserveScroll: true,
+            onSuccess: () => {
+                showFulfillForm.value = false
+                fetchDetail()
+                emit('refresh')
+            },
+        })
 }
 
 const confirmApprove = () => {

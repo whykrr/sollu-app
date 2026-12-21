@@ -33,7 +33,7 @@
         <div class="flex flex-col gap-2 pb-4">
             <!-- Restricted Empty State (when role has zero allowed widgets) -->
             <div
-                v-if="!hasAnyDashboardSection"
+                v-if="!hasAnyAllowedDashboardSection"
                 class="bg-white rounded-lg border border-slate-200 p-6 text-center flex flex-col items-center gap-2"
             >
                 <div
@@ -47,6 +47,33 @@
                 <p class="text-xs text-neutral-500 max-w-md">
                     Akses metrik penjualan, inventaris, dan keuangan pada halaman Ringkasan dibatasi sesuai hak akses Anda. Silakan gunakan menu yang tersedia pada bilah navigasi.
                 </p>
+            </div>
+
+            <!-- Hidden Empty State (when all allowed widgets are hidden by preference) -->
+            <div
+                v-else-if="!hasAnyDashboardSection"
+                class="bg-white rounded-lg border border-slate-200 p-6 text-center flex flex-col items-center gap-2.5"
+            >
+                <div
+                    class="w-10 h-10 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"
+                >
+                    <FontAwesomeIcon :icon="faEyeSlash" class="text-sm" />
+                </div>
+                <h3 class="text-sm font-bold text-neutral-800">
+                    Semua Ringkasan Sedang Disembunyikan
+                </h3>
+                <p class="text-xs text-neutral-500 max-w-md">
+                    Seluruh kartu, grafik, dan tabel pada halaman Dashboard Ringkasan sedang
+                    dinonaktifkan pada pengaturan tampilan Anda. Aktifkan kembali kapan saja untuk
+                    memantau performa usaha.
+                </p>
+                <Link
+                    :href="route('settings.report-display.index')"
+                    class="btn btn-main mt-1 inline-flex items-center gap-1.5 text-xs"
+                >
+                    <FontAwesomeIcon :icon="faSliders" />
+                    <span>Atur Tampilan Laporan</span>
+                </Link>
             </div>
 
             <!-- 1. Primary KPI Row -->
@@ -67,7 +94,7 @@
 
             <!-- 2. Flash Report & Multi-Channel Mix -->
             <AppDashboardFlashSummary
-                v-if="showSalesAnalytics"
+                v-if="showFlashSummary"
                 :summary="flashSummary"
                 :channel-breakdown="channelBreakdown"
                 :period-label="filters?.period_label || 'Hari Ini'"
@@ -107,37 +134,34 @@
             </div>
 
             <!-- 4. Core Analytics Row 1: Sales Trend & Peak Hours -->
-            <div v-if="showSalesAnalytics" class="grid grid-cols-1 lg:grid-cols-12 gap-2">
-                <div class="lg:col-span-8">
+            <div v-if="showCoreAnalyticsRow" class="grid grid-cols-1 lg:grid-cols-12 gap-2">
+                <div v-if="showSalesTrend" :class="salesTrendColClass">
                     <SalesTrendChart
                         :trend="salesTrend"
                         :period-label="filters?.period_label"
                         :source-link="links.salesReport"
                     />
                 </div>
-                <div class="lg:col-span-4">
+                <div v-if="showPeakHours" :class="peakHoursColClass">
                     <PeakHoursChart :peak-hours="peakHours" :source-link="links.salesReport" />
                 </div>
             </div>
 
             <!-- 5. Breakdown Row 2: Categories, Payment Methods & Outlet Leaderboard -->
             <div v-if="showBreakdownRow" class="grid grid-cols-1 lg:grid-cols-12 gap-2">
-                <div v-if="showProductAnalytics" :class="categoryColClass">
+                <div v-if="showCategorySales" :class="categoryColClass">
                     <CategorySalesChart
                         :category-sales="categorySalesTrend"
                         :source-link="links.productReport"
                     />
                 </div>
-                <div v-if="showSalesAnalytics" :class="paymentColClass">
+                <div v-if="showPaymentMethods" :class="paymentColClass">
                     <PaymentMethodChart
                         :payment-methods="paymentMethodSummary"
                         :source-link="links.salesReport"
                     />
                 </div>
-                <div
-                    v-if="showSalesAnalytics && outletPerformance.length > 0"
-                    :class="showProductAnalytics ? 'lg:col-span-4' : 'lg:col-span-6'"
-                >
+                <div v-if="showOutletPerformance" :class="outletColClass">
                     <OutletPerformanceCard
                         :outlets="outletPerformance"
                         :source-link="links.salesReport"
@@ -148,28 +172,19 @@
 
             <!-- 6. Merchandising & Inventory Action Tables -->
             <div v-if="showMerchandisingRow" class="grid grid-cols-1 lg:grid-cols-12 gap-2">
-                <div
-                    v-if="showProductAnalytics"
-                    :class="showInventoryCard ? 'lg:col-span-4' : 'lg:col-span-6'"
-                >
+                <div v-if="showMostSoldProducts" :class="merchandisingColClass">
                     <TableMostSoldProduct
                         :data="mostSoldProducts"
                         :source-link="links.productReport"
                     />
                 </div>
-                <div
-                    v-if="showInventoryCard"
-                    :class="showProductAnalytics ? 'lg:col-span-4' : 'lg:col-span-12'"
-                >
+                <div v-if="showLowStockProducts" :class="merchandisingColClass">
                     <TableProductLowStock
                         :data="lowStockProduct"
                         :source-link="links.lowStock"
                     />
                 </div>
-                <div
-                    v-if="showProductAnalytics"
-                    :class="showInventoryCard ? 'lg:col-span-4' : 'lg:col-span-6'"
-                >
+                <div v-if="showNotSoldProducts" :class="merchandisingColClass">
                     <TableProductNotSold
                         :data="productNotSold"
                         :source-link="links.productReport"
@@ -190,8 +205,8 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { router } from '@inertiajs/vue3'
-import { faLock, faStore } from '@fortawesome/free-solid-svg-icons'
+import { Link, router } from '@inertiajs/vue3'
+import { faEyeSlash, faLock, faSliders, faStore } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import MainPage from '@/Components/UI/MainPage.vue'
 import MainPageHeader from '@/Components/UI/MainPage/MainPageHeader.vue'
@@ -219,6 +234,10 @@ const props = defineProps({
         default: () => ({ period: 'today', outlet: '', period_label: 'Hari Ini' }),
     },
     capabilities: {
+        type: Object,
+        default: () => ({}),
+    },
+    visibility: {
         type: Object,
         default: () => ({}),
     },
@@ -453,11 +472,20 @@ const links = computed(() => {
     }
 })
 
+const isSectionVisible = key => (props.visibility?.[key] ?? true) !== false
+
 const showSalesAnalytics = computed(() => Boolean(props.capabilities?.report_sales))
 const showProductAnalytics = computed(() => Boolean(props.capabilities?.report_product))
 const showInventoryCard = computed(() => Boolean(props.capabilities?.inventory))
 
+const canShowFinancePulse = computed(() => {
+    return Boolean(
+        props.capabilities?.cash_flow || props.capabilities?.sales_invoice
+    )
+})
+
 const showFinancePulse = computed(() => {
+    if (!isSectionVisible('overview.finance_pulse')) return false
     return Boolean(
         props.financePulse?.cash_flow?.enabled || props.financePulse?.receivables?.enabled
     )
@@ -477,39 +505,125 @@ const hasActionModules = computed(() => {
     )
 })
 
+const canShowActionCenter = computed(() => {
+    return Boolean(props.capabilities?.shift || hasActionModules.value)
+})
+
 const showActionCenter = computed(() => {
+    if (!isSectionVisible('overview.action_center')) return false
     return Boolean(props.activeShifts?.enabled || hasActionModules.value)
 })
 
-const showKpiRow = computed(() => showSalesAnalytics.value || showInventoryCard.value)
-const showBreakdownRow = computed(
-    () => showProductAnalytics.value || showSalesAnalytics.value
+const showKpiRow = computed(
+    () =>
+        isSectionVisible('overview.kpi_summary') &&
+        (showSalesAnalytics.value || showInventoryCard.value)
 )
-const showMerchandisingRow = computed(() => showProductAnalytics.value || showInventoryCard.value)
+const showFlashSummary = computed(
+    () => isSectionVisible('overview.flash_summary') && showSalesAnalytics.value
+)
+
+const showSalesTrend = computed(
+    () => isSectionVisible('overview.sales_trend') && showSalesAnalytics.value
+)
+const showPeakHours = computed(
+    () => isSectionVisible('overview.peak_hours') && showSalesAnalytics.value
+)
+const showCoreAnalyticsRow = computed(() => showSalesTrend.value || showPeakHours.value)
+
+const salesTrendColClass = computed(() =>
+    showPeakHours.value ? 'lg:col-span-8' : 'lg:col-span-12'
+)
+const peakHoursColClass = computed(() =>
+    showSalesTrend.value ? 'lg:col-span-4' : 'lg:col-span-12'
+)
+
+const showCategorySales = computed(
+    () => isSectionVisible('overview.category_sales') && showProductAnalytics.value
+)
+const showPaymentMethods = computed(
+    () => isSectionVisible('overview.payment_methods') && showSalesAnalytics.value
+)
+const showOutletPerformance = computed(
+    () =>
+        isSectionVisible('overview.outlet_performance') &&
+        showSalesAnalytics.value &&
+        props.outletPerformance.length > 0
+)
+const breakdownVisibleCount = computed(
+    () =>
+        Number(showCategorySales.value) +
+        Number(showPaymentMethods.value) +
+        Number(showOutletPerformance.value)
+)
+const showBreakdownRow = computed(() => breakdownVisibleCount.value > 0)
 
 const categoryColClass = computed(() => {
-    if (!showSalesAnalytics.value) return 'lg:col-span-12'
-    return props.outletPerformance.length > 0 ? 'lg:col-span-4' : 'lg:col-span-5'
+    if (breakdownVisibleCount.value === 1) return 'lg:col-span-12'
+    if (breakdownVisibleCount.value === 3) return 'lg:col-span-4'
+    return showPaymentMethods.value ? 'lg:col-span-5' : 'lg:col-span-6'
 })
 
 const paymentColClass = computed(() => {
-    const hasOutlets = props.outletPerformance.length > 0
-    if (!showProductAnalytics.value) {
-        return hasOutlets ? 'lg:col-span-6' : 'lg:col-span-12'
-    }
-    return hasOutlets ? 'lg:col-span-4' : 'lg:col-span-7'
+    if (breakdownVisibleCount.value === 1) return 'lg:col-span-12'
+    if (breakdownVisibleCount.value === 3) return 'lg:col-span-4'
+    return showCategorySales.value ? 'lg:col-span-7' : 'lg:col-span-6'
+})
+
+const outletColClass = computed(() => {
+    if (breakdownVisibleCount.value === 1) return 'lg:col-span-12'
+    if (breakdownVisibleCount.value === 3) return 'lg:col-span-4'
+    return 'lg:col-span-6'
+})
+
+const showMostSoldProducts = computed(
+    () => isSectionVisible('overview.most_sold_products') && showProductAnalytics.value
+)
+const showLowStockProducts = computed(
+    () => isSectionVisible('overview.low_stock_products') && showInventoryCard.value
+)
+const showNotSoldProducts = computed(
+    () => isSectionVisible('overview.not_sold_products') && showProductAnalytics.value
+)
+const merchandisingVisibleCount = computed(
+    () =>
+        Number(showMostSoldProducts.value) +
+        Number(showLowStockProducts.value) +
+        Number(showNotSoldProducts.value)
+)
+const showMerchandisingRow = computed(() => merchandisingVisibleCount.value > 0)
+const merchandisingColClass = computed(() => {
+    if (merchandisingVisibleCount.value === 1) return 'lg:col-span-12'
+    if (merchandisingVisibleCount.value === 2) return 'lg:col-span-6'
+    return 'lg:col-span-4'
+})
+
+const canShowRecentTransactions = computed(() => {
+    return Boolean(props.capabilities?.pos || props.capabilities?.sales_invoice)
 })
 
 const showRecentTransactions = computed(() => {
-    return Boolean(props.capabilities?.pos || props.capabilities?.sales_invoice)
+    return isSectionVisible('overview.recent_transactions') && canShowRecentTransactions.value
+})
+
+const hasAnyAllowedDashboardSection = computed(() => {
+    return (
+        showSalesAnalytics.value ||
+        showProductAnalytics.value ||
+        showInventoryCard.value ||
+        canShowFinancePulse.value ||
+        canShowActionCenter.value ||
+        canShowRecentTransactions.value
+    )
 })
 
 const hasAnyDashboardSection = computed(() => {
     return (
         showKpiRow.value ||
-        showSalesAnalytics.value ||
+        showFlashSummary.value ||
         showFinancePulse.value ||
         showActionCenter.value ||
+        showCoreAnalyticsRow.value ||
         showBreakdownRow.value ||
         showMerchandisingRow.value ||
         showRecentTransactions.value

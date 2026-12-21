@@ -26,6 +26,7 @@ use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
 use Spatie\Permission\Models\Permission;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class StockTransferServiceTest extends TestCase
@@ -248,26 +249,40 @@ class StockTransferServiceTest extends TestCase
         $this->assertEquals(10, $destBalance->current_stock);
     }
 
-    public function test_it_updates_pending_and_draft_transfer()
+    public function test_it_updates_draft_transfer_and_locks_pending_transfer()
     {
         [$user, $business, $outlet1, $outlet2, $inventoryItem] = $this->setupBaseData(enableSupervision: true);
 
         $staff = User::factory()->create(['business_id' => $business->id, 'is_root_user' => false]);
         $staff->outlets()->attach([$outlet1->id, $outlet2->id]);
 
-        $transfer = $this->service->createTransfer([
+        $draft = $this->service->createTransfer([
+            'from_outlet_id' => $outlet1->id,
+            'to_outlet_id' => $outlet2->id,
+            'submit_action' => 'draft',
+            'items' => [['inventory_item_id' => $inventoryItem->id, 'qty' => 10]],
+        ], $staff);
+
+        $updatedDraft = $this->service->updateTransfer($draft, [
+            'notes' => 'Updated notes',
+            'submit_action' => 'draft',
+            'items' => [['inventory_item_id' => $inventoryItem->id, 'qty' => 20]],
+        ]);
+
+        $this->assertEquals('Updated notes', $updatedDraft->notes);
+        $this->assertEquals(20, $updatedDraft->items()->first()->qty);
+
+        $pending = $this->service->createTransfer([
             'from_outlet_id' => $outlet1->id,
             'to_outlet_id' => $outlet2->id,
             'items' => [['inventory_item_id' => $inventoryItem->id, 'qty' => 10]],
         ], $staff);
 
-        $updatedTransfer = $this->service->updateTransfer($transfer, [
-            'notes' => 'Updated notes',
-            'items' => [['inventory_item_id' => $inventoryItem->id, 'qty' => 20]],
+        $this->expectException(HttpException::class);
+        $this->service->updateTransfer($pending, [
+            'notes' => 'Should fail',
+            'items' => [['inventory_item_id' => $inventoryItem->id, 'qty' => 15]],
         ]);
-
-        $this->assertEquals('Updated notes', $updatedTransfer->notes);
-        $this->assertEquals(20, $updatedTransfer->items()->first()->qty);
     }
 
     public function test_it_fails_to_approve_own_transfer_when_sod_is_enabled()

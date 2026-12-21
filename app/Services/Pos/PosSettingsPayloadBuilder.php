@@ -222,10 +222,14 @@ class PosSettingsPayloadBuilder
             'workflow_mode' => 'direct',
             'allow_cross_outlet' => false,
             'show_hpp' => true,
+            'allow_stock_request' => false,
+            'allow_partial_fulfillment' => false,
         ];
         $inventoryTransfer = $outlet->business?->getInventoryTransferSettings() ?? [
             'transfer_mode' => 'direct',
             'show_hpp' => true,
+            'allow_stock_request' => false,
+            'allow_partial_fulfillment' => false,
         ];
 
         return [

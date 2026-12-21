@@ -20,12 +20,15 @@
 
         <!-- Quick Filter Tabs Kondisional (khusus saat lintas outlet aktif & outlet terpilih) -->
         <div
-            v-if="allowCrossOutletConversion && currentOutletId"
-            class="flex items-center gap-1 border-b border-slate-200 mb-2 px-1 text-xs"
+            v-if="
+                allowCrossOutletConversion &&
+                (currentOutletId || incomingRequestsCount > 0 || conversionSettings?.allow_stock_request)
+            "
+            class="flex items-center gap-1 border-b border-slate-200 mb-2 px-1 text-xs overflow-x-auto"
         >
             <button
                 type="button"
-                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px cursor-pointer"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px cursor-pointer whitespace-nowrap"
                 :class="
                     !filters?.conversion_type || filters.conversion_type === 'all'
                         ? 'border-main text-main font-semibold'
@@ -36,8 +39,28 @@
                 Semua
             </button>
             <button
+                v-if="conversionSettings?.allow_stock_request || incomingRequestsCount > 0"
                 type="button"
-                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px cursor-pointer"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                :class="
+                    filters?.conversion_type === 'incoming_requests'
+                        ? 'border-sky-600 text-sky-700 font-semibold'
+                        : 'border-transparent text-slate-500 hover:text-slate-700'
+                "
+                @click="setTab('incoming_requests')"
+            >
+                <span>Permintaan Masuk</span>
+                <span
+                    v-if="incomingRequestsCount > 0"
+                    class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold"
+                >
+                    {{ incomingRequestsCount }}
+                </span>
+            </button>
+            <button
+                v-if="currentOutletId"
+                type="button"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px cursor-pointer whitespace-nowrap"
                 :class="
                     filters?.conversion_type === 'intra'
                         ? 'border-sky-600 text-sky-700 font-semibold'
@@ -48,8 +71,9 @@
                 Dalam Outlet
             </button>
             <button
+                v-if="currentOutletId"
                 type="button"
-                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 :class="
                     filters?.conversion_type === 'incoming'
                         ? 'border-emerald-600 text-emerald-700 font-semibold'
@@ -61,8 +85,9 @@
                 Konversi Masuk
             </button>
             <button
+                v-if="currentOutletId"
                 type="button"
-                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 :class="
                     filters?.conversion_type === 'outgoing'
                         ? 'border-amber-600 text-amber-700 font-semibold'
@@ -120,6 +145,12 @@
                         {{ row.is_cross_outlet ? 'Lintas Outlet' : 'Dalam Outlet' }}
                     </span>
                     <span
+                        v-if="row.initiation_type === 'pull'"
+                        class="badge badge-info text-[10px]"
+                    >
+                        Request
+                    </span>
+                    <span
                         v-if="row.yield_percentage !== null && Number(row.yield_percentage) > 100.5"
                         class="badge badge-warning text-[10px]"
                         :title="`Hasil melebihi estimasi (${row.yield_percentage}%)`"
@@ -170,6 +201,23 @@
                         <span>{{
                             row.status === $enums.StockConversionStatus.Rejected ? 'Revisi' : 'Edit'
                         }}</span>
+                    </button>
+
+                    <button
+                        v-if="
+                            row.status === $enums.StockConversionStatus.Requested &&
+                            hasOutletAccess(row.from_outlet_id) &&
+                            (!currentOutletId || row.from_outlet_id === currentOutletId) &&
+                            (can($enums.PermissionEnum.INVENTORY_CONVERSION_VALIDATE) ||
+                                can($enums.PermissionEnum.INVENTORY_CONVERSION_UPDATE))
+                        "
+                        type="button"
+                        class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Cetak Picking List & Validasi Permintaan"
+                        @click="openDetail(row)"
+                    >
+                        <FontAwesomeIcon :icon="faCheck" />
+                        <span>Proses</span>
                     </button>
 
                     <button
@@ -269,11 +317,17 @@ const props = defineProps({
             workflow_mode: 'direct',
             allow_cross_outlet: false,
             show_hpp: true,
+            allow_stock_request: false,
+            allow_partial_fulfillment: false,
         }),
     },
     allowCrossOutletConversion: {
         type: Boolean,
         default: false,
+    },
+    incomingRequestsCount: {
+        type: Number,
+        default: 0,
     },
     businessOutlets: {
         type: Array,
@@ -497,7 +551,7 @@ const openFreezeModal = () => {
 }
 
 const refreshData = () => {
-    router.reload({ only: ['conversions'] })
+    router.reload({ only: ['conversions', 'incomingRequestsCount'] })
 }
 
 useAutoOpenDocument(id => openDetail({ id }))

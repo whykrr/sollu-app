@@ -5,9 +5,10 @@
                 title="Laporan Penjualan"
                 description="Ringkasan transaksi penjualan harian, diskon, pajak, dan rincian metode pembayaran"
             />
+            <ReportHiddenBanner v-if="isHiddenFromMenu" />
         </template>
 
-        <template #widgets>
+        <template v-if="showSummary" #widgets>
             <SalesWidgets :summary="summary" />
         </template>
 
@@ -92,6 +93,7 @@ import Table from '@/Components/Tables/Table.vue'
 import Pagination from '@/Components/Tables/Pagination.vue'
 import SalesWidgets from './Components/SalesWidgets.vue'
 import SalesFilter from './Components/SalesFilter.vue'
+import ReportHiddenBanner from '../Components/ReportHiddenBanner.vue'
 import { formatIDR } from '@/Composable/currency-format'
 import { formatNumberID } from '@/Composable/useNumberFormat'
 
@@ -103,6 +105,14 @@ const props = defineProps({
     summary: {
         type: Object,
         default: () => ({}),
+    },
+    showSummary: {
+        type: Boolean,
+        default: true,
+    },
+    isHiddenFromMenu: {
+        type: Boolean,
+        default: false,
     },
     dailySales: {
         type: Object,

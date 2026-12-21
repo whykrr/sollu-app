@@ -25,6 +25,7 @@ class StockConversionLine extends Model
         'sort_order',
         'inventory_item_id',
         'qty',
+        'qty_requested',
         'conversion_factor',
         'reference_price',
         'cost_allocation_ratio',
@@ -35,11 +36,13 @@ class StockConversionLine extends Model
         'qty_received',
         'qty_difference',
         'difference_reason',
+        'fulfillment_note',
         'notes',
     ];
 
     protected $appends = [
         'qty_formatted',
+        'qty_requested_formatted',
         'qty_received_formatted',
         'qty_difference_formatted',
     ];
@@ -50,6 +53,7 @@ class StockConversionLine extends Model
             'role' => StockConversionLineRole::class,
             'sort_order' => 'integer',
             'qty' => 'float',
+            'qty_requested' => 'float',
             'conversion_factor' => 'float',
             'reference_price' => 'float',
             'cost_allocation_ratio' => 'float',
@@ -75,6 +79,11 @@ class StockConversionLine extends Model
     protected function qtyFormatted(): Attribute
     {
         return Attribute::make(get: fn () => $this->formatQuantity($this->qty));
+    }
+
+    protected function qtyRequestedFormatted(): Attribute
+    {
+        return Attribute::make(get: fn () => $this->qty_requested !== null ? $this->formatQuantity($this->qty_requested) : null);
     }
 
     protected function qtyReceivedFormatted(): Attribute

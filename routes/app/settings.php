@@ -17,6 +17,7 @@ use App\Http\Controllers\App\Settings\OutletOperationalHourController;
 use App\Http\Controllers\App\Settings\OutletSettingController;
 use App\Http\Controllers\App\Settings\PaymentMethodController;
 use App\Http\Controllers\App\Settings\ReceiptSettingController;
+use App\Http\Controllers\App\Settings\ReportDisplaySettingController;
 use App\Http\Controllers\App\Settings\RoleController;
 use App\Http\Controllers\App\Settings\SalesSettingController;
 use App\Http\Controllers\App\Settings\SubscriptionController;
@@ -36,6 +37,16 @@ Route::prefix('settings')
                 Route::put('/pin', [AccountController::class, 'changePin'])->name('profile.save.pin');
                 Route::post('/photo', [AccountController::class, 'savePhoto'])->name('profile.save.photo');
                 Route::delete('/photo', [AccountController::class, 'removePhoto'])->name('profile.destroy.photo');
+            });
+
+        Route::prefix('report-display')
+            ->name('report-display.')
+            ->group(function () {
+                Route::get('/', [ReportDisplaySettingController::class, 'index'])->name('index');
+                Route::put('/user', [ReportDisplaySettingController::class, 'updateUser'])->name('user.update');
+                Route::delete('/user', [ReportDisplaySettingController::class, 'resetUser'])->name('user.reset');
+                Route::put('/business', [ReportDisplaySettingController::class, 'updateBusiness'])->name('business.update');
+                Route::delete('/business', [ReportDisplaySettingController::class, 'resetBusiness'])->name('business.reset');
             });
 
         Route::prefix('business')

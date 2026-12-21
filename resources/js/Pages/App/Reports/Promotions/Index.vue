@@ -5,9 +5,10 @@
                 title="Laporan Promo & Diskon"
                 description="Statistik efektivitas penggunaan kupon promo, frekuensi pemakaian, dan total diskon yang diberikan"
             />
+            <ReportHiddenBanner v-if="isHiddenFromMenu" />
         </template>
 
-        <template #widgets>
+        <template v-if="showSummary" #widgets>
             <PromotionWidgets :summary="summary" />
         </template>
 
@@ -65,6 +66,7 @@ import Table from '@/Components/Tables/Table.vue'
 import Pagination from '@/Components/Tables/Pagination.vue'
 import PromotionWidgets from './Components/PromotionWidgets.vue'
 import PromotionFilter from './Components/PromotionFilter.vue'
+import ReportHiddenBanner from '../Components/ReportHiddenBanner.vue'
 import { formatIDR } from '@/Composable/currency-format'
 import { formatNumberID } from '@/Composable/useNumberFormat'
 
@@ -76,6 +78,14 @@ defineProps({
     summary: {
         type: Object,
         default: () => ({}),
+    },
+    showSummary: {
+        type: Boolean,
+        default: true,
+    },
+    isHiddenFromMenu: {
+        type: Boolean,
+        default: false,
     },
     promotions: {
         type: Object,

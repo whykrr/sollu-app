@@ -7,10 +7,12 @@ use App\Enums\DatePresetEnum;
 use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\StockConversionStatus;
+use App\Enums\StockInitiationType;
 use App\Helpers\SelectedOutlet;
 use App\Helpers\SummaryUser;
 use App\Http\Controllers\App\Concerns\ConsumesDocumentDraft;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\App\Inventory\Conversion\ApproveStockConversionRequest;
 use App\Http\Requests\App\Inventory\Conversion\IndexStockConversionRequest;
 use App\Http\Requests\App\Inventory\Conversion\ReceiveStockConversionRequest;
 use App\Http\Requests\App\Inventory\Conversion\RejectStockConversionRequest;
@@ -63,7 +65,7 @@ class StockConversionController extends Controller
         );
 
         $filterData = array_merge(
-            $request->only(['search', 'status', 'conversion_kind', 'conversion_mode', 'scope', 'conversion_type', 'outlet_id']),
+            $request->only(['search', 'status', 'conversion_kind', 'conversion_mode', 'initiation_type', 'scope', 'conversion_type', 'outlet_id']),
             [
                 'preset' => $dateRange['preset'],
                 'date_from' => $dateRange['start_date'],
@@ -86,6 +88,7 @@ class StockConversionController extends Controller
                 'stock_conversions.conversion_number',
                 'stock_conversions.conversion_type',
                 'stock_conversions.conversion_mode',
+                'stock_conversions.initiation_type',
                 'stock_conversions.allocation_method',
                 'stock_conversions.status',
                 'stock_conversions.requires_approval',
@@ -136,6 +139,8 @@ class StockConversionController extends Controller
             'workflow_mode' => 'direct',
             'allow_cross_outlet' => false,
             'show_hpp' => true,
+            'allow_stock_request' => false,
+            'allow_partial_fulfillment' => false,
         ];
 
         $allowCrossOutletConversion = false;
@@ -156,6 +161,15 @@ class StockConversionController extends Controller
             }
         }
 
+        $incomingRequestsCount = $allowCrossOutletConversion
+            ? StockConversion::query()
+                ->where('business_id', $businessId)
+                ->where('initiation_type', StockInitiationType::PULL->value)
+                ->where('status', StockConversionStatus::Requested->value)
+                ->when($filterData['outlet_id'] ?? null, fn ($q, $oid) => $q->where('from_outlet_id', $oid))
+                ->count()
+            : 0;
+
         return inertia('Inventory/Conversion/Index', [
             'conversions' => $conversions,
             'filters' => $params,
@@ -163,6 +177,7 @@ class StockConversionController extends Controller
             'requiresSupervision' => $requiresSupervision,
             'conversionSettings' => $conversionSettings,
             'allowCrossOutletConversion' => $allowCrossOutletConversion,
+            'incomingRequestsCount' => $incomingRequestsCount,
             'businessOutlets' => $businessOutlets,
             'canViewHpp' => $business ? $business->canUserViewConversionHpp($user) : false,
         ]);
@@ -191,7 +206,12 @@ class StockConversionController extends Controller
             abort_if(! $outletExists, 403, 'Outlet tidak ditemukan atau tidak aktif.');
 
             if (! $this->conversionService->userHasOutletAccess($user, $business, $outletId)) {
-                if ($role !== 'target') {
+                $initiationType = strtolower(trim((string) $request->input('initiation_type', 'push')));
+                $allowPullSource = $role === 'source'
+                    && $initiationType === StockInitiationType::PULL->value
+                    && ($business?->isConversionStockRequestEnabled() ?? false);
+
+                if ($role !== 'target' && ! $allowPullSource) {
                     abort(403, 'Anda tidak memiliki akses ke outlet asal yang dipilih.');
                 }
 
@@ -366,6 +386,7 @@ class StockConversionController extends Controller
         }
 
         $message = match ($conversion->status) {
+            StockConversionStatus::Requested => 'Permintaan konversi stok berhasil dikirim ke outlet penyedia.',
             StockConversionStatus::Completed => 'Konversi stok berhasil diterapkan dan selesai.',
             StockConversionStatus::WaitingReceipt => 'Konversi stok berhasil diterapkan. Menunggu konfirmasi penerimaan barang.',
             StockConversionStatus::PendingApproval => 'Konversi stok berhasil diajukan dan menunggu persetujuan supervisor.',
@@ -456,9 +477,11 @@ class StockConversionController extends Controller
         }
 
         $message = match (true) {
+            $wasRejected && $updated->status === StockConversionStatus::Requested => 'Permintaan konversi stok berhasil direvisi dan diajukan ulang ke outlet penyedia.',
             $wasRejected && $updated->status === StockConversionStatus::Completed => 'Konversi stok berhasil direvisi dan diterapkan.',
             $wasRejected && $updated->status === StockConversionStatus::WaitingReceipt => 'Konversi stok berhasil direvisi. Menunggu konfirmasi penerimaan barang.',
             $wasRejected && $updated->status === StockConversionStatus::PendingApproval => 'Konversi stok berhasil direvisi dan diajukan ulang.',
+            $updated->status === StockConversionStatus::Requested => 'Permintaan konversi stok berhasil diperbarui dan dikirim.',
             $updated->status === StockConversionStatus::Completed => 'Konversi stok berhasil diterapkan dan selesai.',
             $updated->status === StockConversionStatus::WaitingReceipt => 'Konversi stok berhasil diterapkan. Menunggu konfirmasi penerimaan barang.',
             $updated->status === StockConversionStatus::PendingApproval => 'Konversi stok berhasil diajukan dan menunggu persetujuan supervisor.',
@@ -501,24 +524,16 @@ class StockConversionController extends Controller
         }
     }
 
-    public function approve(StockConversion $conversion, InventorySodService $sodService): RedirectResponse
+    public function approve(ApproveStockConversionRequest $request, StockConversion $conversion): RedirectResponse
     {
         abort_if($conversion->business_id !== Auth::user()->business_id, 404);
 
-        $user = Auth::user();
-        $business = $this->resolveBusiness($user);
-        if ($sodService->isSupervisionEnabled($business)) {
-            abort_if(! $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value), 403, 'Kamu tidak memiliki wewenang supervisi untuk menyetujui konversi stok ini.');
-        } else {
-            abort_if(
-                ! $user->can(PermissionEnum::INVENTORY_CONVERSION_UPDATE->value) &&
-                ! $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value),
-                403
-            );
-        }
-
         try {
-            $approved = $this->conversionService->approve($conversion, $user);
+            $approved = $this->conversionService->approve(
+                $conversion,
+                $request->user(),
+                $request->validated()
+            );
 
             $message = $approved->status === StockConversionStatus::WaitingReceipt
                 ? 'Konversi stok disetujui. Stok sumber telah dipotong dan menunggu konfirmasi penerimaan.'

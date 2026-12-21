@@ -27,6 +27,7 @@ class UpdatePosStockConversionRequest extends FormRequest
     {
         return [
             'actor_id' => ['required', 'uuid'],
+            'from_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
             'to_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
             'conversion_type' => ['required', 'string', Rule::enum(StockConversionType::class)],
             'allocation_method' => ['nullable', 'string', Rule::enum(StockConversionAllocationMethod::class)],

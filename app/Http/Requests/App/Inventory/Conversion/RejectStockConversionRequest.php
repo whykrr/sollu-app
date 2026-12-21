@@ -4,12 +4,26 @@ namespace App\Http\Requests\App\Inventory\Conversion;
 
 use App\Enums\PermissionEnum;
 use App\Http\Requests\BaseInertiaFormRequest;
+use App\Services\App\Inventory\InterOutletWorkflowPolicy;
+use App\Services\App\Inventory\InventorySodService;
 
 class RejectStockConversionRequest extends BaseInertiaFormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value) ?? false;
+        $user = $this->user();
+        if (! $user) {
+            return false;
+        }
+
+        $sodEnabled = app(InventorySodService::class)->isSupervisionEnabled($user->business);
+
+        return app(InterOutletWorkflowPolicy::class)->hasValidationPermission(
+            $user,
+            $sodEnabled,
+            PermissionEnum::INVENTORY_CONVERSION_VALIDATE,
+            PermissionEnum::INVENTORY_CONVERSION_UPDATE,
+        );
     }
 
     public function rules(): array

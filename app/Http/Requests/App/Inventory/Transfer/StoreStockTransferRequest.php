@@ -3,6 +3,7 @@
 namespace App\Http\Requests\App\Inventory\Transfer;
 
 use App\Enums\PermissionEnum;
+use App\Enums\StockInitiationType;
 use App\Http\Requests\BaseInertiaFormRequest;
 use Illuminate\Validation\Rule;
 
@@ -19,6 +20,7 @@ class StoreStockTransferRequest extends BaseInertiaFormRequest
             'draft_id' => ['nullable', 'uuid'],
             'from_outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
             'to_outlet_id' => ['required', 'uuid', 'exists:outlets,id', 'different:from_outlet_id'],
+            'initiation_type' => ['nullable', 'string', Rule::enum(StockInitiationType::class)],
             'submit_action' => ['nullable', 'string', Rule::in(['draft', 'submit'])],
             'is_draft' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string', 'max:1000'],

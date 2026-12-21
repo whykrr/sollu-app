@@ -2,6 +2,7 @@
 
 namespace App\Models\Inventory;
 
+use App\Enums\StockInitiationType;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
 use App\Models\Business;
@@ -56,6 +57,7 @@ class StockTransfer extends Model
         'transfer_number',
         'status',
         'transfer_mode',
+        'initiation_type',
         'requires_approval',
         'notes',
         'requested_by',
@@ -85,12 +87,24 @@ class StockTransfer extends Model
         return [
             'status' => StockTransferStatus::class,
             'transfer_mode' => StockTransferMode::class,
+            'initiation_type' => StockInitiationType::class,
             'requires_approval' => 'boolean',
             'shipped_at' => 'datetime',
             'received_at' => 'datetime',
             'rejected_at' => 'datetime',
             'voided_at' => 'datetime',
         ];
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────
+
+    public function isPullRequest(): bool
+    {
+        $type = $this->initiation_type instanceof StockInitiationType
+            ? $this->initiation_type
+            : StockInitiationType::tryFrom((string) $this->initiation_type);
+
+        return $type === StockInitiationType::PULL;
     }
 
     // ── Relationships ────────────────────────────────────────────
@@ -172,16 +186,27 @@ class StockTransfer extends Model
             $filters['transfer_mode'] ?? false,
             fn (Builder $q, $value) => $q->where('stock_transfers.transfer_mode', $value)
         )->when(
+            $filters['initiation_type'] ?? false,
+            fn (Builder $q, $value) => $q->where('stock_transfers.initiation_type', $value)
+        )->when(
             $filters['from_outlet_id'] ?? false,
             fn (Builder $q, $value) => $q->where('stock_transfers.from_outlet_id', $value)
         )->when(
             $filters['to_outlet_id'] ?? false,
             fn (Builder $q, $value) => $q->where('stock_transfers.to_outlet_id', $value)
         )->when(
+            ($filters['transfer_type'] ?? null) === 'incoming_requests' && empty($filters['outlet_id']),
+            fn (Builder $q) => $q->where('stock_transfers.initiation_type', StockInitiationType::PULL->value)
+                ->where('stock_transfers.status', StockTransferStatus::Requested->value)
+        )->when(
             $filters['outlet_id'] ?? false,
             function (Builder $q, $value) use ($filters) {
                 $transferType = $filters['transfer_type'] ?? null;
-                if ($transferType === 'incoming') {
+                if ($transferType === 'incoming_requests') {
+                    $q->where('stock_transfers.from_outlet_id', $value)
+                        ->where('stock_transfers.initiation_type', StockInitiationType::PULL->value)
+                        ->where('stock_transfers.status', StockTransferStatus::Requested->value);
+                } elseif ($transferType === 'incoming') {
                     $q->where('stock_transfers.to_outlet_id', $value);
                 } elseif ($transferType === 'outgoing') {
                     $q->where('stock_transfers.from_outlet_id', $value);

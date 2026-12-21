@@ -305,7 +305,7 @@ const { can } = useAuth()
 const kpiGridClass = computed(() => {
     if (props.showSalesKpis && props.showStockKpi) return 'grid-cols-2 lg:grid-cols-4'
     if (props.showSalesKpis) return 'grid-cols-1 sm:grid-cols-3'
-    return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+    return 'grid-cols-1'
 })
 
 const showStockValuation = computed(() => {

@@ -113,34 +113,76 @@
                 </div>
             </div>
 
+            <!-- Pilihan Mode Inisiasi (Push vs Pull/Request) khusus Lintas Outlet -->
+            <InitiationTypeSwitch
+                v-if="showInitiationSwitch"
+                v-model="form.initiation_type"
+                label="Jenis Permintaan Lintas Outlet"
+                push-title="Kirim Hasil Konversi"
+                push-description="Konversi di outlet Anda lalu kirim hasil ke outlet tujuan."
+                pull-title="Minta Konversi (Request)"
+                pull-description="Ajukan permintaan ke Gudang/outlet lain untuk mengonversi & mengirim stok ke outlet Anda."
+                :disabled="isEditMode"
+                @change="onInitiationTypeChange"
+            />
+
             <!-- Pilihan Outlet Asal & Tujuan -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
-                    <SearchableDropdownField
-                        id="from_outlet_id"
-                        v-model="form.from_outlet_id"
-                        label="Outlet Asal"
-                        placeholder="Pilih Outlet Asal..."
-                        search-placeholder="Cari outlet..."
-                        :options="outletOptions"
-                        :error="form.errors.from_outlet_id"
-                        required
-                    />
-                </div>
+                <template v-if="isPullMode">
+                    <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
+                        <SearchableDropdownField
+                            id="to_outlet_id"
+                            v-model="form.to_outlet_id"
+                            label="Outlet Peminta (Toko Anda)"
+                            placeholder="Pilih Outlet Peminta..."
+                            search-placeholder="Cari outlet..."
+                            :options="outletOptions"
+                            :error="form.errors.to_outlet_id"
+                            required
+                        />
+                    </div>
+                    <div>
+                        <SearchableDropdownField
+                            id="from_outlet_id"
+                            v-model="form.from_outlet_id"
+                            label="Minta Dari Outlet (Gudang Penyedia)"
+                            placeholder="Pilih Gudang / Outlet Penyedia..."
+                            search-placeholder="Cari outlet penyedia..."
+                            :options="providerOutletOptions"
+                            :error="form.errors.from_outlet_id"
+                            :disabled="!form.to_outlet_id"
+                            required
+                        />
+                    </div>
+                </template>
+                <template v-else>
+                    <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
+                        <SearchableDropdownField
+                            id="from_outlet_id"
+                            v-model="form.from_outlet_id"
+                            label="Outlet Asal"
+                            placeholder="Pilih Outlet Asal..."
+                            search-placeholder="Cari outlet..."
+                            :options="outletOptions"
+                            :error="form.errors.from_outlet_id"
+                            required
+                        />
+                    </div>
 
-                <div v-if="isCrossOutlet">
-                    <SearchableDropdownField
-                        id="to_outlet_id"
-                        v-model="form.to_outlet_id"
-                        label="Outlet Tujuan"
-                        placeholder="Pilih Outlet Tujuan..."
-                        search-placeholder="Cari outlet tujuan..."
-                        :options="destinationOutletOptions"
-                        :error="form.errors.to_outlet_id"
-                        :disabled="!form.from_outlet_id"
-                        required
-                    />
-                </div>
+                    <div v-if="isCrossOutlet">
+                        <SearchableDropdownField
+                            id="to_outlet_id"
+                            v-model="form.to_outlet_id"
+                            label="Outlet Tujuan"
+                            placeholder="Pilih Outlet Tujuan..."
+                            search-placeholder="Cari outlet tujuan..."
+                            :options="destinationOutletOptions"
+                            :error="form.errors.to_outlet_id"
+                            :disabled="!form.from_outlet_id"
+                            required
+                        />
+                    </div>
+                </template>
             </div>
 
             <DisclosureSection
@@ -375,6 +417,7 @@
                                         :api-params="{
                                             outlet_id: form.from_outlet_id,
                                             role: 'source',
+                                            initiation_type: form.initiation_type,
                                         }"
                                         :limit="15"
                                         :min-dropdown-width="320"
@@ -693,6 +736,7 @@
                                             :api-params="{
                                                 outlet_id: form.from_outlet_id,
                                                 role: 'source',
+                                                initiation_type: form.initiation_type,
                                                 exclude_id:
                                                     form.targets[0]?.inventory_item_id || '',
                                             }"
@@ -965,6 +1009,7 @@
                                 :api-params="{
                                     outlet_id: form.from_outlet_id,
                                     role: 'source',
+                                    initiation_type: form.initiation_type,
                                 }"
                                 :limit="15"
                                 :min-dropdown-width="320"
@@ -1366,6 +1411,7 @@ import TextareaField from '@/Components/Form/TextareaField.vue'
 import Switch from '@/Components/Form/Switch.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
+import InitiationTypeSwitch from '@/Components/Inventory/InitiationTypeSwitch.vue'
 import { useAuth } from '@/Composable/useAuth'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 import { useDocumentDraft } from '@/Composable/useDocumentDraft'
@@ -1487,6 +1533,7 @@ const makeMultiLine = (qty = 1, conversionFactor = null) => ({
 const form = useForm({
     from_outlet_id: defaultOutletId.value,
     to_outlet_id: defaultOutletId.value,
+    initiation_type: 'push',
     conversion_type: 'one_to_one',
     allocation_method: 'conversion_factor',
     template_id: '',
@@ -1512,12 +1559,13 @@ const {
     documentType: 'stock_conversion',
     isEdit: isEditMode,
     initialDraft: props.initialDraft,
-    getOutletId: () => form.from_outlet_id || null,
+    getOutletId: () => (isPullMode.value ? form.to_outlet_id || null : form.from_outlet_id || null),
     getPayload: () => ({
-        outlet_id: form.from_outlet_id || null,
+        outlet_id: isPullMode.value ? form.to_outlet_id || null : form.from_outlet_id || null,
         from_outlet_id: form.from_outlet_id || null,
         target_outlet_id: isCrossOutlet.value ? form.to_outlet_id || null : form.from_outlet_id || null,
         to_outlet_id: isCrossOutlet.value ? form.to_outlet_id || null : form.from_outlet_id || null,
+        initiation_type: form.initiation_type,
         is_cross_outlet: Boolean(isCrossOutlet.value),
         conversion_type: form.conversion_type,
         mode: form.conversion_type,
@@ -1541,9 +1589,36 @@ const {
 
 const { handleCancel, forceClose } = useFormDirtyGuard({ form, onSaveDraft: draftSaverFn })
 
+const isPullMode = computed(() => isCrossOutlet.value && form.initiation_type === 'pull')
+const showInitiationSwitch = computed(
+    () =>
+        isCrossOutlet.value &&
+        Boolean(props.conversionSettings?.allow_stock_request) &&
+        !isEditMode.value
+)
+
 const destinationOutletOptions = computed(() =>
     destinationOutletCandidates.value.filter(o => o.value !== String(form.from_outlet_id))
 )
+
+const providerOutletOptions = computed(() =>
+    destinationOutletCandidates.value.filter(o => o.value !== String(form.to_outlet_id))
+)
+
+const onInitiationTypeChange = type => {
+    if (isEditMode.value) return
+    form.items = []
+    if (form.conversion_type !== 'one_to_one') {
+        initMultiTypeDefaults(form.conversion_type)
+    }
+    if (type === 'pull') {
+        form.to_outlet_id = defaultOutletId.value
+        form.from_outlet_id = ''
+    } else {
+        form.from_outlet_id = defaultOutletId.value
+        form.to_outlet_id = ''
+    }
+}
 
 const hasDestinationAccess = computed(() => {
     if (isRoot.value || !isCrossOutlet.value) return true
@@ -1599,6 +1674,9 @@ const canSubmitForm = computed(() => {
 })
 
 const activeFlowLabel = computed(() => {
+    if (isPullMode.value) {
+        return 'Diminta → Validasi Gudang → Terima → Selesai'
+    }
     const isReceipt = effectiveWorkflowMode.value === 'with_receipt'
     if (props.requiresSupervision) {
         return isReceipt
@@ -1610,7 +1688,10 @@ const activeFlowLabel = computed(() => {
 
 const primaryActionLabel = computed(() => {
     if (isRevisingRejected.value) {
-        return props.requiresSupervision ? 'Ajukan Ulang' : 'Revisi & Terapkan'
+        return isPullMode.value || props.requiresSupervision ? 'Ajukan Ulang' : 'Revisi & Terapkan'
+    }
+    if (isPullMode.value) {
+        return 'Kirim Permintaan Konversi'
     }
     return props.requiresSupervision ? 'Ajukan Persetujuan' : 'Terapkan Konversi'
 })
@@ -1824,7 +1905,16 @@ const setConversionType = type => {
 
 const setCrossOutlet = val => {
     isCrossOutlet.value = val
-    form.to_outlet_id = val ? '' : form.from_outlet_id
+    if (!val) {
+        form.initiation_type = 'push'
+        form.from_outlet_id = form.from_outlet_id || defaultOutletId.value
+        form.to_outlet_id = form.from_outlet_id
+    } else if (form.initiation_type === 'pull') {
+        form.to_outlet_id = defaultOutletId.value
+        form.from_outlet_id = ''
+    } else {
+        form.to_outlet_id = ''
+    }
     form.items = []
     if (form.conversion_type !== 'one_to_one') {
         initMultiTypeDefaults(form.conversion_type)
@@ -1837,7 +1927,7 @@ watch(
         if (!isReady.value) return
         if (!isCrossOutlet.value) {
             form.to_outlet_id = val
-        } else if (form.to_outlet_id === val) {
+        } else if (!isPullMode.value && form.to_outlet_id === val) {
             form.to_outlet_id = ''
         }
         form.items = []
@@ -1849,9 +1939,12 @@ watch(
 
 watch(
     () => form.to_outlet_id,
-    () => {
+    val => {
         if (!isReady.value) return
         if (isCrossOutlet.value) {
+            if (isPullMode.value && form.from_outlet_id === val) {
+                form.from_outlet_id = ''
+            }
             form.items = []
             if (form.conversion_type !== 'one_to_one') {
                 initMultiTypeDefaults(form.conversion_type)
@@ -2186,6 +2279,7 @@ const submit = () => {
                 ? {
                       from_outlet_id: data.from_outlet_id,
                       to_outlet_id: data.to_outlet_id,
+                      initiation_type: data.initiation_type || 'push',
                       conversion_type: 'one_to_one',
                       is_draft: false,
                       notes: data.notes,
@@ -2194,6 +2288,7 @@ const submit = () => {
                 : {
                       from_outlet_id: data.from_outlet_id,
                       to_outlet_id: data.to_outlet_id,
+                      initiation_type: data.initiation_type || 'push',
                       conversion_type: data.conversion_type,
                       allocation_method:
                           data.conversion_type === 'one_to_many' ? data.allocation_method : null,
@@ -2243,6 +2338,7 @@ onMounted(async () => {
             }
         }
         if (data) {
+            form.initiation_type = data.initiation_type || 'push'
             form.from_outlet_id = String(data.from_outlet_id)
             form.to_outlet_id = String(data.to_outlet_id)
             isCrossOutlet.value = data.from_outlet_id !== data.to_outlet_id
@@ -2302,6 +2398,7 @@ onMounted(async () => {
         }
     } else if (props.initialDraft?.payload) {
         const p = props.initialDraft.payload
+        if (p.initiation_type) form.initiation_type = p.initiation_type
         if (p.from_outlet_id || p.outlet_id) {
             form.from_outlet_id = String(p.from_outlet_id || p.outlet_id)
         }

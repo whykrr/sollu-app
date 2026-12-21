@@ -5,9 +5,10 @@
                 title="Laporan Produk"
                 description="Analisis performa penjualan produk, kuantitas terjual, dan kontribusi pendapatan"
             />
+            <ReportHiddenBanner v-if="isHiddenFromMenu" />
         </template>
 
-        <template #widgets>
+        <template v-if="showSummary" #widgets>
             <ProductWidgets :summary="summary" />
         </template>
 
@@ -63,6 +64,7 @@ import Table from '@/Components/Tables/Table.vue'
 import Pagination from '@/Components/Tables/Pagination.vue'
 import ProductWidgets from './Components/ProductWidgets.vue'
 import ProductFilter from './Components/ProductFilter.vue'
+import ReportHiddenBanner from '../Components/ReportHiddenBanner.vue'
 import { formatIDR } from '@/Composable/currency-format'
 import { formatNumberID } from '@/Composable/useNumberFormat'
 
@@ -74,6 +76,14 @@ defineProps({
     summary: {
         type: Object,
         default: () => ({}),
+    },
+    showSummary: {
+        type: Boolean,
+        default: true,
+    },
+    isHiddenFromMenu: {
+        type: Boolean,
+        default: false,
     },
     products: {
         type: Object,

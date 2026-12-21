@@ -6,6 +6,7 @@ use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\DatePresetEnum;
 use App\Enums\PermissionEnum;
+use App\Enums\ReportVisibilityKeyEnum;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Reports\ExportReportRequest;
 use App\Http\Requests\App\Reports\GetStockReportRequest;
@@ -14,6 +15,7 @@ use App\Jobs\Reports\Pdf\ExportStockReportPdfJob;
 use App\Models\User;
 use App\Services\App\Reports\ReportOutletResolver;
 use App\Services\App\Reports\StockAssetReportService;
+use App\Services\App\Settings\ReportVisibilityService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
@@ -21,7 +23,7 @@ use Inertia\Response;
 
 class StockAssetReportController extends Controller
 {
-    public function index(GetStockReportRequest $request, StockAssetReportService $service): Response
+    public function index(GetStockReportRequest $request, StockAssetReportService $service, ReportVisibilityService $visibilityService): Response
     {
         /** @var User $user */
         $user = $request->user();
@@ -45,12 +47,18 @@ class StockAssetReportController extends Controller
             $canViewCost
         );
 
+        $showSummary = $visibilityService->isVisible($user, ReportVisibilityKeyEnum::REPORTS_STOCKS_SUMMARY);
+        $isHiddenFromMenu = ! $visibilityService->isVisible($user, ReportVisibilityKeyEnum::REPORTS_STOCKS);
+
         $data = $service->getReport(
             $businessId,
             $outletIds,
             $startDate,
             $endDate,
-            $validated,
+            [
+                ...$validated,
+                'include_summary' => $showSummary,
+            ],
             $canViewCost
         );
 
@@ -65,6 +73,8 @@ class StockAssetReportController extends Controller
                 'direction' => $direction,
             ],
             'canViewCost' => $canViewCost,
+            'showSummary' => $showSummary,
+            'isHiddenFromMenu' => $isHiddenFromMenu,
             'summary' => $data['summary'],
             'stocks' => $data['items'],
         ]);

@@ -10,6 +10,7 @@ use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
 use App\Enums\StockConversionType;
+use App\Enums\StockInitiationType;
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
@@ -35,7 +36,16 @@ class StockConversionService
         protected InventorySodService $inventorySodService,
         protected StockConversionTemplateService $templateService,
         protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
-    ) {}
+        protected ?InterOutletWorkflowPolicy $workflowPolicy = null,
+        protected ?InterOutletStockNotifier $stockNotifier = null,
+    ) {
+        $this->workflowPolicy ??= new InterOutletWorkflowPolicy;
+    }
+
+    protected function notifier(): InterOutletStockNotifier
+    {
+        return $this->stockNotifier ??= app(InterOutletStockNotifier::class);
+    }
 
     /**
      * Create a new stock conversion (draft, pending approval, waiting receipt, or completed).
@@ -50,11 +60,15 @@ class StockConversionService
             /** @var Business $business */
             $business = $this->resolveBusiness($user);
 
+            $initiationType = $this->workflowPolicy->resolveInitiationType($data['initiation_type'] ?? null);
+            $isPull = $initiationType === StockInitiationType::PULL;
+
             [$fromOutlet, $toOutlet] = $this->resolveAndValidateOutlets(
                 business: $business,
                 fromOutletId: $data['from_outlet_id'],
                 toOutletId: $data['to_outlet_id'] ?? $data['from_outlet_id'],
                 user: $user,
+                initiationType: $initiationType,
             );
 
             $conversionType = StockConversionType::tryFrom((string) ($data['conversion_type'] ?? StockConversionType::ONE_TO_ONE->value))
@@ -78,14 +92,17 @@ class StockConversionService
                 );
             }
 
-            $conversionMode = $this->resolveEffectiveConversionMode($business, $fromOutlet, $toOutlet, $user);
+            $conversionMode = $this->resolveEffectiveConversionMode($business, $fromOutlet, $toOutlet, $user, $initiationType);
             $saveAsDraft = (bool) ($data['is_draft'] ?? false);
-            $requiresSupervision = ! $saveAsDraft
-                && ! $this->inventorySodService->canBypass($business, $user)
-                && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_conversion');
+            $requiresSupervision = $isPull
+                ? ! $saveAsDraft
+                : (! $saveAsDraft
+                    && ! $this->inventorySodService->canBypass($business, $user)
+                    && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_conversion'));
 
             $initialStatus = match (true) {
                 $saveAsDraft => StockConversionStatus::Draft,
+                $isPull => StockConversionStatus::Requested,
                 $requiresSupervision => StockConversionStatus::PendingApproval,
                 $conversionMode === StockConversionMode::WITH_RECEIPT => StockConversionStatus::WaitingReceipt,
                 default => StockConversionStatus::Completed,
@@ -127,6 +144,7 @@ class StockConversionService
                 'conversion_number' => $this->generateConversionNumber($business->id, $timestamp),
                 'conversion_type' => $conversionType,
                 'conversion_mode' => $conversionMode,
+                'initiation_type' => $initiationType,
                 'allocation_method' => $allocationMethod,
                 'template_id' => $templateId,
                 'status' => $initialStatus,
@@ -150,9 +168,9 @@ class StockConversionService
             $conversion->save();
 
             if ($conversionType === StockConversionType::ONE_TO_ONE) {
-                $this->syncItems($conversion, $data['items'], $user);
+                $this->syncItems($conversion, $data['items'], $user, snapshotRequestedQty: $isPull);
             } else {
-                $this->syncLines($conversion, $data['sources'] ?? [], $data['targets'] ?? []);
+                $this->syncLines($conversion, $data['sources'] ?? [], $data['targets'] ?? [], snapshotRequestedQty: $isPull);
             }
 
             if ($initialStatus === StockConversionStatus::Completed) {
@@ -165,6 +183,11 @@ class StockConversionService
                 $this->activityLogService->log($conversion, 'created_and_applied', $user, [
                     'message' => 'Konversi stok diterapkan dan menunggu konfirmasi penerimaan',
                 ]);
+            } elseif ($initialStatus === StockConversionStatus::Requested) {
+                $this->activityLogService->log($conversion, 'requested', $user, [
+                    'message' => 'Permintaan konversi stok dikirim ke outlet penyedia (gudang)',
+                ]);
+                $this->notifier()->notifyConversionEvent($conversion, 'requested', $user);
             } elseif ($initialStatus === StockConversionStatus::PendingApproval) {
                 $this->activityLogService->log($conversion, 'submitted', $user, [
                     'message' => 'Konversi stok diajukan untuk persetujuan supervisi',
@@ -204,12 +227,20 @@ class StockConversionService
         return DB::transaction(function () use ($conversion, $data, $user, $isRejected) {
             /** @var Business $business */
             $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($user);
+            $initiationType = $this->workflowPolicy->resolveInitiationType($conversion->initiation_type);
+            $isPull = $initiationType === StockInitiationType::PULL;
+            $ownerOutletId = $this->workflowPolicy->resolveInitiatorOutletId(
+                $initiationType,
+                (string) $conversion->from_outlet_id,
+                (string) $conversion->to_outlet_id,
+            );
+            $ownerLabel = $isPull ? 'tujuan (peminta)' : 'asal';
 
             $this->assertUserHasOutletAccess(
                 $user,
                 $business,
-                'Anda tidak memiliki akses ke outlet asal untuk mengubah draf konversi stok ini.',
-                (string) $conversion->from_outlet_id
+                "Anda tidak memiliki akses ke outlet {$ownerLabel} untuk mengubah dokumen konversi stok ini.",
+                $ownerOutletId
             );
 
             [$fromOutlet, $toOutlet] = $this->resolveAndValidateOutlets(
@@ -217,6 +248,7 @@ class StockConversionService
                 fromOutletId: $data['from_outlet_id'] ?? $conversion->from_outlet_id,
                 toOutletId: $data['to_outlet_id'] ?? $data['from_outlet_id'] ?? $conversion->to_outlet_id,
                 user: $user,
+                initiationType: $initiationType,
             );
 
             $currentType = $conversion->conversion_type instanceof StockConversionType
@@ -243,14 +275,17 @@ class StockConversionService
                 );
             }
 
-            $conversionMode = $this->resolveEffectiveConversionMode($business, $fromOutlet, $toOutlet, $user);
+            $conversionMode = $this->resolveEffectiveConversionMode($business, $fromOutlet, $toOutlet, $user, $initiationType);
             $saveAsDraft = $isRejected ? false : (bool) ($data['is_draft'] ?? true);
-            $requiresSupervision = ! $saveAsDraft
-                && ! $this->inventorySodService->canBypass($business, $user)
-                && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_conversion');
+            $requiresSupervision = $isPull
+                ? ! $saveAsDraft
+                : (! $saveAsDraft
+                    && ! $this->inventorySodService->canBypass($business, $user)
+                    && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_conversion'));
 
             $nextStatus = match (true) {
                 $saveAsDraft => StockConversionStatus::Draft,
+                $isPull => StockConversionStatus::Requested,
                 $requiresSupervision => StockConversionStatus::PendingApproval,
                 $conversionMode === StockConversionMode::WITH_RECEIPT => StockConversionStatus::WaitingReceipt,
                 default => StockConversionStatus::Completed,
@@ -288,6 +323,7 @@ class StockConversionService
                 'to_outlet_id' => $toOutlet->id,
                 'conversion_type' => $conversionType,
                 'conversion_mode' => $conversionMode,
+                'initiation_type' => $initiationType,
                 'allocation_method' => $allocationMethod,
                 'template_id' => $conversionType === StockConversionType::ONE_TO_ONE ? null : $templateId,
                 'status' => $nextStatus,
@@ -305,10 +341,10 @@ class StockConversionService
 
             if ($conversionType === StockConversionType::ONE_TO_ONE) {
                 $conversion->lines()->delete();
-                $this->syncItems($conversion, $data['items'] ?? [], $user, replace: true);
+                $this->syncItems($conversion, $data['items'] ?? [], $user, replace: true, snapshotRequestedQty: $isPull);
             } else {
                 $conversion->items()->delete();
-                $this->syncLines($conversion, $data['sources'] ?? [], $data['targets'] ?? [], replace: true);
+                $this->syncLines($conversion, $data['sources'] ?? [], $data['targets'] ?? [], replace: true, snapshotRequestedQty: $isPull);
             }
 
             if ($nextStatus === StockConversionStatus::Completed) {
@@ -317,6 +353,9 @@ class StockConversionService
             } elseif ($nextStatus === StockConversionStatus::WaitingReceipt) {
                 $this->applySourceDeduction($conversion, $user);
                 $this->activityLogService->log($conversion, $isRejected ? 'revised_and_applied' : 'updated_and_applied', $user);
+            } elseif ($nextStatus === StockConversionStatus::Requested) {
+                $this->activityLogService->log($conversion, $isRejected ? 'revised_and_requested' : 'requested', $user);
+                $this->notifier()->notifyConversionEvent($conversion, 'requested', $user);
             } elseif ($nextStatus === StockConversionStatus::PendingApproval) {
                 $this->activityLogService->log($conversion, $isRejected ? 'revised_and_submitted' : 'submitted', $user);
             } else {
@@ -348,13 +387,21 @@ class StockConversionService
             );
         }
 
+        $initiationType = $this->workflowPolicy->resolveInitiationType($conversion->initiation_type);
+        $ownerOutletId = $this->workflowPolicy->resolveInitiatorOutletId(
+            $initiationType,
+            (string) $conversion->from_outlet_id,
+            (string) $conversion->to_outlet_id,
+        );
+        $ownerLabel = $initiationType === StockInitiationType::PULL ? 'tujuan (peminta)' : 'asal';
+
         $this->assertUserHasOutletAccess(
             $user,
             $business,
             $isRejected
-                ? 'Anda tidak memiliki akses ke outlet asal untuk menghapus dokumen konversi stok yang ditolak ini.'
-                : 'Anda tidak memiliki akses ke outlet asal untuk menghapus draf konversi stok ini.',
-            (string) $conversion->from_outlet_id
+                ? "Anda tidak memiliki akses ke outlet {$ownerLabel} untuk menghapus dokumen konversi stok yang ditolak ini."
+                : "Anda tidak memiliki akses ke outlet {$ownerLabel} untuk menghapus draf konversi stok ini.",
+            $ownerOutletId
         );
 
         DB::transaction(function () use ($conversion, $user) {
@@ -370,10 +417,18 @@ class StockConversionService
      * - Opsi 1 (DIRECT): immediately deducts source & adds target -> Completed.
      * - Opsi 2 (WITH_RECEIPT): immediately deducts source -> WaitingReceipt.
      */
-    public function approve(StockConversion $conversion, User $approver): StockConversion
+    public function approve(StockConversion $conversion, User $approver, array $fulfillmentData = []): StockConversion
     {
-        if ($conversion->status !== StockConversionStatus::PendingApproval) {
-            throw new \DomainException('Hanya konversi stok berstatus Pengajuan yang dapat disetujui.');
+        $statusValue = $conversion->status instanceof StockConversionStatus
+            ? $conversion->status->value
+            : (string) $conversion->status;
+        $initiationType = $this->workflowPolicy->resolveInitiationType($conversion->initiation_type);
+        $isPull = $initiationType === StockInitiationType::PULL;
+
+        if (! $this->workflowPolicy->canApproveOrRejectStatus($statusValue, $initiationType)) {
+            throw new \DomainException($isPull
+                ? 'Hanya permintaan konversi stok berstatus Diminta yang dapat divalidasi.'
+                : 'Hanya konversi stok berstatus Pengajuan yang dapat disetujui.');
         }
 
         $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($approver);
@@ -386,10 +441,15 @@ class StockConversionService
 
         $this->inventorySodService->assertCanApproveConversion($conversion, $approver);
 
-        return DB::transaction(function () use ($conversion, $approver, $business) {
+        return DB::transaction(function () use ($conversion, $approver, $business, $fulfillmentData, $isPull) {
             $conversion->load(['fromOutlet', 'toOutlet', 'items.sourceInventoryItem', 'items.targetInventoryItem', 'lines.inventoryItem']);
 
             $this->stockFreezeService->assertNotFrozen($conversion->fromOutlet);
+
+            $isAdjusted = false;
+            if ($isPull) {
+                $isAdjusted = $this->applyConversionFulfillmentAdjustments($conversion, $business, $fulfillmentData);
+            }
 
             $effectiveMode = $conversion->conversion_mode;
             if ($conversion->isCrossOutletConversion()
@@ -416,7 +476,15 @@ class StockConversionService
 
                 $this->activityLogService->log($conversion, 'approved_and_completed', $approver, [
                     'message' => 'Konversi stok disetujui dan langsung selesai',
+                    'is_adjusted' => $isAdjusted,
                 ]);
+
+                if ($isPull) {
+                    $this->notifier()->notifyConversionEvent($conversion, 'fulfilled', $approver, [
+                        'is_adjusted' => $isAdjusted,
+                        'is_completed_direct' => true,
+                    ]);
+                }
 
                 return $conversion->fresh();
             }
@@ -434,19 +502,35 @@ class StockConversionService
 
             $this->activityLogService->log($conversion, 'approved', $approver, [
                 'message' => 'Konversi stok disetujui, stok sumber dipotong dan menunggu penerimaan',
+                'is_adjusted' => $isAdjusted,
             ]);
+
+            if ($isPull) {
+                $this->notifier()->notifyConversionEvent($conversion, 'fulfilled', $approver, [
+                    'is_adjusted' => $isAdjusted,
+                    'is_completed_direct' => false,
+                ]);
+            }
 
             return $conversion->fresh();
         });
     }
 
     /**
-     * Reject a pending-approval stock conversion.
+     * Reject a pending-approval or requested stock conversion.
      */
     public function reject(StockConversion $conversion, string $notes, User $rejecter): StockConversion
     {
-        if ($conversion->status !== StockConversionStatus::PendingApproval) {
-            throw new \DomainException('Hanya konversi stok berstatus Pengajuan yang dapat ditolak.');
+        $statusValue = $conversion->status instanceof StockConversionStatus
+            ? $conversion->status->value
+            : (string) $conversion->status;
+        $initiationType = $this->workflowPolicy->resolveInitiationType($conversion->initiation_type);
+        $isPull = $initiationType === StockInitiationType::PULL;
+
+        if (! $this->workflowPolicy->canApproveOrRejectStatus($statusValue, $initiationType)) {
+            throw new \DomainException($isPull
+                ? 'Hanya permintaan konversi stok berstatus Diminta yang dapat ditolak.'
+                : 'Hanya konversi stok berstatus Pengajuan yang dapat ditolak.');
         }
 
         $business = $conversion->relationLoaded('business') ? $conversion->business : $this->resolveBusiness($rejecter);
@@ -457,7 +541,9 @@ class StockConversionService
             (string) $conversion->from_outlet_id
         );
 
-        return DB::transaction(function () use ($conversion, $notes, $rejecter) {
+        $this->inventorySodService->assertCanApproveConversion($conversion, $rejecter);
+
+        return DB::transaction(function () use ($conversion, $notes, $rejecter, $isPull) {
             $conversion->update([
                 'status' => StockConversionStatus::Rejected,
                 'requires_approval' => true,
@@ -469,9 +555,15 @@ class StockConversionService
             ]);
 
             $this->activityLogService->log($conversion, 'rejected', $rejecter, [
-                'message' => 'Konversi stok ditolak',
+                'message' => $isPull ? 'Permintaan konversi stok ditolak' : 'Konversi stok ditolak',
                 'notes' => $notes,
             ]);
+
+            if ($isPull) {
+                $this->notifier()->notifyConversionEvent($conversion, 'rejected', $rejecter, [
+                    'reason' => $notes,
+                ]);
+            }
 
             return $conversion->fresh();
         });
@@ -508,6 +600,8 @@ class StockConversionService
                 $this->stockFreezeService->assertNotFrozen($toOutlet);
             }
 
+            $hasDiscrepancy = false;
+
             if ($this->resolveConversionType($conversion) === StockConversionType::ONE_TO_ONE) {
                 $itemsMap = collect($receivedData['items'] ?? [])->keyBy('id');
                 $targetItemIds = $conversion->items->pluck('target_inventory_item_id')->unique()->values();
@@ -520,6 +614,9 @@ class StockConversionService
                     $qtyReceived = max(0, min($qtyReceived, $targetQty));
                     $qtyDifference = max(0, $targetQty - $qtyReceived);
                     $diffReason = ($qtyDifference > 0 && $input) ? ($input['difference_reason'] ?? null) : null;
+                    if ($qtyDifference > InterOutletWorkflowPolicy::EPSILON) {
+                        $hasDiscrepancy = true;
+                    }
 
                     $preloadedTarget = $targetBalances->get($item->target_inventory_item_id);
                     $targetStockBefore = (float) ($preloadedTarget?->current_stock ?? 0);
@@ -570,6 +667,9 @@ class StockConversionService
                     $qtyReceived = max(0, min($qtyReceived, $targetQty));
                     $qtyDifference = max(0, $targetQty - $qtyReceived);
                     $diffReason = ($qtyDifference > 0 && $input) ? ($input['difference_reason'] ?? null) : null;
+                    if ($qtyDifference > InterOutletWorkflowPolicy::EPSILON) {
+                        $hasDiscrepancy = true;
+                    }
 
                     $preloadedTarget = $targetBalances->get($line->inventory_item_id);
                     $targetStockBefore = (float) ($preloadedTarget?->current_stock ?? 0);
@@ -611,7 +711,14 @@ class StockConversionService
 
             $this->activityLogService->log($conversion, 'received', $receiver, [
                 'message' => 'Barang hasil konversi stok telah diterima',
+                'has_discrepancy' => $hasDiscrepancy,
             ]);
+
+            if ($conversion->isPullRequest()) {
+                $this->notifier()->notifyConversionEvent($conversion, 'received', $receiver, [
+                    'has_discrepancy' => $hasDiscrepancy,
+                ]);
+            }
 
             return $conversion->fresh(['fromOutlet', 'toOutlet', 'items', 'lines']);
         });
@@ -635,6 +742,12 @@ class StockConversionService
                 (string) $conversion->from_outlet_id,
                 (string) $conversion->to_outlet_id
             );
+        } elseif ($conversion->status === StockConversionStatus::Requested) {
+            $hasAny = $this->userHasOutletAccess($user, $business, (string) $conversion->from_outlet_id)
+                || $this->userHasOutletAccess($user, $business, (string) $conversion->to_outlet_id);
+            if (! $hasAny) {
+                throw new AuthorizationException('Anda tidak memiliki akses ke outlet terkait untuk membatalkan permintaan konversi stok ini.');
+            }
         } else {
             $this->assertUserHasOutletAccess(
                 $user,
@@ -1229,7 +1342,7 @@ class StockConversionService
         }
     }
 
-    protected function syncLines(StockConversion $conversion, array $sources, array $targets, bool $replace = false): void
+    protected function syncLines(StockConversion $conversion, array $sources, array $targets, bool $replace = false, bool $snapshotRequestedQty = false): void
     {
         if ($replace) {
             $conversion->lines()->delete();
@@ -1239,35 +1352,41 @@ class StockConversionService
         $order = 0;
 
         foreach ($sources as $line) {
+            $qty = (float) $line['qty'];
             $rows[] = [
                 'id' => (string) Str::uuid(),
                 'stock_conversion_id' => $conversion->id,
                 'role' => StockConversionLineRole::SOURCE->value,
                 'sort_order' => $order++,
                 'inventory_item_id' => $line['inventory_item_id'],
-                'qty' => (float) $line['qty'],
+                'qty' => $qty,
+                'qty_requested' => $snapshotRequestedQty ? $qty : null,
                 'conversion_factor' => null,
                 'qty_received' => 0,
                 'qty_difference' => 0,
                 'notes' => filled($line['notes'] ?? null) ? $line['notes'] : null,
+                'fulfillment_note' => null,
             ];
         }
 
         $order = 0;
         foreach ($targets as $line) {
+            $qty = (float) $line['qty'];
             $rows[] = [
                 'id' => (string) Str::uuid(),
                 'stock_conversion_id' => $conversion->id,
                 'role' => StockConversionLineRole::TARGET->value,
                 'sort_order' => $order++,
                 'inventory_item_id' => $line['inventory_item_id'],
-                'qty' => (float) $line['qty'],
+                'qty' => $qty,
+                'qty_requested' => $snapshotRequestedQty ? $qty : null,
                 'conversion_factor' => isset($line['conversion_factor']) && (float) $line['conversion_factor'] > 0
                     ? (float) $line['conversion_factor']
                     : null,
                 'qty_received' => 0,
                 'qty_difference' => 0,
                 'notes' => filled($line['notes'] ?? null) ? $line['notes'] : null,
+                'fulfillment_note' => null,
             ];
         }
 
@@ -1276,7 +1395,7 @@ class StockConversionService
         }
     }
 
-    protected function syncItems(StockConversion $conversion, array $items, User $user, bool $replace = false): void
+    protected function syncItems(StockConversion $conversion, array $items, User $user, bool $replace = false, bool $snapshotRequestedQty = false): void
     {
         if ($replace) {
             $conversion->items()->delete();
@@ -1299,23 +1418,110 @@ class StockConversionService
                 $templateId = $template?->id;
             }
 
+            $sourceQty = (float) $itemData['source_qty'];
+            $targetQty = (float) $itemData['target_qty'];
+
             $rowsToInsert[] = [
                 'id' => (string) Str::uuid(),
                 'stock_conversion_id' => $conversion->id,
                 'template_id' => $templateId,
                 'source_inventory_item_id' => $itemData['source_inventory_item_id'],
                 'target_inventory_item_id' => $itemData['target_inventory_item_id'],
-                'source_qty' => (float) $itemData['source_qty'],
-                'target_qty' => (float) $itemData['target_qty'],
+                'source_qty' => $sourceQty,
+                'requested_source_qty' => $snapshotRequestedQty ? $sourceQty : null,
+                'target_qty' => $targetQty,
+                'requested_target_qty' => $snapshotRequestedQty ? $targetQty : null,
                 'qty_received' => 0,
                 'qty_difference' => 0,
                 'notes' => filled($itemData['notes'] ?? null) ? $itemData['notes'] : null,
+                'fulfillment_note' => null,
             ];
         }
 
         if ($rowsToInsert !== []) {
             StockConversionItem::insert($rowsToInsert);
         }
+    }
+
+    /**
+     * Apply optional warehouse quantity adjustments for Pull stock conversion requests.
+     *
+     * @param  array<string, mixed>  $fulfillmentData
+     */
+    protected function applyConversionFulfillmentAdjustments(
+        StockConversion $conversion,
+        ?Business $business,
+        array $fulfillmentData,
+    ): bool {
+        $allowPartial = $business?->isConversionPartialFulfillmentEnabled() ?? false;
+        $isAdjusted = false;
+
+        if ($this->resolveConversionType($conversion) === StockConversionType::ONE_TO_ONE) {
+            if (empty($fulfillmentData['items']) || ! is_array($fulfillmentData['items'])) {
+                return false;
+            }
+
+            $itemsMap = collect($fulfillmentData['items'])->keyBy('id');
+            foreach ($conversion->items as $item) {
+                $input = $itemsMap->get($item->id);
+                if (! $input) {
+                    continue;
+                }
+
+                $reqSrc = (float) ($item->requested_source_qty ?? $item->source_qty);
+                $reqTgt = (float) ($item->requested_target_qty ?? $item->target_qty);
+                $newSrc = (float) $input['source_qty'];
+                $newTgt = (float) $input['target_qty'];
+
+                $this->workflowPolicy->assertFulfillmentQtyValid($reqSrc, $newSrc, $allowPartial, (string) ($item->sourceInventoryItem?->name ?? 'Barang Sumber'));
+                $this->workflowPolicy->assertFulfillmentQtyValid($reqTgt, $newTgt, $allowPartial, (string) ($item->targetInventoryItem?->name ?? 'Barang Tujuan'));
+
+                if (abs($newSrc - $reqSrc) > InterOutletWorkflowPolicy::EPSILON || abs($newTgt - $reqTgt) > InterOutletWorkflowPolicy::EPSILON) {
+                    $isAdjusted = true;
+                }
+
+                $item->source_qty = $newSrc;
+                $item->target_qty = $newTgt;
+                $item->requested_source_qty = $reqSrc;
+                $item->requested_target_qty = $reqTgt;
+                if (array_key_exists('fulfillment_note', $input)) {
+                    $item->fulfillment_note = filled($input['fulfillment_note']) ? (string) $input['fulfillment_note'] : null;
+                }
+                $item->save();
+            }
+
+            return $isAdjusted;
+        }
+
+        if (empty($fulfillmentData['lines']) || ! is_array($fulfillmentData['lines'])) {
+            return false;
+        }
+
+        $linesMap = collect($fulfillmentData['lines'])->keyBy('id');
+        foreach ($conversion->lines as $line) {
+            $input = $linesMap->get($line->id);
+            if (! $input) {
+                continue;
+            }
+
+            $reqQty = (float) ($line->qty_requested ?? $line->qty);
+            $newQty = (float) $input['qty'];
+
+            $this->workflowPolicy->assertFulfillmentQtyValid($reqQty, $newQty, $allowPartial, (string) ($line->inventoryItem?->name ?? 'Barang'));
+
+            if (abs($newQty - $reqQty) > InterOutletWorkflowPolicy::EPSILON) {
+                $isAdjusted = true;
+            }
+
+            $line->qty = $newQty;
+            $line->qty_requested = $reqQty;
+            if (array_key_exists('fulfillment_note', $input)) {
+                $line->fulfillment_note = filled($input['fulfillment_note']) ? (string) $input['fulfillment_note'] : null;
+            }
+            $line->save();
+        }
+
+        return $isAdjusted;
     }
 
     /**
@@ -1353,12 +1559,16 @@ class StockConversionService
         $hasFromAccess = $business !== null && $this->userHasOutletAccess($user, $business, (string) $conversion->from_outlet_id);
         $hasToAccess = $business !== null && $this->userHasOutletAccess($user, $business, (string) $conversion->to_outlet_id);
         $isCross = $conversion->isCrossOutletConversion();
+        $initiationType = $this->workflowPolicy->resolveInitiationType($conversion->initiation_type);
+        $isPull = $initiationType === StockInitiationType::PULL;
+        $hasInitiatorAccess = $isPull ? $hasToAccess : $hasFromAccess;
+        $statusValue = $status?->value ?? (string) $conversion->status;
 
         $canView = $user->can(PermissionEnum::INVENTORY_CONVERSION_VIEW->value) && ($hasFromAccess || $hasToAccess);
 
         $canEdit = match ($status) {
-            StockConversionStatus::Draft => $user->can(PermissionEnum::INVENTORY_CONVERSION_UPDATE->value) && $hasFromAccess,
-            StockConversionStatus::Rejected => $hasFromAccess && $this->inventorySodService->canEditRejectedDocument(
+            StockConversionStatus::Draft => $user->can(PermissionEnum::INVENTORY_CONVERSION_UPDATE->value) && $hasInitiatorAccess,
+            StockConversionStatus::Rejected => $hasInitiatorAccess && $this->inventorySodService->canEditRejectedDocument(
                 $user,
                 $conversion->created_by,
                 PermissionEnum::INVENTORY_CONVERSION_CREATE,
@@ -1369,8 +1579,8 @@ class StockConversionService
         };
 
         $canDelete = match ($status) {
-            StockConversionStatus::Draft => $user->can(PermissionEnum::INVENTORY_CONVERSION_DELETE->value) && $hasFromAccess,
-            StockConversionStatus::Rejected => $hasFromAccess && $this->inventorySodService->canDeleteRejectedDocument(
+            StockConversionStatus::Draft => $user->can(PermissionEnum::INVENTORY_CONVERSION_DELETE->value) && $hasInitiatorAccess,
+            StockConversionStatus::Rejected => $hasInitiatorAccess && $this->inventorySodService->canDeleteRejectedDocument(
                 $user,
                 $conversion->created_by,
                 PermissionEnum::INVENTORY_CONVERSION_CREATE,
@@ -1383,23 +1593,30 @@ class StockConversionService
         $sodSupervision = $business !== null && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_conversion');
         $canBypassSod = $business !== null && $this->inventorySodService->canBypass($business, $user);
 
-        $hasApprovePerm = $sodSupervision
-            ? $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value)
-            : ($user->can(PermissionEnum::INVENTORY_CONVERSION_UPDATE->value) || $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value));
+        $hasApprovePerm = $this->workflowPolicy->hasValidationPermission(
+            $user,
+            $sodSupervision,
+            PermissionEnum::INVENTORY_CONVERSION_VALIDATE,
+            PermissionEnum::INVENTORY_CONVERSION_UPDATE,
+        );
 
         $notSelfCreatorForApprove = ! $sodSupervision || $canBypassSod || $conversion->created_by !== $user->id;
-        $canApprove = $status === StockConversionStatus::PendingApproval
+        $canValidateStatus = $this->workflowPolicy->canApproveOrRejectStatus($statusValue, $initiationType);
+
+        $canApprove = $canValidateStatus
             && $hasFromAccess
             && $hasApprovePerm
             && $notSelfCreatorForApprove;
 
-        $canReject = $status === StockConversionStatus::PendingApproval
+        $canReject = $canValidateStatus
             && $hasFromAccess
-            && $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value)
+            && $hasApprovePerm
             && $notSelfCreatorForApprove;
 
         $sodReceive = $business !== null && $this->inventorySodService->isSupervisionEnabledFor($business, 'stock_conversion_receive');
-        $notSelfCreatorForReceive = ! $sodReceive || $canBypassSod || $conversion->created_by !== $user->id;
+        $notSelfCreatorForReceive = ! $sodReceive || $canBypassSod || ($isPull
+            ? $conversion->approved_by !== $user->id
+            : $conversion->created_by !== $user->id);
         $canReceive = $status === StockConversionStatus::WaitingReceipt
             && $hasToAccess
             && $user->can(PermissionEnum::INVENTORY_CONVERSION_RECEIVE->value)
@@ -1408,19 +1625,24 @@ class StockConversionService
         $hasVoidPerm = $user->can(PermissionEnum::INVENTORY_CONVERSION_DELETE->value)
             || $user->can(PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value);
         $hasVoidOutletAccess = match ($status) {
+            StockConversionStatus::Requested => $hasFromAccess || $hasToAccess,
             StockConversionStatus::PendingApproval, StockConversionStatus::WaitingReceipt => $hasFromAccess,
             StockConversionStatus::Completed => $isCross ? ($hasFromAccess && $hasToAccess) : $hasFromAccess,
             default => false,
         };
 
+        $allowPartial = $business?->isConversionPartialFulfillmentEnabled() ?? false;
+
         return [
             'has_from_access' => $hasFromAccess,
             'has_to_access' => $hasToAccess,
+            'is_pull_request' => $isPull,
             'can_view' => $canView,
             'can_edit' => $canEdit,
             'can_delete' => $canDelete,
             'can_approve' => $canApprove,
             'can_reject' => $canReject,
+            'can_adjust_fulfillment' => $canApprove && $isPull && $allowPartial,
             'can_receive' => $canReceive,
             'can_void' => $hasVoidPerm && $hasVoidOutletAccess,
         ];
@@ -1464,12 +1686,20 @@ class StockConversionService
     }
 
     /**
-     * Force WITH_RECEIPT whenever creator lacks access to destination outlet in a cross-outlet conversion.
+     * Force WITH_RECEIPT whenever initiator lacks access to counterparty outlet in a cross-outlet conversion.
      */
-    protected function resolveEffectiveConversionMode(Business $business, Outlet $fromOutlet, Outlet $toOutlet, User $user): StockConversionMode
-    {
-        if ($fromOutlet->id !== $toOutlet->id && ! $this->userHasOutletAccess($user, $business, $toOutlet->id)) {
-            return StockConversionMode::WITH_RECEIPT;
+    protected function resolveEffectiveConversionMode(
+        Business $business,
+        Outlet $fromOutlet,
+        Outlet $toOutlet,
+        User $user,
+        StockInitiationType $initiationType = StockInitiationType::PUSH,
+    ): StockConversionMode {
+        if ($fromOutlet->id !== $toOutlet->id) {
+            $counterpartyId = $initiationType === StockInitiationType::PULL ? $fromOutlet->id : $toOutlet->id;
+            if (! $this->userHasOutletAccess($user, $business, $counterpartyId)) {
+                return StockConversionMode::WITH_RECEIPT;
+            }
         }
 
         return $business->getStockConversionMode();
@@ -1478,8 +1708,13 @@ class StockConversionService
     /**
      * @return array{0: Outlet, 1: Outlet}
      */
-    protected function resolveAndValidateOutlets(Business $business, string $fromOutletId, string $toOutletId, User $user): array
-    {
+    protected function resolveAndValidateOutlets(
+        Business $business,
+        string $fromOutletId,
+        string $toOutletId,
+        User $user,
+        StockInitiationType $initiationType = StockInitiationType::PUSH,
+    ): array {
         $fromOutlet = Outlet::query()
             ->where('business_id', $business->id)
             ->where('is_active', true)
@@ -1496,12 +1731,28 @@ class StockConversionService
             throw new \DomainException('Konversi stok lintas outlet belum diaktifkan. Aktifkan terlebih dahulu di Pengaturan Inventori.');
         }
 
-        $this->assertUserHasOutletAccess(
-            $user,
+        $this->workflowPolicy->assertRequestAllowed(
             $business,
-            'Anda tidak memiliki akses ke outlet asal yang dipilih.',
-            $fromOutlet->id
+            'stock_conversion',
+            $initiationType,
+            $fromOutlet->id !== $toOutlet->id,
         );
+
+        if ($initiationType === StockInitiationType::PULL) {
+            $this->assertUserHasOutletAccess(
+                $user,
+                $business,
+                'Anda tidak memiliki akses ke outlet tujuan (peminta) yang dipilih.',
+                $toOutlet->id
+            );
+        } else {
+            $this->assertUserHasOutletAccess(
+                $user,
+                $business,
+                'Anda tidak memiliki akses ke outlet asal yang dipilih.',
+                $fromOutlet->id
+            );
+        }
 
         return [$fromOutlet, $toOutlet];
     }

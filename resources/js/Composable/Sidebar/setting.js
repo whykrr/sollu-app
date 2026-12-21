@@ -2,6 +2,7 @@ import { computed } from 'vue'
 import {
     faBoxes,
     faCashRegister,
+    faChartSimple,
     faCreditCard,
     faMapMarkerAlt,
     faShop,
@@ -18,6 +19,14 @@ export const getSettingSidebars = (enums = { FeatureEnum: {} }) => [
         label: 'Pusat Akun',
         permissions: [],
         activeRoute: 'settings.account',
+    },
+    {
+        type: 'item',
+        url: route('settings.report-display.index'),
+        icon: faChartSimple,
+        label: 'Tampilan Laporan',
+        permissions: [],
+        activeRoute: 'settings.report-display',
     },
     {
         type: 'section',

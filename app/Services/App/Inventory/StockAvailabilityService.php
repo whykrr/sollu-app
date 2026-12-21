@@ -11,6 +11,7 @@ use App\Exceptions\Transaction\InsufficientStockException;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Outlet;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class StockAvailabilityService
 {
@@ -155,6 +156,158 @@ class StockAvailabilityService
         }
 
         return $result->balances;
+    }
+
+    /**
+     * Expand active recipe BOM ingredients for the given lines into StockDemandItem entries
+     * and per-unit ingredient COGS using bounded O(1) queries.
+     *
+     * Variant-level active recipe (recipe_versions.product_item_id = line.product_item_id)
+     * takes precedence over product-level active recipe (recipe_versions.product_item_id IS NULL).
+     *
+     * @param  array<int, array{key: string|int, product_id: string, product_item_id: ?string, qty: float}>  $recipeLines
+     * @return array<string|int, array{has_tracked_ingredients: bool, unit_cogs: float, demands: array<int, StockDemandItem>}>
+     */
+    public function resolveRecipeDemands(Outlet $outlet, array $recipeLines): array
+    {
+        if ($recipeLines === []) {
+            return [];
+        }
+
+        $results = [];
+        $productIds = [];
+        $variantIds = [];
+
+        foreach ($recipeLines as $line) {
+            $results[$line['key']] = [
+                'has_tracked_ingredients' => false,
+                'unit_cogs' => 0.0,
+                'demands' => [],
+            ];
+            $productIds[] = $line['product_id'];
+            if (! empty($line['product_item_id'])) {
+                $variantIds[] = $line['product_item_id'];
+            }
+        }
+
+        $productIds = array_values(array_unique(array_filter($productIds)));
+        $variantIds = array_values(array_unique(array_filter($variantIds)));
+
+        if ($productIds === []) {
+            return $results;
+        }
+
+        $recipeVersions = DB::table('recipe_versions')
+            ->whereIn('product_id', $productIds)
+            ->where('is_active', true)
+            ->where(function ($q) use ($variantIds): void {
+                $q->whereNull('product_item_id');
+                if ($variantIds !== []) {
+                    $q->orWhereIn('product_item_id', $variantIds);
+                }
+            })
+            ->orderByDesc('version_number')
+            ->get(['id', 'product_id', 'product_item_id']);
+
+        $variantRecipeMap = [];
+        $productRecipeMap = [];
+
+        foreach ($recipeVersions as $rv) {
+            if ($rv->product_item_id !== null) {
+                $mapKey = "{$rv->product_id}:{$rv->product_item_id}";
+                if (! isset($variantRecipeMap[$mapKey])) {
+                    $variantRecipeMap[$mapKey] = (string) $rv->id;
+                }
+            } elseif (! isset($productRecipeMap[(string) $rv->product_id])) {
+                $productRecipeMap[(string) $rv->product_id] = (string) $rv->id;
+            }
+        }
+
+        $lineVersionMap = [];
+        $resolvedVersionIds = [];
+
+        foreach ($recipeLines as $line) {
+            $variantId = ! empty($line['product_item_id']) ? (string) $line['product_item_id'] : null;
+            $versionId = ($variantId !== null ? ($variantRecipeMap["{$line['product_id']}:{$variantId}"] ?? null) : null)
+                ?? ($productRecipeMap[$line['product_id']] ?? null);
+
+            if ($versionId !== null) {
+                $lineVersionMap[$line['key']] = $versionId;
+                $resolvedVersionIds[] = $versionId;
+            }
+        }
+
+        $resolvedVersionIds = array_values(array_unique($resolvedVersionIds));
+        if ($resolvedVersionIds === []) {
+            return $results;
+        }
+
+        $rawRows = DB::table('product_recipe_items as pri')
+            ->join('product_items as pi', 'pi.id', '=', 'pri.product_item_id')
+            ->leftJoin('inventory_items as ii', 'ii.product_item_id', '=', 'pi.id')
+            ->leftJoin('uoms as u', 'u.id', '=', 'pi.uom_id')
+            ->leftJoin('inventory_balances as ib', function ($join) use ($outlet): void {
+                $join->on('ib.inventory_item_id', '=', 'ii.id')
+                    ->where('ib.outlet_id', '=', $outlet->id);
+            })
+            ->whereIn('pri.recipe_version_id', $resolvedVersionIds)
+            ->where('pi.is_active', true)
+            ->where('pi.track_inventory', true)
+            ->whereNull('pi.deleted_at')
+            ->where('ii.business_id', $outlet->business_id)
+            ->where('ii.is_active', true)
+            ->select([
+                'pri.recipe_version_id',
+                'pri.qty as recipe_qty',
+                'pri.uom as recipe_uom',
+                'ii.id as inventory_item_id',
+                DB::raw('COALESCE(ii.name, pi.name) as item_name'),
+                'u.name as uom_name',
+                DB::raw('COALESCE(ib.average_cost, 0) as average_cost'),
+            ])
+            ->get()
+            ->groupBy('recipe_version_id');
+
+        foreach ($recipeLines as $line) {
+            $versionId = $lineVersionMap[$line['key']] ?? null;
+            if ($versionId === null) {
+                continue;
+            }
+
+            $ingredients = $rawRows->get($versionId);
+            if (! $ingredients || $ingredients->isEmpty()) {
+                continue;
+            }
+
+            $lineQty = (float) $line['qty'];
+            $demands = [];
+            $unitCogs = 0.0;
+
+            foreach ($ingredients as $row) {
+                $recipeQty = (float) $row->recipe_qty;
+                if ($recipeQty <= 0) {
+                    continue;
+                }
+
+                $unitCogs += $recipeQty * (float) $row->average_cost;
+
+                $demands[] = new StockDemandItem(
+                    inventoryItemId: (string) $row->inventory_item_id,
+                    qty: $recipeQty * $lineQty,
+                    name: (string) ($row->item_name ?: 'Bahan Baku'),
+                    uomName: $row->uom_name ?: ($row->recipe_uom ?: null),
+                    trackInventory: true,
+                );
+            }
+
+            $results[$line['key']] = [
+                'has_tracked_ingredients' => $demands !== [],
+                'unit_cogs' => round($unitCogs, 4),
+                'demands' => $demands,
+            ];
+        }
+
+        return $results;
     }
 
     /**

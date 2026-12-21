@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\API\V2\POS\StockTransfer;
 
+use App\Enums\StockInitiationType;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -19,7 +20,9 @@ class StorePosStockTransferRequest extends FormRequest
         return [
             'draft_id' => ['nullable', 'uuid'],
             'actor_id' => ['required', 'uuid'],
-            'to_outlet_id' => ['required', 'uuid', 'exists:outlets,id'],
+            'initiation_type' => ['nullable', 'string', Rule::enum(StockInitiationType::class)],
+            'from_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
+            'to_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
             'submit_action' => ['nullable', 'string', Rule::in(['draft', 'submit'])],
             'is_draft' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string', 'max:1000'],

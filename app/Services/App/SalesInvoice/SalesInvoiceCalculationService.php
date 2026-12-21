@@ -135,6 +135,8 @@ class SalesInvoiceCalculationService
         $subtotal = 0.0;
         $hasBelowCogs = false;
         $stockDemands = [];
+        $recipeLines = [];
+        $effectivePrices = [];
 
         foreach ($rawItems as $index => $row) {
             $productId = (string) ($row['product_id'] ?? '');
@@ -187,33 +189,46 @@ class SalesInvoiceCalculationService
 
             $unitCogs = (float) ($invRecord?->average_cost ?? 0.0);
             $effectiveUnitPrice = $qty > 0 ? ($lineSubtotal / $qty) : $requestedPrice;
-
-            if ($unitCogs > 0 && $effectiveUnitPrice < $unitCogs) {
-                $hasBelowCogs = true;
-            }
+            $effectivePrices[$index] = $effectiveUnitPrice;
 
             $displayName = $productItem && $productItem->name && $productItem->name !== $product->name
                 ? "{$product->name} - {$productItem->name}"
                 : $product->name;
 
             $productType = $product->product_type?->value ?? (string) $product->product_type;
+            $isRecipeProduct = (bool) ($product->has_recipe && ! in_array($productType, ['service', 'bundle'], true));
             $tracksInventory = (bool) (
-                $product->track_inventory
+                ! $isRecipeProduct
+                && $product->track_inventory
                 && ($productItem ? (bool) $productItem->track_inventory : true)
-                && ! $product->has_recipe
                 && ! in_array($productType, ['service', 'bundle'], true)
             );
-            if ($tracksInventory && $inventoryItemId) {
-                $stockDemands[] = new StockDemandItem(
-                    inventoryItemId: $inventoryItemId,
-                    qty: $qty,
-                    name: $displayName,
-                    uomName: $productItem?->uom?->name,
-                    trackInventory: true,
-                );
+
+            if ($isRecipeProduct) {
+                $unitCogs = 0.0;
+                $recipeLines[] = [
+                    'key' => $index,
+                    'product_id' => (string) $product->id,
+                    'product_item_id' => $productItem?->id ? (string) $productItem->id : null,
+                    'qty' => $qty,
+                ];
+            } else {
+                if ($unitCogs > 0 && $effectiveUnitPrice < $unitCogs) {
+                    $hasBelowCogs = true;
+                }
+
+                if ($tracksInventory && $inventoryItemId) {
+                    $stockDemands[] = new StockDemandItem(
+                        inventoryItemId: $inventoryItemId,
+                        qty: $qty,
+                        name: $displayName,
+                        uomName: $productItem?->uom?->name,
+                        trackInventory: true,
+                    );
+                }
             }
 
-            $resolvedItems[] = [
+            $resolvedItems[$index] = [
                 'product_id' => $product->id,
                 'product_item_id' => $productItem?->id,
                 'inventory_item_id' => $inventoryItemId,
@@ -229,6 +244,7 @@ class SalesInvoiceCalculationService
                 'notes' => $row['notes'] ?? null,
                 'metadata' => [
                     'track_inventory' => $tracksInventory,
+                    'is_recipe' => $isRecipeProduct,
                     'catalog_price' => $catalogPrice,
                     'discount_type' => $discountType,
                     'discount_value' => $discountValue,
@@ -236,11 +252,35 @@ class SalesInvoiceCalculationService
             ];
         }
 
+        if ($recipeLines !== []) {
+            $resolvedRecipes = $this->stockAvailabilityService->resolveRecipeDemands($outlet, $recipeLines);
+            foreach ($recipeLines as $recipeLine) {
+                $idx = $recipeLine['key'];
+                $recipeInfo = $resolvedRecipes[$idx] ?? null;
+                if (! $recipeInfo) {
+                    continue;
+                }
+
+                $recipeUnitCogs = (float) $recipeInfo['unit_cogs'];
+                $resolvedItems[$idx]['unit_cogs'] = $recipeUnitCogs;
+                $resolvedItems[$idx]['cogs_amount'] = round($recipeUnitCogs * (float) $resolvedItems[$idx]['qty'], 4);
+                $resolvedItems[$idx]['metadata']['track_inventory'] = (bool) $recipeInfo['has_tracked_ingredients'];
+
+                if ($recipeUnitCogs > 0 && ($effectivePrices[$idx] ?? 0.0) < $recipeUnitCogs) {
+                    $hasBelowCogs = true;
+                }
+
+                foreach ($recipeInfo['demands'] as $demand) {
+                    $stockDemands[] = $demand;
+                }
+            }
+        }
+
         $stockCheck = $this->stockAvailabilityService->check(
             outlet: $outlet,
             demands: $stockDemands,
             lock: false,
-            preloadedBalances: $invByInventoryItemId,
+            preloadedBalances: $recipeLines === [] ? $invByInventoryItemId : null,
             respectNegativeSetting: false,
         );
 
@@ -304,6 +344,7 @@ class SalesInvoiceCalculationService
             'total' => $grandTotal,
             'has_below_cogs' => $hasBelowCogs,
             'stock_shortages' => $stockShortages,
+            'stock_shortage_objects' => $stockCheck->shortages,
         ];
     }
 

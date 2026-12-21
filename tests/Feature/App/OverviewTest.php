@@ -4,7 +4,9 @@ namespace Tests\Feature\App;
 
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
+use App\Enums\ReportVisibilityKeyEnum;
 use App\Enums\SubscriptionStatus;
+use App\Helpers\SummaryUser;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Outlet;
@@ -214,5 +216,45 @@ class OverviewTest extends TestCase
 
         $response->assertStatus(302);
         $response->assertSessionHasErrors(['period']);
+    }
+
+    public function test_overview_respects_user_report_visibility_and_isolates_cache(): void
+    {
+        $otherUser = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Second Owner',
+            'email' => 'second_'.uniqid().'@test.test',
+            'password' => bcrypt('password'),
+            'is_root_user' => true,
+            'email_verified_at' => now(),
+        ]);
+
+        $this->user->preferences = [
+            'report_visibility' => [
+                ReportVisibilityKeyEnum::OVERVIEW_FLASH_SUMMARY->value => false,
+                ReportVisibilityKeyEnum::OVERVIEW_RECENT_TRANSACTIONS->value => false,
+            ],
+        ];
+        $this->user->save();
+        SummaryUser::cacheDelete($this->user->id);
+
+        $this->actingAs($this->user, 'business')
+            ->get("http://{$this->appDomain}/")
+            ->assertStatus(200)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Overview/Index')
+                ->where('visibility', fn ($vis) => $vis[ReportVisibilityKeyEnum::OVERVIEW_FLASH_SUMMARY->value] === false
+                    && $vis[ReportVisibilityKeyEnum::OVERVIEW_RECENT_TRANSACTIONS->value] === false
+                    && $vis[ReportVisibilityKeyEnum::OVERVIEW_KPI_SUMMARY->value] === true)
+            );
+
+        $this->actingAs($otherUser, 'business')
+            ->get("http://{$this->appDomain}/")
+            ->assertStatus(200)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Overview/Index')
+                ->where('visibility', fn ($vis) => $vis[ReportVisibilityKeyEnum::OVERVIEW_FLASH_SUMMARY->value] === true
+                    && $vis[ReportVisibilityKeyEnum::OVERVIEW_RECENT_TRANSACTIONS->value] === true)
+            );
     }
 }

@@ -5,6 +5,7 @@ namespace App\Enums;
 enum StockConversionStatus: string
 {
     case Draft = 'draft';
+    case Requested = 'requested';
     case PendingApproval = 'pending_approval';
     case WaitingReceipt = 'waiting_receipt';
     case Completed = 'completed';
@@ -15,6 +16,7 @@ enum StockConversionStatus: string
     {
         return match ($this) {
             self::Draft => 'Draf',
+            self::Requested => 'Diminta',
             self::PendingApproval => 'Pengajuan',
             self::WaitingReceipt => 'Menunggu Penerimaan',
             self::Completed => 'Selesai',
@@ -27,6 +29,7 @@ enum StockConversionStatus: string
     {
         return match ($this) {
             self::Draft => 'badge-gray',
+            self::Requested => 'badge-info',
             self::PendingApproval => 'badge-warning',
             self::WaitingReceipt => 'badge-purple',
             self::Completed => 'badge-success',

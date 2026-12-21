@@ -14,6 +14,7 @@ export function useAuth() {
     )
     const roles = computed(() => (auth.value.role ?? []).map(role => role.name))
     const permissions = computed(() => auth.value.permissions ?? [])
+    const reportVisibility = computed(() => auth.value.report_visibility ?? {})
 
     const hasRole = role => {
         return roles.value.includes(role)
@@ -72,6 +73,13 @@ export function useAuth() {
         return evaluateFeatureState(auth.value, featureName)
     }
 
+    const isReportVisible = key => {
+        if (!key) return true
+        const map = reportVisibility.value
+        if (!Object.prototype.hasOwnProperty.call(map, key)) return true
+        return Boolean(map[key])
+    }
+
     return {
         auth,
 
@@ -83,6 +91,7 @@ export function useAuth() {
 
         roles,
         permissions,
+        reportVisibility,
 
         isRoot,
         isOwner,
@@ -96,5 +105,6 @@ export function useAuth() {
 
         hasFeature,
         featureState,
+        isReportVisible,
     }
 }

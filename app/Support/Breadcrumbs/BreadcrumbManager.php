@@ -323,6 +323,10 @@ class BreadcrumbManager
                 ['label' => 'Pengaturan', 'url' => null],
                 ['label' => 'Pusat Akun', 'url' => self::safeRoute('settings.account.profile')],
             ],
+            'settings.report-display.index' => [
+                ['label' => 'Pengaturan', 'url' => null],
+                ['label' => 'Tampilan Laporan', 'url' => self::safeRoute('settings.report-display.index')],
+            ],
             'settings.business.detail' => [
                 ['label' => 'Pengaturan', 'url' => null],
                 ['label' => 'Detail Usaha', 'url' => self::safeRoute('settings.business.detail')],

@@ -12,6 +12,7 @@ use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
 use App\Enums\StockConversionType;
+use App\Enums\StockInitiationType;
 use App\Models\Business;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
@@ -79,6 +80,7 @@ class PosStockConversionService
             'status' => $filters['status'] ?? null,
             'conversion_kind' => $filters['conversion_kind'] ?? null,
             'conversion_mode' => $filters['conversion_mode'] ?? null,
+            'initiation_type' => $filters['initiation_type'] ?? null,
             'conversion_type' => $filters['conversion_type'] ?? 'all',
             'outlet_id' => $outlet->id,
             'date_from' => $filters['date_from'] ?? null,
@@ -98,6 +100,7 @@ class PosStockConversionService
                 'stock_conversions.conversion_number',
                 'stock_conversions.conversion_type',
                 'stock_conversions.conversion_mode',
+                'stock_conversions.initiation_type',
                 'stock_conversions.allocation_method',
                 'stock_conversions.template_id',
                 'stock_conversions.status',
@@ -131,8 +134,20 @@ class PosStockConversionService
             ->values()
             ->all();
 
+        $incomingRequestsCount = $business?->isCrossOutletConversionEnabled()
+            ? StockConversion::query()
+                ->where('business_id', $outlet->business_id)
+                ->where('from_outlet_id', $outlet->id)
+                ->where('initiation_type', StockInitiationType::PULL->value)
+                ->where('status', StockConversionStatus::Requested->value)
+                ->count()
+            : 0;
+
         return [
             'conversions' => $conversions,
+            'summary' => [
+                'incoming_requests' => $incomingRequestsCount,
+            ],
             'can_view_hpp' => $canViewHpp,
             'actor_outlet_ids' => $this->resolveActorOutletIds($actor, (string) $outlet->business_id),
             'policy' => $this->buildPolicySnapshot($outlet, $business),
@@ -223,7 +238,12 @@ class PosStockConversionService
                 throw new AuthorizationException('Outlet tujuan tidak ditemukan atau tidak aktif.');
             }
 
-            if ($role !== 'target' && $actor !== null && ! $this->conversionService->userHasOutletAccess($actor, $business, $targetOutletId)) {
+            $initiationType = strtolower(trim((string) ($filters['initiation_type'] ?? 'push')));
+            $allowPullSource = $role === 'source'
+                && $initiationType === StockInitiationType::PULL->value
+                && ($business?->isConversionStockRequestEnabled() ?? false);
+
+            if ($role !== 'target' && ! $allowPullSource && $actor !== null && ! $this->conversionService->userHasOutletAccess($actor, $business, $targetOutletId)) {
                 throw new AuthorizationException('Anda tidak memiliki akses ke outlet tersebut.');
             }
         }
@@ -470,10 +490,27 @@ class PosStockConversionService
             throw new AuthorizationException('Anda tidak memiliki izin untuk membuat konversi stok.');
         }
 
-        $toOutletId = ! empty($data['to_outlet_id']) ? (string) $data['to_outlet_id'] : $outlet->id;
+        $initiationType = StockInitiationType::tryFrom(strtolower(trim((string) ($data['initiation_type'] ?? 'push'))))
+            ?? StockInitiationType::PUSH;
+        $isPull = $initiationType === StockInitiationType::PULL;
+
+        if ($isPull) {
+            $fromOutletId = (string) ($data['from_outlet_id'] ?? '');
+            if ($fromOutletId === '' || $fromOutletId === $outlet->id) {
+                throw ValidationException::withMessages([
+                    'from_outlet_id' => 'Outlet penyedia (gudang) harus berbeda dengan outlet peminta.',
+                ]);
+            }
+            $toOutletId = (string) $outlet->id;
+        } else {
+            $fromOutletId = (string) $outlet->id;
+            $toOutletId = ! empty($data['to_outlet_id']) ? (string) $data['to_outlet_id'] : $outlet->id;
+        }
+
         $payload = [
-            'from_outlet_id' => $outlet->id,
+            'from_outlet_id' => $fromOutletId,
             'to_outlet_id' => $toOutletId,
+            'initiation_type' => $initiationType->value,
             'conversion_type' => $data['conversion_type'] ?? StockConversionType::ONE_TO_ONE->value,
             'allocation_method' => $data['allocation_method'] ?? null,
             'template_id' => $data['template_id'] ?? null,
@@ -509,6 +546,7 @@ class PosStockConversionService
         return [
             'conversion' => $this->serializeConversion($conversion, $balancesByOutletItem, $canViewHpp),
             'can_view_hpp' => $canViewHpp,
+            'capabilities' => $this->conversionService->resolveActionCapabilities($conversion, $actor),
             'updated_inventory_balances' => $this->collectAffectedDeviceBalances($conversion, $outlet->id),
             'policy' => $this->buildPolicySnapshot($outlet, $business),
         ];
@@ -527,8 +565,9 @@ class PosStockConversionService
         $this->assertFeatureEnabled($business);
 
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
-        $conversion = $this->findOriginOutletConversion($outlet, $id);
+        $conversion = $this->findInitiatorOutletConversion($outlet, $id);
         $isRejected = $conversion->status === StockConversionStatus::Rejected;
+        $isPull = $conversion->isPullRequest();
 
         if ($isRejected) {
             if (! $this->sodService->canEditRejectedDocument(
@@ -544,10 +583,16 @@ class PosStockConversionService
             throw new AuthorizationException('Anda tidak memiliki izin untuk mengubah draf konversi stok.');
         }
 
-        $toOutletId = ! empty($data['to_outlet_id']) ? (string) $data['to_outlet_id'] : $conversion->to_outlet_id;
+        if ($isPull) {
+            $fromOutletId = ! empty($data['from_outlet_id']) ? (string) $data['from_outlet_id'] : $conversion->from_outlet_id;
+            $toOutletId = (string) $outlet->id;
+        } else {
+            $fromOutletId = (string) $outlet->id;
+            $toOutletId = ! empty($data['to_outlet_id']) ? (string) $data['to_outlet_id'] : $conversion->to_outlet_id;
+        }
 
         $payload = [
-            'from_outlet_id' => $outlet->id,
+            'from_outlet_id' => $fromOutletId,
             'to_outlet_id' => $toOutletId,
             'conversion_type' => $data['conversion_type'] ?? StockConversionType::ONE_TO_ONE->value,
             'allocation_method' => $data['allocation_method'] ?? null,
@@ -591,7 +636,7 @@ class PosStockConversionService
         $this->assertFeatureEnabled($business);
 
         $actor = $this->resolveActor($device, $actorId);
-        $conversion = $this->findOriginOutletConversion($outlet, $id);
+        $conversion = $this->findInitiatorOutletConversion($outlet, $id);
         $isRejected = $conversion->status === StockConversionStatus::Rejected;
 
         if ($isRejected) {
@@ -632,23 +677,29 @@ class PosStockConversionService
         $conversion = $this->findOriginOutletConversion($outlet, $id);
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
 
+        $sodEnabled = $this->sodService->isSupervisionEnabled($business);
+        $validationPermissions = $sodEnabled
+            ? [PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value]
+            : [PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value, PermissionEnum::INVENTORY_CONVERSION_UPDATE->value];
+
         $effectiveApprover = $this->resolvePermissionOrPinAuthorizer(
             device: $device,
             actor: $actor,
-            requiredPermissions: [PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value],
+            requiredPermissions: $validationPermissions,
             supervisorId: isset($data['supervisor_id']) ? (string) $data['supervisor_id'] : null,
             supervisorPin: isset($data['supervisor_pin']) ? (string) $data['supervisor_pin'] : null,
             allowWhenSodEnabled: true,
             deniedMessage: 'Anda tidak memiliki izin untuk memvalidasi konversi stok.',
         );
 
-        $approved = $this->conversionService->approve($conversion, $effectiveApprover);
+        $approved = $this->conversionService->approve($conversion, $effectiveApprover, $data);
         $canViewHpp = $business?->canUserViewConversionHpp($actor) ?? false;
         $balancesByOutletItem = $this->loadConversionBatchGraph(collect([$approved]), (string) $outlet->business_id, withTemplates: true);
 
         return [
             'conversion' => $this->serializeConversion($approved, $balancesByOutletItem, $canViewHpp),
             'can_view_hpp' => $canViewHpp,
+            'capabilities' => $this->conversionService->resolveActionCapabilities($approved, $actor),
             'updated_inventory_balances' => $this->collectAffectedDeviceBalances($approved, $outlet->id),
             'policy' => $this->buildPolicySnapshot($outlet, $business),
         ];
@@ -669,10 +720,15 @@ class PosStockConversionService
         $conversion = $this->findOriginOutletConversion($outlet, $id);
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
 
+        $sodEnabled = $this->sodService->isSupervisionEnabled($business);
+        $validationPermissions = $sodEnabled
+            ? [PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value]
+            : [PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value, PermissionEnum::INVENTORY_CONVERSION_UPDATE->value];
+
         $effectiveReviewer = $this->resolvePermissionOrPinAuthorizer(
             device: $device,
             actor: $actor,
-            requiredPermissions: [PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value],
+            requiredPermissions: $validationPermissions,
             supervisorId: isset($data['supervisor_id']) ? (string) $data['supervisor_id'] : null,
             supervisorPin: isset($data['supervisor_pin']) ? (string) $data['supervisor_pin'] : null,
             allowWhenSodEnabled: true,
@@ -686,6 +742,7 @@ class PosStockConversionService
         return [
             'conversion' => $this->serializeConversion($rejected, $balancesByOutletItem, $canViewHpp),
             'can_view_hpp' => $canViewHpp,
+            'capabilities' => $this->conversionService->resolveActionCapabilities($rejected, $actor),
             'policy' => $this->buildPolicySnapshot($outlet, $business),
         ];
     }
@@ -726,6 +783,7 @@ class PosStockConversionService
         return [
             'conversion' => $this->serializeConversion($received, $balancesByOutletItem, $canViewHpp),
             'can_view_hpp' => $canViewHpp,
+            'capabilities' => $this->conversionService->resolveActionCapabilities($received, $actor),
             'updated_inventory_balances' => $this->collectAffectedDeviceBalances($received, $outlet->id),
             'policy' => $this->buildPolicySnapshot($outlet, $business),
         ];
@@ -744,7 +802,10 @@ class PosStockConversionService
         $this->assertFeatureEnabled($business);
         $this->freezeService->assertNotFrozen($outlet);
 
-        $conversion = $this->findOriginOutletConversion($outlet, $id);
+        $conversion = $this->findAccessibleConversion($outlet, $id);
+        if ($conversion->status !== StockConversionStatus::Requested && $conversion->from_outlet_id !== $outlet->id) {
+            throw new AuthorizationException('Pembatalan konversi stok hanya dapat dilakukan dari outlet asal.');
+        }
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
 
         $effectiveUser = $this->resolveSensitiveActionAuthorizer(
@@ -762,6 +823,7 @@ class PosStockConversionService
         return [
             'conversion' => $this->serializeConversion($voided, $balancesByOutletItem, $canViewHpp),
             'can_view_hpp' => $canViewHpp,
+            'capabilities' => $this->conversionService->resolveActionCapabilities($voided, $actor),
             'updated_inventory_balances' => $this->collectAffectedDeviceBalances($voided, $outlet->id),
             'policy' => $this->buildPolicySnapshot($outlet, $business),
         ];
@@ -984,6 +1046,8 @@ class PosStockConversionService
                 'workflow_mode' => StockConversionMode::DIRECT->value,
                 'allow_cross_outlet' => false,
                 'show_hpp' => true,
+                'allow_stock_request' => false,
+                'allow_partial_fulfillment' => false,
             ],
         ];
     }
@@ -1026,6 +1090,22 @@ class PosStockConversionService
         return StockConversion::query()
             ->where('business_id', $outlet->business_id)
             ->where('from_outlet_id', $outlet->id)
+            ->findOrFail($id);
+    }
+
+    private function findInitiatorOutletConversion(Outlet $outlet, string $id): StockConversion
+    {
+        return StockConversion::query()
+            ->where('business_id', $outlet->business_id)
+            ->where(function (Builder $q) use ($outlet) {
+                $q->where(function (Builder $push) use ($outlet) {
+                    $push->where('initiation_type', '!=', StockInitiationType::PULL->value)
+                        ->where('from_outlet_id', $outlet->id);
+                })->orWhere(function (Builder $pull) use ($outlet) {
+                    $pull->where('initiation_type', StockInitiationType::PULL->value)
+                        ->where('to_outlet_id', $outlet->id);
+                });
+            })
             ->findOrFail($id);
     }
 
@@ -1325,6 +1405,9 @@ class PosStockConversionService
         $modeVal = $conversion->conversion_mode instanceof StockConversionMode
             ? $conversion->conversion_mode->value
             : (string) $conversion->conversion_mode;
+        $initiationVal = $conversion->initiation_type instanceof StockInitiationType
+            ? $conversion->initiation_type->value
+            : (string) ($conversion->initiation_type ?: StockInitiationType::PUSH->value);
         $typeVal = $conversion->conversion_type instanceof StockConversionType
             ? $conversion->conversion_type->value
             : (string) ($conversion->conversion_type ?? StockConversionType::ONE_TO_ONE->value);
@@ -1360,6 +1443,7 @@ class PosStockConversionService
                     'source_barcode' => $src?->productItem?->barcode ?: null,
                     'source_uom' => $this->resolveItemUom($src),
                     'source_qty' => (float) $item->source_qty,
+                    'requested_source_qty' => $item->requested_source_qty !== null ? (float) $item->requested_source_qty : null,
                     'current_source_stock' => (float) ($srcBal?->current_stock ?? 0),
                     'current_source_cost' => $srcCost,
                     'source_unit_cost' => $canViewHpp && $item->source_unit_cost !== null ? (float) $item->source_unit_cost : null,
@@ -1373,6 +1457,7 @@ class PosStockConversionService
                     'target_barcode' => $tgt?->productItem?->barcode ?: null,
                     'target_uom' => $this->resolveItemUom($tgt),
                     'target_qty' => (float) $item->target_qty,
+                    'requested_target_qty' => $item->requested_target_qty !== null ? (float) $item->requested_target_qty : null,
                     'current_target_stock' => (float) ($tgtBal?->current_stock ?? 0),
                     'target_unit_cost' => $canViewHpp && $item->target_unit_cost !== null ? (float) $item->target_unit_cost : null,
                     'target_stock_before' => $item->target_stock_before !== null ? (float) $item->target_stock_before : null,
@@ -1380,6 +1465,7 @@ class PosStockConversionService
                     'qty_received' => (float) $item->qty_received,
                     'qty_difference' => (float) $item->qty_difference,
                     'difference_reason' => $item->difference_reason,
+                    'fulfillment_note' => $item->fulfillment_note,
                     'notes' => $item->notes,
                 ];
             }
@@ -1416,6 +1502,7 @@ class PosStockConversionService
                     'barcode' => $invItem?->productItem?->barcode ?: null,
                     'uom' => $this->resolveItemUom($invItem),
                     'qty' => (float) $line->qty,
+                    'qty_requested' => $line->qty_requested !== null ? (float) $line->qty_requested : null,
                     'conversion_factor' => $line->conversion_factor !== null ? (float) $line->conversion_factor : null,
                     'reference_price' => $line->reference_price !== null ? (float) $line->reference_price : null,
                     'cost_allocation_ratio' => $line->cost_allocation_ratio !== null ? (float) $line->cost_allocation_ratio : null,
@@ -1428,6 +1515,7 @@ class PosStockConversionService
                     'qty_received' => (float) $line->qty_received,
                     'qty_difference' => (float) $line->qty_difference,
                     'difference_reason' => $line->difference_reason,
+                    'fulfillment_note' => $line->fulfillment_note,
                     'notes' => $line->notes,
                 ];
             }
@@ -1447,6 +1535,7 @@ class PosStockConversionService
             'conversion_number' => $conversion->conversion_number,
             'conversion_type' => $typeVal,
             'conversion_mode' => $modeVal,
+            'initiation_type' => $initiationVal,
             'allocation_method' => $allocVal,
             'template_id' => $conversion->template_id,
             'status' => $statusVal,

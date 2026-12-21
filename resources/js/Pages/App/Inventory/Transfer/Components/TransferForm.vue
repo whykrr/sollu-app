@@ -11,41 +11,68 @@
             </p>
         </div>
         <form class="space-y-3" @submit.prevent="submit('submit')">
+            <!-- Initiation Type Selector (Push vs Pull/Request) -->
+            <InitiationTypeSwitch
+                v-if="showInitiationSwitch"
+                v-model="form.initiation_type"
+                label="Jenis Mutasi Stok"
+                push-title="Kirim Stok"
+                push-description="Kirim stok dari outlet Anda ke outlet tujuan."
+                pull-title="Minta Stok (Request)"
+                pull-description="Ajukan permintaan stok dari Gudang/outlet lain ke outlet Anda."
+                :disabled="isEdit"
+                @change="onInitiationTypeChange"
+            />
+
             <!-- Active Method Banner (Read-Only Global Configuration) -->
             <div
                 class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
                 :class="
-                    effectiveMode === 'two_step'
-                        ? 'bg-purple-50/70 border-purple-200 text-purple-900'
-                        : 'bg-sky-50/70 border-sky-200 text-sky-900'
+                    isPullMode
+                        ? 'bg-sky-50/80 border-sky-200 text-sky-900'
+                        : effectiveMode === 'two_step'
+                          ? 'bg-purple-50/70 border-purple-200 text-purple-900'
+                          : 'bg-sky-50/70 border-sky-200 text-sky-900'
                 "
             >
                 <div class="flex items-center gap-2">
                     <span
                         class="badge text-[11px]"
-                        :class="effectiveMode === 'two_step' ? 'badge-purple' : 'badge-info'"
+                        :class="
+                            isPullMode
+                                ? 'badge-info'
+                                : effectiveMode === 'two_step'
+                                  ? 'badge-purple'
+                                  : 'badge-info'
+                        "
                     >
                         {{
-                            effectiveMode === 'two_step'
-                                ? 'Kirim & Terima (2-Langkah)'
-                                : 'Transfer Langsung (1-Langkah)'
+                            isPullMode
+                                ? 'Permintaan Stok (Request)'
+                                : effectiveMode === 'two_step'
+                                  ? 'Kirim & Terima (2-Langkah)'
+                                  : 'Transfer Langsung (1-Langkah)'
                         }}
                     </span>
                     <span class="text-[11px] text-slate-600">
                         {{
-                            isForcedTwoStep
-                                ? 'Otomatis beralih ke 2-Langkah karena Anda tidak memiliki akses ke outlet tujuan.'
-                                : effectiveMode === 'two_step'
-                                  ? 'Stok asal terpotong saat dikirim dan perlu konfirmasi terima di outlet tujuan.'
-                                  : 'Stok outlet asal langsung berpindah ke outlet tujuan secara atomik.'
+                            isPullMode
+                                ? 'Dokumen akan dikirim ke outlet penyedia (Gudang) berstatus Diminta dan terkunci hingga diproses atau ditolak.'
+                                : isForcedTwoStep
+                                  ? 'Otomatis beralih ke 2-Langkah karena Anda tidak memiliki akses ke outlet tujuan.'
+                                  : effectiveMode === 'two_step'
+                                    ? 'Stok asal terpotong saat dikirim dan perlu konfirmasi terima di outlet tujuan.'
+                                    : 'Stok outlet asal langsung berpindah ke outlet tujuan secara atomik.'
                         }}
                     </span>
                 </div>
                 <span class="text-[11px] font-medium text-slate-500">
                     {{
-                        isSupervisionEnabled
-                            ? 'Alur: Pengajuan Supervisor'
-                            : 'Alur: Langsung Diproses'
+                        isPullMode
+                            ? 'Alur: Request → Validasi Gudang → Terima'
+                            : isSupervisionEnabled
+                              ? 'Alur: Pengajuan Supervisor'
+                              : 'Alur: Langsung Diproses'
                     }}
                 </span>
             </div>
@@ -54,35 +81,68 @@
                 class="grid grid-cols-1 md:grid-cols-2 gap-2"
                 :class="{ '!grid-cols-1': !(userOutlets.length > 1 && !selectedOutlet) }"
             >
-                <!-- Pilihan Outlet Asal -->
-                <div v-if="userOutlets.length > 1 && !selectedOutlet">
-                    <SearchableDropdownField
-                        id="from_outlet_id"
-                        v-model="form.from_outlet_id"
-                        label="Dari Outlet (Asal)"
-                        placeholder="Pilih Outlet Asal..."
-                        search-placeholder="Cari outlet..."
-                        :options="fromOutletOptions"
-                        :error="form.errors.from_outlet_id"
-                        :disabled="form.items.length > 0 && form.from_outlet_id !== ''"
-                        required
-                    />
-                </div>
+                <!-- Mode PULL: Outlet Peminta (to_outlet_id) & Outlet Penyedia/Gudang (from_outlet_id) -->
+                <template v-if="isPullMode">
+                    <div v-if="userOutlets.length > 1 && !selectedOutlet">
+                        <SearchableDropdownField
+                            id="to_outlet_id"
+                            v-model="form.to_outlet_id"
+                            label="Outlet Peminta (Toko Anda)"
+                            placeholder="Pilih Outlet Peminta..."
+                            search-placeholder="Cari outlet..."
+                            :options="userOutletOptions"
+                            :error="form.errors.to_outlet_id"
+                            :disabled="isEdit"
+                            required
+                        />
+                    </div>
+                    <div>
+                        <SearchableDropdownField
+                            id="from_outlet_id"
+                            v-model="form.from_outlet_id"
+                            label="Minta Dari Outlet (Gudang Penyedia)"
+                            placeholder="Pilih Gudang / Outlet Penyedia..."
+                            search-placeholder="Cari outlet penyedia..."
+                            :options="providerOutletOptions"
+                            :error="form.errors.from_outlet_id"
+                            :disabled="!form.to_outlet_id || (form.items.length > 0 && form.from_outlet_id !== '')"
+                            required
+                        />
+                    </div>
+                </template>
 
-                <!-- Pilihan Outlet Tujuan -->
-                <div>
-                    <SearchableDropdownField
-                        id="to_outlet_id"
-                        v-model="form.to_outlet_id"
-                        label="Ke Outlet (Tujuan)"
-                        placeholder="Pilih Outlet Tujuan..."
-                        search-placeholder="Cari outlet..."
-                        :options="toOutletOptions"
-                        :error="form.errors.to_outlet_id"
-                        :disabled="!form.from_outlet_id"
-                        required
-                    />
-                </div>
+                <!-- Mode PUSH: Outlet Asal (from_outlet_id) & Outlet Tujuan (to_outlet_id) -->
+                <template v-else>
+                    <!-- Pilihan Outlet Asal -->
+                    <div v-if="userOutlets.length > 1 && !selectedOutlet">
+                        <SearchableDropdownField
+                            id="from_outlet_id"
+                            v-model="form.from_outlet_id"
+                            label="Dari Outlet (Asal)"
+                            placeholder="Pilih Outlet Asal..."
+                            search-placeholder="Cari outlet..."
+                            :options="fromOutletOptions"
+                            :error="form.errors.from_outlet_id"
+                            :disabled="form.items.length > 0 && form.from_outlet_id !== ''"
+                            required
+                        />
+                    </div>
+
+                    <!-- Pilihan Outlet Tujuan -->
+                    <div>
+                        <SearchableDropdownField
+                            id="to_outlet_id"
+                            v-model="form.to_outlet_id"
+                            label="Ke Outlet (Tujuan)"
+                            placeholder="Pilih Outlet Tujuan..."
+                            search-placeholder="Cari outlet..."
+                            :options="toOutletOptions"
+                            :error="form.errors.to_outlet_id"
+                            :disabled="!form.from_outlet_id"
+                            required
+                        />
+                    </div>
+                </template>
             </div>
 
             <DisclosureSection
@@ -147,12 +207,15 @@
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
                                 <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Barang</th>
                                 <th class="px-2.5 py-2 min-w-[120px] text-right">
-                                    Stok Saat Ini (Asal)
+                                    {{ isPullMode ? 'Stok di Gudang' : 'Stok Saat Ini (Asal)' }}
                                 </th>
                                 <th class="px-2.5 py-2 min-w-[165px]">
-                                    Kuantitas Transfer <span class="text-danger">*</span>
+                                    {{ isPullMode ? 'Qty Diminta' : 'Kuantitas Transfer' }}
+                                    <span class="text-danger">*</span>
                                 </th>
-                                <th class="px-2.5 py-2 min-w-[125px] text-right">Sisa Stok Asal</th>
+                                <th class="px-2.5 py-2 min-w-[125px] text-right">
+                                    {{ isPullMode ? 'Sisa di Gudang' : 'Sisa Stok Asal' }}
+                                </th>
                                 <th v-if="canViewHpp" class="px-2.5 py-2 min-w-[130px] text-right">
                                     Estimasi HPP
                                 </th>
@@ -256,7 +319,10 @@
                                 id="trf_inline_add_item"
                                 :trailing-colspan="canViewHpp ? 5 : 4"
                                 :api-url="transferSearchUrl"
-                                :api-params="{ outlet_id: form.from_outlet_id }"
+                                :api-params="{
+                                    outlet_id: form.from_outlet_id,
+                                    initiation_type: form.initiation_type,
+                                }"
                                 search-param-name="query"
                                 :limit="20"
                                 :min-dropdown-width="340"
@@ -323,6 +389,7 @@
             :show="showItemPicker"
             :outlet-id="form.from_outlet_id"
             :api-url="transferSearchUrl"
+            :extra-params="{ initiation_type: form.initiation_type }"
             :already-selected-ids="form.items.map(i => i.inventory_item_id)"
             title="Pilih Barang Mutasi / Transfer"
             @close="showItemPicker = false"
@@ -372,6 +439,7 @@ import NumberField from '@/Components/Form/NumberField.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import InlineItemAddRow from '@/Components/Tables/InlineItemAddRow.vue'
 import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
+import InitiationTypeSwitch from '@/Components/Inventory/InitiationTypeSwitch.vue'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
 
 const props = defineProps({
@@ -392,6 +460,8 @@ const props = defineProps({
         default: () => ({
             transfer_mode: 'direct',
             show_hpp: true,
+            allow_stock_request: false,
+            allow_partial_fulfillment: false,
         }),
     },
     canViewHpp: {
@@ -410,10 +480,15 @@ const isHydratingDraft = ref(false)
 const showItemPicker = ref(false)
 const transferSearchUrl = route('inventory.transfers.search-items')
 
-const form = useForm({
-    from_outlet_id:
+const defaultUserOutletId = computed(
+    () =>
         selectedOutlet.value?.id ||
-        (userOutlets.value?.length === 1 ? String(userOutlets.value[0].id) : ''),
+        (userOutlets.value?.length === 1 ? String(userOutlets.value[0].id) : '')
+)
+
+const form = useForm({
+    initiation_type: 'push',
+    from_outlet_id: defaultUserOutletId.value,
     to_outlet_id: '',
     submit_action: 'submit',
     notes: '',
@@ -421,6 +496,10 @@ const form = useForm({
 })
 
 const isEdit = computed(() => !!props.transferData)
+const isPullMode = computed(() => form.initiation_type === 'pull')
+const showInitiationSwitch = computed(
+    () => Boolean(props.transferSettings?.allow_stock_request) && !isEdit.value
+)
 const isRevisingRejected = computed(() => props.transferData?.status === 'rejected')
 const rejectionBannerText = computed(
     () => props.transferData?.rejection_reason || props.transferData?.notes || ''
@@ -439,10 +518,11 @@ const {
     documentType: 'stock_transfer',
     isEdit,
     initialDraft: props.initialDraft,
-    getOutletId: () => form.from_outlet_id || null,
+    getOutletId: () => (isPullMode.value ? form.to_outlet_id || null : form.from_outlet_id || null),
     getPayload: () => {
         const toOpt = toOutletOptions.value.find(o => String(o.value) === String(form.to_outlet_id))
         return {
+            initiation_type: form.initiation_type,
             from_outlet_id: form.from_outlet_id || null,
             to_outlet_id: form.to_outlet_id || null,
             to_outlet_name: toOpt?.label || null,
@@ -482,12 +562,14 @@ const { tableBodyRef, activeRowContext, focusRowFirstInput, focusRowByDuplicate,
         },
     })
 
-const fromOutletOptions = computed(() =>
+const userOutletOptions = computed(() =>
     (userOutlets.value || []).map(store => ({
         label: store.name,
         value: String(store.id),
     }))
 )
+
+const fromOutletOptions = userOutletOptions
 
 const toOutletOptions = computed(() => {
     const source =
@@ -499,6 +581,29 @@ const toOutletOptions = computed(() => {
             value: String(store.id),
         }))
 })
+
+const providerOutletOptions = computed(() => {
+    const source =
+        props.businessOutlets?.length > 0 ? props.businessOutlets : userOutlets.value || []
+    return source
+        .filter(store => String(store.id) !== String(form.to_outlet_id))
+        .map(store => ({
+            label: store.name,
+            value: String(store.id),
+        }))
+})
+
+const onInitiationTypeChange = type => {
+    if (isEdit.value) return
+    form.items = []
+    if (type === 'pull') {
+        form.to_outlet_id = defaultUserOutletId.value
+        form.from_outlet_id = ''
+    } else {
+        form.from_outlet_id = defaultUserOutletId.value
+        form.to_outlet_id = ''
+    }
+}
 
 const hasDestinationAccess = computed(() => {
     if (isRoot.value || !form.to_outlet_id) return true
@@ -516,10 +621,13 @@ const effectiveMode = computed(() => (isForcedTwoStep.value ? 'two_step' : confi
 
 const primarySubmitLabel = computed(() => {
     if (isRevisingRejected.value) {
-        if (props.isSupervisionEnabled) {
+        if (isPullMode.value || props.isSupervisionEnabled) {
             return 'Ajukan Ulang'
         }
         return effectiveMode.value === 'two_step' ? 'Revisi & Kirim Mutasi' : 'Revisi & Terapkan'
+    }
+    if (isPullMode.value) {
+        return 'Kirim Permintaan Stok'
     }
     if (isEdit.value && props.transferData?.status === 'pending') {
         return 'Simpan Perubahan'
@@ -555,8 +663,20 @@ watch(
     (newVal, oldVal) => {
         if (!isHydratingDraft.value && oldVal && newVal !== oldVal) {
             form.items = []
-            if (form.to_outlet_id === newVal) {
+            if (!isPullMode.value && form.to_outlet_id === newVal) {
                 form.to_outlet_id = ''
+            }
+        }
+    }
+)
+
+watch(
+    () => form.to_outlet_id,
+    (newVal, oldVal) => {
+        if (!isHydratingDraft.value && isPullMode.value && oldVal && newVal !== oldVal) {
+            if (form.from_outlet_id === newVal) {
+                form.from_outlet_id = ''
+                form.items = []
             }
         }
     }
@@ -566,6 +686,7 @@ onMounted(async () => {
     form.clearErrors()
 
     if (props.transferData) {
+        form.initiation_type = props.transferData.initiation_type || 'push'
         form.from_outlet_id = props.transferData.from_outlet_id
             ? String(props.transferData.from_outlet_id)
             : ''
@@ -586,6 +707,7 @@ onMounted(async () => {
     } else if (props.initialDraft?.payload) {
         isHydratingDraft.value = true
         const p = props.initialDraft.payload
+        if (p.initiation_type) form.initiation_type = p.initiation_type
         if (p.from_outlet_id) form.from_outlet_id = String(p.from_outlet_id)
         if (p.to_outlet_id) form.to_outlet_id = String(p.to_outlet_id)
         if (p.notes !== undefined) form.notes = p.notes || ''

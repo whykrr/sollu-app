@@ -28,7 +28,13 @@
 </head>
 <body>
     @php
-        $showHpp = (bool) ($canViewHpp ?? false);
+        $statusVal = is_object($data->status) ? $data->status->value : (string) $data->status;
+        $initiationVal = is_object($data->initiation_type) ? $data->initiation_type->value : (string) ($data->initiation_type ?? 'push');
+        $isPull = $initiationVal === 'pull';
+        $isPickingList = $statusVal === 'requested';
+        $showHpp = (bool) ($canViewHpp ?? false) && ! $isPickingList;
+        $hasItemAdjustment = $isPull && $data->items->contains(fn ($i) => ($i->requested_source_qty !== null && abs((float) $i->requested_source_qty - (float) $i->source_qty) > 0.0001) || ($i->requested_target_qty !== null && abs((float) $i->requested_target_qty - (float) $i->target_qty) > 0.0001));
+        $hasLineAdjustment = $isPull && $data->lines->contains(fn ($l) => $l->qty_requested !== null && abs((float) $l->qty_requested - (float) $l->qty) > 0.0001);
         $convType = $data->conversion_type instanceof \App\Enums\StockConversionType
             ? $data->conversion_type
             : (\App\Enums\StockConversionType::tryFrom((string) ($data->conversion_type ?? 'one_to_one')) ?? \App\Enums\StockConversionType::ONE_TO_ONE);
@@ -42,7 +48,7 @@
     @endphp
 
     <div class="header">
-        <p class="title">BUKTI KONVERSI STOK</p>
+        <p class="title">{{ $isPickingList ? 'FORMULIR PERMINTAAN & PICKING LIST KONVERSI STOK' : ($isPull ? 'BUKTI KONVERSI STOK (REQUEST)' : 'BUKTI KONVERSI STOK') }}</p>
         <p class="subtitle">{{ $business?->name ?? 'Sollu App' }} &bull; No. Dokumen: {{ $data->conversion_number }} &bull; {{ $convType->label() }}</p>
     </div>
 
@@ -62,8 +68,12 @@
         <tr>
             <td class="label">Alur Dokumen</td>
             <td class="value">{{ $data->conversion_mode->label() }}</td>
+            <td class="label">Inisiasi</td>
+            <td class="value">{{ $isPull ? 'Permintaan Stok (Request)' : 'Kirim Stok (Push)' }}</td>
+        </tr>
+        <tr>
             <td class="label">Dibuat Oleh</td>
-            <td class="value">{{ $data->creator?->name ?? '-' }}</td>
+            <td class="value" colspan="3">{{ $data->creator?->name ?? '-' }}</td>
         </tr>
         @if($isOneToMany && $allocMethod)
         <tr>
@@ -100,12 +110,12 @@
                 <tr>
                     <th style="width: 4%;">#</th>
                     <th style="width: {{ $showHpp ? '24%' : '36%' }};">Barang Sumber</th>
-                    <th class="text-right" style="width: {{ $showHpp ? '11%' : '12%' }};">Qty Keluar</th>
+                    <th class="text-right" style="width: {{ $showHpp ? '11%' : '12%' }};">{{ $isPickingList ? 'Qty Diminta' : 'Qty Keluar' }}</th>
                     @if($showHpp)
                         <th class="text-right" style="width: 13%;">Total HPP</th>
                     @endif
                     <th style="width: {{ $showHpp ? '24%' : '36%' }};">Barang Tujuan</th>
-                    <th class="text-right" style="width: {{ $showHpp ? '11%' : '12%' }};">Qty Hasil</th>
+                    <th class="text-right" style="width: {{ $showHpp ? '11%' : '12%' }};">{{ $isPickingList ? 'Qty Diminta / Cek' : 'Qty Hasil' }}</th>
                     @if($showHpp)
                         <th class="text-right" style="width: 13%;">HPP / Unit</th>
                     @endif
@@ -118,8 +128,16 @@
                     <td>
                         <strong>{{ $item->sourceInventoryItem?->name ?? '-' }}</strong><br>
                         <small>Kode: {{ $item->sourceInventoryItem?->sku ?? $item->sourceInventoryItem?->productItem?->product?->code ?? '-' }}</small>
+                        @if($item->fulfillment_note)
+                            <br><small style="color: #92400e;">Catatan Gudang: {{ $item->fulfillment_note }}</small>
+                        @endif
                     </td>
-                    <td class="text-right">{{ $item->source_qty_formatted }} {{ $item->sourceInventoryItem?->uom?->code ?? '' }}</td>
+                    <td class="text-right">
+                        {{ $item->source_qty_formatted }} {{ $item->sourceInventoryItem?->uom?->code ?? '' }}
+                        @if($hasItemAdjustment && $item->requested_source_qty !== null && abs((float) $item->requested_source_qty - (float) $item->source_qty) > 0.0001)
+                            <br><small style="color: #64748b;">Minta: {{ $item->requested_source_qty_formatted }}</small>
+                        @endif
+                    </td>
                     @if($showHpp)
                         <td class="text-right">Rp {{ number_format((float) ($item->total_source_cost ?? 0), 0, ',', '.') }}</td>
                     @endif
@@ -128,10 +146,18 @@
                         <small>Kode: {{ $item->targetInventoryItem?->sku ?? $item->targetInventoryItem?->productItem?->product?->code ?? '-' }}</small>
                     </td>
                     <td class="text-right">
-                        {{ $item->qty_received > 0 ? $item->qty_received_formatted : $item->target_qty_formatted }}
-                        {{ $item->targetInventoryItem?->uom?->code ?? '' }}
-                        @if($item->qty_difference > 0)
-                            <br><small style="color: #dc2626;">Selisih: -{{ $item->qty_difference_formatted }}</small>
+                        @if($isPickingList)
+                            {{ $item->requested_target_qty_formatted ?? $item->target_qty_formatted }} {{ $item->targetInventoryItem?->uom?->code ?? '' }}
+                            <br><small style="color: #64748b;">[ &nbsp; ] _______</small>
+                        @else
+                            {{ $item->qty_received > 0 ? $item->qty_received_formatted : $item->target_qty_formatted }}
+                            {{ $item->targetInventoryItem?->uom?->code ?? '' }}
+                            @if($hasItemAdjustment && $item->requested_target_qty !== null && abs((float) $item->requested_target_qty - (float) $item->target_qty) > 0.0001)
+                                <br><small style="color: #64748b;">Minta: {{ $item->requested_target_qty_formatted }}</small>
+                            @endif
+                            @if($item->qty_difference > 0)
+                                <br><small style="color: #dc2626;">Selisih: -{{ $item->qty_difference_formatted }}</small>
+                            @endif
                         @endif
                     </td>
                     @if($showHpp)
@@ -148,7 +174,7 @@
                 <tr>
                     <th style="width: 5%;">#</th>
                     <th style="width: {{ $showHpp ? '47%' : '75%' }};">Nama Barang</th>
-                    <th class="text-right" style="width: {{ $showHpp ? '16%' : '20%' }};">Qty Keluar</th>
+                    <th class="text-right" style="width: {{ $showHpp ? '16%' : '20%' }};">{{ $isPickingList ? 'Qty Diminta / Cek' : 'Qty Keluar' }}</th>
                     @if($showHpp)
                         <th class="text-right" style="width: 16%;">HPP / Unit</th>
                         <th class="text-right" style="width: 16%;">Total HPP</th>
@@ -162,8 +188,21 @@
                     <td>
                         <strong>{{ $line->inventoryItem?->name ?? '-' }}</strong><br>
                         <small>Kode: {{ $line->inventoryItem?->sku ?? $line->inventoryItem?->productItem?->product?->code ?? '-' }}</small>
+                        @if($line->fulfillment_note)
+                            <br><small style="color: #92400e;">Catatan Gudang: {{ $line->fulfillment_note }}</small>
+                        @endif
                     </td>
-                    <td class="text-right">{{ $line->qty_formatted }} {{ $line->inventoryItem?->uom?->code ?? '' }}</td>
+                    <td class="text-right">
+                        @if($isPickingList)
+                            {{ $line->qty_requested_formatted ?? $line->qty_formatted }} {{ $line->inventoryItem?->uom?->code ?? '' }}
+                            <br><small style="color: #64748b;">[ &nbsp; ] _______</small>
+                        @else
+                            {{ $line->qty_formatted }} {{ $line->inventoryItem?->uom?->code ?? '' }}
+                            @if($hasLineAdjustment && $line->qty_requested !== null && abs((float) $line->qty_requested - (float) $line->qty) > 0.0001)
+                                <br><small style="color: #64748b;">Minta: {{ $line->qty_requested_formatted }}</small>
+                            @endif
+                        @endif
+                    </td>
                     @if($showHpp)
                         <td class="text-right">Rp {{ number_format((float) ($line->unit_cost ?? 0), 0, ',', '.') }}</td>
                         <td class="text-right">Rp {{ number_format((float) ($line->total_cost ?? 0), 0, ',', '.') }}</td>
@@ -203,10 +242,17 @@
                         <td class="text-right">{{ $line->cost_allocation_ratio !== null ? number_format((float) $line->cost_allocation_ratio * 100, 1, ',', '.') . '%' : '-' }}</td>
                     @endif
                     <td class="text-right">
-                        {{ $line->qty_received > 0 ? $line->qty_received_formatted : $line->qty_formatted }}
-                        {{ $line->inventoryItem?->uom?->code ?? '' }}
-                        @if($line->qty_difference > 0)
-                            <br><small style="color: #dc2626;">Selisih: -{{ $line->qty_difference_formatted }}</small>
+                        @if($isPickingList)
+                            {{ $line->qty_requested_formatted ?? $line->qty_formatted }} {{ $line->inventoryItem?->uom?->code ?? '' }}
+                        @else
+                            {{ $line->qty_received > 0 ? $line->qty_received_formatted : $line->qty_formatted }}
+                            {{ $line->inventoryItem?->uom?->code ?? '' }}
+                            @if($hasLineAdjustment && $line->qty_requested !== null && abs((float) $line->qty_requested - (float) $line->qty) > 0.0001)
+                                <br><small style="color: #64748b;">Minta: {{ $line->qty_requested_formatted }}</small>
+                            @endif
+                            @if($line->qty_difference > 0)
+                                <br><small style="color: #dc2626;">Selisih: -{{ $line->qty_difference_formatted }}</small>
+                            @endif
                         @endif
                     </td>
                     @if($showHpp)

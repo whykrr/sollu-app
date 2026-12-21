@@ -42,6 +42,7 @@ use App\Enums\PromotionTargetScope;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\PurchaseReturnStatus;
 use App\Enums\ReceiptLogoSourceEnum;
+use App\Enums\ReportVisibilityKeyEnum;
 use App\Enums\RetainedCashPolicyEnum;
 use App\Enums\RoleEnum;
 use App\Enums\RoleTemplateEnum;
@@ -60,6 +61,7 @@ use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
 use App\Enums\StockConversionType;
+use App\Enums\StockInitiationType;
 use App\Enums\StockOpnameStatus;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
@@ -123,6 +125,7 @@ class FrontendEnumProvider
         PurchaseOrderStatus::class,
         PurchaseReturnStatus::class,
         ReceiptLogoSourceEnum::class,
+        ReportVisibilityKeyEnum::class,
         RetainedCashPolicyEnum::class,
         RoleEnum::class,
         RoleTemplateEnum::class,
@@ -141,6 +144,7 @@ class FrontendEnumProvider
         StockConversionMode::class,
         StockConversionStatus::class,
         StockConversionType::class,
+        StockInitiationType::class,
         StockOpnameStatus::class,
         StockTransferMode::class,
         StockTransferStatus::class,

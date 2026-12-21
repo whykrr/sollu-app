@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Inventory;
 
+use App\Enums\StockInitiationType;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
 use Illuminate\Http\Request;
@@ -30,6 +31,10 @@ class StockTransferResource extends JsonResource
             ? $this->transfer_mode->value
             : (string) $this->transfer_mode;
 
+        $initiationTypeValue = $this->initiation_type instanceof StockInitiationType
+            ? $this->initiation_type->value
+            : (string) ($this->initiation_type ?: StockInitiationType::PUSH->value);
+
         $totalCost = null;
         if ($this->canViewHpp && $this->relationLoaded('items')) {
             $totalCost = round((float) $this->items->sum(function ($item) {
@@ -48,6 +53,7 @@ class StockTransferResource extends JsonResource
             'transfer_number' => $this->transfer_number,
             'status' => $statusValue,
             'transfer_mode' => $modeValue,
+            'initiation_type' => $initiationTypeValue,
             'requires_approval' => (bool) $this->requires_approval,
             'notes' => $this->notes,
             'requested_by' => $this->requested_by,
@@ -112,12 +118,15 @@ class StockTransferResource extends JsonResource
                         'id' => $item->id,
                         'inventory_item_id' => $item->inventory_item_id,
                         'qty' => $qty,
+                        'qty_requested' => $item->qty_requested !== null ? (float) $item->qty_requested : null,
                         'qty_received' => (float) ($item->qty_received ?? 0),
                         'qty_difference' => (float) ($item->qty_difference ?? 0),
                         'qty_formatted' => $item->qty_formatted,
+                        'qty_requested_formatted' => $item->qty_requested_formatted,
                         'qty_received_formatted' => $item->qty_received_formatted,
                         'qty_difference_formatted' => $item->qty_difference_formatted,
                         'difference_reason' => $item->difference_reason,
+                        'fulfillment_note' => $item->fulfillment_note,
                         'unit_cost' => $unitCost,
                         'total_cost' => $unitCost !== null ? round($qty * $unitCost, 4) : null,
                         'inventory_item' => $invItem ? [

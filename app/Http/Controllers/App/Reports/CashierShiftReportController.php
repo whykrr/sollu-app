@@ -5,6 +5,7 @@ namespace App\Http\Controllers\App\Reports;
 use App\Constants\FlashDataVariable;
 use App\Constants\ResourceMessage;
 use App\Enums\DatePresetEnum;
+use App\Enums\ReportVisibilityKeyEnum;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Reports\ExportReportRequest;
 use App\Http\Requests\App\Reports\GetCashierReportRequest;
@@ -13,6 +14,7 @@ use App\Jobs\Reports\Pdf\ExportCashierReportPdfJob;
 use App\Models\User;
 use App\Services\App\Reports\CashierShiftReportService;
 use App\Services\App\Reports\ReportOutletResolver;
+use App\Services\App\Settings\ReportVisibilityService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
@@ -20,7 +22,7 @@ use Inertia\Response;
 
 class CashierShiftReportController extends Controller
 {
-    public function index(GetCashierReportRequest $request, CashierShiftReportService $service): Response
+    public function index(GetCashierReportRequest $request, CashierShiftReportService $service, ReportVisibilityService $visibilityService): Response
     {
         /** @var User $user */
         $user = $request->user();
@@ -42,12 +44,18 @@ class CashierShiftReportController extends Controller
             $validated['direction'] ?? null
         );
 
+        $showSummary = $visibilityService->isVisible($user, ReportVisibilityKeyEnum::REPORTS_CASHIERS_SUMMARY);
+        $isHiddenFromMenu = ! $visibilityService->isVisible($user, ReportVisibilityKeyEnum::REPORTS_CASHIERS);
+
         $data = $service->getReport(
             $businessId,
             $outletIds,
             $startDate,
             $endDate,
-            $validated
+            [
+                ...$validated,
+                'include_summary' => $showSummary,
+            ]
         );
 
         return Inertia::render('Reports/Cashiers/Index', [
@@ -60,6 +68,8 @@ class CashierShiftReportController extends Controller
                 'sort' => $sort,
                 'direction' => $direction,
             ],
+            'showSummary' => $showSummary,
+            'isHiddenFromMenu' => $isHiddenFromMenu,
             'summary' => $data['summary'],
             'shifts' => $data['shifts'],
         ]);

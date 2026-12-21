@@ -7,6 +7,7 @@ use App\Enums\StockConversionLineRole;
 use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
 use App\Enums\StockConversionType;
+use App\Enums\StockInitiationType;
 use App\Models\Business;
 use App\Models\Outlet;
 use App\Models\User;
@@ -34,6 +35,7 @@ class StockConversion extends Model
         'conversion_number',
         'conversion_type',
         'conversion_mode',
+        'initiation_type',
         'allocation_method',
         'template_id',
         'status',
@@ -62,6 +64,7 @@ class StockConversion extends Model
         return [
             'conversion_type' => StockConversionType::class,
             'conversion_mode' => StockConversionMode::class,
+            'initiation_type' => StockInitiationType::class,
             'allocation_method' => StockConversionAllocationMethod::class,
             'status' => StockConversionStatus::class,
             'requires_approval' => 'boolean',
@@ -83,6 +86,15 @@ class StockConversion extends Model
     public function isCrossOutletConversion(): bool
     {
         return $this->from_outlet_id !== $this->to_outlet_id;
+    }
+
+    public function isPullRequest(): bool
+    {
+        $type = $this->initiation_type instanceof StockInitiationType
+            ? $this->initiation_type
+            : StockInitiationType::tryFrom((string) $this->initiation_type);
+
+        return $type === StockInitiationType::PULL;
     }
 
     public function business(): BelongsTo
@@ -168,6 +180,12 @@ class StockConversion extends Model
             ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('stock_conversions.status', $status))
             ->when($filters['conversion_kind'] ?? null, fn (Builder $q, string $kind) => $q->where('stock_conversions.conversion_type', $kind))
             ->when($filters['conversion_mode'] ?? null, fn (Builder $q, string $mode) => $q->where('stock_conversions.conversion_mode', $mode))
+            ->when($filters['initiation_type'] ?? null, fn (Builder $q, string $initiationType) => $q->where('stock_conversions.initiation_type', $initiationType))
+            ->when(
+                ($filters['conversion_type'] ?? null) === 'incoming_requests' && ! $outletId,
+                fn (Builder $q) => $q->where('stock_conversions.initiation_type', StockInitiationType::PULL->value)
+                    ->where('stock_conversions.status', StockConversionStatus::Requested->value)
+            )
             ->when($filters['scope'] ?? null, function (Builder $q, string $scope) {
                 if ($scope === 'intra') {
                     $q->whereColumn('stock_conversions.from_outlet_id', 'stock_conversions.to_outlet_id');
@@ -177,7 +195,11 @@ class StockConversion extends Model
             })
             ->when($outletId, function (Builder $q) use ($outletId, $filters) {
                 $tab = $filters['conversion_type'] ?? 'all';
-                if ($tab === 'intra') {
+                if ($tab === 'incoming_requests') {
+                    $q->where('stock_conversions.from_outlet_id', $outletId)
+                        ->where('stock_conversions.initiation_type', StockInitiationType::PULL->value)
+                        ->where('stock_conversions.status', StockConversionStatus::Requested->value);
+                } elseif ($tab === 'intra') {
                     $q->where('stock_conversions.from_outlet_id', $outletId)
                         ->where('stock_conversions.to_outlet_id', $outletId);
                 } elseif ($tab === 'incoming') {

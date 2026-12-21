@@ -61,7 +61,7 @@ export function isNavItemActive(menu, activeRouteName) {
  * Single source of truth for sidebar/top-bar navigation access checks.
  */
 export function useNavigationAccess() {
-    const { auth, canAny, hasFeature } = useAuth()
+    const { auth, canAny, hasFeature, isReportVisible } = useAuth()
 
     const checkPermissions = required => {
         if (!required || (Array.isArray(required) && required.length === 0)) return true
@@ -84,6 +84,7 @@ export function useNavigationAccess() {
         if (item.requiresMultiOutlet && activeOutletsCount <= 1) return false
         if (!checkPermissions(item.permissions)) return false
         if (!checkFeatures(item.feature || item.features)) return false
+        if (item.reportVisibilityKey && !isReportVisible(item.reportVisibilityKey)) return false
         return true
     }
 

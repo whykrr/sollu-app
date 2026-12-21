@@ -28,14 +28,17 @@ class StockTransferItem extends Model
         'stock_transfer_id',
         'inventory_item_id',
         'qty',
+        'qty_requested',
         'qty_received',
         'unit_cost',
         'qty_difference',
         'difference_reason',
+        'fulfillment_note',
     ];
 
     protected $appends = [
         'qty_formatted',
+        'qty_requested_formatted',
         'qty_received_formatted',
         'qty_difference_formatted',
     ];
@@ -44,6 +47,7 @@ class StockTransferItem extends Model
     {
         return [
             'qty' => 'float',
+            'qty_requested' => 'float',
             'qty_received' => 'float',
             'unit_cost' => 'float',
             'qty_difference' => 'float',
@@ -66,6 +70,13 @@ class StockTransferItem extends Model
     {
         return Attribute::make(
             get: fn () => $this->formatQuantity($this->qty),
+        );
+    }
+
+    protected function qtyRequestedFormatted(): Attribute
+    {
+        return Attribute::make(
+            get: fn () => $this->qty_requested !== null ? $this->formatQuantity($this->qty_requested) : null,
         );
     }
 

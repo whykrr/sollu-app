@@ -9,6 +9,7 @@ use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
 use App\Enums\ProductTypeEnum;
+use App\Enums\StockInitiationType;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
 use App\Enums\SubscriptionStatus;
@@ -466,5 +467,79 @@ class PosStockTransferApiTest extends TestCase
         DB::disableQueryLog();
 
         $this->assertSame($queries2, $queries10);
+    }
+
+    public function test_pos_v2_pull_stock_request_flow_summary_and_partial_approve(): void
+    {
+        $settings = $this->business->settings ?? [];
+        $settings['inventory_transfer'] = [
+            'transfer_mode' => StockTransferMode::TWO_STEP->value,
+            'allow_stock_request' => true,
+            'allow_partial_fulfillment' => true,
+            'show_hpp' => true,
+        ];
+        $settings['inventory_sod'] = [
+            'enabled' => true,
+            'allow_owner_bypass' => false,
+            'rules' => [
+                'stock_transfer_approval' => true,
+                'stock_transfer_receive' => true,
+            ],
+        ];
+        $this->business->settings = $settings;
+        $this->business->save();
+        $this->business->clearMemoizedFeatures();
+
+        // Store (cabangDevice) searches Warehouse stock in pull mode
+        $this->actingAsCabangDevice();
+        $searchRes = $this->getJson(
+            'http://api.sollu.test/v2/pos/stock-transfers/search-items?actor_id='.$this->cabangStaff->id.'&outlet_id='.$this->outlet->id.'&initiation_type=pull'
+        )->assertOk();
+        $this->assertNotEmpty($searchRes->json('data.items'));
+        $this->assertSame(40, (int) $searchRes->json('data.items.0.current_stock'));
+
+        // Store creates pull request for 8 units -> Requested
+        $createRes = $this->postJson('http://api.sollu.test/v2/pos/stock-transfers', [
+            'actor_id' => $this->cabangStaff->id,
+            'from_outlet_id' => $this->outlet->id,
+            'initiation_type' => StockInitiationType::PULL->value,
+            'notes' => 'POS request kopi',
+            'items' => [['inventory_item_id' => $this->itemKopi->id, 'qty' => 8]],
+        ])->assertCreated();
+        $createRes->assertJsonPath('data.transfer.status', StockTransferStatus::Requested->value)
+            ->assertJsonPath('data.transfer.initiation_type', StockInitiationType::PULL->value)
+            ->assertJsonPath('data.transfer.items.0.qty_requested', 8);
+
+        $transferId = $createRes->json('data.transfer.id');
+        $itemId = $createRes->json('data.transfer.items.0.id');
+
+        // Warehouse sees incoming_requests summary count = 1 and filtered list
+        $this->actingAsMainDevice();
+        $listRes = $this->getJson(
+            'http://api.sollu.test/v2/pos/stock-transfers?actor_id='.$this->supervisor->id.'&transfer_type=incoming_requests'
+        )->assertOk();
+        $listRes->assertJsonPath('data.summary.incoming_requests', 1)
+            ->assertJsonPath('data.transfers.0.id', $transferId);
+
+        // Warehouse partially approves (5 of 8)
+        $approveRes = $this->postJson("http://api.sollu.test/v2/pos/stock-transfers/{$transferId}/approve", [
+            'actor_id' => $this->supervisor->id,
+            'items' => [
+                ['id' => $itemId, 'qty' => 5, 'fulfillment_note' => 'Kirim sebagian dulu'],
+            ],
+        ])->assertOk();
+        $approveRes->assertJsonPath('data.transfer.status', StockTransferStatus::InTransit->value)
+            ->assertJsonPath('data.transfer.items.0.qty_requested', 8)
+            ->assertJsonPath('data.transfer.items.0.qty', 5)
+            ->assertJsonPath('data.transfer.items.0.fulfillment_note', 'Kirim sebagian dulu');
+
+        // Store requester receives goods (Pull-aware SoD permits requester!)
+        $this->actingAsCabangDevice();
+        $receiveRes = $this->postJson("http://api.sollu.test/v2/pos/stock-transfers/{$transferId}/receive", [
+            'actor_id' => $this->cabangStaff->id,
+            'items' => [['id' => $itemId, 'qty_received' => 5]],
+        ])->assertOk();
+        $receiveRes->assertJsonPath('data.transfer.status', StockTransferStatus::Completed->value)
+            ->assertJsonPath('data.updated_inventory_balances.0.current_stock', 5);
     }
 }

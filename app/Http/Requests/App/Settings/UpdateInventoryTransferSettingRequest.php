@@ -28,6 +28,8 @@ class UpdateInventoryTransferSettingRequest extends BaseInertiaFormRequest
         return [
             'transfer_mode' => ['required', 'string', Rule::enum(StockTransferMode::class)],
             'show_hpp' => ['nullable', 'boolean'],
+            'allow_stock_request' => ['nullable', 'boolean'],
+            'allow_partial_fulfillment' => ['nullable', 'boolean'],
         ];
     }
 }

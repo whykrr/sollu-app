@@ -7,8 +7,10 @@ namespace Tests\Feature\Reports;
 use App\Constants\FlashDataVariable;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
+use App\Enums\ReportVisibilityKeyEnum;
 use App\Enums\RoleTemplateEnum;
 use App\Enums\SubscriptionStatus;
+use App\Helpers\SummaryUser;
 use App\Jobs\Reports\ExportProfitLossReportJob;
 use App\Jobs\Reports\Pdf\ExportProfitLossReportPdfJob;
 use App\Models\Business;
@@ -266,5 +268,41 @@ class ProfitLossReportControllerTest extends TestCase
 
         Notification::assertSentTo($user, ExcelExportCompleted::class);
         Notification::assertSentTo($user, DocumentExportCompleted::class);
+    }
+
+    public function test_hidden_profit_loss_summary_returns_null_while_statement_tab_remains_intact(): void
+    {
+        [, $outlet, $user] = $this->createMerchantWithPlan(PlanEnum::PRO->value, true);
+        $user->outlets()->attach($outlet->id);
+        $user->preferences = [
+            'report_visibility' => [
+                ReportVisibilityKeyEnum::REPORTS_PROFIT_LOSS->value => false,
+                ReportVisibilityKeyEnum::REPORTS_PROFIT_LOSS_SUMMARY->value => false,
+            ],
+        ];
+        $user->save();
+        SummaryUser::cacheDelete($user->id);
+
+        $this->actingAs($user)
+            ->get("http://{$this->appDomain}/reports/profit-loss?period=this_month&tab=statement")
+            ->assertStatus(200)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Reports/ProfitLoss/Index')
+                ->where('showSummary', false)
+                ->where('isHiddenFromMenu', true)
+                ->where('summary', null)
+                ->has('statement')
+            );
+
+        $this->actingAs($user)
+            ->get("http://{$this->appDomain}/reports/profit-loss?period=this_month&tab=daily")
+            ->assertStatus(200)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Reports/ProfitLoss/Index')
+                ->where('showSummary', false)
+                ->where('isHiddenFromMenu', true)
+                ->where('summary', null)
+                ->where('statement', [])
+            );
     }
 }

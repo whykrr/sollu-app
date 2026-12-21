@@ -23,9 +23,10 @@ class PromotionReportService
         array $filters = []
     ): array {
         $outletIds = array_values(array_filter($outletIds));
+        $includeSummary = (bool) ($filters['include_summary'] ?? true);
 
         return [
-            'summary' => $this->getSummary($businessId, $outletIds, $startDate, $endDate),
+            'summary' => $includeSummary ? $this->getSummary($businessId, $outletIds, $startDate, $endDate) : null,
             'promotions' => $this->getPaginatedReport($businessId, $outletIds, $startDate, $endDate, $filters),
         ];
     }

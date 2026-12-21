@@ -12,6 +12,7 @@ use App\Enums\SalesChannelEnum;
 use App\Enums\TransactionPaymentStatus;
 use App\Enums\TransactionStatus;
 use App\Enums\TransactionTypeEnum;
+use App\Exceptions\Transaction\InsufficientStockException;
 use App\Models\Master\Customer;
 use App\Models\Outlet;
 use App\Models\Sales\Transaction;
@@ -81,7 +82,7 @@ class CreateSalesInvoiceService
             outlet: $outlet,
             settings: $settings,
             canOverridePrice: $canOverridePrice,
-            validateStockNow: $action === 'issue',
+            validateStockNow: false,
         );
         $canApprove = $actor->is_root_user || $actor->can(PermissionEnum::SALES_INVOICE_APPROVE->value);
 
@@ -108,6 +109,13 @@ class CreateSalesInvoiceService
 
         if ($action === 'issue') {
             $this->stockFreezeService->assertNotFrozen($outlet);
+
+            if (! $settings['allow_negative_stock'] && ! empty($calculated['stock_shortage_objects'])) {
+                throw InsufficientStockException::forShortages(
+                    shortages: $calculated['stock_shortage_objects'],
+                    prefix: 'Stok tidak mencukupi untuk menerbitkan faktur',
+                );
+            }
         }
 
         $transactionDate = ! empty($data['invoice_date'])

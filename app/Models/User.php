@@ -75,6 +75,7 @@ class User extends Authenticatable implements MustVerifyEmail
         'password',
         'pin',
         'remember_token',
+        'preferences',
     ];
 
     /**
@@ -107,6 +108,7 @@ class User extends Authenticatable implements MustVerifyEmail
             'pin' => 'hashed',
             'is_root_user' => 'boolean',
             'last_login_at' => 'datetime',
+            'preferences' => 'json',
         ];
     }
 

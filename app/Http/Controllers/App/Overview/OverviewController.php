@@ -11,13 +11,15 @@ use App\Models\Business;
 use App\Models\User;
 use App\Services\App\Reports\DashboardService;
 use App\Services\App\Reports\ReportOutletResolver;
+use App\Services\App\Settings\ReportVisibilityService;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class OverviewController extends Controller
 {
     public function __construct(
-        protected DashboardService $dashboardService
+        protected DashboardService $dashboardService,
+        protected ReportVisibilityService $visibilityService
     ) {}
 
     /**
@@ -33,6 +35,7 @@ class OverviewController extends Controller
         $accessibleOutletIds = ReportOutletResolver::resolve($user, $request->input('outlet'));
         $canViewCost = $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
         $capabilities = $this->resolveUserCapabilities($user, $canViewCost);
+        $visibility = $this->visibilityService->resolveOverviewMap($user);
 
         $dashboardData = $this->dashboardService->getDashboardData(
             $businessId,
@@ -40,7 +43,8 @@ class OverviewController extends Controller
             $accessibleOutletIds,
             $canViewCost,
             true,
-            $capabilities
+            $capabilities,
+            $visibility
         );
 
         return Inertia::render('Overview/Index', $dashboardData);

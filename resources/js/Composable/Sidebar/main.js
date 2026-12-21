@@ -34,6 +34,7 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
                 label: 'Laporan Penjualan',
                 feature: enums.FeatureEnum.REPORT_SALES,
                 permissions: ['report.sales'],
+                reportVisibilityKey: 'reports.sales',
                 activeRoute: 'reports.sales.',
             },
             {
@@ -42,6 +43,7 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
                 label: 'Laporan Produk',
                 feature: enums.FeatureEnum.REPORT_PRODUCT,
                 permissions: ['report.product'],
+                reportVisibilityKey: 'reports.products',
                 activeRoute: 'reports.products.',
             },
             {
@@ -50,6 +52,7 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
                 label: 'Laporan Stock & Aset',
                 feature: enums.FeatureEnum.REPORT_INVENTORY,
                 permissions: ['report.inventory'],
+                reportVisibilityKey: 'reports.stocks',
                 activeRoute: 'reports.stocks.',
             },
             {
@@ -58,6 +61,7 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
                 label: 'Laporan Shift & Kas',
                 feature: enums.FeatureEnum.REPORT_SHIFT,
                 permissions: ['report.shift'],
+                reportVisibilityKey: 'reports.cashiers',
                 activeRoute: 'reports.cashiers.',
             },
             {
@@ -66,6 +70,7 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
                 label: 'Laporan Promo',
                 feature: enums.FeatureEnum.PROMO_REPORTS,
                 permissions: ['promo.view'],
+                reportVisibilityKey: 'reports.promotions',
                 activeRoute: 'reports.promotions.',
             },
             {
@@ -74,6 +79,7 @@ export const getMainSidebars = (enums = { FeatureEnum: {} }) => [
                 label: 'Laporan Laba Rugi',
                 feature: enums.FeatureEnum.ADVANCED_REPORTS,
                 permissions: ['report.profit_loss'],
+                reportVisibilityKey: 'reports.profit_loss',
                 activeRoute: 'reports.profit-loss.',
             },
         ],

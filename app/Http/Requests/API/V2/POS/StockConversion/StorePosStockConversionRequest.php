@@ -6,6 +6,7 @@ namespace App\Http\Requests\API\V2\POS\StockConversion;
 
 use App\Enums\StockConversionAllocationMethod;
 use App\Enums\StockConversionType;
+use App\Enums\StockInitiationType;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -29,6 +30,8 @@ class StorePosStockConversionRequest extends FormRequest
             'id' => ['nullable', 'uuid'],
             'draft_id' => ['nullable', 'uuid'],
             'actor_id' => ['required', 'uuid'],
+            'initiation_type' => ['nullable', 'string', Rule::enum(StockInitiationType::class)],
+            'from_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
             'to_outlet_id' => ['nullable', 'uuid', 'exists:outlets,id'],
             'conversion_type' => ['required', 'string', Rule::enum(StockConversionType::class)],
             'allocation_method' => ['nullable', 'string', Rule::enum(StockConversionAllocationMethod::class)],

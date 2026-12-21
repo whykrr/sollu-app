@@ -29,7 +29,11 @@ class VoidSalesInvoiceService
     {
         return DB::transaction(function () use ($transaction, $actor, $reason, $loadRelations): Transaction {
             /** @var Transaction $locked */
-            $locked = Transaction::with(['outlet:id,business_id,name,slug,is_stock_frozen', 'invoice', 'items'])
+            $locked = Transaction::with([
+                'outlet:id,business_id,name,slug,is_stock_frozen',
+                'invoice',
+                'items.product:id,business_id,product_type,track_inventory,has_recipe,has_variant',
+            ])
                 ->where('id', $transaction->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -76,11 +80,43 @@ class VoidSalesInvoiceService
             }
 
             if ($wasIssued) {
-                $invItemIds = $locked->items
-                    ->pluck('inventory_item_id')
-                    ->filter()
-                    ->values()
-                    ->all();
+                $invItemIds = [];
+                $recipeLines = [];
+
+                foreach ($locked->items as $item) {
+                    $meta = is_array($item->metadata) ? $item->metadata : [];
+                    if (isset($meta['track_inventory']) && ! $meta['track_inventory']) {
+                        continue;
+                    }
+
+                    $product = $item->product;
+                    $productType = $product?->product_type?->value ?? (string) ($product?->product_type ?? '');
+                    $isRecipeProduct = (bool) ($product?->has_recipe && ! in_array($productType, ['service', 'bundle'], true));
+
+                    if ($isRecipeProduct) {
+                        $recipeLines[] = [
+                            'key' => (string) $item->id,
+                            'product_id' => (string) $item->product_id,
+                            'product_item_id' => $item->product_item_id ? (string) $item->product_item_id : null,
+                            'qty' => (float) $item->qty,
+                        ];
+
+                        continue;
+                    }
+
+                    if ($item->inventory_item_id) {
+                        $invItemIds[] = (string) $item->inventory_item_id;
+                    }
+                }
+
+                if ($recipeLines !== []) {
+                    $resolvedRecipes = $this->stockAvailabilityService->resolveRecipeDemands($outlet, $recipeLines);
+                    foreach ($resolvedRecipes as $recipeInfo) {
+                        foreach ($recipeInfo['demands'] as $demand) {
+                            $invItemIds[] = $demand->inventoryItemId;
+                        }
+                    }
+                }
 
                 $lockedBalances = $invItemIds !== []
                     ? $this->stockAvailabilityService->lockBalances($outlet, $invItemIds)

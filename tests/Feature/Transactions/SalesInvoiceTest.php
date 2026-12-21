@@ -24,13 +24,17 @@ use App\Models\Master\PaymentMethod;
 use App\Models\Master\Product;
 use App\Models\Master\ProductItem;
 use App\Models\Master\ProductPrice;
+use App\Models\Master\ProductRecipeItem;
+use App\Models\Master\RecipeVersion;
 use App\Models\Outlet;
 use App\Models\OutletSetting;
 use App\Models\Sales\Transaction;
+use App\Models\Sales\TransactionPayment;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\Uom;
 use App\Models\User;
+use App\Services\App\SalesInvoice\CreateSalesInvoiceService;
 use App\Services\App\SalesInvoice\SalesInvoiceSettingResolver;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -246,14 +250,44 @@ class SalesInvoiceTest extends TestCase
 
     public function test_lifecycle_draft_update_issue_partial_full_payment_pdf_and_void(): void
     {
-        // 1. Create Draft
-        $createRes = $this->actingAs($this->staff, 'business')
+        // 0. Per commit 20d21aea, HTTP store converts action=draft -> issue (drafts live in document_drafts)
+        $storeDraftRes = $this->actingAs($this->staff, 'business')
             ->postJson("http://{$this->appDomain}/transactions/invoices", [
                 'outlet_id' => $this->outlet->id,
                 'customer_id' => $this->customer->id,
                 'invoice_date' => '2026-12-01',
                 'due_date' => '2026-12-15',
                 'payment_term' => 'credit',
+                'payment_term_code' => 'net_14',
+                'action' => 'draft',
+                'items' => [
+                    [
+                        'product_id' => $this->product->id,
+                        'product_item_id' => $this->productItem->id,
+                        'inventory_item_id' => $this->inventoryItem->id,
+                        'qty' => 1,
+                        'price' => 100000,
+                    ],
+                ],
+            ]);
+        $storeDraftRes->assertCreated();
+        $this->assertSame(TransactionStatus::Completed->value, $storeDraftRes->json('data.status'));
+        $this->assertEquals(19.0, (float) InventoryBalance::where('outlet_id', $this->outlet->id)->value('current_stock'));
+
+        // Reset balance back to 20 for full draft -> update -> issue -> payment -> pdf -> void lifecycle
+        InventoryBalance::where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $this->inventoryItem->id)
+            ->update(['current_stock' => 20, 'total_value' => 1200000]);
+
+        // 1. Create Draft directly via service to exercise legacy update/issue endpoints
+        $draftTx = app(CreateSalesInvoiceService::class)->execute(
+            data: [
+                'outlet_id' => $this->outlet->id,
+                'customer_id' => $this->customer->id,
+                'invoice_date' => '2026-12-01',
+                'due_date' => '2026-12-15',
+                'payment_term' => 'credit',
+                'payment_term_code' => 'net_14',
                 'customer_po_number' => 'PO-CUST-88',
                 'tax_mode' => 'exclusive',
                 'tax_rate' => 11,
@@ -269,14 +303,14 @@ class SalesInvoiceTest extends TestCase
                         'price' => 100000,
                     ],
                 ],
-            ]);
-
-        $createRes->assertCreated();
-        $txId = $createRes->json('data.id');
+            ],
+            actor: $this->staff,
+        );
+        $txId = $draftTx->id;
 
         // Subtotal = 200,000, PPN 11% = 22,000, Shipping = 15,000, Other = 5,000 => Total = 242,000
-        $this->assertEquals(242000.0, (float) $createRes->json('data.total'));
-        $this->assertSame(TransactionStatus::Draft->value, $createRes->json('data.status'));
+        $this->assertEquals(242000.0, (float) $draftTx->total);
+        $this->assertSame(TransactionStatus::Draft, $draftTx->status);
         // Stock should NOT be deducted while in draft
         $this->assertEquals(20.0, (float) InventoryBalance::where('outlet_id', $this->outlet->id)->value('current_stock'));
 
@@ -553,8 +587,9 @@ class SalesInvoiceTest extends TestCase
 
     public function test_update_draft_to_issue_with_cash_payment_and_optimized_query_budget(): void
     {
-        $createRes = $this->actingAs($this->staff, 'business')
-            ->postJson("http://{$this->appDomain}/transactions/invoices", [
+        $createService = app(CreateSalesInvoiceService::class);
+        $draftTx = $createService->execute(
+            data: [
                 'outlet_id' => $this->outlet->id,
                 'customer_id' => $this->customer->id,
                 'payment_term' => 'credit',
@@ -568,10 +603,10 @@ class SalesInvoiceTest extends TestCase
                         'price' => 100000,
                     ],
                 ],
-            ]);
-
-        $createRes->assertCreated();
-        $txId = $createRes->json('data.id');
+            ],
+            actor: $this->staff,
+        );
+        $txId = $draftTx->id;
 
         // Detail endpoint attaches available_stock for draft items
         $showRes = $this->actingAs($this->staff, 'business')
@@ -618,6 +653,7 @@ class SalesInvoiceTest extends TestCase
         $tx = Transaction::with('invoice')->findOrFail($txId);
         $this->assertSame(TransactionStatus::Completed, $tx->status);
         $this->assertSame(TransactionPaymentStatus::Paid, $tx->payment_status);
+        $this->assertSame('cash', $tx->invoice?->payment_term_code);
         $this->assertEquals(0.0, (float) $tx->balance_due);
         $this->assertStringStartsWith('INV/', (string) $tx->invoice?->invoice_number);
         $this->assertEquals(19.0, (float) InventoryBalance::where('outlet_id', $this->outlet->id)->value('current_stock'));
@@ -625,9 +661,9 @@ class SalesInvoiceTest extends TestCase
         // Verify query count stays lean (22 HTTP queries + 14 sync InventoryDeductionListener queries = 36 total in sync PHPUnit mode)
         $this->assertLessThanOrEqual(36, count($appQueries), 'Expected <= 36 total queries (including sync listener). Actual: '.count($appQueries));
 
-        // 2. Also verify direct POST /issue from Draft runs with minimal queries (<= 25 total including sync listener)
-        $draftRes2 = $this->actingAs($this->staff, 'business')
-            ->postJson("http://{$this->appDomain}/transactions/invoices", [
+        // 2. Also verify direct POST /issue from Draft runs with minimal queries (<= 26 total including sync listener)
+        $draftTx2 = $createService->execute(
+            data: [
                 'outlet_id' => $this->outlet->id,
                 'customer_id' => $this->customer->id,
                 'payment_term' => 'credit',
@@ -641,8 +677,10 @@ class SalesInvoiceTest extends TestCase
                         'price' => 100000,
                     ],
                 ],
-            ]);
-        $draftId2 = $draftRes2->json('data.id');
+            ],
+            actor: $this->staff,
+        );
+        $draftId2 = $draftTx2->id;
 
         DB::flushQueryLog();
         DB::enableQueryLog();
@@ -775,5 +813,357 @@ class SalesInvoiceTest extends TestCase
         $this->assertSame(0, InventoryMovement::where('reference_type', Transaction::class)
             ->where('reference_id', $txId)
             ->count());
+    }
+
+    public function test_recipe_product_invoice_respects_negative_stock_policy_deducts_and_restores_ingredients(): void
+    {
+        $uom = Uom::firstOrCreate(['name' => 'Gram'], ['symbol' => 'g', 'is_base' => true]);
+
+        // Raw material 1 (used in product-level recipe)
+        $productRaw = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Biji Kopi Mentah',
+            'code' => 'RAW-001',
+            'product_type' => 'basic',
+            'track_inventory' => true,
+            'has_recipe' => false,
+            'sellable' => false,
+            'is_show' => false,
+        ]);
+        $productRawItem = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $productRaw->id,
+            'uom_id' => $uom->id,
+            'item_type' => 'raw_material',
+            'name' => 'Biji Kopi Mentah',
+            'sku' => 'RAW-001-G',
+            'track_inventory' => true,
+            'is_active' => true,
+            'sellable' => false,
+            'is_show' => false,
+        ]);
+        $productRawInv = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $productRawItem->id,
+            'uom_id' => $uom->id,
+            'name' => 'Biji Kopi Mentah',
+            'is_active' => true,
+        ]);
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $productRawInv->id,
+            'current_stock' => 100,
+            'average_cost' => 200,
+            'last_cost' => 200,
+            'total_value' => 20000,
+        ]);
+
+        // Raw material 2 (used in variant-level recipe that must take precedence)
+        $variantRaw = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Susu Segar',
+            'code' => 'RAW-002',
+            'product_type' => 'basic',
+            'track_inventory' => true,
+            'has_recipe' => false,
+            'sellable' => false,
+            'is_show' => false,
+        ]);
+        $variantRawItem = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $variantRaw->id,
+            'uom_id' => $uom->id,
+            'item_type' => 'raw_material',
+            'name' => 'Susu Segar',
+            'sku' => 'RAW-002-ML',
+            'track_inventory' => true,
+            'is_active' => true,
+            'sellable' => false,
+            'is_show' => false,
+        ]);
+        $variantRawInv = InventoryItem::create([
+            'business_id' => $this->business->id,
+            'product_item_id' => $variantRawItem->id,
+            'uom_id' => $uom->id,
+            'name' => 'Susu Segar',
+            'is_active' => true,
+        ]);
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $variantRawInv->id,
+            'current_stock' => 15,
+            'average_cost' => 500,
+            'last_cost' => 500,
+            'total_value' => 7500,
+        ]);
+
+        // Recipe product with finished-good track_inventory = false (typical F&B)
+        $recipeProduct = Product::create([
+            'business_id' => $this->business->id,
+            'name' => 'Es Kopi Susu Botol',
+            'code' => 'FNB-001',
+            'product_type' => 'basic',
+            'track_inventory' => false,
+            'has_recipe' => true,
+            'sellable' => true,
+            'is_show' => true,
+        ]);
+        $recipeVariant = ProductItem::create([
+            'business_id' => $this->business->id,
+            'product_id' => $recipeProduct->id,
+            'uom_id' => $this->productItem->uom_id,
+            'item_type' => 'variant_sku',
+            'name' => 'Es Kopi Susu 1L',
+            'sku' => 'FNB-001-1L',
+            'track_inventory' => false,
+            'is_active' => true,
+            'sellable' => true,
+            'is_show' => true,
+        ]);
+        ProductPrice::create([
+            'product_id' => $recipeProduct->id,
+            'product_item_id' => $recipeVariant->id,
+            'outlet_id' => null,
+            'amount' => 50000,
+        ]);
+
+        $productLevelRecipe = RecipeVersion::create([
+            'product_id' => $recipeProduct->id,
+            'product_item_id' => null,
+            'version_number' => 1,
+            'is_active' => true,
+        ]);
+        ProductRecipeItem::create([
+            'recipe_version_id' => $productLevelRecipe->id,
+            'product_item_id' => $productRawItem->id,
+            'qty' => 20,
+            'uom' => 'g',
+        ]);
+
+        $variantLevelRecipe = RecipeVersion::create([
+            'product_id' => $recipeProduct->id,
+            'product_item_id' => $recipeVariant->id,
+            'version_number' => 1,
+            'is_active' => true,
+        ]);
+        ProductRecipeItem::create([
+            'recipe_version_id' => $variantLevelRecipe->id,
+            'product_item_id' => $variantRawItem->id,
+            'qty' => 10,
+            'uom' => 'g',
+        ]);
+
+        // 1. Disallow negative stock (2 * 10 = 20 > 15 available) -> 422
+        $settings = $this->business->settings ?? [];
+        $settings['inventory'] = ['allow_negative_stock' => false];
+        $this->business->update(['settings' => $settings]);
+        $this->business->clearMemoizedFeatures();
+        SalesInvoiceSettingResolver::clearCache($this->outlet->id);
+
+        $this->actingAs($this->staff, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices", [
+                'outlet_id' => $this->outlet->id,
+                'customer_id' => $this->customer->id,
+                'action' => 'issue',
+                'items' => [
+                    [
+                        'product_id' => $recipeProduct->id,
+                        'product_item_id' => $recipeVariant->id,
+                        'qty' => 2,
+                        'price' => 50000,
+                    ],
+                ],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('items');
+
+        $this->assertEquals(15.0, (float) InventoryBalance::where('inventory_item_id', $variantRawInv->id)->value('current_stock'));
+
+        // 2. Issue qty 1 (1 * 10 = 10 <= 15) -> uses variant recipe, deducts Susu Segar only
+        $issueRes = $this->actingAs($this->staff, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices", [
+                'outlet_id' => $this->outlet->id,
+                'customer_id' => $this->customer->id,
+                'action' => 'issue',
+                'items' => [
+                    [
+                        'product_id' => $recipeProduct->id,
+                        'product_item_id' => $recipeVariant->id,
+                        'qty' => 1,
+                        'price' => 50000,
+                    ],
+                ],
+            ]);
+        $issueRes->assertCreated();
+        $txId = (string) $issueRes->json('data.id');
+
+        $this->assertEquals(5.0, (float) InventoryBalance::where('inventory_item_id', $variantRawInv->id)->value('current_stock'));
+        $this->assertEquals(100.0, (float) InventoryBalance::where('inventory_item_id', $productRawInv->id)->value('current_stock'));
+
+        $txItem = Transaction::with('items')->findOrFail($txId)->items->first();
+        $this->assertTrue((bool) $txItem->metadata['track_inventory']);
+        $this->assertTrue((bool) $txItem->metadata['is_recipe']);
+        $this->assertEquals(5000.0, (float) $txItem->unit_cogs);
+        $this->assertSame(1, InventoryMovement::where('reference_type', Transaction::class)
+            ->where('reference_id', $txId)
+            ->where('inventory_item_id', $variantRawInv->id)
+            ->where('movement_type', InventoryMovementType::RecipeDeduction)
+            ->count());
+
+        // 3. Void restores raw ingredient stock via RecipeReturn
+        $this->actingAs($this->staff, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices/{$txId}/void", [
+                'reason' => 'Batal uji resep',
+            ])
+            ->assertOk();
+
+        $this->assertEquals(15.0, (float) InventoryBalance::where('inventory_item_id', $variantRawInv->id)->value('current_stock'));
+        $this->assertSame(1, InventoryMovement::where('reference_type', Transaction::class)
+            ->where('reference_id', $txId)
+            ->where('inventory_item_id', $variantRawInv->id)
+            ->where('movement_type', InventoryMovementType::RecipeReturn)
+            ->count());
+
+        // 4. Centralized allow_negative_stock = true overrides legacy outlet_settings.sales.allow_negative_stock_b2b = false
+        OutletSetting::updateOrCreate(
+            ['outlet_id' => $this->outlet->id, 'category' => 'sales', 'key' => 'allow_negative_stock_b2b'],
+            ['value' => 'false']
+        );
+        $settings['inventory'] = ['allow_negative_stock' => true];
+        $this->business->update(['settings' => $settings]);
+        SalesInvoiceSettingResolver::clearCache($this->outlet->id);
+
+        $negRes = $this->actingAs($this->staff, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices", [
+                'outlet_id' => $this->outlet->id,
+                'customer_id' => $this->customer->id,
+                'action' => 'issue',
+                'items' => [
+                    [
+                        'product_id' => $recipeProduct->id,
+                        'product_item_id' => $recipeVariant->id,
+                        'qty' => 2,
+                        'price' => 50000,
+                    ],
+                ],
+            ]);
+        $negRes->assertCreated();
+        $this->assertEquals(-5.0, (float) InventoryBalance::where('inventory_item_id', $variantRawInv->id)->value('current_stock'));
+    }
+
+    public function test_issue_downgraded_to_submit_approval_does_not_block_on_stock_until_approved(): void
+    {
+        OutletSetting::updateOrCreate(
+            ['outlet_id' => $this->outlet->id, 'category' => 'sales_invoice', 'key' => 'require_approval'],
+            ['value' => 'true']
+        );
+        $settings = $this->business->settings ?? [];
+        $settings['inventory'] = ['allow_negative_stock' => false];
+        $this->business->update(['settings' => $settings]);
+        SalesInvoiceSettingResolver::clearCache($this->outlet->id);
+
+        InventoryBalance::where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $this->inventoryItem->id)
+            ->update(['current_stock' => 0, 'total_value' => 0]);
+
+        // Staff submits action=issue -> downgraded to pending_approval without 422 stock block
+        $res = $this->actingAs($this->staff, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices", [
+                'outlet_id' => $this->outlet->id,
+                'customer_id' => $this->customer->id,
+                'action' => 'issue',
+                'items' => [
+                    [
+                        'product_id' => $this->product->id,
+                        'product_item_id' => $this->productItem->id,
+                        'inventory_item_id' => $this->inventoryItem->id,
+                        'qty' => 5,
+                        'price' => 100000,
+                    ],
+                ],
+            ]);
+
+        $res->assertCreated();
+        $txId = (string) $res->json('data.id');
+        $this->assertSame(TransactionStatus::PendingApproval->value, $res->json('data.status'));
+
+        // Supervisor approve while stock is still 0 -> blocked with 422
+        $this->actingAs($this->owner, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices/{$txId}/approve")
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('items');
+
+        // Restock -> supervisor approve succeeds and deducts 5 units
+        InventoryBalance::where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $this->inventoryItem->id)
+            ->update(['current_stock' => 10, 'total_value' => 600000]);
+
+        $this->actingAs($this->owner, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices/{$txId}/approve")
+            ->assertOk();
+
+        $this->assertSame(TransactionStatus::Completed, Transaction::findOrFail($txId)->status);
+        $this->assertEquals(5.0, (float) InventoryBalance::where('inventory_item_id', $this->inventoryItem->id)->value('current_stock'));
+    }
+
+    public function test_invoice_index_show_and_payment_persist_payment_term_code_and_payment_metadata(): void
+    {
+        $createRes = $this->actingAs($this->staff, 'business')
+            ->postJson("http://{$this->appDomain}/transactions/invoices", [
+                'outlet_id' => $this->outlet->id,
+                'customer_id' => $this->customer->id,
+                'invoice_date' => '2026-12-20',
+                'due_date' => '2027-01-19',
+                'payment_term' => 'credit',
+                'payment_term_code' => 'net_30',
+                'action' => 'issue',
+                'items' => [
+                    [
+                        'product_id' => $this->product->id,
+                        'product_item_id' => $this->productItem->id,
+                        'inventory_item_id' => $this->inventoryItem->id,
+                        'qty' => 1,
+                        'price' => 100000,
+                    ],
+                ],
+                'payment' => [
+                    'payment_method_id' => $this->paymentMethod->id,
+                    'amount' => 40000,
+                    'payment_date' => '2026-12-20',
+                    'payment_reference' => 'DP-META-01',
+                    'notes' => 'DP awal transfer bank',
+                ],
+            ]);
+
+        $createRes->assertCreated();
+        $txId = (string) $createRes->json('data.id');
+        $this->assertSame('net_30', $createRes->json('data.invoice.payment_term_code'));
+
+        $payment = TransactionPayment::where('transaction_id', $txId)->firstOrFail();
+        $this->assertSame('2026-12-20', $payment->payment_date?->toDateString());
+        $this->assertSame('DP awal transfer bank', $payment->notes);
+        $this->assertSame($this->staff->id, $payment->created_by);
+
+        $indexRes = $this->actingAs($this->staff, 'business')
+            ->getJson("http://{$this->appDomain}/transactions/invoices");
+        $indexRes->assertOk();
+        $matched = collect($indexRes->json('transactions.data'))->firstWhere('id', $txId);
+        $this->assertNotNull($matched);
+        $this->assertSame('net_30', $matched['invoice']['payment_term_code']);
+
+        $showRes = $this->actingAs($this->staff, 'business')
+            ->getJson("http://{$this->appDomain}/transactions/invoices/{$txId}");
+        $showRes->assertOk();
+        $this->assertSame('net_30', $showRes->json('data.invoice.payment_term_code'));
+        $this->assertSame('DP awal transfer bank', $showRes->json('data.payments.0.notes'));
+        $this->assertSame($this->staff->id, $showRes->json('data.payments.0.created_by'));
+        $this->assertNotEmpty($showRes->json('data.payments.0.payment_date'));
+
+        $this->actingAs($this->staff, 'business')
+            ->get("http://{$this->appDomain}/transactions/invoices/{$txId}/payments/{$payment->id}/pdf/receipt")
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
     }
 }

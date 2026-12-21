@@ -7,6 +7,7 @@ namespace App\Services\Pos\SyncV2;
 use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
+use App\Enums\StockInitiationType;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
 use App\Models\Business;
@@ -68,6 +69,7 @@ class PosStockTransferService
             'search' => $filters['search'] ?? null,
             'status' => $filters['status'] ?? null,
             'transfer_mode' => $filters['transfer_mode'] ?? null,
+            'initiation_type' => $filters['initiation_type'] ?? null,
             'transfer_type' => $filters['transfer_type'] ?? 'all',
             'outlet_id' => $outlet->id,
             'date_from' => $filters['date_from'] ?? null,
@@ -87,6 +89,7 @@ class PosStockTransferService
                 'stock_transfers.transfer_number',
                 'stock_transfers.status',
                 'stock_transfers.transfer_mode',
+                'stock_transfers.initiation_type',
                 'stock_transfers.requires_approval',
                 'stock_transfers.notes',
                 'stock_transfers.requested_by',
@@ -126,9 +129,18 @@ class PosStockTransferService
             ->groupBy('status')
             ->pluck('total', 'status');
 
+        $incomingRequestsCount = StockTransfer::query()
+            ->where('business_id', $outlet->business_id)
+            ->where('from_outlet_id', $outlet->id)
+            ->where('initiation_type', StockInitiationType::PULL->value)
+            ->where('status', StockTransferStatus::Requested->value)
+            ->count();
+
         $summary = [
             'total' => (int) $statusCounts->sum(),
             'draft' => (int) ($statusCounts[StockTransferStatus::Draft->value] ?? 0),
+            'requested' => (int) ($statusCounts[StockTransferStatus::Requested->value] ?? 0),
+            'incoming_requests' => $incomingRequestsCount,
             'pending' => (int) ($statusCounts[StockTransferStatus::Pending->value] ?? 0),
             'in_transit' => (int) ($statusCounts[StockTransferStatus::InTransit->value] ?? 0),
             'completed' => (int) ($statusCounts[StockTransferStatus::Completed->value] ?? 0),
@@ -257,7 +269,25 @@ class PosStockTransferService
         $search = trim((string) ($filters['query'] ?? $filters['search'] ?? ''));
         $limit = max(1, min(100, (int) ($filters['limit'] ?? 30)));
         $businessId = (string) $outlet->business_id;
-        $outletId = (string) $outlet->id;
+        $requestedOutletId = trim((string) ($filters['outlet_id'] ?? $outlet->id));
+        $outletId = $requestedOutletId !== '' ? $requestedOutletId : (string) $outlet->id;
+        $initiationType = strtolower(trim((string) ($filters['initiation_type'] ?? 'push')));
+
+        if ($outletId !== (string) $outlet->id) {
+            if ($initiationType !== StockInitiationType::PULL->value || ! ($business?->isTransferStockRequestEnabled() ?? false)) {
+                throw new AuthorizationException('Fitur permintaan mutasi stok antar outlet belum diaktifkan.');
+            }
+
+            $targetExists = Outlet::query()
+                ->where('business_id', $businessId)
+                ->where('is_active', true)
+                ->where('id', $outletId)
+                ->exists();
+
+            if (! $targetExists) {
+                throw new AuthorizationException('Outlet penyedia tidak ditemukan atau tidak aktif.');
+            }
+        }
 
         $query = DB::table('inventory_items')
             ->where('inventory_items.business_id', $businessId)
@@ -352,16 +382,32 @@ class PosStockTransferService
             throw new AuthorizationException('Anda tidak memiliki izin untuk membuat mutasi stok.');
         }
 
-        $toOutletId = (string) ($data['to_outlet_id'] ?? '');
-        if ($toOutletId === '' || $toOutletId === $outlet->id) {
-            throw ValidationException::withMessages([
-                'to_outlet_id' => 'Outlet tujuan harus berbeda dengan outlet asal.',
-            ]);
+        $initiationType = StockInitiationType::tryFrom(strtolower(trim((string) ($data['initiation_type'] ?? 'push'))))
+            ?? StockInitiationType::PUSH;
+        $isPull = $initiationType === StockInitiationType::PULL;
+
+        if ($isPull) {
+            $fromOutletId = (string) ($data['from_outlet_id'] ?? '');
+            if ($fromOutletId === '' || $fromOutletId === $outlet->id) {
+                throw ValidationException::withMessages([
+                    'from_outlet_id' => 'Outlet penyedia (gudang) harus berbeda dengan outlet peminta.',
+                ]);
+            }
+            $toOutletId = (string) $outlet->id;
+        } else {
+            $fromOutletId = (string) $outlet->id;
+            $toOutletId = (string) ($data['to_outlet_id'] ?? '');
+            if ($toOutletId === '' || $toOutletId === $outlet->id) {
+                throw ValidationException::withMessages([
+                    'to_outlet_id' => 'Outlet tujuan harus berbeda dengan outlet asal.',
+                ]);
+            }
         }
 
         $payload = [
-            'from_outlet_id' => $outlet->id,
+            'from_outlet_id' => $fromOutletId,
             'to_outlet_id' => $toOutletId,
+            'initiation_type' => $initiationType->value,
             'submit_action' => $data['submit_action'] ?? (! empty($data['is_draft']) ? 'draft' : 'submit'),
             'is_draft' => (bool) ($data['is_draft'] ?? false),
             'notes' => $data['notes'] ?? null,
@@ -407,8 +453,9 @@ class PosStockTransferService
         $this->assertFeatureEnabled($business);
 
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
-        $transfer = $this->findOriginOutletTransfer($outlet, $id);
+        $transfer = $this->findInitiatorOutletTransfer($outlet, $id);
         $isRejected = $transfer->status === StockTransferStatus::Rejected;
+        $isPull = $transfer->isPullRequest();
 
         if ($isRejected) {
             if (! $this->sodService->canEditRejectedDocument(
@@ -424,15 +471,26 @@ class PosStockTransferService
             throw new AuthorizationException('Anda tidak memiliki izin untuk mengubah mutasi stok.');
         }
 
-        $toOutletId = (string) ($data['to_outlet_id'] ?? $transfer->to_outlet_id);
-        if ($toOutletId === '' || $toOutletId === $outlet->id) {
-            throw ValidationException::withMessages([
-                'to_outlet_id' => 'Outlet tujuan harus berbeda dengan outlet asal.',
-            ]);
+        if ($isPull) {
+            $fromOutletId = (string) ($data['from_outlet_id'] ?? $transfer->from_outlet_id);
+            if ($fromOutletId === '' || $fromOutletId === $outlet->id) {
+                throw ValidationException::withMessages([
+                    'from_outlet_id' => 'Outlet penyedia (gudang) harus berbeda dengan outlet peminta.',
+                ]);
+            }
+            $toOutletId = (string) $outlet->id;
+        } else {
+            $fromOutletId = (string) $outlet->id;
+            $toOutletId = (string) ($data['to_outlet_id'] ?? $transfer->to_outlet_id);
+            if ($toOutletId === '' || $toOutletId === $outlet->id) {
+                throw ValidationException::withMessages([
+                    'to_outlet_id' => 'Outlet tujuan harus berbeda dengan outlet asal.',
+                ]);
+            }
         }
 
         $payload = [
-            'from_outlet_id' => $outlet->id,
+            'from_outlet_id' => $fromOutletId,
             'to_outlet_id' => $toOutletId,
             'submit_action' => $isRejected ? 'submit' : ($data['submit_action'] ?? (! empty($data['is_draft']) ? 'draft' : 'submit')),
             'is_draft' => $isRejected ? false : (bool) ($data['is_draft'] ?? false),
@@ -470,7 +528,7 @@ class PosStockTransferService
         $this->assertFeatureEnabled($business);
 
         $actor = $this->resolveActor($device, $actorId);
-        $transfer = $this->findOriginOutletTransfer($outlet, $id);
+        $transfer = $this->findInitiatorOutletTransfer($outlet, $id);
         $isRejected = $transfer->status === StockTransferStatus::Rejected;
 
         if ($isRejected) {
@@ -511,17 +569,22 @@ class PosStockTransferService
         $transfer = $this->findOriginOutletTransfer($outlet, $id);
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
 
+        $sodEnabled = $this->sodService->isSupervisionEnabled($business);
+        $validationPermissions = $sodEnabled
+            ? [PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value]
+            : [PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value, PermissionEnum::INVENTORY_TRANSFER_UPDATE->value];
+
         $effectiveApprover = $this->resolvePermissionOrPinAuthorizer(
             device: $device,
             actor: $actor,
-            requiredPermissions: [PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value],
+            requiredPermissions: $validationPermissions,
             supervisorId: isset($data['supervisor_id']) ? (string) $data['supervisor_id'] : null,
             supervisorPin: isset($data['supervisor_pin']) ? (string) $data['supervisor_pin'] : null,
             allowWhenSodEnabled: true,
             deniedMessage: 'Anda tidak memiliki izin untuk menyetujui mutasi stok.',
         );
 
-        $approved = $this->transferService->approveTransfer($transfer, $effectiveApprover);
+        $approved = $this->transferService->approveTransfer($transfer, $effectiveApprover, $data);
         $canViewHpp = $business?->canUserViewTransferHpp($actor) ?? false;
         $balancesByOutletItem = $this->loadTransferBatchGraph(collect([$approved]), (string) $outlet->business_id);
 
@@ -549,10 +612,15 @@ class PosStockTransferService
         $transfer = $this->findOriginOutletTransfer($outlet, $id);
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
 
+        $sodEnabled = $this->sodService->isSupervisionEnabled($business);
+        $validationPermissions = $sodEnabled
+            ? [PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value]
+            : [PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value, PermissionEnum::INVENTORY_TRANSFER_UPDATE->value];
+
         $effectiveReviewer = $this->resolvePermissionOrPinAuthorizer(
             device: $device,
             actor: $actor,
-            requiredPermissions: [PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value],
+            requiredPermissions: $validationPermissions,
             supervisorId: isset($data['supervisor_id']) ? (string) $data['supervisor_id'] : null,
             supervisorPin: isset($data['supervisor_pin']) ? (string) $data['supervisor_pin'] : null,
             allowWhenSodEnabled: true,
@@ -638,7 +706,10 @@ class PosStockTransferService
         $this->assertFeatureEnabled($business);
         $this->freezeService->assertNotFrozen($outlet);
 
-        $transfer = $this->findOriginOutletTransfer($outlet, $id);
+        $transfer = $this->findAccessibleTransfer($outlet, $id);
+        if ($transfer->status !== StockTransferStatus::Requested && $transfer->from_outlet_id !== $outlet->id) {
+            throw new AuthorizationException('Pembatalan mutasi stok hanya dapat dilakukan dari outlet asal.');
+        }
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
 
         $effectiveUser = $this->resolveSensitiveActionAuthorizer(
@@ -695,6 +766,8 @@ class PosStockTransferService
             'inventory_transfer' => $resolvedBusiness?->getInventoryTransferSettings() ?? [
                 'transfer_mode' => StockTransferMode::DIRECT->value,
                 'show_hpp' => true,
+                'allow_stock_request' => false,
+                'allow_partial_fulfillment' => false,
             ],
         ];
     }
@@ -737,6 +810,22 @@ class PosStockTransferService
         return StockTransfer::query()
             ->where('business_id', $outlet->business_id)
             ->where('from_outlet_id', $outlet->id)
+            ->findOrFail($id);
+    }
+
+    private function findInitiatorOutletTransfer(Outlet $outlet, string $id): StockTransfer
+    {
+        return StockTransfer::query()
+            ->where('business_id', $outlet->business_id)
+            ->where(function (Builder $q) use ($outlet) {
+                $q->where(function (Builder $push) use ($outlet) {
+                    $push->where('initiation_type', '!=', StockInitiationType::PULL->value)
+                        ->where('from_outlet_id', $outlet->id);
+                })->orWhere(function (Builder $pull) use ($outlet) {
+                    $pull->where('initiation_type', StockInitiationType::PULL->value)
+                        ->where('to_outlet_id', $outlet->id);
+                });
+            })
             ->findOrFail($id);
     }
 
@@ -997,6 +1086,9 @@ class PosStockTransferService
         $modeVal = $transfer->transfer_mode instanceof StockTransferMode
             ? $transfer->transfer_mode->value
             : (string) $transfer->transfer_mode;
+        $initiationVal = $transfer->initiation_type instanceof StockInitiationType
+            ? $transfer->initiation_type->value
+            : (string) ($transfer->initiation_type ?: StockInitiationType::PUSH->value);
 
         $items = [];
         $totalCost = 0.0;
@@ -1032,9 +1124,11 @@ class PosStockTransferService
                     'barcode' => $invItem?->productItem?->barcode ?: null,
                     'uom' => $uom,
                     'qty' => $qty,
+                    'qty_requested' => $item->qty_requested !== null ? (float) $item->qty_requested : null,
                     'qty_received' => (float) $item->qty_received,
                     'qty_difference' => (float) $item->qty_difference,
                     'difference_reason' => $item->difference_reason,
+                    'fulfillment_note' => $item->fulfillment_note,
                     'current_stock' => (float) ($bal?->current_stock ?? 0),
                     'current_cost' => $currentCost,
                     'unit_cost' => $unitCost,
@@ -1051,6 +1145,7 @@ class PosStockTransferService
             'to_outlet_name' => $transfer->toOutlet?->name,
             'transfer_number' => $transfer->transfer_number,
             'transfer_mode' => $modeVal,
+            'initiation_type' => $initiationVal,
             'status' => $statusVal,
             'requires_approval' => (bool) $transfer->requires_approval,
             'notes' => $transfer->notes,

@@ -50,7 +50,7 @@ class StockConversionController extends Controller
     {
         $result = $this->service->searchItemsForDevice(
             device: $request->user(),
-            filters: $request->only(['actor_id', 'outlet_id', 'role', 'query', 'search', 'limit', 'exclude_id']),
+            filters: $request->only(['actor_id', 'outlet_id', 'role', 'initiation_type', 'query', 'search', 'limit', 'exclude_id']),
         );
 
         return $this->successResponse($result, 'Daftar barang berhasil diambil.');
@@ -96,6 +96,7 @@ class StockConversionController extends Controller
 
         $status = $result['conversion']['status'] ?? 'draft';
         $message = match ($status) {
+            'requested' => 'Permintaan konversi stok berhasil dikirim ke outlet penyedia.',
             'completed' => 'Konversi stok berhasil disimpan dan selesai.',
             'waiting_receipt' => 'Konversi stok berhasil diterapkan. Menunggu konfirmasi penerimaan barang.',
             'pending_approval' => 'Konversi stok berhasil diajukan dan menunggu persetujuan.',
@@ -115,6 +116,7 @@ class StockConversionController extends Controller
 
         $status = $result['conversion']['status'] ?? 'draft';
         $message = match ($status) {
+            'requested' => 'Permintaan konversi stok berhasil diperbarui dan diajukan ulang.',
             'completed' => 'Konversi stok berhasil diperbarui dan selesai.',
             'waiting_receipt' => 'Konversi stok berhasil diperbarui. Menunggu konfirmasi penerimaan barang.',
             'pending_approval' => 'Konversi stok berhasil diajukan dan menunggu persetujuan.',

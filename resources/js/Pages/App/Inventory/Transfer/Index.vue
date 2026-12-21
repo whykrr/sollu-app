@@ -25,12 +25,12 @@
 
         <!-- Quick Filter Tabs (Konteks Outlet Terpilih) -->
         <div
-            v-if="currentOutletId"
-            class="flex items-center gap-1 border-b border-slate-200 mb-3 px-1 text-xs"
+            v-if="currentOutletId || incomingRequestsCount > 0 || transferSettings?.allow_stock_request"
+            class="flex items-center gap-1 border-b border-slate-200 mb-3 px-1 text-xs overflow-x-auto"
         >
             <button
                 type="button"
-                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px cursor-pointer"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px cursor-pointer whitespace-nowrap"
                 :class="
                     !filters?.transfer_type || filters.transfer_type === 'all'
                         ? 'border-main text-main font-semibold'
@@ -41,8 +41,28 @@
                 Semua
             </button>
             <button
+                v-if="transferSettings?.allow_stock_request || incomingRequestsCount > 0"
                 type="button"
-                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                :class="
+                    filters?.transfer_type === 'incoming_requests'
+                        ? 'border-sky-600 text-sky-700 font-semibold'
+                        : 'border-transparent text-slate-500 hover:text-slate-700'
+                "
+                @click="setTab('incoming_requests')"
+            >
+                <span>Permintaan Masuk</span>
+                <span
+                    v-if="incomingRequestsCount > 0"
+                    class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold"
+                >
+                    {{ incomingRequestsCount }}
+                </span>
+            </button>
+            <button
+                v-if="currentOutletId"
+                type="button"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 :class="
                     filters?.transfer_type === 'outgoing'
                         ? 'border-amber-600 text-amber-700 font-semibold'
@@ -54,8 +74,9 @@
                 Mutasi Keluar
             </button>
             <button
+                v-if="currentOutletId"
                 type="button"
-                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer"
+                class="px-3 py-2 font-medium border-b-2 transition-colors -mb-px flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 :class="
                     filters?.transfer_type === 'incoming'
                         ? 'border-emerald-600 text-emerald-700 font-semibold'
@@ -80,21 +101,29 @@
                 {{ formatDateTimeSimple(row.created_at) }}
             </template>
             <template #direction="{ row }">
-                <span
-                    v-if="row.to_outlet_id === currentOutletId"
-                    class="badge badge-success text-[11px] inline-flex items-center gap-1"
-                >
-                    <FontAwesomeIcon :icon="faArrowDown" class="text-[10px]" />
-                    Mutasi Masuk
-                </span>
-                <span
-                    v-else-if="row.from_outlet_id === currentOutletId"
-                    class="badge badge-warning text-[11px] inline-flex items-center gap-1"
-                >
-                    <FontAwesomeIcon :icon="faArrowUp" class="text-[10px]" />
-                    Mutasi Keluar
-                </span>
-                <span v-else class="badge badge-gray text-[11px]">-</span>
+                <div class="flex flex-wrap items-center gap-1">
+                    <span
+                        v-if="row.to_outlet_id === currentOutletId"
+                        class="badge badge-success text-[11px] inline-flex items-center gap-1"
+                    >
+                        <FontAwesomeIcon :icon="faArrowDown" class="text-[10px]" />
+                        Mutasi Masuk
+                    </span>
+                    <span
+                        v-else-if="row.from_outlet_id === currentOutletId"
+                        class="badge badge-warning text-[11px] inline-flex items-center gap-1"
+                    >
+                        <FontAwesomeIcon :icon="faArrowUp" class="text-[10px]" />
+                        Mutasi Keluar
+                    </span>
+                    <span v-else class="badge badge-gray text-[11px]">-</span>
+                    <span
+                        v-if="row.initiation_type === 'pull'"
+                        class="badge badge-info text-[10px]"
+                    >
+                        Request
+                    </span>
+                </div>
             </template>
             <template #counterparty="{ row }">
                 <div v-if="row.to_outlet_id === currentOutletId" class="text-xs">
@@ -118,6 +147,12 @@
                     <span>{{ row.from_outlet?.name || row.fromOutlet?.name || '-' }}</span>
                     <FontAwesomeIcon :icon="faArrowRight" class="text-[10px] text-slate-400" />
                     <span>{{ row.to_outlet?.name || row.toOutlet?.name || '-' }}</span>
+                    <span
+                        v-if="row.initiation_type === 'pull'"
+                        class="badge badge-info text-[10px]"
+                    >
+                        Request
+                    </span>
                 </div>
             </template>
             <template #items_count="{ row }">
@@ -141,9 +176,7 @@
                     <!-- Edit Draf / Revisi Ditolak -->
                     <button
                         v-if="
-                            (row.status === $enums.StockTransferStatus.Draft &&
-                                can($enums.PermissionEnum.INVENTORY_TRANSFER_UPDATE) &&
-                                hasOutletAccess(row.from_outlet_id)) ||
+                            (row.status === $enums.StockTransferStatus.Draft && row.can_edit) ||
                             (row.status === $enums.StockTransferStatus.Rejected && row.can_edit)
                         "
                         type="button"
@@ -159,6 +192,23 @@
                         <span>{{
                             row.status === $enums.StockTransferStatus.Rejected ? 'Revisi' : 'Edit'
                         }}</span>
+                    </button>
+
+                    <!-- Proses Permintaan Masuk (Gudang) -->
+                    <button
+                        v-if="
+                            row.status === $enums.StockTransferStatus.Requested &&
+                            hasOutletAccess(row.from_outlet_id) &&
+                            (!currentOutletId || row.from_outlet_id === currentOutletId) &&
+                            (can($enums.PermissionEnum.INVENTORY_TRANSFER_VALIDATE) ||
+                                can($enums.PermissionEnum.INVENTORY_TRANSFER_UPDATE))
+                        "
+                        type="button"
+                        class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Cetak Picking List & Validasi Permintaan"
+                        @click="openDetail(row)"
+                    >
+                        <span>Proses</span>
                     </button>
 
                     <!-- Terima Barang Mutasi -->
@@ -270,7 +320,13 @@ const props = defineProps({
         default: () => ({
             transfer_mode: 'direct',
             show_hpp: true,
+            allow_stock_request: false,
+            allow_partial_fulfillment: false,
         }),
+    },
+    incomingRequestsCount: {
+        type: Number,
+        default: 0,
     },
     canViewHpp: {
         type: Boolean,
@@ -471,7 +527,7 @@ const exportPdf = id => {
 }
 
 const refreshData = () => {
-    router.reload({ only: ['transfers'] })
+    router.reload({ only: ['transfers', 'incomingRequestsCount'] })
 }
 
 useAutoOpenDocument(id => openDetail({ id }))

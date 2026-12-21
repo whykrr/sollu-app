@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Services\App\Reports;
 
+use App\Enums\ReportVisibilityKeyEnum;
 use App\Models\Business;
 use App\Models\BusinessType;
 use App\Models\Inventory\InventoryItem;
@@ -595,5 +596,30 @@ class DashboardServiceTest extends TestCase
         $this->assertEmpty($zeroCap['recentTransactions']);
         // Only outlet existence validation runs; zero sales, product, inventory, shift, or cash_flow queries execute
         $this->assertCount(1, $queries);
+
+        // Zero-query visibility short-circuit check when all 13 overview sections are hidden
+        $allHidden = array_fill_keys(
+            array_map(static fn (ReportVisibilityKeyEnum $c): string => $c->value, ReportVisibilityKeyEnum::overviewCases()),
+            false
+        );
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $hiddenData = $this->service->getDashboardData(
+            $business->id,
+            ['period' => 'today', 'outlet' => $outletA->id],
+            [$outletA->id],
+            true,
+            true,
+            [],
+            $allHidden
+        );
+        $hiddenQueries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $this->assertEquals(0.0, $hiddenData['totalSales']['now']);
+        $this->assertEmpty($hiddenData['recentTransactions']);
+        $this->assertFalse($hiddenData['visibility'][ReportVisibilityKeyEnum::OVERVIEW_FLASH_SUMMARY->value]);
+        $this->assertCount(1, $hiddenQueries);
     }
 }

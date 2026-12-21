@@ -538,7 +538,7 @@ class Business extends Model
     /**
      * Get the inventory stock conversion configuration.
      *
-     * @return array{workflow_mode: string, allow_cross_outlet: bool, show_hpp: bool}
+     * @return array{workflow_mode: string, allow_cross_outlet: bool, show_hpp: bool, allow_stock_request: bool, allow_partial_fulfillment: bool}
      */
     public function getInventoryConversionSettings(): array
     {
@@ -546,12 +546,31 @@ class Business extends Model
         $mode = StockConversionMode::tryFrom((string) ($raw['workflow_mode'] ?? '')) ?? StockConversionMode::DIRECT;
         $hasTransferFeature = $this->hasFeature(FeatureEnum::STOCK_TRANSFERS)
             || in_array(FeatureEnum::STOCK_TRANSFERS, $this->getAvailablePlanFeatures(), true);
+        $allowCrossOutlet = $hasTransferFeature && (bool) ($raw['allow_cross_outlet'] ?? false);
 
         return [
             'workflow_mode' => $mode->value,
-            'allow_cross_outlet' => $hasTransferFeature && (bool) ($raw['allow_cross_outlet'] ?? false),
+            'allow_cross_outlet' => $allowCrossOutlet,
             'show_hpp' => array_key_exists('show_hpp', $raw) ? (bool) $raw['show_hpp'] : true,
+            'allow_stock_request' => $allowCrossOutlet && (bool) ($raw['allow_stock_request'] ?? false),
+            'allow_partial_fulfillment' => $allowCrossOutlet && (bool) ($raw['allow_partial_fulfillment'] ?? false),
         ];
+    }
+
+    /**
+     * Check if inter-outlet stock conversion request (Pull) is enabled for this business.
+     */
+    public function isConversionStockRequestEnabled(): bool
+    {
+        return $this->getInventoryConversionSettings()['allow_stock_request'];
+    }
+
+    /**
+     * Check if warehouse partial/adjusted fulfillment is allowed for conversion requests.
+     */
+    public function isConversionPartialFulfillmentEnabled(): bool
+    {
+        return $this->getInventoryConversionSettings()['allow_partial_fulfillment'];
     }
 
     /**
@@ -598,7 +617,7 @@ class Business extends Model
     /**
      * Get the inventory stock transfer configuration.
      *
-     * @return array{transfer_mode: string, show_hpp: bool}
+     * @return array{transfer_mode: string, show_hpp: bool, allow_stock_request: bool, allow_partial_fulfillment: bool}
      */
     public function getInventoryTransferSettings(): array
     {
@@ -608,7 +627,25 @@ class Business extends Model
         return [
             'transfer_mode' => $mode->value,
             'show_hpp' => array_key_exists('show_hpp', $raw) ? (bool) $raw['show_hpp'] : true,
+            'allow_stock_request' => (bool) ($raw['allow_stock_request'] ?? false),
+            'allow_partial_fulfillment' => (bool) ($raw['allow_partial_fulfillment'] ?? false),
         ];
+    }
+
+    /**
+     * Check if inter-outlet stock transfer request (Pull) is enabled for this business.
+     */
+    public function isTransferStockRequestEnabled(): bool
+    {
+        return $this->getInventoryTransferSettings()['allow_stock_request'];
+    }
+
+    /**
+     * Check if warehouse partial/adjusted fulfillment is allowed for transfer requests.
+     */
+    public function isTransferPartialFulfillmentEnabled(): bool
+    {
+        return $this->getInventoryTransferSettings()['allow_partial_fulfillment'];
     }
 
     /**

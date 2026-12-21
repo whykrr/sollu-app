@@ -24,10 +24,13 @@ class StockConversionItem extends Model
         'source_inventory_item_id',
         'target_inventory_item_id',
         'source_qty',
+        'requested_source_qty',
         'target_qty',
+        'requested_target_qty',
         'qty_received',
         'qty_difference',
         'difference_reason',
+        'fulfillment_note',
         'source_unit_cost',
         'total_source_cost',
         'target_unit_cost',
@@ -40,7 +43,9 @@ class StockConversionItem extends Model
 
     protected $appends = [
         'source_qty_formatted',
+        'requested_source_qty_formatted',
         'target_qty_formatted',
+        'requested_target_qty_formatted',
         'qty_received_formatted',
         'qty_difference_formatted',
     ];
@@ -49,7 +54,9 @@ class StockConversionItem extends Model
     {
         return [
             'source_qty' => 'float',
+            'requested_source_qty' => 'float',
             'target_qty' => 'float',
+            'requested_target_qty' => 'float',
             'qty_received' => 'float',
             'qty_difference' => 'float',
             'source_unit_cost' => 'float',
@@ -87,9 +94,19 @@ class StockConversionItem extends Model
         return Attribute::make(get: fn () => $this->formatQuantity($this->source_qty));
     }
 
+    protected function requestedSourceQtyFormatted(): Attribute
+    {
+        return Attribute::make(get: fn () => $this->requested_source_qty !== null ? $this->formatQuantity($this->requested_source_qty) : null);
+    }
+
     protected function targetQtyFormatted(): Attribute
     {
         return Attribute::make(get: fn () => $this->formatQuantity($this->target_qty));
+    }
+
+    protected function requestedTargetQtyFormatted(): Attribute
+    {
+        return Attribute::make(get: fn () => $this->requested_target_qty !== null ? $this->formatQuantity($this->requested_target_qty) : null);
     }
 
     protected function qtyReceivedFormatted(): Attribute

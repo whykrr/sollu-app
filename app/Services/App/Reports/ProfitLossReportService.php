@@ -117,19 +117,23 @@ class ProfitLossReportService
         $includeCashFlow = $this->resolveIncludeCashFlow($filters['include_cash_flow'] ?? true);
         $perPage = max(1, min(100, (int) ($filters['perpage'] ?? 20)));
         $loadAllTabs = (bool) ($filters['all_tabs'] ?? false);
+        $includeSummary = (bool) ($filters['include_summary'] ?? true);
 
         [$prevStartDate, $prevEndDate] = $this->resolvePreviousPeriod($startDate, $endDate);
 
-        $statementData = $this->buildStatementDataset(
-            $businessId,
-            $outletIds,
-            $startDate,
-            $endDate,
-            $prevStartDate,
-            $prevEndDate,
-            $channel,
-            $includeCashFlow
-        );
+        $needStatement = $tab === 'statement' || $loadAllTabs || $includeSummary;
+        $statementData = $needStatement
+            ? $this->buildStatementDataset(
+                $businessId,
+                $outletIds,
+                $startDate,
+                $endDate,
+                $prevStartDate,
+                $prevEndDate,
+                $channel,
+                $includeCashFlow
+            )
+            : ['summary' => null, 'statement' => []];
 
         [, $dailySort, $dailyDir] = $this->resolveSort('daily', $filters['sort'] ?? null, $filters['direction'] ?? null);
         [, $catSort, $catDir] = $this->resolveSort('category', $filters['sort'] ?? null, $filters['direction'] ?? null);
@@ -152,7 +156,7 @@ class ProfitLossReportService
                 'previous_start' => $prevStartDate->toDateString(),
                 'previous_end' => $prevEndDate->toDateString(),
             ],
-            'summary' => $statementData['summary'],
+            'summary' => $includeSummary ? $statementData['summary'] : null,
             'statement' => $statementData['statement'],
             'daily_breakdown' => $dailyBreakdown,
             'category_breakdown' => $categoryBreakdown,
