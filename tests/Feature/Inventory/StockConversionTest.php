@@ -1567,4 +1567,105 @@ class StockConversionTest extends TestCase
         ])->setPaper('a4', 'portrait')->output();
         $this->assertStringStartsWith('%PDF', $pdfBytes);
     }
+
+    public function test_http_reject_endpoint_validates_notes_and_rejects_pending_conversion(): void
+    {
+        $this->setBusinessSettings(
+            sod: [
+                'enabled' => true,
+                'allow_owner_bypass' => false,
+                'rules' => [
+                    'stock_conversion_approval' => true,
+                ],
+            ],
+            conversion: [
+                'workflow_mode' => StockConversionMode::DIRECT->value,
+                'allow_cross_outlet' => false,
+            ]
+        );
+
+        $conversion = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->gudang->id,
+            'is_draft' => false,
+            'items' => [
+                [
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $this->aquaPcs->id,
+                    'source_qty' => 2,
+                    'target_qty' => 48,
+                ],
+            ],
+        ], $this->staff);
+
+        $this->assertEquals(StockConversionStatus::PendingApproval, $conversion->status);
+
+        // 1. Staff without validation permission cannot reject
+        $this->actingAs($this->staff)
+            ->from(route('inventory.conversions.index'))
+            ->post(route('inventory.conversions.reject', $conversion->id), [
+                'notes' => 'Tidak sesuai',
+            ])
+            ->assertRedirect(route('inventory.conversions.index'))
+            ->assertSessionHas('failed');
+
+        // 2. Empty notes fails validation
+        $this->actingAs($this->supervisor)
+            ->from(route('inventory.conversions.index'))
+            ->post(route('inventory.conversions.reject', $conversion->id), [
+                'notes' => '',
+            ])
+            ->assertSessionHasErrors('notes');
+
+        // 3. Valid reject updates status, persists rejection metadata, and releases stock reservation
+        $this->actingAs($this->supervisor)
+            ->from(route('inventory.conversions.index'))
+            ->post(route('inventory.conversions.reject', $conversion->id), [
+                'notes' => 'Jumlah fisik dus perlu dicek ulang',
+            ])
+            ->assertRedirect(route('inventory.conversions.index'))
+            ->assertSessionHas('success');
+
+        $conversion->refresh();
+        $this->assertEquals(StockConversionStatus::Rejected, $conversion->status);
+        $this->assertEquals($this->supervisor->id, $conversion->rejected_by);
+        $this->assertEquals('Jumlah fisik dus perlu dicek ulang', $conversion->rejection_reason);
+
+        $balance = InventoryBalance::where('outlet_id', $this->gudang->id)
+            ->where('inventory_item_id', $this->aquaDus->id)
+            ->firstOrFail();
+        $this->assertEquals(0.0, (float) $balance->reserved_stock);
+    }
+
+    public function test_http_void_endpoint_voids_conversion_with_void_reason(): void
+    {
+        $conversion = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->gudang->id,
+            'is_draft' => false,
+            'items' => [
+                [
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $this->aquaPcs->id,
+                    'source_qty' => 1,
+                    'target_qty' => 24,
+                ],
+            ],
+        ], $this->staff);
+
+        $this->assertEquals(StockConversionStatus::Completed, $conversion->status);
+
+        $this->actingAs($this->supervisor)
+            ->from(route('inventory.conversions.index'))
+            ->post(route('inventory.conversions.void', $conversion->id), [
+                'void_reason' => 'Salah pilih barang tujuan',
+            ])
+            ->assertRedirect(route('inventory.conversions.index'))
+            ->assertSessionHas('success');
+
+        $conversion->refresh();
+        $this->assertEquals(StockConversionStatus::Voided, $conversion->status);
+        $this->assertEquals($this->supervisor->id, $conversion->voided_by);
+        $this->assertEquals('Salah pilih barang tujuan', $conversion->void_reason);
+    }
 }

@@ -771,7 +771,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, markRaw } from 'vue'
 import { router } from '@inertiajs/vue3'
 import axios from 'axios'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
@@ -785,6 +785,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons'
 import DocumentProgressStepper from '@/Components/UI/DocumentProgressStepper.vue'
 import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
+import ReasonPromptModal from '@/Components/Modals/ReasonPromptModal.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
 import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
@@ -1092,52 +1093,68 @@ const confirmApprove = () => {
     })
 }
 
-const confirmReject = () => {
-    modalStore.prompt({
-        title: 'Tolak Pengajuan Konversi?',
-        message: 'Tuliskan alasan penolakan agar pembuat draf tahu apa yang perlu diperbaiki.',
-        type: 'danger',
-        confirmText: 'Tolak Pengajuan',
-        cancelText: 'Batal',
-        inputPlaceholder: 'Alasan penolakan...',
-        required: true,
-        onConfirm: notes => {
-            router.post(
-                route('inventory.conversions.reject', conversion.value.id),
-                { notes },
-                {
-                    preserveScroll: true,
-                    onSuccess: () => {
-                        popUpStore.close()
-                        emit('refresh')
-                    },
+const postModalAction = (url, payload, fallbackErrorMessage) =>
+    new Promise((resolve, reject) => {
+        router.post(url, payload, {
+            preserveScroll: true,
+            onSuccess: page => {
+                if (!page.props.app?.flash?.failed) {
+                    popUpStore.close()
+                    emit('refresh')
                 }
-            )
+                resolve()
+            },
+            onError: errors => {
+                const firstError =
+                    errors?.notes ||
+                    errors?.void_reason ||
+                    errors?.reason ||
+                    Object.values(errors || {})[0]
+                reject(new Error(firstError || fallbackErrorMessage))
+            },
+        })
+    })
+
+const confirmReject = () => {
+    modalStore.open({
+        title: 'Tolak Pengajuan Konversi?',
+        component: markRaw(ReasonPromptModal),
+        showFooter: false,
+        props: {
+            description:
+                'Tuliskan alasan penolakan agar pembuat draf tahu apa yang perlu diperbaiki.',
+            label: 'Alasan Penolakan',
+            placeholder: 'Tuliskan alasan penolakan...',
+            confirmText: 'Tolak Pengajuan',
+            confirmButtonClass: 'btn btn-danger',
+            onConfirm: notes =>
+                postModalAction(
+                    route('inventory.conversions.reject', conversion.value.id),
+                    { notes },
+                    'Gagal menolak dokumen konversi.'
+                ),
         },
     })
 }
 
 const confirmVoid = () => {
-    modalStore.prompt({
+    modalStore.open({
         title: 'Batalkan (Void) Konversi Stok?',
-        message:
-            'Seluruh mutasi stok dari dokumen ini akan dibalikkan secara simetris. Tuliskan alasan pembatalan.',
-        type: 'warning',
-        confirmText: 'Ya, Batalkan',
-        cancelText: 'Tutup',
-        inputPlaceholder: 'Alasan pembatalan (opsional)...',
-        onConfirm: voidReason => {
-            router.post(
-                route('inventory.conversions.void', conversion.value.id),
-                { void_reason: voidReason || '' },
-                {
-                    preserveScroll: true,
-                    onSuccess: () => {
-                        popUpStore.close()
-                        emit('refresh')
-                    },
-                }
-            )
+        component: markRaw(ReasonPromptModal),
+        showFooter: false,
+        props: {
+            description:
+                'Seluruh mutasi stok dari dokumen ini akan dibalikkan secara simetris. Tuliskan alasan pembatalan.',
+            label: 'Alasan Pembatalan (Void)',
+            placeholder: 'Tuliskan alasan pembatalan dokumen...',
+            confirmText: 'Ya, Batalkan',
+            confirmButtonClass: 'btn btn-danger',
+            onConfirm: voidReason =>
+                postModalAction(
+                    route('inventory.conversions.void', conversion.value.id),
+                    { void_reason: voidReason },
+                    'Gagal membatalkan dokumen konversi.'
+                ),
         },
     })
 }
