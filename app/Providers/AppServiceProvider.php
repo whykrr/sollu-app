@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Auth\EloquentRedisUserProvider;
+use App\Auth\MultiDeviceSessionGuard;
 use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Contracts\Inventory\InventoryDeductionServiceInterface;
 use App\Database\PostgresConnection;
@@ -49,6 +50,7 @@ use App\Services\App\Audit\ActivityLogService;
 use App\Services\App\Inventory\InventoryDeductionService;
 use App\Services\App\Promotion\Contracts\PromotionEvaluatorInterface;
 use App\Services\App\Promotion\PromotionEvaluatorService;
+use App\Services\Auth\RememberTokenService;
 use App\Services\Auth\UserPermissionCacheService;
 use App\Services\Pos\PosNudgeQueueService;
 use Barryvdh\LaravelIdeHelper\IdeHelperServiceProvider;
@@ -83,6 +85,33 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app['auth']->provider('eloquent_redis', function ($app, array $config) {
             return new EloquentRedisUserProvider($app['hash'], $config['model']);
+        });
+
+        $this->app['auth']->extend('multi_device_session', function ($app, string $name, array $config) {
+            $provider = $app['auth']->createUserProvider($config['provider'] ?? null);
+
+            $guard = new MultiDeviceSessionGuard(
+                name: $name,
+                provider: $provider,
+                session: $app['session.store'],
+                rememberTokenService: $app->make(RememberTokenService::class),
+                rehashOnLogin: (bool) $app['config']->get('hashing.rehash_on_login', true),
+                timeboxDuration: (int) $app['config']->get('auth.timebox_duration', 200000),
+                hashKey: $app['config']->get('app.key'),
+                absoluteMaxDays: (int) ($config['remember_absolute_max_days'] ?? RememberTokenService::DEFAULT_ABSOLUTE_MAX_DAYS),
+                maxDevices: (int) ($config['remember_max_devices'] ?? RememberTokenService::DEFAULT_MAX_DEVICES),
+                rotationGraceSeconds: (int) ($config['remember_rotation_grace_seconds'] ?? RememberTokenService::DEFAULT_GRACE_SECONDS),
+            );
+
+            $guard->setCookieJar($app['cookie']);
+            $guard->setDispatcher($app['events']);
+            $guard->setRequest($app->refresh('request', $guard, 'setRequest'));
+
+            if (isset($config['remember'])) {
+                $guard->setRememberDuration((int) $config['remember']);
+            }
+
+            return $guard;
         });
 
         if ($this->app->environment('local', 'development')) {

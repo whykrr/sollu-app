@@ -221,6 +221,9 @@
                         </button>
                     </div>
                 </div>
+
+                <!-- Card 4: Perangkat & Sesi Aktif -->
+                <ActiveDevicesCard :devices="devices" />
             </div>
 
             <!-- Right Column: Profile Photo Card -->
@@ -273,9 +276,14 @@ import TextField from '@/Components/Form/TextField.vue'
 import EmailField from '@/Components/Form/EmailField.vue'
 import PasswordField from '@/Components/Form/PasswordField.vue'
 import PhotoCropper from './Components/PhotoCropper.vue'
+import ActiveDevicesCard from './Components/ActiveDevicesCard.vue'
 
 const props = defineProps({
     profile: Object,
+    devices: {
+        type: Array,
+        default: () => [],
+    },
 })
 
 const showPin = ref(false)

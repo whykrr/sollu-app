@@ -37,6 +37,10 @@ Route::prefix('settings')
                 Route::put('/pin', [AccountController::class, 'changePin'])->name('profile.save.pin');
                 Route::post('/photo', [AccountController::class, 'savePhoto'])->name('profile.save.photo');
                 Route::delete('/photo', [AccountController::class, 'removePhoto'])->name('profile.destroy.photo');
+                Route::delete('/devices', [AccountController::class, 'revokeOtherDevices'])->name('devices.revoke-others');
+                Route::delete('/devices/{tokenId}', [AccountController::class, 'revokeDevice'])
+                    ->whereUuid('tokenId')
+                    ->name('devices.revoke');
             });
 
         Route::prefix('report-display')

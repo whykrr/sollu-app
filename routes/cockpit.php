@@ -22,11 +22,16 @@ Route::name('cockpit.')->group(function () {
         Route::post('/login', [AuthenticationController::class, 'store'])->name('login.attempt');
     });
 
-    Route::middleware('auth:cockpit')->group(function () {
+    Route::middleware(['auth:cockpit', 'device.session:cockpit'])->group(function () {
         Route::delete('/logout', [AuthenticationController::class, 'destroy'])->name('logout');
 
         Route::patch('/profile', [ProfileController::class, 'updateProfile'])->name('profile.update');
         Route::put('/profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password.update');
+        Route::get('/profile/devices', [ProfileController::class, 'devices'])->name('profile.devices.index');
+        Route::delete('/profile/devices', [ProfileController::class, 'revokeOtherDevices'])->name('profile.devices.revoke-others');
+        Route::delete('/profile/devices/{tokenId}', [ProfileController::class, 'revokeDevice'])
+            ->whereUuid('tokenId')
+            ->name('profile.devices.revoke');
 
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
 

@@ -40,19 +40,28 @@ return [
 
     'guards' => [
         'business' => [
-            'driver' => 'session',
+            'driver' => 'multi_device_session',
             'provider' => 'users',
             'remember' => (int) env('AUTH_REMEMBER_DURATION_BUSINESS', 43200),
+            'remember_absolute_max_days' => (int) env('AUTH_REMEMBER_ABSOLUTE_MAX_DAYS', 90),
+            'remember_max_devices' => (int) env('AUTH_REMEMBER_MAX_DEVICES', 10),
+            'remember_rotation_grace_seconds' => (int) env('AUTH_REMEMBER_ROTATION_GRACE_SECONDS', 20),
         ],
         'cockpit' => [
-            'driver' => 'session',
+            'driver' => 'multi_device_session',
             'provider' => 'internal_users',
             'remember' => (int) env('AUTH_REMEMBER_DURATION_COCKPIT', 43200),
+            'remember_absolute_max_days' => (int) env('AUTH_REMEMBER_ABSOLUTE_MAX_DAYS', 90),
+            'remember_max_devices' => (int) env('AUTH_REMEMBER_MAX_DEVICES', 10),
+            'remember_rotation_grace_seconds' => (int) env('AUTH_REMEMBER_ROTATION_GRACE_SECONDS', 20),
         ],
         'pulse' => [
-            'driver' => 'session',
+            'driver' => 'multi_device_session',
             'provider' => 'internal_users',
             'remember' => (int) env('AUTH_REMEMBER_DURATION_COCKPIT', 43200),
+            'remember_absolute_max_days' => (int) env('AUTH_REMEMBER_ABSOLUTE_MAX_DAYS', 90),
+            'remember_max_devices' => (int) env('AUTH_REMEMBER_MAX_DEVICES', 10),
+            'remember_rotation_grace_seconds' => (int) env('AUTH_REMEMBER_ROTATION_GRACE_SECONDS', 20),
         ],
     ],
 

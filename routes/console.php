@@ -45,5 +45,8 @@ Schedule::command('drafts:prune --days=90')->dailyAt('02:45')->withoutOverlappin
 Schedule::command('promotions:expire')->dailyAt('00:05')->withoutOverlapping()->onOneServer()->runInBackground();
 Schedule::command('pos:prune-sync-logs --days=30 --idempotency-days=90')->dailyAt('03:15')->withoutOverlapping()->onOneServer()->runInBackground();
 
+// Prune stale multi-device remember tokens
+Schedule::command('auth:prune-remember-tokens')->dailyAt('03:45')->withoutOverlapping()->onOneServer()->runInBackground();
+
 // Prune stale queue metadata
 Schedule::command('queue:prune-failed --hours=168')->dailyAt('03:30');

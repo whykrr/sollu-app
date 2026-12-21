@@ -7,8 +7,10 @@ namespace App\Services\App\Employee;
 use App\Contracts\Audit\ActivityLoggerInterface;
 use App\Enums\AuditModuleEnum;
 use App\Models\User;
+use App\Services\Auth\RememberTokenService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -23,12 +25,16 @@ class EmployeeService
 
     protected ActivityLoggerInterface $auditLogger;
 
+    protected RememberTokenService $rememberTokenService;
+
     protected ?string $lastGeneratedPassword = null;
 
     public function __construct(
-        ?ActivityLoggerInterface $auditLogger = null
+        ?ActivityLoggerInterface $auditLogger = null,
+        ?RememberTokenService $rememberTokenService = null
     ) {
         $this->auditLogger = $auditLogger ?? app(ActivityLoggerInterface::class);
+        $this->rememberTokenService = $rememberTokenService ?? app(RememberTokenService::class);
     }
 
     /**
@@ -139,6 +145,7 @@ class EmployeeService
 
             // Handle transition for web access if explicitly provided
             $generatedPassword = null;
+            $webAccessRevoked = false;
             if (isset($data['has_web_access'])) {
                 if ($data['has_web_access'] && empty($user->password) && ! empty($data['email'])) {
                     $generatedPassword = self::generateDefaultPassword();
@@ -147,6 +154,7 @@ class EmployeeService
                 } elseif (! $data['has_web_access'] && ! $user->is_root_user) {
                     $data['password'] = null;
                     $data['email_verified_at'] = null;
+                    $webAccessRevoked = true;
                 }
             }
 
@@ -183,6 +191,11 @@ class EmployeeService
             throw $e;
         }
 
+        if ($webAccessRevoked) {
+            Cache::forget("auth:user:{$user->id}:info");
+            $this->rememberTokenService->revokeAll($user, 'business');
+        }
+
         if (! empty($generatedPassword)) {
             $this->lastGeneratedPassword = $generatedPassword;
         }
@@ -214,6 +227,9 @@ class EmployeeService
         );
 
         $user->deleteOrFail();
+
+        Cache::forget("auth:user:{$user->id}:info");
+        $this->rememberTokenService->revokeAll($user, 'business');
     }
 
     /**
@@ -253,6 +269,9 @@ class EmployeeService
             causer: Auth::user()
         );
 
+        Cache::forget("auth:user:{$user->id}:info");
+        $this->rememberTokenService->revokeAll($user, 'business');
+
         $user->forceDelete();
     }
 
@@ -278,6 +297,9 @@ class EmployeeService
             'password' => $newPassword,
             'email_verified_at' => $user->email_verified_at ?? Carbon::now(),
         ]);
+
+        Cache::forget("auth:user:{$user->id}:info");
+        $this->rememberTokenService->revokeAll($user, 'business');
 
         $this->auditLogger->log(
             module: AuditModuleEnum::EMPLOYEES->value,

@@ -50,7 +50,7 @@ Route::get('/email/verify/{id}/{hash}', [EmailVerificationController::class, 've
     ->middleware(['signed', 'throttle:6,1'])
     ->name('verification.verify');
 
-Route::middleware('auth:business')->group(function () {
+Route::middleware(['auth:business', 'device.session:business'])->group(function () {
     Route::get('/email/verify', [EmailVerificationController::class, 'notice'])
         ->name('verification.notice');
     Route::get('/email/verify/status', [EmailVerificationController::class, 'status'])

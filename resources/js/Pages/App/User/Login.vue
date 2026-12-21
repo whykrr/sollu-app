@@ -26,6 +26,13 @@
                 </div>
             </div>
 
+            <div
+                v-if="flashFailed"
+                class="rounded-lg border border-rose-200 bg-rose-50 text-rose-700 py-2 px-3 mb-1 text-xs sm:text-sm"
+            >
+                {{ flashFailed }}
+            </div>
+
             <div class="space-y-2">
                 <div>
                     <div
@@ -100,7 +107,9 @@ import { Link, useForm, usePage } from '@inertiajs/vue3'
 import AuthLayout from '@/Layout/AuthLayout.vue'
 import { computed } from 'vue'
 
-const flashSuccess = computed(() => usePage().props.app.flash.success)
+const page = usePage()
+const flashSuccess = computed(() => page.props.app?.flash?.success)
+const flashFailed = computed(() => page.props.app?.flash?.failed || page.props.app?.flash?.error)
 
 defineOptions({
     layout: AuthLayout,
@@ -109,7 +118,7 @@ defineOptions({
 const form = useForm({
     email: null,
     password: null,
-    remember: null,
+    remember: false,
 })
 
 const login = () => form.post(route('login.attempt'))

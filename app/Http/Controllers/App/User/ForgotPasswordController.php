@@ -11,6 +11,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\App\User\ResetPasswordRequest;
 use App\Models\User;
 use App\Notifications\PasswordHasBeenReset;
+use App\Services\Auth\RememberTokenService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -23,7 +24,8 @@ use Inertia\Response;
 class ForgotPasswordController extends Controller
 {
     public function __construct(
-        protected ActivityLoggerInterface $auditLogger
+        protected ActivityLoggerInterface $auditLogger,
+        protected RememberTokenService $rememberTokenService
     ) {}
 
     public function index(Request $request): Response
@@ -79,6 +81,7 @@ class ForgotPasswordController extends Controller
 
                     Cache::forget("auth:user:{$targetUser->id}:info");
                     Cache::forgetPattern("auth:user:{$targetUser->id}:*");
+                    $this->rememberTokenService->revokeAll($targetUser, 'business');
 
                     $this->auditLogger->log(
                         module: AuditModuleEnum::AUTH->value,

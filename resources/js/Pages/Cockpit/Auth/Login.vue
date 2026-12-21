@@ -18,6 +18,13 @@
                 Sign in to access the platform management console
             </p>
         </div>
+        <div
+            v-if="flashFailed"
+            class="rounded-lg border border-rose-200 bg-rose-50 text-rose-700 py-2.5 px-3.5 text-xs sm:text-sm"
+        >
+            {{ flashFailed }}
+        </div>
+
         <form class="mt-8 space-y-6" @submit.prevent="submit">
             <div class="rounded-md shadow-xs space-y-4">
                 <EmailField
@@ -81,7 +88,8 @@
 </template>
 
 <script setup>
-import { useForm } from '@inertiajs/vue3'
+import { useForm, usePage } from '@inertiajs/vue3'
+import { computed } from 'vue'
 import EmailField from '@/Components/Form/EmailField.vue'
 import PasswordField from '@/Components/Form/PasswordField.vue'
 import AuthCockpitLayout from '@/Layout/AuthCockpitLayout.vue'
@@ -89,6 +97,9 @@ import AuthCockpitLayout from '@/Layout/AuthCockpitLayout.vue'
 defineOptions({
     layout: AuthCockpitLayout,
 })
+
+const page = usePage()
+const flashFailed = computed(() => page.props.app?.flash?.failed || page.props.app?.flash?.error)
 
 const form = useForm({
     email: '',

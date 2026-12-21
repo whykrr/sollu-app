@@ -11,7 +11,6 @@ use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Inertia\Response;
@@ -114,7 +113,6 @@ class LoginController extends Controller
     public function destroy(Request $request): RedirectResponse
     {
         $user = Auth::user();
-        $id = Auth::id();
 
         if ($user) {
             $this->auditLogger->log(
@@ -131,8 +129,6 @@ class LoginController extends Controller
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();
-
-        Cache::forgetPattern("auth:user:{$id}:*");
 
         return redirect()->route('login');
     }

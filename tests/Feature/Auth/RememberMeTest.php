@@ -52,9 +52,13 @@ class RememberMeTest extends TestCase
         $response->assertRedirect(route('overview'));
         $this->assertTrue(Auth::guard('business')->check());
 
-        // Remember token must be populated
-        $merchantUser->refresh();
-        $this->assertNotEmpty($merchantUser->getRememberToken());
+        // Remember token must be persisted in user_remember_tokens
+        $this->assertDatabaseHas('user_remember_tokens', [
+            'authenticatable_type' => User::class,
+            'authenticatable_id' => $merchantUser->id,
+            'guard_name' => 'business',
+            'revoked_at' => null,
+        ]);
 
         // Recaller cookie must exist and expire in ~30 days (43200 minutes = 2592000 seconds)
         $recallerName = Auth::guard('business')->getRecallerName();
@@ -130,9 +134,13 @@ class RememberMeTest extends TestCase
         $response->assertRedirect(route('cockpit.dashboard'));
         $this->assertTrue(Auth::guard('cockpit')->check());
 
-        // Remember token must be saved to DB without database column exception
-        $cockpitUser->refresh();
-        $this->assertNotEmpty($cockpitUser->getRememberToken());
+        // Remember token must be saved to user_remember_tokens without database column exception
+        $this->assertDatabaseHas('user_remember_tokens', [
+            'authenticatable_type' => CockpitUser::class,
+            'authenticatable_id' => $cockpitUser->id,
+            'guard_name' => 'cockpit',
+            'revoked_at' => null,
+        ]);
 
         // Recaller cookie must exist and expire in ~30 days (43200 minutes = 2592000 seconds)
         $recallerName = Auth::guard('cockpit')->getRecallerName();
@@ -210,11 +218,12 @@ class RememberMeTest extends TestCase
         $recallerCookie = $loginResponse->getCookie($recallerName);
         $this->assertNotNull($recallerCookie);
 
-        // Reset Auth and simulate fresh request without session but with recaller cookie
+        // Reset session and Auth to simulate fresh request without session but with recaller cookie
+        $this->flushSession();
         Auth::forgetGuards();
 
-        $reauthResponse = $this->withServerVariables(['HTTP_HOST' => $appHost])
-            ->withUnencryptedCookies([$recallerName => $recallerCookie->getValue()])
+        $this->withServerVariables(['HTTP_HOST' => $appHost])
+            ->withCookies([$recallerName => $recallerCookie->getValue()])
             ->get("http://{$appHost}/");
 
         $this->assertTrue(Auth::guard('business')->check());
@@ -244,12 +253,13 @@ class RememberMeTest extends TestCase
         $recallerCookie = $loginResponse->getCookie($recallerName);
         $this->assertNotNull($recallerCookie);
 
-        // Reset Auth and simulate fresh request without session but with recaller cookie
+        // Reset session and Auth to simulate fresh request without session but with recaller cookie
+        $this->flushSession();
         Auth::forgetGuards();
 
-        $reauthResponse = $this->withServerVariables(['HTTP_HOST' => $cockpitHost])
-            ->withUnencryptedCookies([$recallerName => $recallerCookie->getValue()])
-            ->get("http://{$cockpitHost}/dashboard");
+        $this->withServerVariables(['HTTP_HOST' => $cockpitHost])
+            ->withCookies([$recallerName => $recallerCookie->getValue()])
+            ->get("http://{$cockpitHost}/");
 
         $this->assertTrue(Auth::guard('cockpit')->check());
         $this->assertSame($cockpitUser->id, Auth::guard('cockpit')->id());
