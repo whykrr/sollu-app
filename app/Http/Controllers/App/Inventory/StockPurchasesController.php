@@ -506,8 +506,31 @@ class StockPurchasesController extends Controller
             default => false,
         };
 
+        $canApprove = $user !== null
+            && $po->status === PurchaseOrderStatus::PendingApproval
+            && $sodService->canApproveDocument(
+                $business,
+                'purchase_order_approval',
+                $po->created_by,
+                $user,
+                PermissionEnum::PURCHASE_VALIDATE,
+            );
+
+        $canReceive = $user !== null
+            && in_array($po->status, [PurchaseOrderStatus::Ordered, PurchaseOrderStatus::PartialReceived], true)
+            && $sodService->canReceiveDocument(
+                $business,
+                'purchase_order_receive',
+                [$po->created_by],
+                $user,
+                PermissionEnum::PURCHASE_UPDATE,
+            );
+
         $po->setAttribute('can_edit', $canEdit);
         $po->setAttribute('can_delete', $canDelete);
+        $po->setAttribute('can_approve', $canApprove);
+        $po->setAttribute('can_reject', $canApprove);
+        $po->setAttribute('can_receive', $canReceive);
     }
 
     /**
@@ -630,7 +653,7 @@ class StockPurchasesController extends Controller
         $pdf = Pdf::loadView('pdf.purchase-order', [
             'po' => $po,
             'business' => $business,
-        ]);
+        ])->setPaper('a4', 'portrait');
 
         return $pdf->download('PO-'.$po->po_number.'.pdf');
     }
@@ -651,7 +674,7 @@ class StockPurchasesController extends Controller
         $pdf = Pdf::loadView('pdf.goods-receipt', [
             'receipt' => $receipt,
             'business' => $business,
-        ]);
+        ])->setPaper('a4', 'portrait');
 
         return $pdf->download('GR-'.$receipt->receipt_number.'.pdf');
     }
@@ -672,7 +695,7 @@ class StockPurchasesController extends Controller
         $pdf = Pdf::loadView('pdf.purchase-return', [
             'return' => $return,
             'business' => $business,
-        ]);
+        ])->setPaper('a4', 'portrait');
 
         return $pdf->download('PR-'.$return->return_number.'.pdf');
     }

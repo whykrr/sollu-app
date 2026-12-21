@@ -57,7 +57,7 @@
                     <button
                         v-if="
                             row.status === $enums.StockOpnameStatus.PendingApproval &&
-                            (can('inventory.opname.validate') || can('inventory.opname.approve'))
+                            row.can_approve
                         "
                         type="button"
                         class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"

@@ -978,33 +978,18 @@ const canEditDraft = computed(() => {
 })
 
 const canApprove = computed(() => {
-    if (!conversion.value) return false
-    if (capabilities.value) return Boolean(capabilities.value.can_approve)
-    return (
-        conversion.value.status === enums.value?.StockConversionStatus?.PendingApproval &&
-        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_VALIDATE) &&
-        hasOutletAccess(conversion.value.from_outlet_id)
-    )
+    if (!conversion.value || !capabilities.value) return false
+    return Boolean(capabilities.value.can_approve)
 })
 
 const canReject = computed(() => {
-    if (!conversion.value) return false
-    if (capabilities.value) return Boolean(capabilities.value.can_reject)
-    return (
-        conversion.value.status === enums.value?.StockConversionStatus?.PendingApproval &&
-        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_VALIDATE) &&
-        hasOutletAccess(conversion.value.from_outlet_id)
-    )
+    if (!conversion.value || !capabilities.value) return false
+    return Boolean(capabilities.value.can_reject)
 })
 
 const canReceiveConversion = computed(() => {
-    if (!conversion.value) return false
-    if (capabilities.value) return Boolean(capabilities.value.can_receive)
-    return (
-        conversion.value.status === enums.value?.StockConversionStatus?.WaitingReceipt &&
-        can(enums.value?.PermissionEnum?.INVENTORY_CONVERSION_RECEIVE) &&
-        hasOutletAccess(conversion.value.to_outlet_id)
-    )
+    if (!conversion.value || !capabilities.value) return false
+    return Boolean(capabilities.value.can_receive)
 })
 
 const formatCurrency = val =>

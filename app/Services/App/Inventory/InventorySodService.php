@@ -140,8 +140,8 @@ class InventorySodService
 
     /**
      * Evaluasi apakah pengguna diizinkan merevisi dokumen inventaris berstatus Ditolak.
-     * - is_root_user (Owner): selalu diizinkan.
-     * - Pemilik dokumen: wajib memiliki izin create atau update pada modul terkait.
+     * - is_root_user (Root) atau Pemilik Bisnis (Owner): selalu diizinkan.
+     * - Pembuat dokumen: wajib memiliki izin create atau update pada modul terkait.
      * - Pengguna lain: wajib konfigurasi allow_non_owner_rejected_edit aktif DAN izin update.
      */
     public function canEditRejectedDocument(
@@ -151,7 +151,9 @@ class InventorySodService
         PermissionEnum $updatePermission,
         ?Business $business = null
     ): bool {
-        if ($user->is_root_user) {
+        $resolvedBusiness = $business ?? $user->business;
+
+        if ($user->is_root_user || $this->isOwnerCandidate($resolvedBusiness, $user)) {
             return true;
         }
 
@@ -160,16 +162,14 @@ class InventorySodService
             return $user->can($createPermission->value) || $user->can($updatePermission->value);
         }
 
-        $resolvedBusiness = $business ?? $user->business;
-
         return $this->allowsNonOwnerRejectedEdit($resolvedBusiness)
             && $user->can($updatePermission->value);
     }
 
     /**
      * Evaluasi apakah pengguna diizinkan menghapus dokumen inventaris berstatus Ditolak.
-     * - is_root_user (Owner): selalu diizinkan.
-     * - Pemilik dokumen: wajib memiliki izin create atau delete pada modul terkait.
+     * - is_root_user (Root) atau Pemilik Bisnis (Owner): selalu diizinkan.
+     * - Pembuat dokumen: wajib memiliki izin create atau delete pada modul terkait.
      * - Pengguna lain: wajib konfigurasi allow_non_owner_rejected_delete aktif DAN izin delete.
      */
     public function canDeleteRejectedDocument(
@@ -179,7 +179,9 @@ class InventorySodService
         PermissionEnum $deletePermission,
         ?Business $business = null
     ): bool {
-        if ($user->is_root_user) {
+        $resolvedBusiness = $business ?? $user->business;
+
+        if ($user->is_root_user || $this->isOwnerCandidate($resolvedBusiness, $user)) {
             return true;
         }
 
@@ -188,10 +190,73 @@ class InventorySodService
             return $user->can($createPermission->value) || $user->can($deletePermission->value);
         }
 
-        $resolvedBusiness = $business ?? $user->business;
-
         return $this->allowsNonOwnerRejectedDelete($resolvedBusiness)
             && $user->can($deletePermission->value);
+    }
+
+    /**
+     * Evaluasi boolean DRY untuk visibilitas & otorisasi tombol Setujui / Tolak dokumen inventori.
+     */
+    public function canApproveDocument(
+        ?Business $business,
+        string $ruleKey,
+        ?string $creatorId,
+        User $user,
+        PermissionEnum $validatePermission,
+        ?PermissionEnum $fallbackUpdatePermission = null,
+    ): bool {
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        $sodEnabled = $this->isSupervisionEnabledFor($business, $ruleKey);
+        $hasPerm = $sodEnabled || $fallbackUpdatePermission === null
+            ? $user->can($validatePermission->value)
+            : ($user->can($validatePermission->value) || $user->can($fallbackUpdatePermission->value));
+
+        if (! $hasPerm) {
+            return false;
+        }
+
+        if (! $sodEnabled || $this->canBypass($business, $user)) {
+            return true;
+        }
+
+        return $creatorId === null || $creatorId === '' || $creatorId !== (string) $user->id;
+    }
+
+    /**
+     * Evaluasi boolean DRY untuk visibilitas & otorisasi tombol Terima Barang dokumen inventori.
+     *
+     * @param  array<int, string|null>  $excludedUserIds
+     */
+    public function canReceiveDocument(
+        ?Business $business,
+        string $ruleKey,
+        array $excludedUserIds,
+        User $user,
+        PermissionEnum $receivePermission,
+    ): bool {
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        if (! $user->can($receivePermission->value)) {
+            return false;
+        }
+
+        if (! $this->isSupervisionEnabledFor($business, $ruleKey) || $this->canBypass($business, $user)) {
+            return true;
+        }
+
+        $userId = (string) $user->id;
+        foreach ($excludedUserIds as $excludedId) {
+            if ($excludedId !== null && $excludedId !== '' && (string) $excludedId === $userId) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

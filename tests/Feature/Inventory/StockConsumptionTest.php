@@ -27,6 +27,8 @@ use App\Services\App\Inventory\StockConsumptionService;
 use App\Services\App\Reports\ProfitLossReportService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class StockConsumptionTest extends TestCase
@@ -213,5 +215,81 @@ class StockConsumptionTest extends TestCase
             ]))
             ->assertOk()
             ->assertJsonFragment(['id' => $this->item->id]);
+    }
+
+    public function test_pending_consumption_validates_negative_stock_and_reserves_stock(): void
+    {
+        $settings = $this->business->settings ?? [];
+        $settings['inventory'] = ['allow_negative_stock' => false];
+        $settings['inventory_sod'] = [
+            'enabled' => true,
+            'allow_owner_bypass' => true,
+            'rules' => ['stock_consumption' => true],
+        ];
+        $this->business->settings = $settings;
+        $this->business->save();
+        Business::clearCache($this->business->id);
+
+        $staff = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Staff SC Test',
+            'email' => 'sc_staff_neg_'.uniqid().'@test.com',
+            'password' => bcrypt('password'),
+            'email_verified_at' => now(),
+            'is_root_user' => false,
+            'is_active' => true,
+        ]);
+        $staff->outlets()->attach($this->outlet->id);
+        setPermissionsTeamId($this->business->id);
+        $staff->givePermissionTo([
+            PermissionEnum::INVENTORY_CONSUMPTION_VIEW->value,
+            PermissionEnum::INVENTORY_CONSUMPTION_CREATE->value,
+        ]);
+
+        // Exceeds physical stock (20) while SoD active -> throws ValidationException immediately
+        try {
+            $this->service->create([
+                'outlet_id' => $this->outlet->id,
+                'category' => StockConsumptionCategory::Sample->value,
+                'is_draft' => false,
+                'items' => [
+                    ['inventory_item_id' => $this->item->id, 'qty' => 25],
+                ],
+            ], $staff);
+            $this->fail('Expected ValidationException for insufficient stock on PendingApproval consumption');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('tidak mencukupi', implode(' ', Arr::flatten($e->errors())));
+        }
+
+        // Simulate 15 units reserved by another pending conversion/transfer (available = 20 - 15 = 5)
+        InventoryBalance::where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $this->item->id)
+            ->update(['reserved_stock' => 15]);
+
+        // Requesting 6 (> available 5) throws ValidationException even under PendingApproval
+        try {
+            $this->service->create([
+                'outlet_id' => $this->outlet->id,
+                'category' => StockConsumptionCategory::Sample->value,
+                'is_draft' => false,
+                'items' => [
+                    ['inventory_item_id' => $this->item->id, 'qty' => 6],
+                ],
+            ], $staff);
+            $this->fail('Expected ValidationException when exceeding available stock after reservation');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('tidak mencukupi', implode(' ', Arr::flatten($e->errors())));
+        }
+
+        // Within available stock (5 <= 5) -> PendingApproval created cleanly
+        $doc = $this->service->create([
+            'outlet_id' => $this->outlet->id,
+            'category' => StockConsumptionCategory::Sample->value,
+            'is_draft' => false,
+            'items' => [
+                ['inventory_item_id' => $this->item->id, 'qty' => 5],
+            ],
+        ], $staff);
+        $this->assertSame(StockConsumptionStatus::PendingApproval, $doc->status);
     }
 }

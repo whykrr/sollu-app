@@ -93,6 +93,7 @@ class InventoryItemSearchService
             'uoms.name as uom_name',
             'uoms.code as uom_code',
             DB::raw('COALESCE(inventory_balances.current_stock, 0) as current_stock'),
+            DB::raw('COALESCE(inventory_balances.reserved_stock, 0) as reserved_stock'),
         ];
 
         if ($includeCost) {
@@ -115,6 +116,8 @@ class InventoryItemSearchService
                     'uom_name' => $row->uom_name !== null ? (string) $row->uom_name : 'Pcs',
                     'uom_code' => $row->uom_code !== null ? (string) $row->uom_code : null,
                     'current_stock' => (float) $row->current_stock,
+                    'reserved_stock' => max(0.0, (float) $row->reserved_stock),
+                    'available_stock' => (float) $row->current_stock - max(0.0, (float) $row->reserved_stock),
                 ];
 
                 if ($includeCost) {

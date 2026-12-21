@@ -292,6 +292,8 @@ class StockOpnameService
                 abort(403, 'Opname harus dalam status Menunggu Persetujuan untuk ditolak.');
             }
 
+            $this->inventorySodService->assertCanApproveOpname($opname, $rejecter);
+
             $opname->status = StockOpnameStatus::Rejected;
             $opname->rejected_by = $rejecter->id;
             $opname->rejected_at = now();

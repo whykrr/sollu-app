@@ -684,10 +684,14 @@
 
         <!-- Pending Approval actions (Verifikasi 2 Langkah & SoD) -->
         <template
-            v-else-if="purchase && purchase.status === $enums.PurchaseOrderStatus?.PendingApproval"
+            v-else-if="
+                purchase &&
+                purchase.status === $enums.PurchaseOrderStatus?.PendingApproval &&
+                (purchase.can_reject || purchase.can_approve)
+            "
         >
             <button
-                v-can="$enums.PermissionEnum?.PURCHASE_VALIDATE"
+                v-if="purchase.can_reject"
                 type="button"
                 class="btn btn-outline-danger cursor-pointer inline-flex items-center gap-1"
                 title="Tolak pengajuan PO disertai alasan"
@@ -698,7 +702,7 @@
                 <span>Tolak</span>
             </button>
             <button
-                v-can="$enums.PermissionEnum?.PURCHASE_VALIDATE"
+                v-if="purchase.can_approve"
                 type="button"
                 class="btn btn-main cursor-pointer inline-flex items-center gap-1"
                 title="Setujui pengajuan PO dan ubah status menjadi Dipesan"
@@ -713,7 +717,6 @@
         <!-- Ordered or Partial actions -->
         <button
             v-if="canReceive"
-            v-can="$enums.PermissionEnum?.PURCHASE_UPDATE"
             type="button"
             class="btn btn-main inline-flex items-center gap-1 cursor-pointer"
             title="Terima barang masuk dari pemasok"
@@ -840,14 +843,7 @@ const currentStepperStep = computed(() => {
     return 'draft'
 })
 
-const canReceive = computed(() => {
-    if (!props.purchase) return false
-    const status = props.purchase.status
-    return (
-        status === enums.value.PurchaseOrderStatus?.Ordered ||
-        status === enums.value.PurchaseOrderStatus?.PartialReceived
-    )
-})
+const canReceive = computed(() => Boolean(props.purchase?.can_receive))
 
 const canVoidPurchase = computed(() => {
     if (!props.purchase) return false

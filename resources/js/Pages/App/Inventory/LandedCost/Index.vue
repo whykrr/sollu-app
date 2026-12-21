@@ -81,7 +81,7 @@
                     <button
                         v-if="
                             row.status === $enums.LandedCostStatus.PendingApproval &&
-                            can($enums.PermissionEnum.PURCHASE_LANDED_COST_VALIDATE)
+                            row.can_approve
                         "
                         type="button"
                         class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"

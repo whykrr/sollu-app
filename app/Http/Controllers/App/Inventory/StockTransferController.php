@@ -19,6 +19,7 @@ use App\Http\Requests\App\Inventory\Transfer\UpdateStockTransferRequest;
 use App\Http\Requests\App\Inventory\Transfer\VoidStockTransferRequest;
 use App\Http\Resources\Inventory\StockTransferResource;
 use App\Models\Business;
+use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\StockTransfer;
 use App\Models\Outlet;
 use App\Models\User;
@@ -130,6 +131,9 @@ class StockTransferController extends Controller
             $caps = $this->stockTransferService->resolveActionCapabilities($row, $user);
             $row->setAttribute('can_edit', $caps['can_edit']);
             $row->setAttribute('can_delete', $caps['can_delete']);
+            $row->setAttribute('can_approve', $caps['can_approve']);
+            $row->setAttribute('can_reject', $caps['can_reject']);
+            $row->setAttribute('can_receive', $caps['can_receive']);
             $row->makeHidden(['_from_outlet_name', '_to_outlet_name', '_requester_name']);
         });
 
@@ -167,6 +171,7 @@ class StockTransferController extends Controller
             'incomingRequestsCount' => $incomingRequestsCount,
             'canViewHpp' => $business ? $business->canUserViewTransferHpp($user) : false,
             'isSupervisionEnabled' => $isSupervisionEnabled,
+            'allowNegativeStock' => $business?->isNegativeStockAllowed() ?? false,
         ]);
     }
 
@@ -246,6 +251,7 @@ class StockTransferController extends Controller
 
         if ($outletId !== '') {
             $selectColumns[] = DB::raw('COALESCE(inventory_balances.current_stock, 0) as current_stock');
+            $selectColumns[] = DB::raw('COALESCE(inventory_balances.reserved_stock, 0) as reserved_stock');
             if ($canViewHpp) {
                 $selectColumns[] = 'inventory_balances.average_cost';
                 $selectColumns[] = 'inventory_balances.last_cost';
@@ -260,6 +266,8 @@ class StockTransferController extends Controller
 
         $items->transform(function ($item) use ($outletId, $canViewHpp) {
             $item->current_stock = $outletId !== '' ? (float) ($item->current_stock ?? 0) : 0.0;
+            $item->reserved_stock = $outletId !== '' ? max(0.0, (float) ($item->reserved_stock ?? 0)) : 0.0;
+            $item->available_stock = $item->current_stock - $item->reserved_stock;
             if ($canViewHpp && $outletId !== '') {
                 $avg = (float) ($item->average_cost ?? 0);
                 $item->average_cost = $avg > 0 ? $avg : (float) ($item->last_cost ?? 0);
@@ -328,6 +336,7 @@ class StockTransferController extends Controller
         $canViewHpp = $business?->canUserViewTransferHpp($user) ?? false;
 
         $this->loadTransferGraph($transfer);
+        $this->hydrateTransferItemBalances($transfer);
         $capabilities = $this->stockTransferService->resolveActionCapabilities($transfer, $user);
 
         return response()->json([
@@ -347,12 +356,18 @@ class StockTransferController extends Controller
 
         $this->loadTransferGraph($transfer);
 
+        $isReceived = in_array($transfer->status, [StockTransferStatus::Completed], true)
+            || ($transfer->status === StockTransferStatus::Void && $transfer->received_at !== null);
+        $hasQtyAdjustment = $transfer->initiation_type === StockInitiationType::PULL
+            && $transfer->items->contains(fn ($i) => $i->qty_requested !== null && abs((float) $i->qty_requested - (float) $i->qty) > 0.0001);
+        $orientation = ($canViewHpp && ($isReceived || $hasQtyAdjustment)) ? 'landscape' : 'portrait';
+
         $pdf = Pdf::loadView('pdf.inventory.transfer-detail', [
             'data' => $transfer,
             'business' => $business,
             'outlet' => $transfer->fromOutlet,
             'canViewHpp' => $canViewHpp,
-        ])->setPaper('a4', 'portrait');
+        ])->setPaper('a4', $orientation);
 
         return $pdf->download('Transfer_Stok_'.$transfer->transfer_number.'.pdf');
     }
@@ -456,7 +471,7 @@ class StockTransferController extends Controller
         abort_if($transfer->business_id !== $user->business_id, 404);
         $business = $this->resolveBusiness($user);
 
-        $sodEnabled = $sodService->isSupervisionEnabled($business);
+        $sodEnabled = $sodService->isSupervisionEnabledFor($business, 'stock_transfer_approval');
         abort_if(
             ! $workflowPolicy->hasValidationPermission(
                 $user,
@@ -590,5 +605,36 @@ class StockTransferController extends Controller
             'items.inventoryItem.productItem:id,product_id,sku,barcode',
             'items.inventoryItem.productItem.product:id,code',
         ]);
+    }
+
+    /**
+     * Hydrate live source-outlet stock, reserved_stock, and available_stock in a single batched query.
+     */
+    protected function hydrateTransferItemBalances(StockTransfer $transfer): void
+    {
+        if (! $transfer->relationLoaded('items') || $transfer->items->isEmpty()) {
+            return;
+        }
+
+        $itemIds = $transfer->items->pluck('inventory_item_id')->filter()->unique()->values()->all();
+        if ($itemIds === []) {
+            return;
+        }
+
+        $balances = InventoryBalance::query()
+            ->where('business_id', $transfer->business_id)
+            ->where('outlet_id', $transfer->from_outlet_id)
+            ->whereIn('inventory_item_id', $itemIds)
+            ->get(['inventory_item_id', 'current_stock', 'reserved_stock'])
+            ->keyBy('inventory_item_id');
+
+        $transfer->items->each(function ($item) use ($balances): void {
+            $bal = $balances->get($item->inventory_item_id);
+            $cur = (float) ($bal?->current_stock ?? 0.0);
+            $res = max(0.0, (float) ($bal?->reserved_stock ?? 0.0));
+            $item->setAttribute('current_stock', $cur);
+            $item->setAttribute('reserved_stock', $res);
+            $item->setAttribute('available_stock', $cur - $res);
+        });
     }
 }

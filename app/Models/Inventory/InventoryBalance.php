@@ -32,6 +32,7 @@ class InventoryBalance extends Model
         'outlet_id',
         'inventory_item_id',
         'current_stock',
+        'reserved_stock',
         'minimum_stock',
         'average_cost',
         'last_cost',
@@ -49,6 +50,7 @@ class InventoryBalance extends Model
     {
         return [
             'current_stock' => 'float',
+            'reserved_stock' => 'float',
             'minimum_stock' => 'float',
             'average_cost' => 'float',
             'last_cost' => 'float',
@@ -73,6 +75,11 @@ class InventoryBalance extends Model
     public function inventoryItem(): BelongsTo
     {
         return $this->belongsTo(InventoryItem::class);
+    }
+
+    public function getAvailableStock(): float
+    {
+        return (float) $this->current_stock - max(0.0, (float) ($this->reserved_stock ?? 0.0));
     }
 
     protected function currentStockFormatted(): Attribute

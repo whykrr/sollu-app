@@ -212,11 +212,29 @@
                 }}
             </button>
 
-            <template v-if="document && document.status === $enums.OpeningBalanceStatus.PendingApproval && canValidate">
-                <button type="button" class="btn btn-danger cursor-pointer" :disabled="isProcessing" @click="promptReject">
+            <template
+                v-if="
+                    document &&
+                    document.status === $enums.OpeningBalanceStatus.PendingApproval &&
+                    (canRejectDoc || canApproveDoc)
+                "
+            >
+                <button
+                    v-if="canRejectDoc"
+                    type="button"
+                    class="btn btn-danger cursor-pointer"
+                    :disabled="isProcessing"
+                    @click="promptReject"
+                >
                     <FontAwesomeIcon :icon="faTimes" /> Tolak
                 </button>
-                <button type="button" class="btn btn-main cursor-pointer" :disabled="isProcessing" @click="confirmApprove">
+                <button
+                    v-if="canApproveDoc"
+                    type="button"
+                    class="btn btn-main cursor-pointer"
+                    :disabled="isProcessing"
+                    @click="confirmApprove"
+                >
                     <FontAwesomeIcon :icon="faCheck" /> Setujui
                 </button>
             </template>
@@ -258,7 +276,8 @@ onMounted(() => {
 })
 
 const canUpdate = computed(() => can(enums.value?.PermissionEnum?.INVENTORY_OPENING_BALANCE_UPDATE || 'inventory.opening_balance.update'))
-const canValidate = computed(() => can(enums.value?.PermissionEnum?.INVENTORY_OPENING_BALANCE_VALIDATE || 'inventory.opening_balance.validate'))
+const canApproveDoc = computed(() => Boolean(props.document?.can_approve))
+const canRejectDoc = computed(() => Boolean(props.document?.can_reject))
 const canDelete = computed(() => can(enums.value?.PermissionEnum?.INVENTORY_OPENING_BALANCE_DELETE || 'inventory.opening_balance.delete'))
 const canEditDoc = computed(() => {
     if (!props.document) return false

@@ -3,27 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <title>Bukti Konversi Stok - {{ $data->conversion_number }}</title>
+    @include('pdf.partials.inventory-compact-styles')
     <style>
-        body { font-family: DejaVu Sans, sans-serif; font-size: 11px; color: #1e293b; }
-        .header { border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px; }
-        .title { font-size: 16px; font-weight: bold; margin: 0; }
-        .subtitle { font-size: 11px; color: #64748b; margin-top: 2px; }
-        .meta { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
-        .meta td { padding: 3px 6px; vertical-align: top; }
-        .meta .label { color: #64748b; width: 18%; }
-        .meta .value { font-weight: 600; width: 32%; }
-        .section-title { font-size: 12px; font-weight: bold; color: #0f172a; margin: 14px 0 6px; }
-        .yield-banner { border: 1px solid #cbd5e1; border-radius: 4px; padding: 6px 10px; margin-bottom: 10px; font-size: 10.5px; }
+        .meta .label { color: #64748b; width: 17%; }
+        .meta .value { font-weight: bold; width: 33%; }
+        .yield-banner { border: 0.75px solid #cbd5e1; padding: 3px 6px; margin-bottom: 6px; font-size: 8px; page-break-inside: avoid; }
         .yield-ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
         .yield-under { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
         .yield-over { background: #fffbeb; border-color: #fde68a; color: #92400e; }
-        table.items { width: 100%; border-collapse: collapse; margin-top: 6px; }
-        table.items th, table.items td { border: 1px solid #cbd5e1; padding: 6px; text-align: left; }
-        table.items th { background: #f1f5f9; font-weight: bold; font-size: 10px; }
-        .text-right { text-align: right; }
-        .signatures { width: 100%; margin-top: 32px; border-collapse: collapse; }
-        .signatures td { width: 33.3%; text-align: center; vertical-align: top; }
-        .sig-space { height: 55px; }
+        .signatures td { width: 33.3%; }
     </style>
 </head>
 <body>
@@ -47,10 +35,11 @@
         $targetLines = $data->lines->filter(fn ($l) => ($l->role instanceof \BackedEnum ? $l->role->value : $l->role) === 'target')->values();
     @endphp
 
-    <div class="header">
-        <p class="title">{{ $isPickingList ? 'FORMULIR PERMINTAAN & PICKING LIST KONVERSI STOK' : ($isPull ? 'BUKTI KONVERSI STOK (REQUEST)' : 'BUKTI KONVERSI STOK') }}</p>
-        <p class="subtitle">{{ $business?->name ?? 'Sollu App' }} &bull; No. Dokumen: {{ $data->conversion_number }} &bull; {{ $convType->label() }}</p>
+    <div class="inv-doc-header">
+        <p class="inv-doc-title">{{ $isPickingList ? 'FORMULIR PERMINTAAN & PICKING LIST KONVERSI STOK' : ($isPull ? 'BUKTI KONVERSI STOK (REQUEST)' : 'BUKTI KONVERSI STOK') }}</p>
+        <p class="inv-doc-subtitle">{{ $business?->name ?? 'Sollu App' }} &bull; No. Dokumen: {{ $data->conversion_number }} &bull; {{ $convType->label() }}</p>
     </div>
+    @include('pdf.partials.inventory-compact-footer', ['business' => $business ?? null])
 
     <table class="meta">
         <tr>

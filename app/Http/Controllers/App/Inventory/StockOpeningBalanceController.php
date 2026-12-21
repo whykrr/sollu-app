@@ -433,8 +433,19 @@ class StockOpeningBalanceController extends Controller
             default => false,
         };
 
+        $canApprove = $doc->status === OpeningBalanceStatus::PendingApproval
+            && $this->sodService->canApproveDocument(
+                $business,
+                'stock_opening_balance',
+                $doc->created_by,
+                $user,
+                PermissionEnum::INVENTORY_OPENING_BALANCE_VALIDATE,
+            );
+
         $doc->setAttribute('can_edit', $canEdit);
         $doc->setAttribute('can_delete', $canDelete);
+        $doc->setAttribute('can_approve', $canApprove);
+        $doc->setAttribute('can_reject', $canApprove);
     }
 
     public function approve(StockOpeningBalance $openingBalance): RedirectResponse

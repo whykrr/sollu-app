@@ -3,21 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <title>Riwayat Mutasi Stok - {{ $item->productItem?->sku ?: $item->sku }}</title>
+    @include('pdf.partials.inventory-compact-styles')
     <style>
-        body { font-family: sans-serif; font-size: 11px; color: #333; }
-        .table-data { width: 100%; border-collapse: collapse; margin-top: 14px; }
-        .table-data th, .table-data td { border: 1px solid #ddd; padding: 5px 6px; text-align: left; vertical-align: top; }
-        .table-data th { background-color: #f8f9fa; font-weight: bold; font-size: 10px; }
-        .text-right { text-align: right !important; }
-        .text-center { text-align: center !important; }
-        .header-info { width: 100%; margin-top: 14px; border-collapse: collapse; }
-        .header-info td { padding: 3px 4px; vertical-align: top; }
-        .label { font-weight: bold; width: 115px; color: #4b5563; }
+        .label { font-weight: bold; width: 100px; color: #475569; }
         .text-red { color: #dc3545; font-weight: bold; }
         .text-green { color: #28a745; font-weight: bold; }
         .text-gray { color: #6c757d; }
-        .doc-number { font-family: monospace; font-weight: bold; color: #111827; font-size: 10px; }
-        .doc-type { font-size: 9px; color: #6b7280; }
+        .doc-number { font-family: monospace; font-weight: bold; color: #0f172a; font-size: 7.8px; }
+        .doc-type { font-size: 7px; color: #64748b; }
     </style>
 </head>
 <body>
@@ -25,8 +18,10 @@
         'business' => $business ?? null,
         'outlet' => $outlet ?? null,
         'title' => 'RIWAYAT MUTASI STOK',
-        'subtitle' => 'Periode: 30 Hari Terakhir'
+        'subtitle' => 'Periode: 30 Hari Terakhir',
+        'compact' => true,
     ])
+    @include('pdf.partials.inventory-compact-footer', ['business' => $business ?? null])
 
     @php
         $itemName = $item->getRawOriginal('name') ?? $item->productItem?->name ?? '-';

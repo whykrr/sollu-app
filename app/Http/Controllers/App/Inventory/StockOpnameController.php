@@ -201,8 +201,19 @@ class StockOpnameController extends Controller
             default => false,
         };
 
+        $canApprove = $opname->status === StockOpnameStatus::PendingApproval
+            && $sodService->canApproveDocument(
+                $user->business,
+                'stock_opname',
+                $opname->created_by,
+                $user,
+                PermissionEnum::INVENTORY_OPNAME_VALIDATE,
+            );
+
         $opname->setAttribute('can_edit', $canEdit);
         $opname->setAttribute('can_delete', $canDelete);
+        $opname->setAttribute('can_approve', $canApprove);
+        $opname->setAttribute('can_reject', $canApprove);
     }
 
     public function approve(UpdateStockOpnameRequest $request, string $id, StockOpnameService $service)

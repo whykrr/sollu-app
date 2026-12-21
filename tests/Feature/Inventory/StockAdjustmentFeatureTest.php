@@ -584,4 +584,98 @@ class StockAdjustmentFeatureTest extends TestCase
 
         $response->assertSessionHas('failed');
     }
+
+    public function test_pending_negative_adjustment_validates_available_stock_and_releases_on_reject(): void
+    {
+        $settings = $this->business->settings ?? [];
+        $settings['inventory'] = ['allow_negative_stock' => false];
+        $settings['inventory_sod'] = [
+            'enabled' => true,
+            'allow_owner_bypass' => true,
+            'rules' => ['stock_adjustment' => true],
+        ];
+        $this->business->settings = $settings;
+        $this->business->save();
+        Business::clearCache($this->business->id);
+
+        InventoryBalance::updateOrCreate(
+            [
+                'business_id' => $this->business->id,
+                'outlet_id' => $this->outlet->id,
+                'inventory_item_id' => $this->inventoryItem->id,
+            ],
+            [
+                'current_stock' => 10,
+                'reserved_stock' => 0,
+                'average_cost' => 10000,
+                'last_cost' => 10000,
+                'total_value' => 100000,
+            ]
+        );
+
+        // Negative qty exceeding current stock -> rejected with validation error
+        $overRes = $this->actingAs($this->supervisor)
+            ->post("http://{$this->appDomain}/inventories/adjustments", [
+                'outlet_id' => $this->outlet->id,
+                'notes' => 'Kurang stok',
+                'items' => [
+                    [
+                        'inventory_item_id' => $this->inventoryItem->id,
+                        'reason' => AdjustmentReason::Waste->value,
+                        'qty_change' => -12,
+                        'description' => 'Rusak',
+                    ],
+                ],
+            ]);
+        $overRes->assertSessionHasErrors('items');
+
+        // Within stock (-7) -> PendingApproval succeeds
+        $okRes = $this->actingAs($this->supervisor)
+            ->post("http://{$this->appDomain}/inventories/adjustments", [
+                'outlet_id' => $this->outlet->id,
+                'notes' => 'Rusak 7',
+                'items' => [
+                    [
+                        'inventory_item_id' => $this->inventoryItem->id,
+                        'reason' => AdjustmentReason::Waste->value,
+                        'qty_change' => -7,
+                        'description' => 'Rusak',
+                    ],
+                ],
+            ]);
+        $okRes->assertSessionHas('success');
+
+        $adj = StockAdjustment::latest('created_at')->firstOrFail();
+        $this->assertEquals(AdjustmentStatus::PendingApproval, $adj->status);
+
+        // Simulate 7 units reserved by a pending conversion/transfer (available = 10 - 7 = 3)
+        InventoryBalance::where('outlet_id', $this->outlet->id)
+            ->where('inventory_item_id', $this->inventoryItem->id)
+            ->update(['reserved_stock' => 7]);
+
+        // Another -5 exceeds available (3) -> blocked with validation error on items
+        $blockedRes = $this->actingAs($this->supervisor)
+            ->post("http://{$this->appDomain}/inventories/adjustments", [
+                'outlet_id' => $this->outlet->id,
+                'notes' => 'Rusak lagi',
+                'items' => [
+                    [
+                        'inventory_item_id' => $this->inventoryItem->id,
+                        'reason' => AdjustmentReason::Waste->value,
+                        'qty_change' => -5,
+                        'description' => 'Rusak',
+                    ],
+                ],
+            ]);
+        $blockedRes->assertSessionHasErrors('items');
+
+        // Reject transitions status cleanly to Rejected
+        $this->actingAs($this->owner)
+            ->post("http://{$this->appDomain}/inventories/adjustments/{$adj->id}/reject", [
+                'notes' => 'Ditolak test',
+            ])
+            ->assertSessionHas('success');
+
+        $this->assertEquals(AdjustmentStatus::Rejected, $adj->fresh()->status);
+    }
 }

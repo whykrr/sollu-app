@@ -243,7 +243,9 @@
             </button>
 
             <button
-                v-if="document.status === $enums.LandedCostStatus.PendingApproval && canValidate"
+                v-if="
+                    document.status === $enums.LandedCostStatus.PendingApproval && canRejectDoc
+                "
                 type="button"
                 class="btn btn-danger cursor-pointer inline-flex items-center gap-1.5"
                 :disabled="isProcessing"
@@ -254,7 +256,9 @@
             </button>
 
             <button
-                v-if="canApproveStatus && canValidate"
+                v-if="
+                    document.status === $enums.LandedCostStatus.PendingApproval && canApproveDoc
+                "
                 type="button"
                 class="btn btn-main cursor-pointer inline-flex items-center gap-1.5"
                 :disabled="isProcessing"
@@ -305,7 +309,8 @@ const statusEnum = computed(() => enums.value?.LandedCostStatus || {})
 const permEnum = computed(() => enums.value?.PermissionEnum || {})
 
 const canUpdate = computed(() => can(permEnum.value.PURCHASE_LANDED_COST_UPDATE))
-const canValidate = computed(() => can(permEnum.value.PURCHASE_LANDED_COST_VALIDATE))
+const canApproveDoc = computed(() => Boolean(props.document?.can_approve))
+const canRejectDoc = computed(() => Boolean(props.document?.can_reject))
 const canDelete = computed(() => can(permEnum.value.PURCHASE_LANDED_COST_DELETE))
 const canEditDoc = computed(() => {
     if (!props.document) return false
@@ -338,11 +343,6 @@ const currentStep = computed(() => {
     if (s === statusEnum.value.Approved) return statusEnum.value.Approved
     if (s === statusEnum.value.PendingApproval) return statusEnum.value.PendingApproval
     return statusEnum.value.Draft
-})
-
-const canApproveStatus = computed(() => {
-    const s = props.document?.status
-    return s === statusEnum.value.Draft || s === statusEnum.value.PendingApproval
 })
 
 const close = () => popUpStore.close()

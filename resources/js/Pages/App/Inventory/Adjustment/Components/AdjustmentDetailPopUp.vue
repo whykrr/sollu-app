@@ -352,10 +352,11 @@
                 v-if="
                     adjustment &&
                     adjustment.status === $enums.AdjustmentStatus.PendingApproval &&
-                    canApprove
+                    (canRejectDoc || canApproveDoc)
                 "
             >
                 <button
+                    v-if="canRejectDoc"
                     type="button"
                     class="btn btn-danger cursor-pointer"
                     title="Tolak pengajuan penyesuaian stok ini"
@@ -366,6 +367,7 @@
                     <FontAwesomeIcon :icon="faTimes" /> Tolak
                 </button>
                 <button
+                    v-if="canApproveDoc"
                     type="button"
                     class="btn btn-main cursor-pointer"
                     title="Setujui dan proses transaksi ini"
@@ -429,9 +431,8 @@ const isProcessing = ref(false)
 const canEdit = computed(() =>
     can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_UPDATE || 'inventory.adjust.update')
 )
-const canApprove = computed(() =>
-    can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_VALIDATE || 'inventory.adjust.validate')
-)
+const canApproveDoc = computed(() => Boolean(props.adjustment?.can_approve))
+const canRejectDoc = computed(() => Boolean(props.adjustment?.can_reject))
 const canDelete = computed(() =>
     can(enums.value?.PermissionEnum?.INVENTORY_ADJUST_DELETE || 'inventory.adjust.delete')
 )

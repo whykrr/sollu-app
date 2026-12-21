@@ -4,72 +4,21 @@
 <head>
     <meta charset="UTF-8">
     <title>Berita Acara Penyesuaian Stok - {{ $adjustment->adjustment_number }}</title>
+    @include('pdf.partials.inventory-compact-styles')
     <style>
-        body {
-            font-family: 'Helvetica Neue', 'Helvetica', Helvetica, Arial, sans-serif;
-            color: #333;
-            font-size: 14px;
-            line-height: 1.4;
-        }
-
-        .info-table {
-            width: 100%;
-            margin-bottom: 20px;
-        }
-
         .info-table td {
-            vertical-align: top;
             width: 50%;
-        }
-
-        .items-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 30px;
-        }
-
-        .items-table th,
-        .items-table td {
-            border: 1px solid #ddd;
-            padding: 8px 10px;
-        }
-
-        .items-table th {
-            background-color: #f8f9fa;
-            text-align: left;
-        }
-
-        .text-right {
-            text-align: right;
-        }
-
-        .text-center {
-            text-align: center;
-        }
-
-        .signature-table {
-            width: 100%;
-            margin-top: 50px;
-            text-align: center;
         }
 
         .signature-table td {
             width: 50%;
-            padding: 10px;
-        }
-
-        .signature-line {
-            display: inline-block;
-            width: 200px;
-            border-bottom: 1px solid #333;
-            margin-top: 60px;
-            margin-bottom: 5px;
         }
     </style>
 </head>
 
 <body>
-    @include('pdf.partials.header')
+    @include('pdf.partials.header', ['compact' => true])
+    @include('pdf.partials.inventory-compact-footer', ['business' => $business ?? null])
 
     <table class="info-table">
         <tr>
@@ -133,17 +82,17 @@
             <td>
                 Dibuat Oleh,<br>
                 <div class="signature-line"></div><br>
-                {{ $adjustment->creator->name ?? '(................................)' }}
+                {{ $adjustment->creator->name ?? '(........................)' }}
             </td>
             <td>
                 @if (in_array($adjustment->status?->value ?? $adjustment->status, ['approved', 'rejected', 'voided']))
                     Disetujui/Diproses Oleh,<br>
                     <div class="signature-line"></div><br>
-                    {{ $adjustment->approver->name ?? '(................................)' }}
+                    {{ $adjustment->approver->name ?? '(........................)' }}
                 @else
                     Mengetahui,<br>
                     <div class="signature-line"></div><br>
-                    (................................)
+                    (........................)
                 @endif
             </td>
         </tr>

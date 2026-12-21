@@ -408,8 +408,19 @@ class LandedCostController extends Controller
             default => false,
         };
 
+        $canApprove = $doc->status === LandedCostStatus::PendingApproval
+            && $this->sodService->canApproveDocument(
+                $resolvedBusiness,
+                'landed_cost',
+                $doc->created_by,
+                $user,
+                PermissionEnum::PURCHASE_LANDED_COST_VALIDATE,
+            );
+
         $doc->setAttribute('can_edit', $canEdit);
         $doc->setAttribute('can_delete', $canDelete);
+        $doc->setAttribute('can_approve', $canApprove);
+        $doc->setAttribute('can_reject', $canApprove);
     }
 
     public function approve(string $landedCost): RedirectResponse

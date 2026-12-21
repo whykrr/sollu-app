@@ -79,7 +79,10 @@ class StockAdjustmentService
 
             match ($status) {
                 AdjustmentStatus::Draft => $this->activityLogService->log($adjustment, 'created', $user),
-                AdjustmentStatus::PendingApproval => $this->activityLogService->log($adjustment, 'submitted', $user),
+                AdjustmentStatus::PendingApproval => (function () use ($adjustment, $outlet, $user) {
+                    $this->assertNegativeAdjustmentStockAvailable($adjustment, $outlet);
+                    $this->activityLogService->log($adjustment, 'submitted', $user);
+                })(),
                 AdjustmentStatus::Approved => (function () use ($adjustment, $user) {
                     $this->applyStockMutations($adjustment, $user);
                     $this->activityLogService->log($adjustment, 'created_and_approved', $user);
@@ -143,7 +146,10 @@ class StockAdjustmentService
 
             match ($status) {
                 AdjustmentStatus::Draft => $this->activityLogService->log($adjustment, 'updated', $user),
-                AdjustmentStatus::PendingApproval => $this->activityLogService->log($adjustment, $isRejected ? 'revised_and_submitted' : 'submitted', $user),
+                AdjustmentStatus::PendingApproval => (function () use ($adjustment, $outlet, $user, $isRejected) {
+                    $this->assertNegativeAdjustmentStockAvailable($adjustment, $outlet);
+                    $this->activityLogService->log($adjustment, $isRejected ? 'revised_and_submitted' : 'submitted', $user);
+                })(),
                 AdjustmentStatus::Approved => (function () use ($adjustment, $user, $isRejected) {
                     $this->applyStockMutations($adjustment, $user);
                     $this->activityLogService->log($adjustment, $isRejected ? 'revised_and_approved' : 'updated_and_approved', $user);
@@ -323,6 +329,39 @@ class StockAdjustmentService
     }
 
     /**
+     * Validate outgoing adjustment quantities (qty_change < 0) against available stock on PendingApproval submission.
+     */
+    protected function assertNegativeAdjustmentStockAvailable(StockAdjustment $adjustment, Outlet $outlet): void
+    {
+        $adjustment->loadMissing('items.inventoryItem.uom');
+
+        $outgoingDemands = [];
+        foreach ($adjustment->items as $item) {
+            $qtyChange = (float) $item->qty_change;
+            if ($qtyChange < 0 && $item->inventory_item_id) {
+                $invItem = $item->inventoryItem;
+                $outgoingDemands[] = new StockDemandItem(
+                    inventoryItemId: (string) $item->inventory_item_id,
+                    qty: abs($qtyChange),
+                    name: (string) ($invItem?->name ?? 'Barang'),
+                    uomName: $invItem?->uom?->name,
+                    trackInventory: true,
+                );
+            }
+        }
+
+        if ($outgoingDemands !== []) {
+            $this->stockAvailabilityService->assertAvailable(
+                outlet: $outlet,
+                demands: $outgoingDemands,
+                lock: true,
+                respectNegativeSetting: true,
+                errorPrefix: 'Stok tidak mencukupi untuk penyesuaian stok',
+            );
+        }
+    }
+
+    /**
      * Mutate stock and record costing ledger for approved stock adjustment.
      */
     protected function applyStockMutations(StockAdjustment $adjustment, User $user): void
@@ -494,6 +533,8 @@ class StockAdjustmentService
         if ($adjustment->status !== AdjustmentStatus::PendingApproval) {
             throw new \Exception('Hanya penyesuaian berstatus Pengajuan yang dapat ditolak.');
         }
+
+        $this->inventorySodService->assertCanApproveAdjustment($adjustment, $user);
 
         return DB::transaction(function () use ($adjustment, $notes, $user) {
             $adjustment->update([

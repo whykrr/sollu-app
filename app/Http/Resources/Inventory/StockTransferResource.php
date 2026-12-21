@@ -129,6 +129,9 @@ class StockTransferResource extends JsonResource
                         'fulfillment_note' => $item->fulfillment_note,
                         'unit_cost' => $unitCost,
                         'total_cost' => $unitCost !== null ? round($qty * $unitCost, 4) : null,
+                        'current_stock' => $item->getAttribute('current_stock') !== null ? (float) $item->getAttribute('current_stock') : null,
+                        'reserved_stock' => $item->getAttribute('reserved_stock') !== null ? (float) $item->getAttribute('reserved_stock') : null,
+                        'available_stock' => $item->getAttribute('available_stock') !== null ? (float) $item->getAttribute('available_stock') : null,
                         'inventory_item' => $invItem ? [
                             'id' => $invItem->id,
                             'name' => $invItem->name,

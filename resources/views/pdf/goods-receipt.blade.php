@@ -4,75 +4,11 @@
 <head>
     <meta charset="UTF-8">
     <title>Bukti Penerimaan Barang {{ $receipt->receipt_number }}</title>
+    @include('pdf.partials.inventory-compact-styles')
     <style>
-        body {
-            font-family: Arial, sans-serif;
-            font-size: 14px;
-            color: #333;
-        }
-
-        .info-table {
-            width: 100%;
-            margin-bottom: 20px;
-        }
-
-        .info-table td {
-            vertical-align: top;
-            width: 50%;
-        }
-
-        .items-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 20px;
-        }
-
-        .items-table th,
-        .items-table td {
-            border: 1px solid #ddd;
-            padding: 8px;
-        }
-
-        .items-table th {
-            background-color: #f8f9fa;
-            text-align: left;
-        }
-
-        .text-right {
-            text-align: right;
-        }
-
-        .text-center {
-            text-align: center;
-        }
-
-        .status-badge {
-            display: inline;
-            padding: 5px 10px;
-            border-radius: 4px;
-            font-weight: bold;
-            font-size: 14px;
-            color: #fff;
-        }
-
-        .status-completed {
-            background-color: #28a745;
-        }
-
-        .status-voided {
-            background-color: #dc3545;
-        }
-
-        .watermark {
-            position: absolute;
-            top: 30%;
-            left: 20%;
-            font-size: 80px;
-            color: rgba(220, 53, 69, 0.2);
-            transform: rotate(-45deg);
-            z-index: -1;
-            white-space: nowrap;
-        }
+        .info-table td { width: 50%; }
+        .status-completed { background-color: #28a745; }
+        .status-voided { background-color: #dc3545; }
     </style>
 </head>
 
@@ -85,27 +21,27 @@
         'business' => $business,
         'outlet' => null,
         'title' => 'BUKTI PENERIMAAN BARANG',
-        'subtitle' => '#' . $receipt->receipt_number
+        'subtitle' => '#' . $receipt->receipt_number,
+        'compact' => true,
     ])
+    @include('pdf.partials.inventory-compact-footer', ['business' => $business ?? null])
 
     <table class="info-table">
         <tr>
             <td>
                 <strong>Pemasok / Rekanan:</strong><br>
                 {{ $receipt->purchaseOrder?->supplier?->name ?? '-' }}<br>
-                {{ $receipt->purchaseOrder?->supplier?->address ?? '' }}<br>
-                {{ $receipt->purchaseOrder?->supplier?->phone ?? '' }}
-                <br><br>
-                <strong>Nomor PO Terkait:</strong> {{ $receipt->purchaseOrder?->po_number ?? '-' }}<br>
-                <strong>No. Surat Jalan (DO):</strong> {{ $receipt->delivery_order_number ?: '-' }}
+                @if ($receipt->purchaseOrder?->supplier?->address){{ $receipt->purchaseOrder->supplier->address }}<br>@endif
+                @if ($receipt->purchaseOrder?->supplier?->phone){{ $receipt->purchaseOrder->supplier->phone }}<br>@endif
+                <strong>No. PO:</strong> {{ $receipt->purchaseOrder?->po_number ?? '-' }} &bull;
+                <strong>No. SJ (DO):</strong> {{ $receipt->delivery_order_number ?: '-' }}
             </td>
             <td>
                 <strong>Diterima di Outlet:</strong><br>
                 {{ $receipt->outlet?->name ?? '-' }}<br>
-                {{ $receipt->outlet?->address ?? '' }}
-                <br><br>
-                <strong>Tanggal Diterima:</strong> {{ $receipt->received_at ? $receipt->received_at->format('d M Y H:i') : $receipt->created_at->format('d M Y H:i') }}<br>
-                <strong>Diterima Oleh:</strong> {{ $receipt->receiver?->name ?? '-' }}<br><br>
+                @if ($receipt->outlet?->address){{ $receipt->outlet->address }}<br>@endif
+                <strong>Tanggal:</strong> {{ $receipt->received_at ? $receipt->received_at->format('d M Y H:i') : $receipt->created_at->format('d M Y H:i') }} &bull;
+                <strong>Oleh:</strong> {{ $receipt->receiver?->name ?? '-' }}<br>
                 <strong>Status:</strong>
                 <span class="status-badge status-{{ is_string($receipt->status) ? $receipt->status : $receipt->status->value }}">
                     {{ strtoupper(is_string($receipt->status) ? \App\Enums\GoodsReceiptStatus::tryFrom($receipt->status)?->label() ?? $receipt->status : $receipt->status->label()) }}
@@ -157,15 +93,14 @@
         <tfoot>
             <tr>
                 <td colspan="6" class="text-right" style="font-weight: bold;">TOTAL PEROLEHAN STOK</td>
-                <td class="text-right" style="font-weight: bold; font-size: 16px;">Rp {{ number_format($totalCost, 0, ',', '.') }}</td>
+                <td class="text-right" style="font-weight: bold; font-size: 9.5px;">Rp {{ number_format($totalCost, 0, ',', '.') }}</td>
             </tr>
         </tfoot>
     </table>
 
     @if ($receipt->notes)
-        <div style="margin-top: 20px;">
-            <strong>Catatan:</strong><br>
-            <p style="white-space: pre-wrap;">{{ $receipt->notes }}</p>
+        <div class="notes-box">
+            <strong>Catatan:</strong> {{ $receipt->notes }}
         </div>
     @endif
 </body>

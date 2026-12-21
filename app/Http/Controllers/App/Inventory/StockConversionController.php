@@ -124,6 +124,9 @@ class StockConversionController extends Controller
             $caps = $this->conversionService->resolveActionCapabilities($row, $user);
             $row->setAttribute('can_edit', $caps['can_edit']);
             $row->setAttribute('can_delete', $caps['can_delete']);
+            $row->setAttribute('can_approve', $caps['can_approve']);
+            $row->setAttribute('can_reject', $caps['can_reject']);
+            $row->setAttribute('can_receive', $caps['can_receive']);
             $row->makeHidden(['_from_outlet_name', '_to_outlet_name', '_creator_name']);
         });
 
@@ -180,6 +183,7 @@ class StockConversionController extends Controller
             'incomingRequestsCount' => $incomingRequestsCount,
             'businessOutlets' => $businessOutlets,
             'canViewHpp' => $business ? $business->canUserViewConversionHpp($user) : false,
+            'allowNegativeStock' => $business?->isNegativeStockAllowed() ?? false,
         ]);
     }
 
@@ -295,6 +299,7 @@ class StockConversionController extends Controller
 
         if ($outletId !== '') {
             $selectColumns[] = DB::raw('COALESCE(inventory_balances.current_stock, 0) as current_stock');
+            $selectColumns[] = DB::raw('COALESCE(inventory_balances.reserved_stock, 0) as reserved_stock');
             if ($canViewHpp) {
                 $selectColumns[] = 'inventory_balances.average_cost';
                 $selectColumns[] = 'inventory_balances.last_cost';
@@ -326,6 +331,8 @@ class StockConversionController extends Controller
 
             if ($outletId !== '') {
                 $item->current_stock = (float) ($item->current_stock ?? 0);
+                $item->reserved_stock = max(0.0, (float) ($item->reserved_stock ?? 0));
+                $item->available_stock = $item->current_stock - $item->reserved_stock;
 
                 $productPrices = $item->product_id ? $pricesByProduct->get($item->product_id, collect()) : collect();
                 $itemPrices = $productPrices->where('product_item_id', $item->product_item_id);
@@ -422,7 +429,7 @@ class StockConversionController extends Controller
                 ->where('business_id', $conversion->business_id)
                 ->whereIn('outlet_id', $outletIds)
                 ->whereIn('inventory_item_id', $allItemIds)
-                ->get(['outlet_id', 'inventory_item_id', 'current_stock', 'average_cost', 'last_cost'])
+                ->get(['outlet_id', 'inventory_item_id', 'current_stock', 'reserved_stock', 'average_cost', 'last_cost'])
                 ->keyBy(fn (InventoryBalance $b) => $b->outlet_id.':'.$b->inventory_item_id)
             : collect();
 
@@ -430,8 +437,17 @@ class StockConversionController extends Controller
             $srcBal = $balancesByOutletItem->get($conversion->from_outlet_id.':'.$item->source_inventory_item_id);
             $tgtBal = $balancesByOutletItem->get($conversion->to_outlet_id.':'.$item->target_inventory_item_id);
 
-            $item->setAttribute('current_source_stock', (float) ($srcBal?->current_stock ?? 0));
-            $item->setAttribute('current_target_stock', (float) ($tgtBal?->current_stock ?? 0));
+            $srcCur = (float) ($srcBal?->current_stock ?? 0);
+            $srcRes = max(0.0, (float) ($srcBal?->reserved_stock ?? 0));
+            $tgtCur = (float) ($tgtBal?->current_stock ?? 0);
+            $tgtRes = max(0.0, (float) ($tgtBal?->reserved_stock ?? 0));
+
+            $item->setAttribute('current_source_stock', $srcCur);
+            $item->setAttribute('source_reserved_stock', $srcRes);
+            $item->setAttribute('available_source_stock', $srcCur - $srcRes);
+            $item->setAttribute('current_target_stock', $tgtCur);
+            $item->setAttribute('target_reserved_stock', $tgtRes);
+            $item->setAttribute('available_target_stock', $tgtCur - $tgtRes);
 
             if ($canViewHpp) {
                 $avg = (float) ($srcBal?->average_cost ?? 0);
@@ -446,7 +462,11 @@ class StockConversionController extends Controller
             $outletId = $roleValue === 'source' ? $conversion->from_outlet_id : $conversion->to_outlet_id;
             $bal = $balancesByOutletItem->get($outletId.':'.$line->inventory_item_id);
 
-            $line->setAttribute('current_stock', (float) ($bal?->current_stock ?? 0));
+            $cur = (float) ($bal?->current_stock ?? 0);
+            $res = max(0.0, (float) ($bal?->reserved_stock ?? 0));
+            $line->setAttribute('current_stock', $cur);
+            $line->setAttribute('reserved_stock', $res);
+            $line->setAttribute('available_stock', $cur - $res);
 
             if ($canViewHpp) {
                 $avg = (float) ($bal?->average_cost ?? 0);

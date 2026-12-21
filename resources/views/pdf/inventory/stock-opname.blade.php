@@ -3,19 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <title>Stock Opname {{ $data->opname_number }}</title>
+    @include('pdf.partials.inventory-compact-styles')
     <style>
-        body { font-family: sans-serif; font-size: 12px; color: #333; }
-        .table-data { width: 100%; border-collapse: collapse; margin-top: 15px; }
-        .table-data th, .table-data td { border: 1px solid #ddd; padding: 6px; text-align: left; }
-        .table-data th { background-color: #f8f9fa; font-weight: bold; }
-        .text-right { text-align: right !important; }
-        .text-center { text-align: center !important; }
-        .header-info { width: 100%; margin-top: 20px; border-collapse: collapse; }
-        .header-info td { padding: 4px; vertical-align: top; }
-        .label { font-weight: bold; width: 120px; }
-        .summary-box { float: right; width: 300px; margin-top: 20px; border: 1px solid #ddd; padding: 10px; }
-        .summary-box table { width: 100%; }
-        .summary-box td { padding: 3px 0; }
+        .label { font-weight: bold; width: 105px; }
+        .summary-box { float: right; width: 220px; margin-top: 6px; border: 0.75px solid #cbd5e1; padding: 4px 6px; font-size: 8px; page-break-inside: avoid; }
+        .summary-box table { width: 100%; border-collapse: collapse; }
+        .summary-box td { padding: 1.5px 0; }
         .text-red { color: #dc3545; }
         .text-green { color: #28a745; }
         .text-gray { color: #6c757d; }
@@ -26,8 +19,10 @@
         'business' => $business ?? null,
         'outlet' => $outlet ?? null,
         'title' => 'DOKUMEN STOCK OPNAME',
-        'subtitle' => 'No: ' . $data->opname_number
+        'subtitle' => 'No: ' . $data->opname_number,
+        'compact' => true,
     ])
+    @include('pdf.partials.inventory-compact-footer', ['business' => $business ?? null])
 
     <table class="header-info">
         <tr>

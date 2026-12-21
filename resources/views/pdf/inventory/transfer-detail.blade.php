@@ -3,77 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <title>Mutasi Stok - {{ $data->transfer_number }}</title>
+    @include('pdf.partials.inventory-compact-styles')
     <style>
-        body {
-            font-family: sans-serif;
-            font-size: 12px;
-            color: #333;
-            margin: 0;
-            padding: 0;
-        }
-        .section-title {
-            font-size: 14px;
-            font-weight: bold;
-            margin-bottom: 5px;
-            border-bottom: 1px solid #ddd;
-            padding-bottom: 3px;
-        }
-        .info-table {
-            width: 100%;
-            margin-bottom: 15px;
-            border-collapse: collapse;
-        }
-        .info-table td {
-            vertical-align: top;
-            padding: 3px 0;
-        }
-        .info-table .label {
-            font-weight: bold;
-            width: 120px;
-        }
-        .items-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 20px;
-        }
-        .items-table th, .items-table td {
-            border: 1px solid #ddd;
-            padding: 6px;
-            text-align: left;
-        }
-        .items-table th {
-            background-color: #f5f5f5;
-            font-weight: bold;
-        }
-        .text-right {
-            text-align: right !important;
-        }
-        .text-center {
-            text-align: center !important;
-        }
-        .signature-table {
-            width: 100%;
-            margin-top: 30px;
-            text-align: center;
-        }
-        .signature-box {
-            width: 25%;
-            vertical-align: top;
-        }
-        .signature-line {
-            border-bottom: 1px solid #000;
-            margin: 40px auto 5px auto;
-            width: 80%;
-        }
-        .void-banner {
-            background-color: #fee2e2;
-            border: 1px solid #ef4444;
-            color: #991b1b;
-            padding: 8px 12px;
-            margin-bottom: 15px;
-            border-radius: 4px;
-            font-size: 11px;
-        }
+        .info-table .label { font-weight: bold; width: 105px; }
+        .signature-box { width: 25%; vertical-align: top; }
     </style>
 </head>
 <body>
@@ -102,8 +35,10 @@
         'business' => $business ?? null,
         'outlet' => $outlet ?? null,
         'title' => $isPickingList ? 'FORMULIR PERMINTAAN & PICKING LIST MUTASI STOK' : ($isPull ? 'BUKTI MUTASI STOK (REQUEST)' : 'BUKTI MUTASI STOK'),
-        'subtitle' => 'No: ' . $data->transfer_number
+        'subtitle' => 'No: ' . $data->transfer_number,
+        'compact' => true,
     ])
+    @include('pdf.partials.inventory-compact-footer', ['business' => $business ?? null])
 
     @if($statusVal === 'void')
     <div class="void-banner">

@@ -3,18 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <title>Laporan Stok Inventori</title>
+    @include('pdf.partials.inventory-compact-styles')
     <style>
-        body { font-family: sans-serif; font-size: 10.5px; color: #333; }
-        .table-data { width: 100%; border-collapse: collapse; margin-top: 12px; }
-        .table-data th, .table-data td { border: 1px solid #ddd; padding: 5px 6px; text-align: left; vertical-align: top; }
-        .table-data th { background-color: #f8f9fa; font-weight: bold; font-size: 10px; }
-        .table-data tfoot td { background-color: #f8f9fa; font-weight: bold; border-top: 2px solid #ccc; }
-        .text-right { text-align: right !important; }
-        .text-center { text-align: center !important; }
-        .item-title { font-weight: bold; color: #111827; }
-        .item-sku { font-family: monospace; font-size: 9.5px; color: #374151; white-space: nowrap; }
-        .sub-note { font-size: 9px; color: #6b7280; margin-top: 2px; }
-        .badge { display: inline-block; padding: 2px 5px; border-radius: 3px; font-size: 9px; font-weight: bold; }
+        .item-title { font-weight: bold; color: #0f172a; }
+        .item-sku { font-family: monospace; font-size: 7.8px; color: #334155; white-space: nowrap; }
+        .sub-note { font-size: 7px; color: #64748b; margin-top: 1px; }
+        .badge { display: inline-block; padding: 1px 4px; border-radius: 2px; font-size: 7px; font-weight: bold; }
         .badge-success { background-color: #d4edda; color: #155724; }
         .badge-warning { background-color: #fff3cd; color: #856404; }
         .badge-danger { background-color: #f8d7da; color: #721c24; }
@@ -25,8 +19,10 @@
         'business' => $business ?? null,
         'outlet' => $outlet ?? null,
         'title' => 'LAPORAN STOK INVENTORI',
-        'subtitle' => (!empty($isMultiOutletMode) ? 'Ringkasan Semua Outlet • ' : '') . 'Tanggal: ' . now()->format('d M Y H:i')
+        'subtitle' => (!empty($isMultiOutletMode) ? 'Ringkasan Semua Outlet • ' : '') . 'Tanggal: ' . now()->format('d M Y H:i'),
+        'compact' => true,
     ])
+    @include('pdf.partials.inventory-compact-footer', ['business' => $business ?? null])
 
     @php
         $totalAssetValue = 0;

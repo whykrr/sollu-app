@@ -22,7 +22,7 @@ class ApproveStockTransferRequest extends BaseInertiaFormRequest
         }
 
         $business = $user->relationLoaded('business') ? $user->business : $user->business;
-        $sodEnabled = app(InventorySodService::class)->isSupervisionEnabled($business);
+        $sodEnabled = app(InventorySodService::class)->isSupervisionEnabledFor($business, 'stock_transfer_approval');
 
         return app(InterOutletWorkflowPolicy::class)->hasValidationPermission(
             $user,

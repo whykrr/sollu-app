@@ -206,10 +206,7 @@
                     <button
                         v-if="
                             row.status === $enums.StockConversionStatus.Requested &&
-                            hasOutletAccess(row.from_outlet_id) &&
-                            (!currentOutletId || row.from_outlet_id === currentOutletId) &&
-                            (can($enums.PermissionEnum.INVENTORY_CONVERSION_VALIDATE) ||
-                                can($enums.PermissionEnum.INVENTORY_CONVERSION_UPDATE))
+                            row.can_approve
                         "
                         type="button"
                         class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
@@ -223,7 +220,7 @@
                     <button
                         v-if="
                             row.status === $enums.StockConversionStatus.PendingApproval &&
-                            can($enums.PermissionEnum.INVENTORY_CONVERSION_VALIDATE)
+                            row.can_approve
                         "
                         type="button"
                         class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
@@ -237,9 +234,7 @@
                     <button
                         v-if="
                             row.status === $enums.StockConversionStatus.WaitingReceipt &&
-                            can($enums.PermissionEnum.INVENTORY_CONVERSION_RECEIVE) &&
-                            hasOutletAccess(row.to_outlet_id) &&
-                            (!currentOutletId || row.to_outlet_id === currentOutletId)
+                            row.can_receive
                         "
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
@@ -289,14 +284,8 @@ import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 
 const page = usePage()
 const popUpStore = usePopUpStore()
-const { can, outlets: userOutlets, isRoot } = useAuth()
+const { can } = useAuth()
 const { getLabel, getColor } = useEnum()
-
-const hasOutletAccess = outletId => {
-    if (isRoot.value) return true
-    if (!outletId) return false
-    return (userOutlets.value || []).some(o => String(o.id) === String(outletId))
-}
 
 const props = defineProps({
     conversions: {
@@ -334,6 +323,10 @@ const props = defineProps({
         default: () => [],
     },
     canViewHpp: {
+        type: Boolean,
+        default: false,
+    },
+    allowNegativeStock: {
         type: Boolean,
         default: false,
     },
@@ -390,6 +383,7 @@ const openDraftForm = draft => {
             allowCrossOutletConversion: props.allowCrossOutletConversion,
             businessOutlets: props.businessOutlets,
             canViewHpp: props.canViewHpp,
+            allowNegativeStock: props.allowNegativeStock,
         },
         events: {
             refresh: () => router.reload({ preserveState: true, preserveScroll: true }),
@@ -425,6 +419,7 @@ const openForm = (row = null) => {
                 allowCrossOutletConversion: props.allowCrossOutletConversion,
                 businessOutlets: props.businessOutlets,
                 canViewHpp: props.canViewHpp,
+                allowNegativeStock: props.allowNegativeStock,
             },
             events: {
                 refresh: refreshData,
@@ -457,6 +452,7 @@ const openForm = (row = null) => {
             allowCrossOutletConversion: props.allowCrossOutletConversion,
             businessOutlets: props.businessOutlets,
             canViewHpp: props.canViewHpp,
+            allowNegativeStock: props.allowNegativeStock,
         },
         events: {
             refresh: refreshData,

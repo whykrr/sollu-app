@@ -370,7 +370,7 @@ class StockController extends Controller
             'outlet' => $outlet,
             'canViewCost' => $canViewCost,
             'isMultiOutletMode' => $isMultiOutletMode,
-        ])->setPaper('a4', 'portrait');
+        ])->setPaper('a4', $canViewCost ? 'landscape' : 'portrait');
 
         return $pdf->download('Laporan_Barang_Inventori_'.now()->format('Ymd_His').'.pdf');
     }

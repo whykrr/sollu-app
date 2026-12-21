@@ -28,12 +28,16 @@ use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\Uom;
 use App\Models\User;
+use App\Services\App\Inventory\InventorySodService;
 use App\Services\App\Inventory\StockConversionService;
 use App\Services\App\Inventory\StockConversionTemplateService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -1462,5 +1466,105 @@ class StockConversionTest extends TestCase
         $this->assertEquals(StockConversionStatus::Completed, $completed->status);
         $this->assertEquals(24.0, (float) InventoryBalance::where('outlet_id', $this->cabang->id)
             ->where('inventory_item_id', $this->aquaPcs->id)->value('current_stock'));
+    }
+
+    public function test_reserved_stock_lifecycle_owner_bypass_strict_capabilities_and_compact_pdf(): void
+    {
+        $this->setBusinessSettings(
+            sod: [
+                'enabled' => true,
+                'allow_owner_bypass' => false,
+                'allow_non_owner_rejected_edit' => false,
+                'allow_non_owner_rejected_delete' => false,
+                'rules' => [
+                    'stock_conversion_approval' => true,
+                    'stock_conversion_receive' => true,
+                ],
+            ],
+            conversion: [
+                'workflow_mode' => StockConversionMode::WITH_RECEIPT->value,
+                'allow_cross_outlet' => true,
+                'allow_stock_request' => true,
+            ]
+        );
+
+        // 1. PendingApproval locks 8 of 10 Dus in Gudang
+        $first = $this->service->create([
+            'from_outlet_id' => $this->gudang->id,
+            'to_outlet_id' => $this->cabang->id,
+            'is_draft' => false,
+            'items' => [
+                [
+                    'source_inventory_item_id' => $this->aquaDus->id,
+                    'target_inventory_item_id' => $this->aquaPcs->id,
+                    'source_qty' => 8,
+                    'target_qty' => 192,
+                ],
+            ],
+        ], $this->staff);
+
+        $this->assertEquals(StockConversionStatus::PendingApproval, $first->status);
+        $balance = InventoryBalance::where('outlet_id', $this->gudang->id)
+            ->where('inventory_item_id', $this->aquaDus->id)
+            ->firstOrFail();
+        $this->assertEquals(10.0, (float) $balance->current_stock);
+        $this->assertEquals(8.0, (float) $balance->reserved_stock);
+        $this->assertEquals(2.0, $balance->getAvailableStock());
+
+        // 2. Second conversion asking 3 Dus (> available 2) is blocked
+        try {
+            $this->service->create([
+                'from_outlet_id' => $this->gudang->id,
+                'to_outlet_id' => $this->cabang->id,
+                'is_draft' => false,
+                'items' => [
+                    [
+                        'source_inventory_item_id' => $this->aquaDus->id,
+                        'target_inventory_item_id' => $this->aquaPcs->id,
+                        'source_qty' => 3,
+                        'target_qty' => 72,
+                    ],
+                ],
+            ], $this->staff);
+            $this->fail('Expected ValidationException when exceeding available stock after reservation');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('tidak mencukupi', implode(' ', Arr::flatten($e->errors())));
+        }
+
+        // 3. Strict capabilities: staff lacks validate permission -> cannot approve; supervisor can
+        $sodService = app(InventorySodService::class);
+        $this->assertFalse($sodService->canApproveDocument($this->business, 'stock_conversion', $first->created_by, $this->staff, PermissionEnum::INVENTORY_CONVERSION_VALIDATE));
+        $this->assertTrue($sodService->canApproveDocument($this->business, 'stock_conversion', $first->created_by, $this->supervisor, PermissionEnum::INVENTORY_CONVERSION_VALIDATE));
+
+        // 4. Reject releases reserved stock back to 0
+        $rejected = $this->service->reject($first, 'Cek ulang', $this->supervisor);
+        $this->assertEquals(StockConversionStatus::Rejected, $rejected->status);
+        $this->assertEquals(0.0, (float) $balance->fresh()->reserved_stock);
+
+        // 5. Non-root business owner bypasses rejected edit & delete restrictions
+        $nonRootOwner = User::create([
+            'business_id' => $this->business->id,
+            'name' => 'Pemilik Non-Root',
+            'email' => 'non_root_owner_'.uniqid().'@test.com',
+            'password' => bcrypt('password'),
+            'email_verified_at' => now(),
+            'is_root_user' => false,
+            'is_active' => true,
+        ]);
+        $this->business->update(['email' => $nonRootOwner->email]);
+        $this->assertTrue($sodService->canEditRejectedDocument($nonRootOwner, $rejected->created_by, PermissionEnum::INVENTORY_CONVERSION_CREATE, PermissionEnum::INVENTORY_CONVERSION_UPDATE, $this->business));
+        $this->assertTrue($sodService->canDeleteRejectedDocument($nonRootOwner, $rejected->created_by, PermissionEnum::INVENTORY_CONVERSION_CREATE, PermissionEnum::INVENTORY_CONVERSION_DELETE, $this->business));
+        $this->assertFalse($sodService->canEditRejectedDocument($this->supervisor, $rejected->created_by, PermissionEnum::INVENTORY_CONVERSION_CREATE, PermissionEnum::INVENTORY_CONVERSION_UPDATE, $this->business));
+        $this->assertFalse($sodService->canDeleteRejectedDocument($this->supervisor, $rejected->created_by, PermissionEnum::INVENTORY_CONVERSION_CREATE, PermissionEnum::INVENTORY_CONVERSION_DELETE, $this->business));
+
+        // 6. Compact PDF smoke render via DomPDF produces valid %PDF output
+        $rejected->load(['fromOutlet', 'toOutlet', 'creator', 'rejector', 'items.sourceInventoryItem.uom', 'items.targetInventoryItem.uom']);
+        $pdfBytes = Pdf::loadView('pdf.inventory.conversion-detail', [
+            'data' => $rejected,
+            'business' => $this->business,
+            'outlet' => $this->gudang,
+            'canViewHpp' => false,
+        ])->setPaper('a4', 'portrait')->output();
+        $this->assertStringStartsWith('%PDF', $pdfBytes);
     }
 }

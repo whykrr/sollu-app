@@ -76,8 +76,10 @@
 
                     <!-- Tinjau Pengajuan PO (PendingApproval -> Approve / Reject di Detail) -->
                     <button
-                        v-if="row.status === $enums.PurchaseOrderStatus.PendingApproval"
-                        v-can="$enums.PermissionEnum.PURCHASE_VALIDATE"
+                        v-if="
+                            row.status === $enums.PurchaseOrderStatus.PendingApproval &&
+                            row.can_approve
+                        "
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
                         title="Tinjau & validasi pengajuan PO"
@@ -101,11 +103,7 @@
 
                     <!-- Terima Barang (Ordered / PartialReceived) -->
                     <button
-                        v-if="
-                            row.status === $enums.PurchaseOrderStatus.Ordered ||
-                            row.status === $enums.PurchaseOrderStatus.PartialReceived
-                        "
-                        v-can="$enums.PermissionEnum.PURCHASE_UPDATE"
+                        v-if="row.can_receive"
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
                         title="Terima Barang Masuk"

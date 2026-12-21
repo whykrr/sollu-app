@@ -181,7 +181,8 @@
 
             <button
                 v-if="
-                    document.status === $enums.StockConsumptionStatus.PendingApproval && canValidate
+                    document.status === $enums.StockConsumptionStatus.PendingApproval &&
+                    canRejectDoc
                 "
                 type="button"
                 class="btn btn-danger cursor-pointer inline-flex items-center gap-1.5"
@@ -193,7 +194,10 @@
             </button>
 
             <button
-                v-if="canApproveStatus && canValidate"
+                v-if="
+                    document.status === $enums.StockConsumptionStatus.PendingApproval &&
+                    canApproveDoc
+                "
                 type="button"
                 class="btn btn-main cursor-pointer inline-flex items-center gap-1.5"
                 :disabled="isProcessing"
@@ -245,8 +249,9 @@ const statusEnum = computed(() => enums.value?.StockConsumptionStatus || {})
 const permEnum = computed(() => enums.value?.PermissionEnum || {})
 
 const canUpdate = computed(() => can(permEnum.value.INVENTORY_CONSUMPTION_UPDATE))
-const canValidate = computed(() => can(permEnum.value.INVENTORY_CONSUMPTION_VALIDATE))
 const canDelete = computed(() => can(permEnum.value.INVENTORY_CONSUMPTION_DELETE))
+const canApproveDoc = computed(() => Boolean(props.document?.can_approve))
+const canRejectDoc = computed(() => Boolean(props.document?.can_reject))
 const canEditDoc = computed(() => {
     if (!props.document) return false
     if (typeof props.document.can_edit === 'boolean') return props.document.can_edit
@@ -272,11 +277,6 @@ const currentStep = computed(() => {
     if (s === statusEnum.value.Approved) return statusEnum.value.Approved
     if (s === statusEnum.value.PendingApproval) return statusEnum.value.PendingApproval
     return statusEnum.value.Draft
-})
-
-const canApproveStatus = computed(() => {
-    const s = props.document?.status
-    return s === statusEnum.value.Draft || s === statusEnum.value.PendingApproval
 })
 
 const close = () => popUpStore.close()

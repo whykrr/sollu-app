@@ -78,6 +78,8 @@ class StockConsumptionService
 
             if ($status === StockConsumptionStatus::Approved) {
                 $this->applyStockMutations($consumption, $outlet, $actor);
+            } elseif ($status === StockConsumptionStatus::PendingApproval) {
+                $this->assertConsumptionStockAvailable($consumption, $outlet);
             }
 
             $this->auditLogger->log(
@@ -155,6 +157,8 @@ class StockConsumptionService
 
             if ($status === StockConsumptionStatus::Approved) {
                 $this->applyStockMutations($locked, $outlet, $actor);
+            } elseif ($status === StockConsumptionStatus::PendingApproval) {
+                $this->assertConsumptionStockAvailable($locked, $outlet);
             }
 
             $action = match (true) {
@@ -377,6 +381,37 @@ class StockConsumptionService
         }
 
         $consumption->items()->createMany($rows);
+    }
+
+    /**
+     * Validate available stock (current_stock - reserved_stock) for pending approval submissions.
+     */
+    private function assertConsumptionStockAvailable(StockConsumption $consumption, Outlet $outlet): void
+    {
+        $consumption->loadMissing('items.inventoryItem.uom');
+
+        $demands = [];
+        foreach ($consumption->items as $item) {
+            if ((float) $item->qty > 0 && $item->inventoryItem) {
+                $demands[] = new StockDemandItem(
+                    inventoryItemId: (string) $item->inventory_item_id,
+                    qty: (float) $item->qty,
+                    name: (string) $item->inventoryItem->name,
+                    uomName: $item->inventoryItem->uom?->name,
+                    trackInventory: true,
+                );
+            }
+        }
+
+        if ($demands !== []) {
+            $this->stockAvailabilityService->assertAvailable(
+                outlet: $outlet,
+                demands: $demands,
+                lock: true,
+                respectNegativeSetting: true,
+                errorPrefix: 'Stok tidak mencukupi untuk pemakaian internal',
+            );
+        }
     }
 
     private function applyStockMutations(StockConsumption $consumption, Outlet $outlet, User $actor): void

@@ -82,7 +82,7 @@
                     <button
                         v-if="
                             row.status === $enums.StockConsumptionStatus.PendingApproval &&
-                            can($enums.PermissionEnum.INVENTORY_CONSUMPTION_VALIDATE)
+                            row.can_approve
                         "
                         type="button"
                         class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
@@ -132,6 +132,7 @@ const props = defineProps({
     filters: { type: Object, default: () => ({}) },
     requiresSupervision: { type: Boolean, default: false },
     canViewCost: { type: Boolean, default: true },
+    allowNegativeStock: { type: Boolean, default: false },
 })
 
 const popUpStore = usePopUpStore()
@@ -172,6 +173,7 @@ const openForm = (item = null) => {
                 outlets: props.outlets,
                 requiresSupervision: props.requiresSupervision,
                 canViewCost: props.canViewCost,
+                allowNegativeStock: props.allowNegativeStock,
             },
             loader: hasFullData
                 ? undefined
@@ -200,6 +202,7 @@ const openForm = (item = null) => {
             outlets: props.outlets,
             requiresSupervision: props.requiresSupervision,
             canViewCost: props.canViewCost,
+            allowNegativeStock: props.allowNegativeStock,
         },
     })
 }
@@ -245,6 +248,7 @@ const openDraftForm = draft => {
             outlets: props.outlets,
             requiresSupervision: props.requiresSupervision,
             canViewCost: props.canViewCost,
+            allowNegativeStock: props.allowNegativeStock,
         },
     })
 }

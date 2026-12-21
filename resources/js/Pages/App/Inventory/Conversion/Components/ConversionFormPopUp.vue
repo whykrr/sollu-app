@@ -17,6 +17,14 @@
                 </p>
             </div>
 
+            <div
+                v-if="hasStockShortage"
+                class="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 space-y-0.5"
+            >
+                <div class="font-bold">Stok Tersedia Tidak Cukup</div>
+                <p class="text-rose-700">{{ stockShortageSummary }}</p>
+            </div>
+
             <form class="space-y-3" @submit.prevent="submit()">
             <!-- Info Alur Aktif -->
             <div
@@ -50,12 +58,14 @@
                         v-for="opt in conversionTypeOptions"
                         :key="opt.value"
                         type="button"
-                        class="text-left p-2.5 border rounded-lg outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out cursor-pointer text-xs"
-                        :class="
+                        class="text-left p-2.5 border rounded-lg outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out text-xs"
+                        :class="[
                             form.conversion_type === opt.value
                                 ? 'border-main bg-main/5 text-slate-900'
-                                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                        "
+                                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700',
+                            isEditMode ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer',
+                        ]"
+                        :disabled="isEditMode"
                         @click="setConversionType(opt.value)"
                     >
                         <div class="flex items-center justify-between gap-1">
@@ -80,12 +90,14 @@
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                         type="button"
-                        class="text-left p-2.5 border rounded-lg outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out cursor-pointer text-xs"
-                        :class="
+                        class="text-left p-2.5 border rounded-lg outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out text-xs"
+                        :class="[
                             !isCrossOutlet
                                 ? 'border-main bg-main/5 text-slate-900'
-                                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                        "
+                                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700',
+                            isEditMode ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer',
+                        ]"
+                        :disabled="isEditMode"
                         @click="setCrossOutlet(false)"
                     >
                         <div class="font-bold">Dalam Outlet yang Sama</div>
@@ -96,12 +108,14 @@
 
                     <button
                         type="button"
-                        class="text-left p-2.5 border rounded-lg outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out cursor-pointer text-xs"
-                        :class="
+                        class="text-left p-2.5 border rounded-lg outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out text-xs"
+                        :class="[
                             isCrossOutlet
                                 ? 'border-main bg-main/5 text-slate-900'
-                                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                        "
+                                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700',
+                            isEditMode ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer',
+                        ]"
+                        :disabled="isEditMode"
                         @click="setCrossOutlet(true)"
                     >
                         <div class="font-bold">Lintas Outlet (Ke Cabang Lain)</div>
@@ -379,12 +393,14 @@
                                                                 }}
                                                             </span>
                                                             <span class="shrink-0 text-slate-500">
-                                                                Stok asal:
+                                                                Tersedia:
                                                                 {{
                                                                     tpl.suggested_reversed
-                                                                        ? (tpl.target_at_from_stock ??
+                                                                        ? (tpl.target_at_from_available_stock ??
+                                                                          tpl.target_at_from_stock ??
                                                                           0)
-                                                                        : (tpl.source_current_stock ??
+                                                                        : (tpl.source_available_stock ??
+                                                                          tpl.source_current_stock ??
                                                                           0)
                                                                 }}
                                                             </span>
@@ -443,7 +459,12 @@
                                                     <span
                                                         class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0"
                                                     >
-                                                        Stok: {{ item.current_stock ?? 0 }}
+                                                        Tersedia:
+                                                        {{
+                                                            item.available_stock ??
+                                                            item.current_stock ??
+                                                            0
+                                                        }}
                                                         {{ item.uom || 'Pcs' }}
                                                     </span>
                                                 </div>
@@ -452,22 +473,44 @@
                                                     <span v-if="getItemBarcode(item)">
                                                         • Barcode: {{ getItemBarcode(item) }}
                                                     </span>
+                                                    <span
+                                                        v-if="Number(item.reserved_stock || 0) > 0"
+                                                        class="text-amber-700 font-medium"
+                                                    >
+                                                        • Terkunci: {{ item.reserved_stock }}
+                                                    </span>
                                                 </div>
                                             </div>
                                         </template>
                                     </AsyncSelectField>
                                     <div
                                         v-if="row._source_meta"
-                                        class="text-[11px] text-slate-500 mt-0.5 whitespace-nowrap"
+                                        class="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1"
                                     >
-                                        Stok:
-                                        <span class="font-semibold text-slate-700">
-                                            {{ row._source_meta.current_stock ?? 0 }}
-                                            {{ getItemUom(row._source_meta) }}
+                                        <span>
+                                            Tersedia:
+                                            <strong
+                                                :class="
+                                                    getMetaAvailableStock(row._source_meta) <= 0
+                                                        ? 'text-danger'
+                                                        : 'text-slate-700'
+                                                "
+                                            >
+                                                {{ getMetaAvailableStock(row._source_meta) }}
+                                                {{ getItemUom(row._source_meta) }}
+                                            </strong>
+                                        </span>
+                                        <span
+                                            v-if="Number(row._source_meta.reserved_stock || 0) > 0"
+                                            class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-medium"
+                                        >
+                                            Terkunci: {{ row._source_meta.reserved_stock }}
                                         </span>
                                         <template v-if="canViewHpp">
-                                            • HPP:
-                                            {{ formatCurrency(row._source_meta.average_cost) }}
+                                            <span>
+                                                • HPP:
+                                                {{ formatCurrency(row._source_meta.average_cost) }}
+                                            </span>
                                         </template>
                                     </div>
                                 </td>
@@ -480,7 +523,10 @@
                                         :select-on-focus="true"
                                         :min="0.0001"
                                         placeholder="1"
-                                        :error="form.errors[`items.${index}.source_qty`]"
+                                        :error="
+                                            form.errors[`items.${index}.source_qty`] ||
+                                            oneToOneStockValidation.getRowError(index)
+                                        "
                                         required
                                         @update:model-value="recalculateFromSourceQty(index)"
                                     />
@@ -762,7 +808,12 @@
                                                         <span
                                                             class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0"
                                                         >
-                                                            Stok: {{ item.current_stock ?? 0 }}
+                                                            Tersedia:
+                                                            {{
+                                                                item.available_stock ??
+                                                                item.current_stock ??
+                                                                0
+                                                            }}
                                                             {{ item.uom || 'Pcs' }}
                                                         </span>
                                                     </div>
@@ -770,22 +821,44 @@
                                                         class="text-[10px] text-slate-400 truncate"
                                                     >
                                                         Kode: {{ getItemCode(item) }}
+                                                        <span
+                                                            v-if="Number(item.reserved_stock || 0) > 0"
+                                                            class="text-amber-700 font-medium"
+                                                        >
+                                                            • Terkunci: {{ item.reserved_stock }}
+                                                        </span>
                                                     </div>
                                                 </div>
                                             </template>
                                         </AsyncSelectField>
                                         <div
                                             v-if="line._meta"
-                                            class="text-[11px] text-slate-500 mt-0.5 whitespace-nowrap"
+                                            class="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1"
                                         >
-                                            Stok:
-                                            <span class="font-semibold text-slate-700">
-                                                {{ line._meta.current_stock ?? 0 }}
-                                                {{ getItemUom(line._meta) }}
+                                            <span>
+                                                Tersedia:
+                                                <strong
+                                                    :class="
+                                                        getMetaAvailableStock(line._meta) <= 0
+                                                            ? 'text-danger'
+                                                            : 'text-slate-700'
+                                                    "
+                                                >
+                                                    {{ getMetaAvailableStock(line._meta) }}
+                                                    {{ getItemUom(line._meta) }}
+                                                </strong>
+                                            </span>
+                                            <span
+                                                v-if="Number(line._meta.reserved_stock || 0) > 0"
+                                                class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-medium"
+                                            >
+                                                Terkunci: {{ line._meta.reserved_stock }}
                                             </span>
                                             <template v-if="canViewHpp">
-                                                • HPP:
-                                                {{ formatCurrency(line._meta.average_cost) }}
+                                                <span>
+                                                    • HPP:
+                                                    {{ formatCurrency(line._meta.average_cost) }}
+                                                </span>
                                             </template>
                                         </div>
                                     </td>
@@ -796,7 +869,10 @@
                                             size="sm"
                                             :select-on-focus="true"
                                             :min="0.0001"
-                                            :error="form.errors[`sources.${idx}.qty`]"
+                                            :error="
+                                                form.errors[`sources.${idx}.qty`] ||
+                                                multiSourceStockValidation.getRowError(idx)
+                                            "
                                             required
                                         />
                                     </td>
@@ -1029,28 +1105,51 @@
                                             <span
                                                 class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0"
                                             >
-                                                Stok: {{ item.current_stock ?? 0 }}
+                                                Tersedia:
+                                                {{ item.available_stock ?? item.current_stock ?? 0 }}
                                                 {{ item.uom || 'Pcs' }}
                                             </span>
                                         </div>
                                         <div class="text-[10px] text-slate-400 truncate">
                                             Kode: {{ getItemCode(item) }}
+                                            <span
+                                                v-if="Number(item.reserved_stock || 0) > 0"
+                                                class="text-amber-700 font-medium"
+                                            >
+                                                • Terkunci: {{ item.reserved_stock }}
+                                            </span>
                                         </div>
                                     </div>
                                 </template>
                             </AsyncSelectField>
                             <div
                                 v-if="form.sources[0]._meta"
-                                class="text-[11px] text-slate-500 mt-0.5"
+                                class="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1"
                             >
-                                Stok Asal:
-                                <span class="font-semibold text-slate-700">
-                                    {{ form.sources[0]._meta.current_stock ?? 0 }}
-                                    {{ getItemUom(form.sources[0]._meta) }}
+                                <span>
+                                    Tersedia:
+                                    <strong
+                                        :class="
+                                            getMetaAvailableStock(form.sources[0]._meta) <= 0
+                                                ? 'text-danger'
+                                                : 'text-slate-700'
+                                        "
+                                    >
+                                        {{ getMetaAvailableStock(form.sources[0]._meta) }}
+                                        {{ getItemUom(form.sources[0]._meta) }}
+                                    </strong>
+                                </span>
+                                <span
+                                    v-if="Number(form.sources[0]._meta.reserved_stock || 0) > 0"
+                                    class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-medium"
+                                >
+                                    Terkunci: {{ form.sources[0]._meta.reserved_stock }}
                                 </span>
                                 <template v-if="canViewHpp">
-                                    • HPP:
-                                    {{ formatCurrency(form.sources[0]._meta.average_cost) }}
+                                    <span>
+                                        • HPP:
+                                        {{ formatCurrency(form.sources[0]._meta.average_cost) }}
+                                    </span>
                                 </template>
                             </div>
                         </div>
@@ -1062,7 +1161,10 @@
                                 label="Qty Sumber"
                                 size="sm"
                                 :min="0.0001"
-                                :error="form.errors['sources.0.qty']"
+                                :error="
+                                    form.errors['sources.0.qty'] ||
+                                    multiSourceStockValidation.getRowError(0)
+                                "
                                 required
                                 @update:model-value="onOneToManySourceQtyChange"
                             />
@@ -1374,7 +1476,12 @@
                 <button
                     type="button"
                     class="btn btn-main cursor-pointer inline-flex items-center gap-1.5"
-                    :disabled="form.processing || (!isRevisingRejected && !form.isDirty) || !canSubmitForm"
+                    :disabled="
+                        form.processing ||
+                        (!isRevisingRejected && !form.isDirty) ||
+                        !canSubmitForm ||
+                        hasStockShortage
+                    "
                     @click="submit()"
                 >
                     <FontAwesomeIcon
@@ -1416,6 +1523,7 @@ import { useAuth } from '@/Composable/useAuth'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 import { useDocumentDraft } from '@/Composable/useDocumentDraft'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
+import { useInventoryStockValidation } from '@/Composable/useInventoryStockValidation'
 import { useToastStore } from '@/store/toast'
 import DraftBanner from '@/Components/UI/DraftBanner.vue'
 import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
@@ -1449,6 +1557,10 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    allowNegativeStock: {
+        type: Boolean,
+        default: false,
+    },
     initialData: {
         type: Object,
         default: null,
@@ -1466,10 +1578,11 @@ const toastStore = useToastStore()
 
 const isLoading = ref(false)
 const isReady = ref(false)
+const loadedData = ref(props.initialData || null)
 const isEditMode = computed(() => Boolean(props.conversionId))
-const isRevisingRejected = computed(() => props.initialData?.status === 'rejected')
+const isRevisingRejected = computed(() => loadedData.value?.status === 'rejected')
 const rejectionBannerText = computed(
-    () => props.initialData?.rejection_reason || props.initialData?.notes || ''
+    () => loadedData.value?.rejection_reason || loadedData.value?.notes || ''
 )
 const isCrossOutlet = ref(false)
 const multiTemplateMeta = ref(null)
@@ -1719,8 +1832,63 @@ const formatTemplateLabel = tpl => {
     return `${srcName} (${tpl.source_qty}) ${arrow} ${tgtName} (${tpl.target_qty})`
 }
 
-const buildItemMetaFromRelation = (item, stock = 0, averageCost = 0, sellingPrice = 0) => {
+const getMetaAvailableStock = meta => {
+    if (!meta) return 0
+    if (meta.available_stock !== undefined && meta.available_stock !== null) {
+        return Number(meta.available_stock)
+    }
+    return Number(meta.current_stock ?? 0) - Math.max(0, Number(meta.reserved_stock ?? 0))
+}
+
+const oneToOneStockValidation = useInventoryStockValidation({
+    rows: computed(() => form.items),
+    allowNegativeStock: computed(() => props.allowNegativeStock),
+    getItemId: row => row.source_inventory_item_id,
+    getDemand: row => Number(row.source_qty || 0),
+    getCurrentStock: row => Number(row._source_meta?.current_stock ?? 0),
+    getReservedStock: row => Math.max(0, Number(row._source_meta?.reserved_stock ?? 0)),
+    getAvailableStock: row => getMetaAvailableStock(row._source_meta),
+    getName: row => row._source_meta?.name || 'Barang sumber',
+    getUom: row => getItemUom(row._source_meta),
+    enabled: () => form.conversion_type === 'one_to_one',
+})
+
+const multiSourceStockValidation = useInventoryStockValidation({
+    rows: computed(() => form.sources),
+    allowNegativeStock: computed(() => props.allowNegativeStock),
+    getItemId: line => line.inventory_item_id,
+    getDemand: line => Number(line.qty || 0),
+    getCurrentStock: line => Number(line._meta?.current_stock ?? 0),
+    getReservedStock: line => Math.max(0, Number(line._meta?.reserved_stock ?? 0)),
+    getAvailableStock: line => getMetaAvailableStock(line._meta),
+    getName: line => line._meta?.name || 'Barang sumber',
+    getUom: line => getItemUom(line._meta),
+    enabled: () => form.conversion_type !== 'one_to_one',
+})
+
+const hasStockShortage = computed(() =>
+    form.conversion_type === 'one_to_one'
+        ? oneToOneStockValidation.hasStockShortage.value
+        : multiSourceStockValidation.hasStockShortage.value
+)
+
+const stockShortageSummary = computed(() =>
+    form.conversion_type === 'one_to_one'
+        ? oneToOneStockValidation.stockShortageSummary.value
+        : multiSourceStockValidation.stockShortageSummary.value
+)
+
+const buildItemMetaFromRelation = (
+    item,
+    stock = 0,
+    averageCost = 0,
+    sellingPrice = 0,
+    reservedStock = 0,
+    availableStock = null
+) => {
     if (!item) return null
+    const cur = Number(stock || 0)
+    const res = Math.max(0, Number(reservedStock || 0))
     return {
         id: item.id,
         name: item.name,
@@ -1728,7 +1896,12 @@ const buildItemMetaFromRelation = (item, stock = 0, averageCost = 0, sellingPric
         sku: item.sku || item.product_item?.sku || null,
         barcode: item.barcode || item.product_item?.barcode || null,
         uom: item.uom?.code || 'Pcs',
-        current_stock: Number(stock || 0),
+        current_stock: cur,
+        reserved_stock: res,
+        available_stock:
+            availableStock !== null && availableStock !== undefined
+                ? Number(availableStock)
+                : cur - res,
         average_cost: Number(averageCost || 0),
         selling_price: Number(sellingPrice || 0),
     }
@@ -2051,7 +2224,9 @@ const applyMultiTemplate = tpl => {
             l.inventory_item,
             l.current_stock ?? 0,
             l.average_cost ?? 0,
-            l.selling_price ?? 0
+            l.selling_price ?? 0,
+            l.reserved_stock ?? 0,
+            l.available_stock ?? null
         ),
         notes: '',
     })
@@ -2157,7 +2332,10 @@ const applyTemplate = (index, tpl) => {
         row._source_meta = buildItemMetaFromRelation(
             tpl.target_inventory_item,
             tpl.target_at_from_stock ?? 0,
-            tpl.target_average_cost ?? 0
+            tpl.target_average_cost ?? 0,
+            0,
+            tpl.target_at_from_reserved_stock ?? 0,
+            tpl.target_at_from_available_stock ?? null
         )
         row._target_meta = buildItemMetaFromRelation(
             tpl.source_inventory_item,
@@ -2172,7 +2350,10 @@ const applyTemplate = (index, tpl) => {
         row._source_meta = buildItemMetaFromRelation(
             tpl.source_inventory_item,
             tpl.source_current_stock ?? 0,
-            tpl.source_average_cost ?? 0
+            tpl.source_average_cost ?? 0,
+            0,
+            tpl.source_reserved_stock ?? 0,
+            tpl.source_available_stock ?? null
         )
         row._target_meta = buildItemMetaFromRelation(
             tpl.target_inventory_item,
@@ -2207,7 +2388,10 @@ const flipRow = index => {
         row._source_meta = buildItemMetaFromRelation(
             tpl.target_inventory_item,
             tpl.target_at_from_stock ?? 0,
-            tpl.target_average_cost ?? 0
+            tpl.target_average_cost ?? 0,
+            0,
+            tpl.target_at_from_reserved_stock ?? 0,
+            tpl.target_at_from_available_stock ?? null
         )
         row._target_meta = buildItemMetaFromRelation(
             tpl.source_inventory_item,
@@ -2222,7 +2406,10 @@ const flipRow = index => {
         row._source_meta = buildItemMetaFromRelation(
             tpl.source_inventory_item,
             tpl.source_current_stock ?? 0,
-            tpl.source_average_cost ?? 0
+            tpl.source_average_cost ?? 0,
+            0,
+            tpl.source_reserved_stock ?? 0,
+            tpl.source_available_stock ?? null
         )
         row._target_meta = buildItemMetaFromRelation(
             tpl.target_inventory_item,
@@ -2253,6 +2440,10 @@ const recalculateFromSourceQty = index => {
 }
 
 const submit = () => {
+    if (hasStockShortage.value) {
+        toastStore.error(stockShortageSummary.value || 'Stok tersedia tidak cukup.')
+        return
+    }
     form.is_draft = false
     if (!isCrossOutlet.value) {
         form.to_outlet_id = form.from_outlet_id
@@ -2338,6 +2529,7 @@ onMounted(async () => {
             }
         }
         if (data) {
+            loadedData.value = data
             form.initiation_type = data.initiation_type || 'push'
             form.from_outlet_id = String(data.from_outlet_id)
             form.to_outlet_id = String(data.to_outlet_id)
@@ -2363,11 +2555,18 @@ onMounted(async () => {
                     _source_meta: buildItemMetaFromRelation(
                         i.source_inventory_item,
                         i.current_source_stock ?? 0,
-                        i.current_source_cost ?? 0
+                        i.current_source_cost ?? 0,
+                        0,
+                        i.source_reserved_stock ?? 0,
+                        i.available_source_stock ?? null
                     ),
                     _target_meta: buildItemMetaFromRelation(
                         i.target_inventory_item,
-                        i.current_target_stock ?? 0
+                        i.current_target_stock ?? 0,
+                        0,
+                        0,
+                        i.target_reserved_stock ?? 0,
+                        i.available_target_stock ?? null
                     ),
                     source_inventory_item_id: i.source_inventory_item_id,
                     target_inventory_item_id: i.target_inventory_item_id,
@@ -2388,7 +2587,9 @@ onMounted(async () => {
                         l.inventory_item,
                         l.current_stock ?? 0,
                         l.current_cost ?? 0,
-                        l.reference_price ?? 0
+                        l.reference_price ?? 0,
+                        l.reserved_stock ?? 0,
+                        l.available_stock ?? null
                     ),
                     notes: l.notes || '',
                 })

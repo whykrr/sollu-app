@@ -4,111 +4,16 @@
 <head>
     <meta charset="UTF-8">
     <title>Purchase Order {{ $po->po_number }}</title>
+    @include('pdf.partials.inventory-compact-styles')
     <style>
-        body {
-            font-family: Arial, sans-serif;
-            font-size: 14px;
-            color: #333;
-        }
-
-        .header {
-            width: 100%;
-            border-bottom: 2px solid #ccc;
-            padding-bottom: 10px;
-            margin-bottom: 20px;
-        }
-
-        .header table {
-            width: 100%;
-        }
-
-        .header img {
-            max-width: 150px;
-            max-height: 80px;
-        }
-
-        .title {
-            text-align: right;
-            font-size: 24px;
-            font-weight: bold;
-            color: #555;
-        }
-
-        .info-table {
-            width: 100%;
-            margin-bottom: 20px;
-        }
-
-        .info-table td {
-            vertical-align: top;
-            width: 50%;
-        }
-
-        .items-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 20px;
-        }
-
-        .items-table th,
-        .items-table td {
-            border: 1px solid #ddd;
-            padding: 8px;
-        }
-
-        .items-table th {
-            background-color: #f8f9fa;
-            text-align: left;
-        }
-
-        .text-right {
-            text-align: right;
-        }
-
-        .text-center {
-            text-align: center;
-        }
-
-        .status-badge {
-            display: inline;
-            padding: 5px 10px;
-            border-radius: 4px;
-            font-weight: bold;
-            font-size: 14px;
-            color: #fff;
-        }
-
-        .status-draft {
-            background-color: #6c757d;
-        }
-
-        .status-ordered {
-            background-color: #17a2b8;
-        }
-
-        .status-partial_received {
-            background-color: #e0a800;
-        }
-
-        .status-received {
-            background-color: #28a745;
-        }
-
-        .status-cancelled {
-            background-color: #dc3545;
-        }
-
-        /* Watermark for Cancelled */
-        .watermark {
-            position: absolute;
-            top: 30%;
-            left: 20%;
-            font-size: 80px;
-            color: rgba(220, 53, 69, 0.2);
-            transform: rotate(-45deg);
-            z-index: -1;
-            white-space: nowrap;
-        }
+        .info-table td { width: 50%; }
+        .status-draft { background-color: #6c757d; }
+        .status-pending_approval { background-color: #d97706; }
+        .status-ordered { background-color: #17a2b8; }
+        .status-partial_received { background-color: #e0a800; }
+        .status-received { background-color: #28a745; }
+        .status-rejected { background-color: #dc3545; }
+        .status-cancelled { background-color: #dc3545; }
     </style>
 </head>
 
@@ -117,15 +22,17 @@
         <div class="watermark">DIBATALKAN (VOID)</div>
     @endif
     @if ($po->status === 'received')
-        <div class="watermark" style="color: rgba(40, 167, 69, 0.1);">SELESAI</div>
+        <div class="watermark" style="color: rgba(40, 167, 69, 0.08);">SELESAI</div>
     @endif
 
     @include('pdf.partials.header', [
         'business' => $business,
         'outlet' => null,
         'title' => 'PURCHASE ORDER',
-        'subtitle' => '#' . $po->po_number
+        'subtitle' => '#' . $po->po_number,
+        'compact' => true,
     ])
+    @include('pdf.partials.inventory-compact-footer', ['business' => $business ?? null])
 
     <table class="info-table">
         <tr>
@@ -138,13 +45,11 @@
             <td>
                 <strong>Dikirim Ke (Outlet):</strong><br>
                 {{ $po->outlet?->name ?? '-' }}<br>
-                {{ $po->outlet?->address ?? '' }}<br>
-                <br>
+                @if ($po->outlet?->address){{ $po->outlet->address }}<br>@endif
                 <strong>Tanggal PO:</strong> {{ $po->order_date ? date('d M Y', strtotime($po->order_date)) : $po->created_at->format('d M Y') }}<br>
                 @if ($po->reference_number)
                     <strong>No. Referensi:</strong> {{ $po->reference_number }}<br>
                 @endif
-                <br>
                 <strong>Status:</strong>
                 <span class="status-badge status-{{ is_string($po->status) ? $po->status : $po->status->value }}">
                     {{ strtoupper(is_string($po->status) ? \App\Enums\PurchaseOrderStatus::tryFrom($po->status)?->label() ?? $po->status : $po->status->label()) }}
@@ -193,16 +98,15 @@
             <tr>
                 <td colspan="{{ in_array(is_string($po->status) ? $po->status : $po->status->value, ['partial_received', 'received']) ? 7 : 6 }}" class="text-right" style="font-weight: bold;">
                     TOTAL KESELURUHAN</td>
-                <td class="text-right" style="font-weight: bold; font-size: 16px;">Rp
+                <td class="text-right" style="font-weight: bold; font-size: 9.5px;">Rp
                     {{ number_format($po->total_amount, 0, ',', '.') }}</td>
             </tr>
         </tfoot>
     </table>
 
     @if ($po->notes)
-        <div style="margin-top: 20px;">
-            <strong>Catatan Tambahan:</strong><br>
-            <p style="white-space: pre-wrap;">{{ $po->notes }}</p>
+        <div class="notes-box">
+            <strong>Catatan Tambahan:</strong> {{ $po->notes }}
         </div>
     @endif
 </body>

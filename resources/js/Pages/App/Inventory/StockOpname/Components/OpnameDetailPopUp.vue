@@ -181,7 +181,7 @@
                 v-if="
                     opname &&
                     opname.status === $enums.StockOpnameStatus.PendingApproval &&
-                    canApprove
+                    canRejectDoc
                 "
                 type="button"
                 class="btn btn-danger mr-auto cursor-pointer"
@@ -257,7 +257,7 @@
                 v-else-if="
                     opname &&
                     opname.status === $enums.StockOpnameStatus.PendingApproval &&
-                    canApprove
+                    canApproveDoc
                 "
                 type="button"
                 class="btn btn-main cursor-pointer"
@@ -321,9 +321,8 @@ const can = permission => {
     )
 }
 
-const canApprove = computed(
-    () => can('inventory.opname.validate') || can('inventory.opname.approve')
-)
+const canApproveDoc = computed(() => Boolean(props.opname?.can_approve))
+const canRejectDoc = computed(() => Boolean(props.opname?.can_reject))
 const canDelete = computed(() => can('inventory.opname.delete'))
 const canEditDoc = computed(() => {
     if (!props.opname) return false

@@ -327,6 +327,7 @@ class PosStockTransferService
             'product_items.barcode',
             DB::raw("COALESCE(ii_uoms.code, pi_uoms.code, ii_uoms.name, pi_uoms.name, 'Pcs') as uom"),
             DB::raw('COALESCE(inventory_balances.current_stock, 0) as current_stock'),
+            DB::raw('COALESCE(inventory_balances.reserved_stock, 0) as reserved_stock'),
         ];
 
         if ($canViewHpp) {
@@ -346,13 +347,18 @@ class PosStockTransferService
                     $avgCost = $avg > 0 ? $avg : (float) ($row->last_cost ?? 0);
                 }
 
+                $currentStock = (float) ($row->current_stock ?? 0);
+                $reservedStock = max(0.0, (float) ($row->reserved_stock ?? 0));
+
                 return [
                     'id' => $row->id,
                     'name' => $row->name ?? '-',
                     'sku' => $row->sku ?: null,
                     'barcode' => $row->barcode ?: null,
                     'uom' => $row->uom ?? 'Pcs',
-                    'current_stock' => (float) ($row->current_stock ?? 0),
+                    'current_stock' => $currentStock,
+                    'reserved_stock' => $reservedStock,
+                    'available_stock' => $currentStock - $reservedStock,
                     'average_cost' => $avgCost,
                 ];
             })
@@ -569,7 +575,7 @@ class PosStockTransferService
         $transfer = $this->findOriginOutletTransfer($outlet, $id);
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
 
-        $sodEnabled = $this->sodService->isSupervisionEnabled($business);
+        $sodEnabled = $this->sodService->isSupervisionEnabledFor($business, 'stock_transfer_approval');
         $validationPermissions = $sodEnabled
             ? [PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value]
             : [PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value, PermissionEnum::INVENTORY_TRANSFER_UPDATE->value];
@@ -612,7 +618,7 @@ class PosStockTransferService
         $transfer = $this->findOriginOutletTransfer($outlet, $id);
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
 
-        $sodEnabled = $this->sodService->isSupervisionEnabled($business);
+        $sodEnabled = $this->sodService->isSupervisionEnabledFor($business, 'stock_transfer_approval');
         $validationPermissions = $sodEnabled
             ? [PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value]
             : [PermissionEnum::INVENTORY_TRANSFER_VALIDATE->value, PermissionEnum::INVENTORY_TRANSFER_UPDATE->value];
@@ -635,6 +641,7 @@ class PosStockTransferService
             'transfer' => $this->serializeTransfer($rejected, $balancesByOutletItem, $canViewHpp),
             'can_view_hpp' => $canViewHpp,
             'capabilities' => $this->transferService->resolveActionCapabilities($rejected, $actor),
+            'updated_inventory_balances' => $this->collectAffectedDeviceBalances($rejected, $outlet->id),
             'policy' => $this->buildPolicySnapshot($outlet, $business),
         ];
     }
@@ -1045,7 +1052,7 @@ class PosStockTransferService
                 ->where('business_id', $businessId)
                 ->whereIn('outlet_id', $outletIds)
                 ->whereIn('inventory_item_id', $itemIds)
-                ->get(['outlet_id', 'inventory_item_id', 'current_stock', 'average_cost', 'last_cost'])
+                ->get(['outlet_id', 'inventory_item_id', 'current_stock', 'reserved_stock', 'average_cost', 'last_cost'])
                 ->keyBy(fn (InventoryBalance $b): string => $b->outlet_id.':'.$b->inventory_item_id)
             : collect();
 
@@ -1130,6 +1137,8 @@ class PosStockTransferService
                     'difference_reason' => $item->difference_reason,
                     'fulfillment_note' => $item->fulfillment_note,
                     'current_stock' => (float) ($bal?->current_stock ?? 0),
+                    'reserved_stock' => max(0.0, (float) ($bal?->reserved_stock ?? 0)),
+                    'available_stock' => (float) ($bal?->current_stock ?? 0) - max(0.0, (float) ($bal?->reserved_stock ?? 0)),
                     'current_cost' => $currentCost,
                     'unit_cost' => $unitCost,
                     'total_cost' => $lineTotalCost,
@@ -1187,7 +1196,14 @@ class PosStockTransferService
             ? $transfer->status
             : StockTransferStatus::tryFrom((string) $transfer->status);
 
-        if (! in_array($statusVal, [StockTransferStatus::InTransit, StockTransferStatus::Completed, StockTransferStatus::Void], true)) {
+        if (! in_array($statusVal, [
+            StockTransferStatus::Requested,
+            StockTransferStatus::Pending,
+            StockTransferStatus::Rejected,
+            StockTransferStatus::InTransit,
+            StockTransferStatus::Completed,
+            StockTransferStatus::Void,
+        ], true)) {
             return [];
         }
 
@@ -1204,11 +1220,13 @@ class PosStockTransferService
         return InventoryBalance::query()
             ->where('outlet_id', $deviceOutletId)
             ->whereIn('inventory_item_id', $ids)
-            ->select(['inventory_item_id', 'current_stock', 'updated_at'])
+            ->select(['inventory_item_id', 'current_stock', 'reserved_stock', 'updated_at'])
             ->get()
             ->map(fn (InventoryBalance $b): array => [
                 'inventory_item_id' => $b->inventory_item_id,
                 'current_stock' => (float) $b->current_stock,
+                'reserved_stock' => max(0.0, (float) ($b->reserved_stock ?? 0)),
+                'available_stock' => (float) $b->current_stock - max(0.0, (float) ($b->reserved_stock ?? 0)),
                 'updated_at' => $b->updated_at?->toIso8601String(),
             ])
             ->values()

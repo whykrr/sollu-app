@@ -10,6 +10,13 @@
                 Alasan sebelumnya: {{ rejectionBannerText }}
             </p>
         </div>
+        <div
+            v-if="hasStockShortage"
+            class="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 space-y-0.5"
+        >
+            <div class="font-bold">Stok Tersedia Tidak Cukup</div>
+            <p class="text-rose-700">{{ stockShortageSummary }}</p>
+        </div>
         <form class="space-y-3" @submit.prevent="submit('submit')">
             <!-- Initiation Type Selector (Push vs Pull/Request) -->
             <InitiationTypeSwitch
@@ -206,8 +213,8 @@
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
                                 <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Barang</th>
-                                <th class="px-2.5 py-2 min-w-[120px] text-right">
-                                    {{ isPullMode ? 'Stok di Gudang' : 'Stok Saat Ini (Asal)' }}
+                                <th class="px-2.5 py-2 min-w-[130px] text-right">
+                                    {{ isPullMode ? 'Stok Tersedia (Gudang)' : 'Stok Tersedia (Asal)' }}
                                 </th>
                                 <th class="px-2.5 py-2 min-w-[165px]">
                                     {{ isPullMode ? 'Qty Diminta' : 'Kuantitas Transfer' }}
@@ -250,10 +257,24 @@
                                 </td>
 
                                 <td class="px-2.5 py-2.5 text-right font-semibold text-slate-700">
-                                    {{ item.system_qty }}
-                                    <span class="font-normal text-slate-400">
-                                        {{ item.uom || '' }}
-                                    </span>
+                                    <div
+                                        :class="
+                                            getItemAvailableStock(item) <= 0
+                                                ? 'text-danger'
+                                                : 'text-slate-700'
+                                        "
+                                    >
+                                        {{ getItemAvailableStock(item) }}
+                                        <span class="font-normal text-slate-400">
+                                            {{ item.uom || '' }}
+                                        </span>
+                                    </div>
+                                    <div
+                                        v-if="Number(item.reserved_stock || 0) > 0"
+                                        class="text-[10px] font-medium text-amber-700"
+                                    >
+                                        Terkunci: {{ item.reserved_stock }}
+                                    </div>
                                 </td>
 
                                 <td class="px-2 py-2">
@@ -265,7 +286,10 @@
                                         placeholder="Misal: 10"
                                         min="0.01"
                                         step="any"
-                                        :error="form.errors[`items.${index}.qty`]"
+                                        :error="
+                                            form.errors[`items.${index}.qty`] ||
+                                            getRowStockError(index)
+                                        "
                                         required
                                     />
                                 </td>
@@ -273,13 +297,15 @@
                                 <td class="px-2.5 py-2.5 text-right font-bold">
                                     <span
                                         :class="
-                                            Number(item.system_qty || 0) - Number(item.qty || 0) < 0
+                                            getItemAvailableStock(item) - Number(item.qty || 0) < 0
                                                 ? 'text-danger'
                                                 : 'text-emerald-600'
                                         "
                                     >
                                         {{
-                                            (Number(item.system_qty || 0) - Number(item.qty || 0))
+                                            (
+                                                getItemAvailableStock(item) - Number(item.qty || 0)
+                                            )
                                                 .toFixed(2)
                                                 .replace(/\.00$/, '')
                                         }}
@@ -349,7 +375,16 @@
                                         <div
                                             class="text-right shrink-0 text-[11px] text-slate-600 tabular-nums"
                                         >
-                                            Stok: {{ item.current_stock ?? 0 }}
+                                            <div>
+                                                Tersedia:
+                                                {{ item.available_stock ?? item.current_stock ?? 0 }}
+                                            </div>
+                                            <div
+                                                v-if="Number(item.reserved_stock || 0) > 0"
+                                                class="text-[10px] text-amber-700 font-medium"
+                                            >
+                                                Terkunci: {{ item.reserved_stock }}
+                                            </div>
                                         </div>
                                     </div>
                                 </template>
@@ -411,7 +446,8 @@
                         form.processing ||
                         form.items.length === 0 ||
                         !form.from_outlet_id ||
-                        !form.to_outlet_id
+                        !form.to_outlet_id ||
+                        hasStockShortage
                     "
                     @click="submit('submit')"
                 >
@@ -441,6 +477,7 @@ import InlineItemAddRow from '@/Components/Tables/InlineItemAddRow.vue'
 import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
 import InitiationTypeSwitch from '@/Components/Inventory/InitiationTypeSwitch.vue'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
+import { useInventoryStockValidation } from '@/Composable/useInventoryStockValidation'
 
 const props = defineProps({
     transferData: {
@@ -469,6 +506,10 @@ const props = defineProps({
         default: false,
     },
     isSupervisionEnabled: {
+        type: Boolean,
+        default: false,
+    },
+    allowNegativeStock: {
         type: Boolean,
         default: false,
     },
@@ -638,6 +679,25 @@ const primarySubmitLabel = computed(() => {
     return effectiveMode.value === 'two_step' ? 'Kirim Mutasi' : 'Simpan & Terapkan'
 })
 
+const getItemAvailableStock = item => {
+    if (item?.available_stock !== undefined && item?.available_stock !== null) {
+        return Number(item.available_stock)
+    }
+    return Number(item?.system_qty ?? 0) - Math.max(0, Number(item?.reserved_stock ?? 0))
+}
+
+const {
+    hasStockShortage,
+    stockShortageSummary,
+    getRowError: getRowStockError,
+} = useInventoryStockValidation({
+    rows: computed(() => form.items),
+    allowNegativeStock: computed(() => props.allowNegativeStock),
+    getCurrentStock: row => Number(row?.system_qty ?? 0),
+    getReservedStock: row => Math.max(0, Number(row?.reserved_stock ?? 0)),
+    getAvailableStock: getItemAvailableStock,
+})
+
 const totalQtyTransfer = computed(() => {
     const total = form.items.reduce((sum, item) => sum + Number(item.qty || 0), 0)
     return total.toFixed(2).replace(/\.00$/, '')
@@ -700,6 +760,11 @@ onMounted(async () => {
             sku: i.inventory_item?.sku || i.inventoryItem?.sku || '-',
             uom: i.inventory_item?.uom?.name || i.inventoryItem?.uom?.name || '-',
             system_qty: Number(i.current_stock ?? 0),
+            reserved_stock: Math.max(0, Number(i.reserved_stock ?? 0)),
+            available_stock:
+                i.available_stock !== undefined && i.available_stock !== null
+                    ? Number(i.available_stock)
+                    : Number(i.current_stock ?? 0) - Math.max(0, Number(i.reserved_stock ?? 0)),
             average_cost: i.unit_cost ?? null,
             qty: Number(i.qty ?? 1),
         }))
@@ -718,6 +783,12 @@ onMounted(async () => {
                 sku: i.sku || '-',
                 uom: i.uom || '-',
                 system_qty: Number(i.system_qty ?? i.current_stock ?? 0),
+                reserved_stock: Math.max(0, Number(i.reserved_stock ?? 0)),
+                available_stock:
+                    i.available_stock !== undefined && i.available_stock !== null
+                        ? Number(i.available_stock)
+                        : Number(i.system_qty ?? i.current_stock ?? 0) -
+                          Math.max(0, Number(i.reserved_stock ?? 0)),
                 average_cost: i.average_cost ?? i.unit_cost ?? null,
                 qty: Number(i.qty ?? 1),
             }))
@@ -728,15 +799,24 @@ onMounted(async () => {
     }
 })
 
-const buildTransferRow = item => ({
-    inventory_item_id: item.id,
-    name: item.name,
-    sku: item.sku || '-',
-    uom: item.uom?.name || item.uom_name || '-',
-    system_qty: Number(item.current_stock ?? 0),
-    average_cost: item.average_cost ?? null,
-    qty: 1,
-})
+const buildTransferRow = item => {
+    const cur = Number(item.current_stock ?? 0)
+    const res = Math.max(0, Number(item.reserved_stock ?? 0))
+    return {
+        inventory_item_id: item.id,
+        name: item.name,
+        sku: item.sku || '-',
+        uom: item.uom?.name || item.uom_name || '-',
+        system_qty: cur,
+        reserved_stock: res,
+        available_stock:
+            item.available_stock !== undefined && item.available_stock !== null
+                ? Number(item.available_stock)
+                : cur - res,
+        average_cost: item.average_cost ?? null,
+        qty: 1,
+    }
+}
 
 const onInlineItemSelect = item => {
     const existingIdx = form.items.findIndex(i => String(i.inventory_item_id) === String(item.id))
@@ -774,6 +854,7 @@ const removeItem = index => {
 }
 
 const submit = action => {
+    if (hasStockShortage.value) return
     form.submit_action = action
     if (isEdit.value) {
         form.put(route('inventory.transfers.update', props.transferData.id), {

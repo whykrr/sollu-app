@@ -10,6 +10,13 @@
                 Alasan sebelumnya: {{ rejectionBannerText }}
             </p>
         </div>
+        <div
+            v-if="hasStockShortage"
+            class="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 space-y-0.5"
+        >
+            <div class="font-bold">Stok Tersedia Tidak Cukup</div>
+            <p class="text-rose-700">{{ stockShortageSummary }}</p>
+        </div>
         <form class="space-y-3" @submit.prevent="submit()">
             <!-- Pilihan Outlet: HANYA jika buat baru, outlet user > 1 DAN tidak ada selectedOutlet aktif di sidebar -->
             <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
@@ -93,7 +100,7 @@
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
                                 <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Barang</th>
-                                <th class="px-2.5 py-2 min-w-[100px] text-right">Stok Saat Ini</th>
+                                <th class="px-2.5 py-2 min-w-[115px] text-right">Stok Tersedia</th>
                                 <th class="px-2.5 py-2 min-w-[165px]">
                                     Alasan <span class="text-danger">*</span>
                                 </th>
@@ -136,12 +143,26 @@
                                 </td>
 
                                 <td
-                                    class="px-2.5 py-2.5 text-right font-semibold text-slate-700 whitespace-nowrap"
+                                    class="px-2.5 py-2.5 text-right font-semibold whitespace-nowrap"
                                 >
-                                    {{ item.current_stock ?? 0 }}
-                                    <span class="font-normal text-slate-400">
-                                        {{ item.uom || '' }}
-                                    </span>
+                                    <div
+                                        :class="
+                                            getItemAvailableStock(item) <= 0
+                                                ? 'text-danger'
+                                                : 'text-slate-700'
+                                        "
+                                    >
+                                        {{ getItemAvailableStock(item) }}
+                                        <span class="font-normal text-slate-400">
+                                            {{ item.uom || '' }}
+                                        </span>
+                                    </div>
+                                    <div
+                                        v-if="Number(item.reserved_stock || 0) > 0"
+                                        class="text-[10px] font-medium text-amber-700"
+                                    >
+                                        Terkunci: {{ item.reserved_stock }}
+                                    </div>
                                 </td>
 
                                 <td class="px-2 py-2">
@@ -164,7 +185,10 @@
                                         :select-on-focus="true"
                                         placeholder="-2 atau 5"
                                         step="any"
-                                        :error="form.errors[`items.${index}.qty_change`]"
+                                        :error="
+                                            form.errors[`items.${index}.qty_change`] ||
+                                            getRowStockError(index)
+                                        "
                                         required
                                     />
                                 </td>
@@ -258,7 +282,16 @@
                                         <div
                                             class="text-right shrink-0 text-[11px] text-slate-600 tabular-nums"
                                         >
-                                            Stok: {{ item.current_stock ?? 0 }}
+                                            <div>
+                                                Tersedia:
+                                                {{ item.available_stock ?? item.current_stock ?? 0 }}
+                                            </div>
+                                            <div
+                                                v-if="Number(item.reserved_stock || 0) > 0"
+                                                class="text-[10px] text-amber-700 font-medium"
+                                            >
+                                                Terkunci: {{ item.reserved_stock }}
+                                            </div>
                                         </div>
                                     </div>
                                 </template>
@@ -323,7 +356,12 @@
                               : 'Terapkan penyesuaian stok ke buku besar'
                     "
                     :aria-label="primaryButtonLabel"
-                    :disabled="form.processing || form.items.length === 0 || !form.outlet_id"
+                    :disabled="
+                        form.processing ||
+                        form.items.length === 0 ||
+                        !form.outlet_id ||
+                        hasStockShortage
+                    "
                     @click="submit()"
                 >
                     {{ primaryButtonLabel }}
@@ -343,6 +381,7 @@ import { useEnum } from '@/Composable/useEnum'
 import { useFormDirtyGuard } from '@/Composable/useFormDirtyGuard'
 import { useDocumentDraft } from '@/Composable/useDocumentDraft'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
+import { useInventoryStockValidation } from '@/Composable/useInventoryStockValidation'
 import DraftBanner from '@/Components/UI/DraftBanner.vue'
 import DraftFormFooter from '@/Components/UI/DraftFormFooter.vue'
 import DisclosureSection from '@/Components/Form/DisclosureSection.vue'
@@ -365,6 +404,10 @@ const props = defineProps({
         default: null,
     },
     requiresSupervision: {
+        type: Boolean,
+        default: false,
+    },
+    allowNegativeStock: {
         type: Boolean,
         default: false,
     },
@@ -397,17 +440,26 @@ onMounted(async () => {
         if (p.outlet_id) form.outlet_id = String(p.outlet_id)
         if (p.notes !== undefined) form.notes = p.notes || ''
         if (Array.isArray(p.items)) {
-            form.items = p.items.map(item => ({
-                inventory_item_id: item.inventory_item_id || item.id,
-                name: item.name || '-',
-                sku: item.sku || '-',
-                uom: item.uom || '-',
-                current_stock: Number(item.current_stock ?? 0),
-                reason: item.reason || '',
-                qty_change: item.qty_change ?? item.qty_delta ?? '',
-                unit_cost: item.unit_cost ?? '',
-                description: item.description || '',
-            }))
+            form.items = p.items.map(item => {
+                const cur = Number(item.current_stock ?? 0)
+                const res = Math.max(0, Number(item.reserved_stock ?? 0))
+                return {
+                    inventory_item_id: item.inventory_item_id || item.id,
+                    name: item.name || '-',
+                    sku: item.sku || '-',
+                    uom: item.uom || '-',
+                    current_stock: cur,
+                    reserved_stock: res,
+                    available_stock:
+                        item.available_stock !== undefined && item.available_stock !== null
+                            ? Number(item.available_stock)
+                            : cur - res,
+                    reason: item.reason || '',
+                    qty_change: item.qty_change ?? item.qty_delta ?? '',
+                    unit_cost: item.unit_cost ?? '',
+                    description: item.description || '',
+                }
+            })
         }
         await nextTick()
         form.defaults()
@@ -434,17 +486,26 @@ const form = useForm({
         (userOutlets.value?.length === 1 ? userOutlets.value[0].id : ''),
     notes: props.adjustment?.notes || '',
     is_draft: false,
-    items: (props.adjustment?.items || []).map(item => ({
-        inventory_item_id: item.inventory_item_id,
-        name: item.inventory_item?.name || '-',
-        sku: item.inventory_item?.sku || '-',
-        uom: item.inventory_item?.uom?.name || '-',
-        current_stock: Number(item.current_stock ?? 0),
-        reason: item.reason || '',
-        qty_change: item.qty_change ?? '',
-        unit_cost: item.unit_cost ?? '',
-        description: item.description || '',
-    })),
+    items: (props.adjustment?.items || []).map(item => {
+        const cur = Number(item.current_stock ?? 0)
+        const res = Math.max(0, Number(item.reserved_stock ?? 0))
+        return {
+            inventory_item_id: item.inventory_item_id,
+            name: item.inventory_item?.name || '-',
+            sku: item.inventory_item?.sku || '-',
+            uom: item.inventory_item?.uom?.name || '-',
+            current_stock: cur,
+            reserved_stock: res,
+            available_stock:
+                item.available_stock !== undefined && item.available_stock !== null
+                    ? Number(item.available_stock)
+                    : cur - res,
+            reason: item.reason || '',
+            qty_change: item.qty_change ?? '',
+            unit_cost: item.unit_cost ?? '',
+            description: item.description || '',
+        }
+    }),
 })
 
 const {
@@ -507,8 +568,29 @@ watch(
     }
 )
 
+const getItemAvailableStock = item => {
+    if (item?.available_stock !== undefined && item?.available_stock !== null) {
+        return Number(item.available_stock)
+    }
+    return Number(item?.current_stock ?? 0) - Math.max(0, Number(item?.reserved_stock ?? 0))
+}
+
+const {
+    hasStockShortage,
+    stockShortageSummary,
+    getRowError: getRowStockError,
+} = useInventoryStockValidation({
+    rows: computed(() => form.items),
+    allowNegativeStock: computed(() => props.allowNegativeStock),
+    getDemand: row => {
+        const delta = Number(row?.qty_change || 0)
+        return delta < 0 ? Math.abs(delta) : 0
+    },
+    getAvailableStock: getItemAvailableStock,
+})
+
 const calculateProjectedStock = item => {
-    const current = Number(item.current_stock || 0)
+    const current = getItemAvailableStock(item)
     const change = Number(item.qty_change || 0)
     return current + change
 }
@@ -517,17 +599,26 @@ const netQtyChange = computed(() => {
     return form.items.reduce((sum, item) => sum + Number(item.qty_change || 0), 0)
 })
 
-const buildAdjustmentRow = item => ({
-    inventory_item_id: item.id,
-    name: item.name,
-    sku: item.sku || '-',
-    uom: item.uom?.name || item.uom_name || '-',
-    current_stock: Number(item.current_stock ?? 0),
-    reason: '',
-    qty_change: '',
-    unit_cost: '',
-    description: '',
-})
+const buildAdjustmentRow = item => {
+    const cur = Number(item.current_stock ?? 0)
+    const res = Math.max(0, Number(item.reserved_stock ?? 0))
+    return {
+        inventory_item_id: item.id,
+        name: item.name,
+        sku: item.sku || '-',
+        uom: item.uom?.name || item.uom_name || '-',
+        current_stock: cur,
+        reserved_stock: res,
+        available_stock:
+            item.available_stock !== undefined && item.available_stock !== null
+                ? Number(item.available_stock)
+                : cur - res,
+        reason: '',
+        qty_change: '',
+        unit_cost: '',
+        description: '',
+    }
+}
 
 const onInlineItemSelect = item => {
     const existingIdx = form.items.findIndex(i => String(i.inventory_item_id) === String(item.id))
@@ -565,6 +656,7 @@ const removeItem = index => {
 }
 
 const submit = () => {
+    if (hasStockShortage.value) return
     form.is_draft = false
     if (isEditMode.value) {
         form.put(route('inventory.adjustments.update', props.adjustment.id), {

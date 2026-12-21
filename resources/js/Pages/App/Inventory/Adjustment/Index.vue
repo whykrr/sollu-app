@@ -132,7 +132,7 @@
                     <button
                         v-if="
                             row.status === $enums.AdjustmentStatus.PendingApproval &&
-                            can($enums.PermissionEnum.INVENTORY_ADJUST_VALIDATE)
+                            row.can_approve
                         "
                         type="button"
                         class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
@@ -200,6 +200,10 @@ const props = defineProps({
         default: false,
     },
     canReclassify: {
+        type: Boolean,
+        default: false,
+    },
+    allowNegativeStock: {
         type: Boolean,
         default: false,
     },
@@ -311,6 +315,7 @@ const openForm = (item = null) => {
             props: {
                 adjustment: hasFullData ? item : null,
                 requiresSupervision: props.requiresSupervision,
+                allowNegativeStock: props.allowNegativeStock,
             },
             loader: hasFullData
                 ? undefined
@@ -338,6 +343,7 @@ const openForm = (item = null) => {
         props: {
             adjustment: null,
             requiresSupervision: props.requiresSupervision,
+            allowNegativeStock: props.allowNegativeStock,
         },
     })
 }
@@ -386,6 +392,7 @@ const openDraftForm = draft => {
             adjustment: null,
             initialDraft: draft,
             requiresSupervision: props.requiresSupervision,
+            allowNegativeStock: props.allowNegativeStock,
         },
     })
 }

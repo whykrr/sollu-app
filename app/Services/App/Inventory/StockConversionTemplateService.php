@@ -9,6 +9,7 @@ use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\StockConversionTemplate;
 use App\Models\Inventory\StockConversionTemplateLine;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -312,6 +313,124 @@ class StockConversionTemplateService
         }
 
         return $result;
+    }
+
+    /**
+     * Shared DRY flat 1-level EXISTS catalog compatibility filter.
+     * Ensures tenant-wide templates are usable by any outlet pair whose source/target items are available.
+     */
+    public function applyOutletCatalogFilter(Builder $query, string $fromOutletId, string $toOutletId): void
+    {
+        if ($fromOutletId === '' && $toOutletId === '') {
+            return;
+        }
+
+        $query->where(function (Builder $outer) use ($fromOutletId, $toOutletId) {
+            $outer->where(function (Builder $oneToOne) use ($fromOutletId, $toOutletId) {
+                $oneToOne->where('stock_conversion_templates.template_type', StockConversionType::ONE_TO_ONE->value)
+                    ->where(function (Builder $pair) use ($fromOutletId, $toOutletId) {
+                        $pair->where(function (Builder $forward) use ($fromOutletId, $toOutletId) {
+                            if ($fromOutletId !== '') {
+                                $this->applyFlatOutletCatalogExists($forward, 'stock_conversion_templates.source_inventory_item_id', $fromOutletId, true);
+                            }
+                            if ($toOutletId !== '') {
+                                $this->applyFlatOutletCatalogExists($forward, 'stock_conversion_templates.target_inventory_item_id', $toOutletId, false);
+                            }
+                        })->orWhere(function (Builder $reverse) use ($fromOutletId, $toOutletId) {
+                            $reverse->where('stock_conversion_templates.is_bidirectional', true);
+                            if ($fromOutletId !== '') {
+                                $this->applyFlatOutletCatalogExists($reverse, 'stock_conversion_templates.target_inventory_item_id', $fromOutletId, true);
+                            }
+                            if ($toOutletId !== '') {
+                                $this->applyFlatOutletCatalogExists($reverse, 'stock_conversion_templates.source_inventory_item_id', $toOutletId, false);
+                            }
+                        });
+                    });
+            })->orWhere(function (Builder $multi) use ($fromOutletId, $toOutletId) {
+                $multi->whereIn('stock_conversion_templates.template_type', [
+                    StockConversionType::MANY_TO_ONE->value,
+                    StockConversionType::ONE_TO_MANY->value,
+                ]);
+                if ($fromOutletId !== '') {
+                    $multi->whereNotExists(function ($badSrc) use ($fromOutletId) {
+                        $this->applyIncompatibleTemplateLineExists($badSrc, StockConversionLineRole::SOURCE->value, $fromOutletId, true);
+                    });
+                }
+                if ($toOutletId !== '') {
+                    $multi->whereNotExists(function ($badTgt) use ($toOutletId) {
+                        $this->applyIncompatibleTemplateLineExists($badTgt, StockConversionLineRole::TARGET->value, $toOutletId, false);
+                    });
+                }
+            });
+        });
+    }
+
+    protected function applyFlatOutletCatalogExists(Builder $query, string $itemColumn, string $outletId, bool $allowPositiveBalance): void
+    {
+        $query->whereExists(function ($sub) use ($itemColumn, $outletId, $allowPositiveBalance) {
+            $sub->select(DB::raw(1))
+                ->from('inventory_items as ii')
+                ->join('product_items as pi', 'ii.product_item_id', '=', 'pi.id')
+                ->whereColumn('ii.id', $itemColumn)
+                ->where('ii.is_active', true)
+                ->where('pi.track_inventory', true)
+                ->whereNull('pi.deleted_at')
+                ->where(function ($access) use ($outletId, $allowPositiveBalance) {
+                    $access->where('pi.item_type', 'raw_material')
+                        ->orWhereExists(function ($op) use ($outletId) {
+                            $op->select(DB::raw(1))
+                                ->from('outlet_product')
+                                ->whereColumn('outlet_product.product_id', 'pi.product_id')
+                                ->where('outlet_product.outlet_id', $outletId)
+                                ->where('outlet_product.is_enabled', true);
+                        });
+
+                    if ($allowPositiveBalance) {
+                        $access->orWhereExists(function ($bal) use ($outletId) {
+                            $bal->select(DB::raw(1))
+                                ->from('inventory_balances')
+                                ->whereColumn('inventory_balances.inventory_item_id', 'ii.id')
+                                ->where('inventory_balances.outlet_id', $outletId)
+                                ->where('inventory_balances.current_stock', '>', 0);
+                        });
+                    }
+                });
+        });
+    }
+
+    protected function applyIncompatibleTemplateLineExists($sub, string $role, string $outletId, bool $allowPositiveBalance): void
+    {
+        $sub->select(DB::raw(1))
+            ->from('stock_conversion_template_lines as sctl')
+            ->join('inventory_items as ii', 'sctl.inventory_item_id', '=', 'ii.id')
+            ->join('product_items as pi', 'ii.product_item_id', '=', 'pi.id')
+            ->whereColumn('sctl.stock_conversion_template_id', 'stock_conversion_templates.id')
+            ->where('sctl.role', $role)
+            ->where(function ($incompatible) use ($outletId, $allowPositiveBalance) {
+                $incompatible->where('ii.is_active', false)
+                    ->orWhere('pi.track_inventory', false)
+                    ->orWhereNotNull('pi.deleted_at')
+                    ->orWhere(function ($noCatalog) use ($outletId, $allowPositiveBalance) {
+                        $noCatalog->where('pi.item_type', '!=', 'raw_material')
+                            ->whereNotExists(function ($op) use ($outletId) {
+                                $op->select(DB::raw(1))
+                                    ->from('outlet_product')
+                                    ->whereColumn('outlet_product.product_id', 'pi.product_id')
+                                    ->where('outlet_product.outlet_id', $outletId)
+                                    ->where('outlet_product.is_enabled', true);
+                            });
+
+                        if ($allowPositiveBalance) {
+                            $noCatalog->whereNotExists(function ($bal) use ($outletId) {
+                                $bal->select(DB::raw(1))
+                                    ->from('inventory_balances')
+                                    ->whereColumn('inventory_balances.inventory_item_id', 'ii.id')
+                                    ->where('inventory_balances.outlet_id', $outletId)
+                                    ->where('inventory_balances.current_stock', '>', 0);
+                            });
+                        }
+                    });
+            });
     }
 
     protected function syncTemplateLines(StockConversionTemplate $template, array $sources, array $targets, bool $replace = false): void

@@ -16,6 +16,7 @@ use App\Http\Requests\App\Inventory\Consumption\StoreStockConsumptionRequest;
 use App\Http\Requests\App\Inventory\Consumption\UpdateStockConsumptionRequest;
 use App\Http\Requests\App\Inventory\Consumption\VoidStockConsumptionRequest;
 use App\Models\Business;
+use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\StockConsumption;
 use App\Models\Outlet;
 use App\Services\App\Inventory\InventoryItemSearchService;
@@ -123,6 +124,7 @@ class StockConsumptionController extends Controller
             ],
             'requiresSupervision' => $requiresSupervision,
             'canViewCost' => $user->is_root_user || $user->can(PermissionEnum::INVENTORY_VIEW_COST->value),
+            'allowNegativeStock' => $business?->isNegativeStockAllowed() ?? false,
         ]);
     }
 
@@ -207,6 +209,26 @@ class StockConsumptionController extends Controller
             ->findOrFail($consumption);
 
         $this->assertOutletAccess($user, (string) $model->outlet_id);
+
+        $itemIds = $model->items->pluck('inventory_item_id')->filter()->unique()->values()->all();
+        $balances = $itemIds !== []
+            ? InventoryBalance::query()
+                ->where('business_id', $user->business_id)
+                ->where('outlet_id', $model->outlet_id)
+                ->whereIn('inventory_item_id', $itemIds)
+                ->get(['inventory_item_id', 'current_stock', 'reserved_stock'])
+                ->keyBy('inventory_item_id')
+            : collect();
+
+        $model->items->each(function ($row) use ($balances): void {
+            $bal = $balances->get($row->inventory_item_id);
+            $cur = (float) ($bal?->current_stock ?? 0.0);
+            $res = max(0.0, (float) ($bal?->reserved_stock ?? 0.0));
+            $row->setAttribute('current_stock', $cur);
+            $row->setAttribute('reserved_stock', $res);
+            $row->setAttribute('available_stock', $cur - $res);
+        });
+
         $this->appendActionCapabilities($model, $user, Business::findCached((string) $user->business_id));
 
         return response()->json(['data' => $model]);
@@ -316,8 +338,19 @@ class StockConsumptionController extends Controller
             default => false,
         };
 
+        $canApprove = $item->status === StockConsumptionStatus::PendingApproval
+            && $this->sodService->canApproveDocument(
+                $resolvedBusiness,
+                'stock_consumption',
+                $item->created_by,
+                $user,
+                PermissionEnum::INVENTORY_CONSUMPTION_VALIDATE,
+            );
+
         $item->setAttribute('can_edit', $canEdit);
         $item->setAttribute('can_delete', $canDelete);
+        $item->setAttribute('can_approve', $canApprove);
+        $item->setAttribute('can_reject', $canApprove);
     }
 
     public function approve(string $consumption): RedirectResponse

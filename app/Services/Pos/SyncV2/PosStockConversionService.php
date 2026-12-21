@@ -318,6 +318,7 @@ class PosStockConversionService
             'product_items.item_type',
             DB::raw("COALESCE(ii_uoms.code, pi_uoms.code, 'Pcs') as uom"),
             DB::raw('COALESCE(inventory_balances.current_stock, 0) as current_stock'),
+            DB::raw('COALESCE(inventory_balances.reserved_stock, 0) as reserved_stock'),
         ];
 
         if ($canViewHpp) {
@@ -362,6 +363,9 @@ class PosStockConversionService
                     ?? $basePrices->firstWhere('outlet_id', $targetOutletId)
                     ?? $basePrices->firstWhere('outlet_id', null);
 
+                $currentStock = (float) ($row->current_stock ?? 0);
+                $reservedStock = max(0.0, (float) ($row->reserved_stock ?? 0));
+
                 return [
                     'inventory_item_id' => $row->id,
                     'name' => $row->name,
@@ -370,7 +374,9 @@ class PosStockConversionService
                     'barcode' => $row->barcode ?: null,
                     'item_type' => $row->item_type,
                     'uom' => $row->uom,
-                    'current_stock' => (float) ($row->current_stock ?? 0),
+                    'current_stock' => $currentStock,
+                    'reserved_stock' => $reservedStock,
+                    'available_stock' => $currentStock - $reservedStock,
                     'selling_price' => (float) ($winningPrice?->amount ?? 0.0),
                     'average_cost' => $avgCost,
                 ];
@@ -677,7 +683,7 @@ class PosStockConversionService
         $conversion = $this->findOriginOutletConversion($outlet, $id);
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
 
-        $sodEnabled = $this->sodService->isSupervisionEnabled($business);
+        $sodEnabled = $this->sodService->isSupervisionEnabledFor($business, 'stock_conversion');
         $validationPermissions = $sodEnabled
             ? [PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value]
             : [PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value, PermissionEnum::INVENTORY_CONVERSION_UPDATE->value];
@@ -720,7 +726,7 @@ class PosStockConversionService
         $conversion = $this->findOriginOutletConversion($outlet, $id);
         $actor = $this->resolveActor($device, (string) $data['actor_id']);
 
-        $sodEnabled = $this->sodService->isSupervisionEnabled($business);
+        $sodEnabled = $this->sodService->isSupervisionEnabledFor($business, 'stock_conversion');
         $validationPermissions = $sodEnabled
             ? [PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value]
             : [PermissionEnum::INVENTORY_CONVERSION_VALIDATE->value, PermissionEnum::INVENTORY_CONVERSION_UPDATE->value];
@@ -743,6 +749,7 @@ class PosStockConversionService
             'conversion' => $this->serializeConversion($rejected, $balancesByOutletItem, $canViewHpp),
             'can_view_hpp' => $canViewHpp,
             'capabilities' => $this->conversionService->resolveActionCapabilities($rejected, $actor),
+            'updated_inventory_balances' => $this->collectAffectedDeviceBalances($rejected, $outlet->id),
             'policy' => $this->buildPolicySnapshot($outlet, $business),
         ];
     }
@@ -854,10 +861,10 @@ class PosStockConversionService
         $canViewHpp = $actor ? ($business?->canUserViewConversionHpp($actor) ?? false) : false;
         $businessId = (string) $outlet->business_id;
         $applyOutletFilter = filter_var($filters['filter_by_outlet'] ?? true, FILTER_VALIDATE_BOOLEAN);
-        $fromOutletId = $applyOutletFilter ? $outlet->id : '';
-        $toOutletId = $applyOutletFilter
-            ? (trim((string) ($filters['to_outlet_id'] ?? '')) ?: $outlet->id)
-            : '';
+        $requestedFrom = trim((string) ($filters['from_outlet_id'] ?? ''));
+        $requestedTo = trim((string) ($filters['to_outlet_id'] ?? ''));
+        $fromOutletId = $applyOutletFilter ? ($requestedFrom !== '' ? $requestedFrom : $outlet->id) : '';
+        $toOutletId = $applyOutletFilter ? ($requestedTo !== '' ? $requestedTo : $outlet->id) : '';
         $limit = max(1, min(100, (int) ($filters['limit'] ?? 30)));
 
         $query = StockConversionTemplate::query()
@@ -869,32 +876,7 @@ class PosStockConversionService
             ]);
 
         if ($applyOutletFilter) {
-            $query->where(function (Builder $outer) use ($fromOutletId, $toOutletId) {
-                $outer->where(function (Builder $oneToOne) use ($fromOutletId, $toOutletId) {
-                    $oneToOne->where('stock_conversion_templates.template_type', StockConversionType::ONE_TO_ONE->value)
-                        ->where(function (Builder $pair) use ($fromOutletId, $toOutletId) {
-                            $pair->where(function (Builder $forward) use ($fromOutletId, $toOutletId) {
-                                $this->applyFlatOutletCatalogExists($forward, 'stock_conversion_templates.source_inventory_item_id', $fromOutletId, true);
-                                $this->applyFlatOutletCatalogExists($forward, 'stock_conversion_templates.target_inventory_item_id', $toOutletId, false);
-                            })->orWhere(function (Builder $reverse) use ($fromOutletId, $toOutletId) {
-                                $reverse->where('stock_conversion_templates.is_bidirectional', true);
-                                $this->applyFlatOutletCatalogExists($reverse, 'stock_conversion_templates.target_inventory_item_id', $fromOutletId, true);
-                                $this->applyFlatOutletCatalogExists($reverse, 'stock_conversion_templates.source_inventory_item_id', $toOutletId, false);
-                            });
-                        });
-                })->orWhere(function (Builder $multi) use ($fromOutletId, $toOutletId) {
-                    $multi->whereIn('stock_conversion_templates.template_type', [
-                        StockConversionType::MANY_TO_ONE->value,
-                        StockConversionType::ONE_TO_MANY->value,
-                    ])
-                        ->whereNotExists(function ($badSrc) use ($fromOutletId) {
-                            $this->applyIncompatibleTemplateLineExists($badSrc, StockConversionLineRole::SOURCE->value, $fromOutletId, true);
-                        })
-                        ->whereNotExists(function ($badTgt) use ($toOutletId) {
-                            $this->applyIncompatibleTemplateLineExists($badTgt, StockConversionLineRole::TARGET->value, $toOutletId, false);
-                        });
-                });
-            });
+            $this->templateService->applyOutletCatalogFilter($query, $fromOutletId, $toOutletId);
         }
 
         $templates = $query
@@ -1386,7 +1368,7 @@ class PosStockConversionService
             ->where('business_id', $businessId)
             ->whereIn('outlet_id', $outletIds)
             ->whereIn('inventory_item_id', $allItemIds)
-            ->get(['outlet_id', 'inventory_item_id', 'current_stock', 'average_cost', 'last_cost'])
+            ->get(['outlet_id', 'inventory_item_id', 'current_stock', 'reserved_stock', 'average_cost', 'last_cost'])
             ->keyBy(fn (InventoryBalance $b): string => $b->outlet_id.':'.$b->inventory_item_id);
     }
 
@@ -1445,6 +1427,8 @@ class PosStockConversionService
                     'source_qty' => (float) $item->source_qty,
                     'requested_source_qty' => $item->requested_source_qty !== null ? (float) $item->requested_source_qty : null,
                     'current_source_stock' => (float) ($srcBal?->current_stock ?? 0),
+                    'source_reserved_stock' => max(0.0, (float) ($srcBal?->reserved_stock ?? 0)),
+                    'available_source_stock' => (float) ($srcBal?->current_stock ?? 0) - max(0.0, (float) ($srcBal?->reserved_stock ?? 0)),
                     'current_source_cost' => $srcCost,
                     'source_unit_cost' => $canViewHpp && $item->source_unit_cost !== null ? (float) $item->source_unit_cost : null,
                     'total_source_cost' => $canViewHpp && $item->total_source_cost !== null ? (float) $item->total_source_cost : null,
@@ -1507,6 +1491,8 @@ class PosStockConversionService
                     'reference_price' => $line->reference_price !== null ? (float) $line->reference_price : null,
                     'cost_allocation_ratio' => $line->cost_allocation_ratio !== null ? (float) $line->cost_allocation_ratio : null,
                     'current_stock' => (float) ($bal?->current_stock ?? 0),
+                    'reserved_stock' => max(0.0, (float) ($bal?->reserved_stock ?? 0)),
+                    'available_stock' => (float) ($bal?->current_stock ?? 0) - max(0.0, (float) ($bal?->reserved_stock ?? 0)),
                     'current_cost' => $currentCost,
                     'unit_cost' => $canViewHpp && $line->unit_cost !== null ? (float) $line->unit_cost : null,
                     'total_cost' => $canViewHpp && $line->total_cost !== null ? (float) $line->total_cost : null,
@@ -1578,7 +1564,14 @@ class PosStockConversionService
             ? $conversion->status
             : StockConversionStatus::tryFrom((string) $conversion->status);
 
-        if (! in_array($statusVal, [StockConversionStatus::Completed, StockConversionStatus::WaitingReceipt, StockConversionStatus::Voided], true)) {
+        if (! in_array($statusVal, [
+            StockConversionStatus::Requested,
+            StockConversionStatus::PendingApproval,
+            StockConversionStatus::Rejected,
+            StockConversionStatus::Completed,
+            StockConversionStatus::WaitingReceipt,
+            StockConversionStatus::Voided,
+        ], true)) {
             return [];
         }
 
@@ -1612,83 +1605,17 @@ class PosStockConversionService
         return InventoryBalance::query()
             ->where('outlet_id', $deviceOutletId)
             ->whereIn('inventory_item_id', $ids)
-            ->select(['inventory_item_id', 'current_stock', 'updated_at'])
+            ->select(['inventory_item_id', 'current_stock', 'reserved_stock', 'updated_at'])
             ->get()
             ->map(fn (InventoryBalance $b): array => [
                 'inventory_item_id' => $b->inventory_item_id,
                 'current_stock' => (float) $b->current_stock,
+                'reserved_stock' => max(0.0, (float) ($b->reserved_stock ?? 0)),
+                'available_stock' => (float) $b->current_stock - max(0.0, (float) ($b->reserved_stock ?? 0)),
                 'updated_at' => $b->updated_at?->toIso8601String(),
             ])
             ->values()
             ->all();
-    }
-
-    private function applyFlatOutletCatalogExists(Builder $query, string $itemColumn, string $outletId, bool $allowPositiveBalance): void
-    {
-        $query->whereExists(function ($sub) use ($itemColumn, $outletId, $allowPositiveBalance) {
-            $sub->select(DB::raw(1))
-                ->from('inventory_items as ii')
-                ->join('product_items as pi', 'ii.product_item_id', '=', 'pi.id')
-                ->whereColumn('ii.id', $itemColumn)
-                ->where('ii.is_active', true)
-                ->where('pi.track_inventory', true)
-                ->whereNull('pi.deleted_at')
-                ->where(function ($access) use ($outletId, $allowPositiveBalance) {
-                    $access->where('pi.item_type', 'raw_material')
-                        ->orWhereExists(function ($op) use ($outletId) {
-                            $op->select(DB::raw(1))
-                                ->from('outlet_product')
-                                ->whereColumn('outlet_product.product_id', 'pi.product_id')
-                                ->where('outlet_product.outlet_id', $outletId)
-                                ->where('outlet_product.is_enabled', true);
-                        });
-
-                    if ($allowPositiveBalance) {
-                        $access->orWhereExists(function ($bal) use ($outletId) {
-                            $bal->select(DB::raw(1))
-                                ->from('inventory_balances')
-                                ->whereColumn('inventory_balances.inventory_item_id', 'ii.id')
-                                ->where('inventory_balances.outlet_id', $outletId)
-                                ->where('inventory_balances.current_stock', '>', 0);
-                        });
-                    }
-                });
-        });
-    }
-
-    private function applyIncompatibleTemplateLineExists($sub, string $role, string $outletId, bool $allowPositiveBalance): void
-    {
-        $sub->select(DB::raw(1))
-            ->from('stock_conversion_template_lines as sctl')
-            ->join('inventory_items as ii', 'sctl.inventory_item_id', '=', 'ii.id')
-            ->join('product_items as pi', 'ii.product_item_id', '=', 'pi.id')
-            ->whereColumn('sctl.stock_conversion_template_id', 'stock_conversion_templates.id')
-            ->where('sctl.role', $role)
-            ->where(function ($incompatible) use ($outletId, $allowPositiveBalance) {
-                $incompatible->where('ii.is_active', false)
-                    ->orWhere('pi.track_inventory', false)
-                    ->orWhereNotNull('pi.deleted_at')
-                    ->orWhere(function ($noCatalog) use ($outletId, $allowPositiveBalance) {
-                        $noCatalog->where('pi.item_type', '!=', 'raw_material')
-                            ->whereNotExists(function ($op) use ($outletId) {
-                                $op->select(DB::raw(1))
-                                    ->from('outlet_product')
-                                    ->whereColumn('outlet_product.product_id', 'pi.product_id')
-                                    ->where('outlet_product.outlet_id', $outletId)
-                                    ->where('outlet_product.is_enabled', true);
-                            });
-
-                        if ($allowPositiveBalance) {
-                            $noCatalog->whereNotExists(function ($bal) use ($outletId) {
-                                $bal->select(DB::raw(1))
-                                    ->from('inventory_balances')
-                                    ->whereColumn('inventory_balances.inventory_item_id', 'ii.id')
-                                    ->where('inventory_balances.outlet_id', $outletId)
-                                    ->where('inventory_balances.current_stock', '>', 0);
-                            });
-                        }
-                    });
-            });
     }
 
     /**
@@ -1767,7 +1694,7 @@ class PosStockConversionService
                 ->where('business_id', $businessId)
                 ->whereIn('outlet_id', $outletIds)
                 ->whereIn('inventory_item_id', $allItemIds)
-                ->get(['outlet_id', 'inventory_item_id', 'current_stock', 'average_cost', 'last_cost'])
+                ->get(['outlet_id', 'inventory_item_id', 'current_stock', 'reserved_stock', 'average_cost', 'last_cost'])
                 ->keyBy(fn (InventoryBalance $b): string => $b->outlet_id.':'.$b->inventory_item_id)
             : collect();
 
@@ -1896,6 +1823,8 @@ class PosStockConversionService
                         'qty' => (float) $line->qty,
                         'conversion_factor' => $line->conversion_factor !== null ? (float) $line->conversion_factor : null,
                         'current_stock' => (float) ($bal?->current_stock ?? 0),
+                        'reserved_stock' => max(0.0, (float) ($bal?->reserved_stock ?? 0)),
+                        'available_stock' => (float) ($bal?->current_stock ?? 0) - max(0.0, (float) ($bal?->reserved_stock ?? 0)),
                         'average_cost' => $lineAvg,
                         'selling_price' => $sellingPrice,
                     ];
@@ -1913,6 +1842,8 @@ class PosStockConversionService
                 'source_barcode' => $src?->productItem?->barcode ?: null,
                 'source_uom' => $this->resolveItemUom($src),
                 'source_current_stock' => (float) ($srcBal?->current_stock ?? 0),
+                'source_reserved_stock' => max(0.0, (float) ($srcBal?->reserved_stock ?? 0)),
+                'source_available_stock' => (float) ($srcBal?->current_stock ?? 0) - max(0.0, (float) ($srcBal?->reserved_stock ?? 0)),
                 'source_at_to_stock' => (float) ($srcAtToBal?->current_stock ?? 0),
                 'source_average_cost' => $srcAvg,
                 'target_inventory_item_id' => $tpl->target_inventory_item_id,
@@ -1922,6 +1853,8 @@ class PosStockConversionService
                 'target_uom' => $this->resolveItemUom($tgt),
                 'target_current_stock' => (float) ($tgtAtToBal?->current_stock ?? 0),
                 'target_at_from_stock' => (float) ($tgtAtFromBal?->current_stock ?? 0),
+                'target_at_from_reserved_stock' => max(0.0, (float) ($tgtAtFromBal?->reserved_stock ?? 0)),
+                'target_at_from_available_stock' => (float) ($tgtAtFromBal?->current_stock ?? 0) - max(0.0, (float) ($tgtAtFromBal?->reserved_stock ?? 0)),
                 'target_average_cost' => $tgtAvg,
                 'source_qty' => $tpl->source_qty !== null ? (float) $tpl->source_qty : 1.0,
                 'target_qty' => $tpl->target_qty !== null ? (float) $tpl->target_qty : 0.0,

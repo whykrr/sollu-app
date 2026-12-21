@@ -4,81 +4,24 @@
 <head>
     <meta charset="UTF-8">
     <title>Berita Acara Saldo Awal - {{ $document->document_number }}</title>
+    @include('pdf.partials.inventory-compact-styles')
     <style>
-        body {
-            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-            color: #333;
-            font-size: 12px;
-            line-height: 1.4;
-        }
-
-        .info-table {
-            width: 100%;
-            margin-bottom: 16px;
-        }
-
-        .info-table td {
-            vertical-align: top;
-            width: 50%;
-        }
-
-        .items-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 24px;
-        }
-
-        .items-table th,
-        .items-table td {
-            border: 1px solid #ddd;
-            padding: 6px 8px;
-        }
-
-        .items-table th {
-            background-color: #f8f9fa;
-            text-align: left;
-        }
-
-        .text-right {
-            text-align: right;
-        }
-
-        .text-center {
-            text-align: center;
-        }
-
+        .info-table td { width: 50%; }
         .badge-note {
             display: inline-block;
-            padding: 2px 6px;
-            font-size: 10px;
+            padding: 1px 4px;
+            font-size: 7.5px;
             background: #eef2ff;
-            border: 1px solid #c7d2fe;
+            border: 0.5px solid #c7d2fe;
             color: #3730a3;
         }
-
-        .signature-table {
-            width: 100%;
-            margin-top: 40px;
-            text-align: center;
-        }
-
-        .signature-table td {
-            width: 50%;
-            padding: 10px;
-        }
-
-        .signature-line {
-            display: inline-block;
-            width: 200px;
-            border-bottom: 1px solid #333;
-            margin-top: 50px;
-            margin-bottom: 5px;
-        }
+        .signature-table td { width: 50%; }
     </style>
 </head>
 
 <body>
-    @include('pdf.partials.header')
+    @include('pdf.partials.header', ['compact' => true])
+    @include('pdf.partials.inventory-compact-footer', ['business' => $business ?? null])
 
     <table class="info-table">
         <tr>
@@ -155,12 +98,12 @@
             <td>
                 Dibuat Oleh,<br>
                 <div class="signature-line"></div><br>
-                {{ $document->creator->name ?? '(................................)' }}
+                {{ $document->creator->name ?? '(........................)' }}
             </td>
             <td>
                 Disetujui Oleh,<br>
                 <div class="signature-line"></div><br>
-                {{ $document->approver->name ?? '(................................)' }}
+                {{ $document->approver->name ?? '(........................)' }}
             </td>
         </tr>
     </table>

@@ -79,6 +79,7 @@ class StockAdjustmentController extends Controller
             'params' => $params,
             'requiresSupervision' => $requiresSupervision,
             'canReclassify' => $canReclassify,
+            'allowNegativeStock' => $user->business?->isNegativeStockAllowed() ?? false,
         ]);
     }
 
@@ -128,10 +129,16 @@ class StockAdjustmentController extends Controller
             ->where('business_id', $businessId)
             ->where('outlet_id', $adjustmentDetail->outlet_id)
             ->whereIn('inventory_item_id', $itemIds)
-            ->pluck('current_stock', 'inventory_item_id');
+            ->get(['inventory_item_id', 'current_stock', 'reserved_stock'])
+            ->keyBy('inventory_item_id');
 
         $adjustmentDetail->items->each(function ($item) use ($balances) {
-            $item->setAttribute('current_stock', (float) ($balances[$item->inventory_item_id] ?? 0));
+            $bal = $balances->get($item->inventory_item_id);
+            $cur = (float) ($bal?->current_stock ?? 0);
+            $res = max(0.0, (float) ($bal?->reserved_stock ?? 0));
+            $item->setAttribute('current_stock', $cur);
+            $item->setAttribute('reserved_stock', $res);
+            $item->setAttribute('available_stock', $cur - $res);
         });
 
         $this->appendActionCapabilities($adjustmentDetail, $user, $sodService);
@@ -228,8 +235,19 @@ class StockAdjustmentController extends Controller
             default => false,
         };
 
+        $canApprove = $adjustment->status === AdjustmentStatus::PendingApproval
+            && $sodService->canApproveDocument(
+                $user->business,
+                'stock_adjustment',
+                $adjustment->created_by,
+                $user,
+                PermissionEnum::INVENTORY_ADJUST_VALIDATE,
+            );
+
         $adjustment->setAttribute('can_edit', $canEdit);
         $adjustment->setAttribute('can_delete', $canDelete);
+        $adjustment->setAttribute('can_approve', $canApprove);
+        $adjustment->setAttribute('can_reject', $canApprove);
     }
 
     /**
@@ -262,6 +280,8 @@ class StockAdjustmentController extends Controller
             $service->reject($stock_adjustment, $request->input('notes'), Auth::user());
 
             return redirect()->back()->with(FlashDataVariable::SUCCESS->value, 'Penyesuaian stok berhasil ditolak.');
+        } catch (ValidationException|HttpExceptionInterface $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return redirect()->back()->with(FlashDataVariable::FAILED->value, $e->getMessage());
         }

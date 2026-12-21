@@ -38,8 +38,15 @@ class StockConversionService
         protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
         protected ?InterOutletWorkflowPolicy $workflowPolicy = null,
         protected ?InterOutletStockNotifier $stockNotifier = null,
+        protected ?StockReservationService $stockReservationService = null,
     ) {
         $this->workflowPolicy ??= new InterOutletWorkflowPolicy;
+        $this->stockReservationService ??= new StockReservationService($this->stockAvailabilityService);
+    }
+
+    protected function reservationService(): StockReservationService
+    {
+        return $this->stockReservationService ??= new StockReservationService($this->stockAvailabilityService);
     }
 
     protected function notifier(): InterOutletStockNotifier
@@ -184,11 +191,27 @@ class StockConversionService
                     'message' => 'Konversi stok diterapkan dan menunggu konfirmasi penerimaan',
                 ]);
             } elseif ($initialStatus === StockConversionStatus::Requested) {
+                $this->reservationService()->reserve(
+                    businessId: (string) $business->id,
+                    outlet: $fromOutlet,
+                    reservableType: StockReservationService::TYPE_CONVERSION,
+                    reservableId: (string) $conversion->id,
+                    demands: $this->reservationService()->extractConversionSourceDemands($conversion),
+                    errorPrefix: "Stok {$fromOutlet->name} tidak mencukupi untuk permintaan konversi",
+                );
                 $this->activityLogService->log($conversion, 'requested', $user, [
                     'message' => 'Permintaan konversi stok dikirim ke outlet penyedia (gudang)',
                 ]);
                 $this->notifier()->notifyConversionEvent($conversion, 'requested', $user);
             } elseif ($initialStatus === StockConversionStatus::PendingApproval) {
+                $this->reservationService()->reserve(
+                    businessId: (string) $business->id,
+                    outlet: $fromOutlet,
+                    reservableType: StockReservationService::TYPE_CONVERSION,
+                    reservableId: (string) $conversion->id,
+                    demands: $this->reservationService()->extractConversionSourceDemands($conversion),
+                    errorPrefix: "Stok {$fromOutlet->name} tidak mencukupi untuk pengajuan konversi",
+                );
                 $this->activityLogService->log($conversion, 'submitted', $user, [
                     'message' => 'Konversi stok diajukan untuk persetujuan supervisi',
                 ]);
@@ -347,6 +370,9 @@ class StockConversionService
                 $this->syncLines($conversion, $data['sources'] ?? [], $data['targets'] ?? [], replace: true, snapshotRequestedQty: $isPull);
             }
 
+            // Refresh relations so reservation extraction sees updated line items.
+            $conversion->unsetRelation('items')->unsetRelation('lines');
+
             if ($nextStatus === StockConversionStatus::Completed) {
                 $this->applyDirectConversion($conversion, $user);
                 $this->activityLogService->log($conversion, $isRejected ? 'revised_and_completed' : 'updated_and_completed', $user);
@@ -354,11 +380,31 @@ class StockConversionService
                 $this->applySourceDeduction($conversion, $user);
                 $this->activityLogService->log($conversion, $isRejected ? 'revised_and_applied' : 'updated_and_applied', $user);
             } elseif ($nextStatus === StockConversionStatus::Requested) {
+                $this->reservationService()->reserve(
+                    businessId: (string) $business->id,
+                    outlet: $fromOutlet,
+                    reservableType: StockReservationService::TYPE_CONVERSION,
+                    reservableId: (string) $conversion->id,
+                    demands: $this->reservationService()->extractConversionSourceDemands($conversion),
+                    errorPrefix: "Stok {$fromOutlet->name} tidak mencukupi untuk permintaan konversi",
+                );
                 $this->activityLogService->log($conversion, $isRejected ? 'revised_and_requested' : 'requested', $user);
                 $this->notifier()->notifyConversionEvent($conversion, 'requested', $user);
             } elseif ($nextStatus === StockConversionStatus::PendingApproval) {
+                $this->reservationService()->reserve(
+                    businessId: (string) $business->id,
+                    outlet: $fromOutlet,
+                    reservableType: StockReservationService::TYPE_CONVERSION,
+                    reservableId: (string) $conversion->id,
+                    demands: $this->reservationService()->extractConversionSourceDemands($conversion),
+                    errorPrefix: "Stok {$fromOutlet->name} tidak mencukupi untuk pengajuan konversi",
+                );
                 $this->activityLogService->log($conversion, $isRejected ? 'revised_and_submitted' : 'submitted', $user);
             } else {
+                $this->reservationService()->release(
+                    StockReservationService::TYPE_CONVERSION,
+                    (string) $conversion->id,
+                );
                 $this->activityLogService->log($conversion, 'updated', $user);
             }
 
@@ -405,6 +451,10 @@ class StockConversionService
         );
 
         DB::transaction(function () use ($conversion, $user) {
+            $this->reservationService()->release(
+                StockReservationService::TYPE_CONVERSION,
+                (string) $conversion->id,
+            );
             $this->activityLogService->log($conversion, 'deleted', $user);
             $conversion->items()->delete();
             $conversion->lines()->delete();
@@ -544,6 +594,11 @@ class StockConversionService
         $this->inventorySodService->assertCanApproveConversion($conversion, $rejecter);
 
         return DB::transaction(function () use ($conversion, $notes, $rejecter, $isPull) {
+            $this->reservationService()->release(
+                StockReservationService::TYPE_CONVERSION,
+                (string) $conversion->id,
+            );
+
             $conversion->update([
                 'status' => StockConversionStatus::Rejected,
                 'requires_approval' => true,
@@ -775,6 +830,12 @@ class StockConversionService
             $toOutlet = $conversion->toOutlet;
             $reasonSuffix = $reason ? ' - Alasan: '.$reason : '';
             $isOneToOne = $this->resolveConversionType($conversion) === StockConversionType::ONE_TO_ONE;
+
+            // Release any active reservations (e.g. Requested / PendingApproval) inside the same transaction.
+            $this->reservationService()->release(
+                StockReservationService::TYPE_CONVERSION,
+                (string) $conversion->id,
+            );
 
             // WaitingReceipt: source already deducted, target not yet received -> return source stock
             if ($conversion->status === StockConversionStatus::WaitingReceipt) {
@@ -1020,16 +1081,37 @@ class StockConversionService
                 $sourceBalances = $this->preloadBalances($fromOutlet, $allIds);
                 $targetBalances = $sourceBalances;
             } else {
-                $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
-                $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
+                $allIds = $sourceItemIds->merge($targetItemIds)->unique()->values();
+                $multiBalances = $this->stockAvailabilityService->lockMultipleOutletBalances(
+                    [$fromOutlet->id, $toOutlet->id],
+                    $allIds,
+                );
+                $sourceBalances = $sourceItemIds->mapWithKeys(fn ($id) => [$id => $multiBalances->get("{$fromOutlet->id}:{$id}")])->filter();
+                $targetBalances = $targetItemIds->mapWithKeys(fn ($id) => [$id => $multiBalances->get("{$toOutlet->id}:{$id}")])->filter();
             }
+
+            // Release any reservation held by this document before validating final source stock.
+            $this->reservationService()->release(
+                StockReservationService::TYPE_CONVERSION,
+                (string) $conversion->id,
+                $sourceBalances,
+            );
+
+            // Aggregate and validate ALL source demands upfront (single 422 with all shortages).
+            $this->stockAvailabilityService->assertAvailable(
+                outlet: $fromOutlet,
+                demands: $this->reservationService()->extractConversionSourceDemands($conversion),
+                lock: false,
+                preloadedBalances: $sourceBalances,
+                respectNegativeSetting: true,
+                errorPrefix: "Stok {$fromOutlet->name} tidak mencukupi untuk konversi",
+            );
 
             foreach ($conversion->items as $item) {
                 $sourceQty = (float) $item->source_qty;
                 $targetQty = (float) $item->target_qty;
 
                 $preloadedSource = $sourceBalances->get($item->source_inventory_item_id);
-                $this->assertSourceStockSufficientFromBalance($fromOutlet, $item->sourceInventoryItem, $sourceQty, $preloadedSource);
 
                 $outResult = $this->costingService->recordOutgoingStock(
                     business: $business,
@@ -1103,9 +1185,30 @@ class StockConversionService
             $sourceBalances = $this->preloadBalances($fromOutlet, $allIds);
             $targetBalances = $sourceBalances;
         } else {
-            $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
-            $targetBalances = $this->preloadBalances($toOutlet, $targetItemIds);
+            $allIds = $sourceItemIds->merge($targetItemIds)->unique()->values();
+            $multiBalances = $this->stockAvailabilityService->lockMultipleOutletBalances(
+                [$fromOutlet->id, $toOutlet->id],
+                $allIds,
+            );
+            $sourceBalances = $sourceItemIds->mapWithKeys(fn ($id) => [$id => $multiBalances->get("{$fromOutlet->id}:{$id}")])->filter();
+            $targetBalances = $targetItemIds->mapWithKeys(fn ($id) => [$id => $multiBalances->get("{$toOutlet->id}:{$id}")])->filter();
         }
+
+        // Release any reservation held by this document before validating final source stock.
+        $this->reservationService()->release(
+            StockReservationService::TYPE_CONVERSION,
+            (string) $conversion->id,
+            $sourceBalances,
+        );
+
+        $this->stockAvailabilityService->assertAvailable(
+            outlet: $fromOutlet,
+            demands: $this->reservationService()->extractConversionSourceDemands($conversion),
+            lock: false,
+            preloadedBalances: $sourceBalances,
+            respectNegativeSetting: true,
+            errorPrefix: "Stok {$fromOutlet->name} tidak mencukupi untuk konversi",
+        );
 
         $targetNames = $targetLines->map(fn (StockConversionLine $l) => $l->inventoryItem?->name)->filter()->implode(', ');
         $sourceNames = $sourceLines->map(fn (StockConversionLine $l) => $l->inventoryItem?->name)->filter()->implode(', ');
@@ -1114,7 +1217,6 @@ class StockConversionService
         foreach ($sourceLines as $sourceLine) {
             $sourceQty = (float) $sourceLine->qty;
             $preloadedSource = $sourceBalances->get($sourceLine->inventory_item_id);
-            $this->assertSourceStockSufficientFromBalance($fromOutlet, $sourceLine->inventoryItem, $sourceQty, $preloadedSource);
 
             $outResult = $this->costingService->recordOutgoingStock(
                 business: $business,
@@ -1227,12 +1329,26 @@ class StockConversionService
             $sourceItemIds = $conversion->items->pluck('source_inventory_item_id')->unique()->values();
             $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
 
+            $this->reservationService()->release(
+                StockReservationService::TYPE_CONVERSION,
+                (string) $conversion->id,
+                $sourceBalances,
+            );
+
+            $this->stockAvailabilityService->assertAvailable(
+                outlet: $fromOutlet,
+                demands: $this->reservationService()->extractConversionSourceDemands($conversion),
+                lock: false,
+                preloadedBalances: $sourceBalances,
+                respectNegativeSetting: true,
+                errorPrefix: "Stok {$fromOutlet->name} tidak mencukupi untuk konversi",
+            );
+
             foreach ($conversion->items as $item) {
                 $sourceQty = (float) $item->source_qty;
                 $targetQty = (float) $item->target_qty;
 
                 $preloadedSource = $sourceBalances->get($item->source_inventory_item_id);
-                $this->assertSourceStockSufficientFromBalance($fromOutlet, $item->sourceInventoryItem, $sourceQty, $preloadedSource);
 
                 $outResult = $this->costingService->recordOutgoingStock(
                     business: $business,
@@ -1273,13 +1389,28 @@ class StockConversionService
         $targetLines = $conversion->lines->where('role', StockConversionLineRole::TARGET)->values();
         $sourceItemIds = $sourceLines->pluck('inventory_item_id')->unique()->values();
         $sourceBalances = $this->preloadBalances($fromOutlet, $sourceItemIds);
+
+        $this->reservationService()->release(
+            StockReservationService::TYPE_CONVERSION,
+            (string) $conversion->id,
+            $sourceBalances,
+        );
+
+        $this->stockAvailabilityService->assertAvailable(
+            outlet: $fromOutlet,
+            demands: $this->reservationService()->extractConversionSourceDemands($conversion),
+            lock: false,
+            preloadedBalances: $sourceBalances,
+            respectNegativeSetting: true,
+            errorPrefix: "Stok {$fromOutlet->name} tidak mencukupi untuk konversi",
+        );
+
         $targetNames = $targetLines->map(fn (StockConversionLine $l) => $l->inventoryItem?->name)->filter()->implode(', ');
 
         $totalSourceCost = 0.0;
         foreach ($sourceLines as $sourceLine) {
             $sourceQty = (float) $sourceLine->qty;
             $preloadedSource = $sourceBalances->get($sourceLine->inventory_item_id);
-            $this->assertSourceStockSufficientFromBalance($fromOutlet, $sourceLine->inventoryItem, $sourceQty, $preloadedSource);
 
             $outResult = $this->costingService->recordOutgoingStock(
                 business: $business,

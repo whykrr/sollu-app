@@ -40,8 +40,15 @@ class StockTransferService
         protected StockAvailabilityService $stockAvailabilityService = new StockAvailabilityService,
         protected ?InterOutletWorkflowPolicy $workflowPolicy = null,
         protected ?InterOutletStockNotifier $stockNotifier = null,
+        protected ?StockReservationService $stockReservationService = null,
     ) {
         $this->workflowPolicy ??= new InterOutletWorkflowPolicy;
+        $this->stockReservationService ??= new StockReservationService($this->stockAvailabilityService);
+    }
+
+    protected function reservationService(): StockReservationService
+    {
+        return $this->stockReservationService ??= new StockReservationService($this->stockAvailabilityService);
     }
 
     protected function notifier(): InterOutletStockNotifier
@@ -149,6 +156,21 @@ class StockTransferService
                 $this->logAudit($transfer, 'stock_transfer.created_and_shipped', 'Mutasi stok 2-langkah dibuat dan barang dalam perjalanan', $creator);
             } else {
                 $this->insertTransferItems($transfer, $itemsInput, snapshotRequestedQty: $isPull);
+                $transfer->unsetRelation('items');
+
+                if (in_array($initialStatus, [StockTransferStatus::Pending, StockTransferStatus::Requested], true)) {
+                    $this->reservationService()->reserve(
+                        businessId: (string) $transfer->business_id,
+                        outlet: $fromOutlet,
+                        reservableType: StockReservationService::TYPE_TRANSFER,
+                        reservableId: (string) $transfer->id,
+                        demands: $this->reservationService()->extractTransferDemands($transfer),
+                        errorPrefix: $isPull
+                            ? "Stok {$fromOutlet->name} tidak mencukupi untuk permintaan mutasi"
+                            : "Stok {$fromOutlet->name} tidak mencukupi untuk pengajuan mutasi",
+                    );
+                }
+
                 $action = match ($initialStatus) {
                     StockTransferStatus::Requested => 'stock_transfer.requested',
                     StockTransferStatus::Pending => 'stock_transfer.submitted',
@@ -297,14 +319,32 @@ class StockTransferService
             }
 
             if ($nextStatus === StockTransferStatus::Completed && $user !== null) {
+                $this->reservationService()->release(StockReservationService::TYPE_TRANSFER, (string) $transfer->id);
                 $this->executeDirectTransfer($transfer, $business, $fromOutlet, $toOutlet, $itemsInput, $user);
                 $this->logAudit($transfer, $isRejected ? 'stock_transfer.revised_and_completed' : 'stock_transfer.updated_and_completed', 'Mutasi stok diperbarui dan diselesaikan seketika', $user);
             } elseif ($nextStatus === StockTransferStatus::InTransit && $user !== null) {
+                $this->reservationService()->release(StockReservationService::TYPE_TRANSFER, (string) $transfer->id);
                 $this->executeTwoStepShipment($transfer, $business, $fromOutlet, $toOutlet, $itemsInput, $user);
                 $this->logAudit($transfer, $isRejected ? 'stock_transfer.revised_and_shipped' : 'stock_transfer.updated_and_shipped', 'Mutasi stok diperbarui dan dikirim (dalam perjalanan)', $user);
             } else {
                 if (isset($data['items'])) {
                     $this->insertTransferItems($transfer, $itemsInput, snapshotRequestedQty: $isPull);
+                }
+                $transfer->unsetRelation('items');
+
+                if (in_array($nextStatus, [StockTransferStatus::Pending, StockTransferStatus::Requested], true)) {
+                    $this->reservationService()->reserve(
+                        businessId: (string) $transfer->business_id,
+                        outlet: $fromOutlet,
+                        reservableType: StockReservationService::TYPE_TRANSFER,
+                        reservableId: (string) $transfer->id,
+                        demands: $this->reservationService()->extractTransferDemands($transfer),
+                        errorPrefix: $isPull
+                            ? "Stok {$fromOutlet->name} tidak mencukupi untuk permintaan mutasi"
+                            : "Stok {$fromOutlet->name} tidak mencukupi untuk pengajuan mutasi",
+                    );
+                } else {
+                    $this->reservationService()->release(StockReservationService::TYPE_TRANSFER, (string) $transfer->id);
                 }
                 if ($user !== null) {
                     $this->logAudit(
@@ -375,6 +415,7 @@ class StockTransferService
                 ]
             );
 
+            $this->reservationService()->release(StockReservationService::TYPE_TRANSFER, (string) $transfer->id);
             $transfer->items()->delete();
             $transfer->delete();
         });
@@ -454,6 +495,13 @@ class StockTransferService
             $itemIds = $transfer->items->pluck('inventory_item_id')->unique()->values();
             $balances = $this->preloadBalances([$fromOutlet->id, $toOutlet->id], $itemIds);
             $timestamp = now();
+
+            // Release reservation held by this transfer before validating final source availability.
+            $this->reservationService()->release(
+                StockReservationService::TYPE_TRANSFER,
+                (string) $transfer->id,
+                $balances,
+            );
 
             $this->assertTransferItemsAvailable(
                 outlet: $fromOutlet,
@@ -615,6 +663,8 @@ class StockTransferService
 
             $reason = $data['rejection_reason'] ?? $data['notes'] ?? null;
 
+            $this->reservationService()->release(StockReservationService::TYPE_TRANSFER, (string) $transfer->id);
+
             $transfer->update([
                 'status' => StockTransferStatus::Rejected,
                 'rejected_at' => now(),
@@ -661,6 +711,12 @@ class StockTransferService
 
             $itemIds = $transfer->items->pluck('inventory_item_id')->unique()->values();
             $balances = $this->preloadBalances([$transfer->fromOutlet->id], $itemIds);
+
+            $this->reservationService()->release(
+                StockReservationService::TYPE_TRANSFER,
+                (string) $transfer->id,
+                $balances,
+            );
 
             $this->assertTransferItemsAvailable(
                 outlet: $transfer->fromOutlet,
@@ -851,6 +907,8 @@ class StockTransferService
             $fromOutlet = $transfer->fromOutlet;
             $toOutlet = $transfer->toOutlet;
             $itemIds = $transfer->items->pluck('inventory_item_id')->unique()->values();
+
+            $this->reservationService()->release(StockReservationService::TYPE_TRANSFER, (string) $transfer->id);
 
             if ($transfer->status === StockTransferStatus::InTransit) {
                 $this->stockFreezeService->assertNotFrozen($fromOutlet);

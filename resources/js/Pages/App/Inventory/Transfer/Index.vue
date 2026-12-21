@@ -198,10 +198,7 @@
                     <button
                         v-if="
                             row.status === $enums.StockTransferStatus.Requested &&
-                            hasOutletAccess(row.from_outlet_id) &&
-                            (!currentOutletId || row.from_outlet_id === currentOutletId) &&
-                            (can($enums.PermissionEnum.INVENTORY_TRANSFER_VALIDATE) ||
-                                can($enums.PermissionEnum.INVENTORY_TRANSFER_UPDATE))
+                            row.can_approve
                         "
                         type="button"
                         class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
@@ -211,13 +208,25 @@
                         <span>Proses</span>
                     </button>
 
+                    <!-- Review Pengajuan Mutasi (Pending) -->
+                    <button
+                        v-if="
+                            row.status === $enums.StockTransferStatus.Pending &&
+                            row.can_approve
+                        "
+                        type="button"
+                        class="btn btn-info btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Review & Otorisasi Mutasi"
+                        @click="openDetail(row)"
+                    >
+                        <span>Review</span>
+                    </button>
+
                     <!-- Terima Barang Mutasi -->
                     <button
                         v-if="
                             row.status === $enums.StockTransferStatus.InTransit &&
-                            can($enums.PermissionEnum.INVENTORY_TRANSFER_RECEIVE) &&
-                            hasOutletAccess(row.to_outlet_id) &&
-                            (!currentOutletId || row.to_outlet_id === currentOutletId)
+                            row.can_receive
                         "
                         type="button"
                         class="btn btn-highlight-main btn-sm h-[30px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer"
@@ -282,21 +291,13 @@ import TransferDetail from './Components/TransferDetail.vue'
 import TransferReceiveForm from './Components/TransferReceiveForm.vue'
 import { formatDateTimeSimple } from '@/Composable/date.js'
 import { usePopUpStore } from '@/store/popup'
-import { useAuth } from '@/Composable/useAuth'
 import { useEnum } from '@/Composable/useEnum'
 import { useAutoOpenDocument } from '@/Composable/useAutoOpenDocument'
 import { useModuleDraftResume } from '@/Composable/useModuleDraftResume'
 
 const page = usePage()
 const popUpStore = usePopUpStore()
-const { can, outlets: userOutlets, isRoot } = useAuth()
 const { getLabel, getColor } = useEnum()
-
-const hasOutletAccess = outletId => {
-    if (isRoot.value) return true
-    if (!outletId) return false
-    return (userOutlets.value || []).some(o => String(o.id) === String(outletId))
-}
 
 const props = defineProps({
     transfers: {
@@ -333,6 +334,10 @@ const props = defineProps({
         default: false,
     },
     isSupervisionEnabled: {
+        type: Boolean,
+        default: false,
+    },
+    allowNegativeStock: {
         type: Boolean,
         default: false,
     },
@@ -409,6 +414,7 @@ const openForm = (transferData = null) => {
             transferSettings: props.transferSettings,
             canViewHpp: props.canViewHpp,
             isSupervisionEnabled: props.isSupervisionEnabled,
+            allowNegativeStock: props.allowNegativeStock,
         },
         events: {
             refresh: refreshData,
@@ -429,6 +435,7 @@ const openDraftForm = draft => {
             transferSettings: props.transferSettings,
             canViewHpp: props.canViewHpp,
             isSupervisionEnabled: props.isSupervisionEnabled,
+            allowNegativeStock: props.allowNegativeStock,
         },
         events: {
             refresh: refreshData,
@@ -461,6 +468,7 @@ const openEditFromRow = row => {
             transferSettings: props.transferSettings,
             canViewHpp: props.canViewHpp,
             isSupervisionEnabled: props.isSupervisionEnabled,
+            allowNegativeStock: props.allowNegativeStock,
         },
         events: {
             refresh: refreshData,
@@ -468,11 +476,14 @@ const openEditFromRow = row => {
         loader: async ({ signal }) => {
             const response = await axios.get(route('inventory.transfers.show', row.id), { signal })
             const transferData = response.data?.data ?? response.data
+            const rejected = transferData?.status === 'rejected'
             return {
                 props: { transferData },
                 title: transferData?.transfer_number
-                    ? `Edit Mutasi (${transferData.transfer_number})`
-                    : 'Edit Mutasi Stok',
+                    ? `${rejected ? 'Revisi' : 'Edit'} Mutasi (${transferData.transfer_number})`
+                    : rejected
+                      ? 'Revisi Mutasi Stok'
+                      : 'Edit Mutasi Stok',
             }
         },
     })

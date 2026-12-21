@@ -224,6 +224,8 @@ class StockOpeningBalanceService
             throw new \DomainException('Hanya dokumen berstatus Pengajuan yang dapat ditolak.');
         }
 
+        $this->inventorySodService->assertCanApproveOpeningBalance($doc, $user);
+
         return DB::transaction(function () use ($doc, $reason, $user): StockOpeningBalance {
             $doc->update([
                 'status' => OpeningBalanceStatus::Rejected,

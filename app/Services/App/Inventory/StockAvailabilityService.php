@@ -103,7 +103,9 @@ class StockAvailabilityService
         $shortages = [];
         foreach ($aggregated as $itemId => $demand) {
             $balance = $balances->get($itemId) ?? $balances->get("{$outlet->id}:{$itemId}");
-            $available = (float) ($balance?->current_stock ?? 0.0);
+            $currentStock = (float) ($balance?->current_stock ?? 0.0);
+            $reservedStock = max(0.0, (float) ($balance?->reserved_stock ?? 0.0));
+            $available = $currentStock - $reservedStock;
 
             if ($available < $demand['qty'] - $epsilon) {
                 $shortages[] = new StockShortage(

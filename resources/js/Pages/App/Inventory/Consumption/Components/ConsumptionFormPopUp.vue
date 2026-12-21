@@ -18,6 +18,14 @@
             </p>
         </div>
 
+        <div
+            v-if="hasStockShortage"
+            class="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-0.5"
+        >
+            <div class="font-bold">Stok Tersedia Tidak Cukup</div>
+            <p class="text-rose-700">{{ stockShortageSummary }}</p>
+        </div>
+
         <form class="space-y-3" @submit.prevent="submit()">
             <!-- Outlet hanya tampil jika buat baru, multi-outlet, & tidak ada selectedOutlet aktif -->
             <div v-if="!isEditMode && outletOptions.length > 1 && !selectedOutlet">
@@ -145,6 +153,7 @@
                             <tr>
                                 <th class="px-2.5 py-2 w-10 text-center">#</th>
                                 <th class="px-2.5 py-2 min-w-[230px] table-sticky-col">Barang</th>
+                                <th class="px-2.5 py-2 min-w-[115px] text-right">Stok Tersedia</th>
                                 <th class="px-2.5 py-2 min-w-[115px] text-right">
                                     Qty <span class="text-danger">*</span>
                                 </th>
@@ -179,6 +188,27 @@
                                         {{ row.sku || '-' }} • {{ row.uom_name || 'Pcs' }}
                                     </div>
                                 </td>
+                                <td class="px-2.5 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                    <div
+                                        class="font-semibold"
+                                        :class="
+                                            getRowAvailableStock(row) <= 0
+                                                ? 'text-danger'
+                                                : 'text-slate-700'
+                                        "
+                                    >
+                                        {{ getRowAvailableStock(row) }}
+                                        <span class="font-normal text-slate-400">
+                                            {{ row.uom_name || 'Pcs' }}
+                                        </span>
+                                    </div>
+                                    <div
+                                        v-if="Number(row.reserved_stock || 0) > 0"
+                                        class="text-[10px] font-medium text-amber-700"
+                                    >
+                                        Terkunci: {{ row.reserved_stock }}
+                                    </div>
+                                </td>
                                 <td class="px-2 py-2">
                                     <NumberField
                                         :id="'cons_qty_' + index"
@@ -188,7 +218,10 @@
                                         placeholder="1"
                                         min="0.01"
                                         step="any"
-                                        :error="form.errors[`items.${index}.qty`]"
+                                        :error="
+                                            form.errors[`items.${index}.qty`] ||
+                                            getRowStockError(index)
+                                        "
                                         required
                                     />
                                 </td>
@@ -224,7 +257,7 @@
 
                             <InlineItemAddRow
                                 id="cons_inline_add_item"
-                                :trailing-colspan="canViewCost ? 4 : 3"
+                                :trailing-colspan="canViewCost ? 5 : 4"
                                 :api-url="route('inventory.consumptions.search-items')"
                                 :api-params="{ outlet_id: form.outlet_id }"
                                 search-param-name="search"
@@ -253,7 +286,16 @@
                                         <div
                                             class="text-right shrink-0 text-[11px] text-slate-600 tabular-nums"
                                         >
-                                            Stok: {{ item.current_stock ?? 0 }}
+                                            <div>
+                                                Tersedia:
+                                                {{ item.available_stock ?? item.current_stock ?? 0 }}
+                                            </div>
+                                            <div
+                                                v-if="Number(item.reserved_stock || 0) > 0"
+                                                class="text-[10px] text-amber-700 font-medium"
+                                            >
+                                                Terkunci: {{ item.reserved_stock }}
+                                            </div>
                                         </div>
                                     </div>
                                 </template>
@@ -334,6 +376,7 @@ import DrawerTableContainer from '@/Components/Tables/DrawerTableContainer.vue'
 import InlineItemAddRow from '@/Components/Tables/InlineItemAddRow.vue'
 import ItemPickerModal from '@/Components/Inventory/ItemPickerModal.vue'
 import { useTableKeyboardNav } from '@/Composable/useTableKeyboardNav'
+import { useInventoryStockValidation } from '@/Composable/useInventoryStockValidation'
 
 const props = defineProps({
     document: { type: Object, default: null },
@@ -341,6 +384,7 @@ const props = defineProps({
     outlets: { type: Array, default: () => [] },
     requiresSupervision: { type: Boolean, default: false },
     canViewCost: { type: Boolean, default: true },
+    allowNegativeStock: { type: Boolean, default: false },
 })
 
 const { selectedOutlet } = useAuth()
@@ -397,15 +441,25 @@ const form = useForm({
     department_name: props.document?.department_name || '',
     notes: props.document?.notes || '',
     is_draft: false,
-    items: (props.document?.items || []).map(i => ({
-        inventory_item_id: String(i.inventory_item_id),
-        name: i.inventory_item?.name || 'Item',
-        sku: i.inventory_item?.product_item?.sku || '-',
-        uom_name: i.inventory_item?.uom?.name || 'Pcs',
-        qty: Number(i.qty),
-        unit_cost: Number(i.unit_cost || 0),
-        notes: i.notes || '',
-    })),
+    items: (props.document?.items || []).map(i => {
+        const cur = Number(i.current_stock ?? 0)
+        const res = Math.max(0, Number(i.reserved_stock ?? 0))
+        return {
+            inventory_item_id: String(i.inventory_item_id),
+            name: i.inventory_item?.name || 'Item',
+            sku: i.inventory_item?.product_item?.sku || '-',
+            uom_name: i.inventory_item?.uom?.name || 'Pcs',
+            current_stock: cur,
+            reserved_stock: res,
+            available_stock:
+                i.available_stock !== undefined && i.available_stock !== null
+                    ? Number(i.available_stock)
+                    : cur - res,
+            qty: Number(i.qty),
+            unit_cost: Number(i.unit_cost || 0),
+            notes: i.notes || '',
+        }
+    }),
 })
 
 const {
@@ -472,13 +526,31 @@ const estimatedTotalCost = computed(() =>
     )
 )
 
+const getRowAvailableStock = row => {
+    if (row?.available_stock !== undefined && row?.available_stock !== null) {
+        return Number(row.available_stock)
+    }
+    return Number(row?.current_stock ?? 0) - Math.max(0, Number(row?.reserved_stock ?? 0))
+}
+
+const {
+    hasStockShortage,
+    stockShortageSummary,
+    getRowError: getRowStockError,
+} = useInventoryStockValidation({
+    rows: computed(() => form.items),
+    allowNegativeStock: computed(() => props.allowNegativeStock),
+    getAvailableStock: getRowAvailableStock,
+})
+
 const isSubmitDisabled = computed(
     () =>
         form.processing ||
         !isReady.value ||
         !form.outlet_id ||
         form.items.length === 0 ||
-        !form.isDirty
+        (!isRevisingRejected.value && !form.isDirty) ||
+        hasStockShortage.value
 )
 
 watch(
@@ -490,15 +562,25 @@ watch(
     }
 )
 
-const buildConsumptionRow = item => ({
-    inventory_item_id: String(item.id),
-    name: item.name,
-    sku: item.sku || '-',
-    uom_name: item.uom?.name || item.uom_name || 'Pcs',
-    qty: 1,
-    unit_cost: Number(item.average_cost || 0),
-    notes: '',
-})
+const buildConsumptionRow = item => {
+    const cur = Number(item.current_stock ?? 0)
+    const res = Math.max(0, Number(item.reserved_stock ?? 0))
+    return {
+        inventory_item_id: String(item.id),
+        name: item.name,
+        sku: item.sku || '-',
+        uom_name: item.uom?.name || item.uom_name || 'Pcs',
+        current_stock: cur,
+        reserved_stock: res,
+        available_stock:
+            item.available_stock !== undefined && item.available_stock !== null
+                ? Number(item.available_stock)
+                : cur - res,
+        qty: 1,
+        unit_cost: Number(item.average_cost || 0),
+        notes: '',
+    }
+}
 
 const onInlineItemSelect = item => {
     const existingIdx = form.items.findIndex(r => String(r.inventory_item_id) === String(item.id))
@@ -539,6 +621,10 @@ const submit = () => {
     errorMessage.value = ''
     if (form.items.length === 0) {
         errorMessage.value = 'Tambahkan minimal 1 barang terlebih dahulu.'
+        return
+    }
+    if (hasStockShortage.value) {
+        errorMessage.value = stockShortageSummary.value || 'Stok tersedia tidak cukup.'
         return
     }
 
@@ -590,15 +676,25 @@ onMounted(async () => {
         if (p.department_name !== undefined) form.department_name = p.department_name || ''
         if (p.notes !== undefined) form.notes = p.notes || ''
         if (Array.isArray(p.items)) {
-            form.items = p.items.map(r => ({
-                inventory_item_id: String(r.inventory_item_id || r.id || ''),
-                name: r.name || 'Item',
-                sku: r.sku || '-',
-                uom_name: r.uom_name || 'Pcs',
-                qty: Number(r.qty ?? 1),
-                unit_cost: Number(r.unit_cost ?? 0),
-                notes: r.notes || '',
-            }))
+            form.items = p.items.map(r => {
+                const cur = Number(r.current_stock ?? 0)
+                const res = Math.max(0, Number(r.reserved_stock ?? 0))
+                return {
+                    inventory_item_id: String(r.inventory_item_id || r.id || ''),
+                    name: r.name || 'Item',
+                    sku: r.sku || '-',
+                    uom_name: r.uom_name || 'Pcs',
+                    current_stock: cur,
+                    reserved_stock: res,
+                    available_stock:
+                        r.available_stock !== undefined && r.available_stock !== null
+                            ? Number(r.available_stock)
+                            : cur - res,
+                    qty: Number(r.qty ?? 1),
+                    unit_cost: Number(r.unit_cost ?? 0),
+                    notes: r.notes || '',
+                }
+            })
         }
     }
     if (!form.category && enums.value?.StockConsumptionCategory?.Operational) {
