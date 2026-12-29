@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Requests\App\Inventory\StockOpname;
 
 use Illuminate\Foundation\Http\FormRequest;
@@ -14,22 +16,22 @@ class UpdateStockOpnameRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'notes' => ['nullable', 'string'],
+            'notes' => ['nullable', 'string', 'max:2000'],
             'is_final' => ['nullable', 'boolean'],
-            'items' => ['required', 'array', 'min:1'],
-            'items.*.inventory_item_id' => ['required', 'uuid', 'exists:inventory_items,id'],
-            'items.*.system_qty' => ['nullable', 'numeric', 'min:0'],
-            'items.*.actual_qty' => ['required', 'numeric', 'min:0'], // When updating/submitting results, actual_qty is required
+            'expected_version' => ['nullable', 'integer', 'min:1'],
+            'items' => ['sometimes', 'array', 'min:1'],
+            'items.*.inventory_item_id' => ['required_with:items', 'uuid'],
+            'items.*.system_qty' => ['nullable', 'numeric'],
+            'items.*.actual_qty' => ['required_with:items', 'numeric', 'min:0'],
         ];
     }
 
     public function messages(): array
     {
         return [
-            'items.required' => 'Minimal 1 item harus dimuat untuk opname.',
-            'items.min' => 'Minimal 1 item harus dimuat untuk opname.',
-            'items.*.inventory_item_id.exists' => 'Item inventory tidak ditemukan.',
-            'items.*.actual_qty.required' => 'Stok fisik wajib diisi untuk semua item.',
+            'items.min' => 'Minimal 1 barang harus dimuat untuk opname.',
+            'items.*.inventory_item_id.uuid' => 'ID barang inventori tidak valid.',
+            'items.*.actual_qty.required_with' => 'Stok fisik wajib diisi untuk semua item.',
             'items.*.actual_qty.min' => 'Stok fisik tidak boleh negatif.',
         ];
     }

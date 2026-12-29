@@ -3,6 +3,7 @@
 namespace App\Models\Inventory;
 
 use App\Models\Traits\HasQuantityFormatter;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -12,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * @property-read StockOpname $stockOpname
  * @property-read InventoryItem $inventoryItem
+ * @property-read User|null $counter
  *
  * @mixin \Eloquent
  * @mixin IdeHelperStockOpnameItem
@@ -30,9 +32,15 @@ class StockOpnameItem extends Model
         'system_qty',
         'actual_qty',
         'difference_qty',
+        'counted_at',
+        'counted_by',
         'live_system_qty_at_approval',
         'concurrent_movement_delta',
+        'late_pre_count_delta',
         'unit_cost_applied',
+        'estimated_unit_cost',
+        'financial_impact',
+        'updated_at',
     ];
 
     protected $appends = [
@@ -47,9 +55,14 @@ class StockOpnameItem extends Model
             'system_qty' => 'float',
             'actual_qty' => 'float',
             'difference_qty' => 'float',
+            'counted_at' => 'datetime',
             'live_system_qty_at_approval' => 'float',
             'concurrent_movement_delta' => 'float',
+            'late_pre_count_delta' => 'float',
             'unit_cost_applied' => 'float',
+            'estimated_unit_cost' => 'float',
+            'financial_impact' => 'float',
+            'updated_at' => 'datetime',
         ];
     }
 
@@ -65,24 +78,29 @@ class StockOpnameItem extends Model
         return $this->belongsTo(InventoryItem::class);
     }
 
+    public function counter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'counted_by');
+    }
+
     protected function systemQtyFormatted(): Attribute
     {
         return Attribute::make(
-            get: fn () => $this->formatQuantity($this->system_qty),
+            get: fn () => $this->system_qty !== null ? $this->formatQuantity($this->system_qty) : null,
         );
     }
 
     protected function actualQtyFormatted(): Attribute
     {
         return Attribute::make(
-            get: fn () => $this->formatQuantity($this->actual_qty),
+            get: fn () => $this->actual_qty !== null ? $this->formatQuantity($this->actual_qty) : null,
         );
     }
 
     protected function differenceQtyFormatted(): Attribute
     {
         return Attribute::make(
-            get: fn () => $this->formatQuantity($this->difference_qty),
+            get: fn () => $this->difference_qty !== null ? $this->formatQuantity($this->difference_qty) : null,
         );
     }
 }

@@ -3,6 +3,7 @@
 namespace Tests\Feature\Inventory;
 
 use App\Constants\FlashDataVariable;
+use App\Enums\DraftDocumentTypeEnum;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\PlanEnum;
@@ -10,6 +11,7 @@ use App\Enums\StockOpnameStatus;
 use App\Enums\SubscriptionStatus;
 use App\Models\Business;
 use App\Models\BusinessType;
+use App\Models\Draft\DocumentDraft;
 use App\Models\Inventory\InventoryBalance;
 use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\StockOpname;
@@ -185,6 +187,14 @@ class StockOpnameFeatureTest extends TestCase
 
     public function test_user_can_create_in_progress_stock_opname()
     {
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $this->inventoryItem->id,
+            'current_stock' => 50,
+            'average_cost' => 10000,
+        ]);
+
         $payload = [
             'outlet_id' => $this->outlet->id,
             'opname_date' => now()->format('Y-m-d'),
@@ -192,7 +202,7 @@ class StockOpnameFeatureTest extends TestCase
             'items' => [
                 [
                     'inventory_item_id' => $this->inventoryItem->id,
-                    'system_qty' => 50,
+                    'system_qty' => 999, // ignored: server is authoritative
                     'actual_qty' => 48,
                 ],
             ],
@@ -301,6 +311,14 @@ class StockOpnameFeatureTest extends TestCase
 
     public function test_user_can_update_opname_and_submit_for_approval()
     {
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $this->inventoryItem->id,
+            'current_stock' => 30,
+            'average_cost' => 10000,
+        ]);
+
         $this->business->update([
             'settings' => [
                 'inventory_sod' => [
@@ -551,5 +569,192 @@ class StockOpnameFeatureTest extends TestCase
 
         $response->assertRedirect("http://{$this->appDomain}/login");
         $response->assertSessionHas(FlashDataVariable::FAILED->value);
+    }
+
+    public function test_quick_opname_posts_immediately_and_consumes_draft()
+    {
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $this->inventoryItem->id,
+            'current_stock' => 25,
+            'average_cost' => 8000,
+        ]);
+
+        $draft = DocumentDraft::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'document_type' => DraftDocumentTypeEnum::StockOpname->value,
+            'title' => 'Draf Opname Cepat',
+            'payload' => [
+                'outlet_id' => $this->outlet->id,
+                'items' => [['inventory_item_id' => $this->inventoryItem->id, 'actual_qty' => 22]],
+            ],
+            'schema_version' => 1,
+            'created_by' => $this->owner->id,
+            'assigned_to' => $this->owner->id,
+            'last_edited_by' => $this->owner->id,
+            'last_edited_at' => now(),
+            'expires_at' => now()->addDays(90),
+        ]);
+
+        $response = $this->actingAs($this->owner)
+            ->post("http://{$this->appDomain}/inventories/stock-opnames", [
+                'outlet_id' => $this->outlet->id,
+                'opname_mode' => 'quick',
+                'draft_id' => $draft->id,
+                'notes' => 'Hitung cepat pagi',
+                'items' => [
+                    ['inventory_item_id' => $this->inventoryItem->id, 'actual_qty' => 22],
+                ],
+            ]);
+
+        $response->assertSessionHas('success');
+        $this->assertDatabaseHas('stock_opnames', [
+            'business_id' => $this->business->id,
+            'opname_mode' => 'quick',
+            'status' => StockOpnameStatus::Approved->value,
+        ]);
+        $this->assertDatabaseMissing('document_drafts', ['id' => $draft->id]);
+        $this->assertEqualsWithDelta(
+            22.0,
+            (float) InventoryBalance::where('inventory_item_id', $this->inventoryItem->id)->value('current_stock'),
+            0.0001
+        );
+    }
+
+    public function test_managed_session_supports_delta_save_optimistic_lock_and_blocks_uncounted_finalize()
+    {
+        InventoryBalance::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'inventory_item_id' => $this->inventoryItem->id,
+            'current_stock' => 15,
+            'average_cost' => 10000,
+        ]);
+
+        $initRes = $this->actingAs($this->owner)
+            ->postJson("http://{$this->appDomain}/inventories/stock-opnames/sessions", [
+                'outlet_id' => $this->outlet->id,
+                'scope_type' => 'custom',
+                'items' => [
+                    ['inventory_item_id' => $this->inventoryItem->id, 'actual_qty' => null],
+                ],
+            ]);
+
+        $initRes->assertCreated();
+        $opnameId = $initRes->json('data.id');
+        $v1 = $initRes->json('data.version');
+
+        // Cannot finalize while uncounted
+        $this->actingAs($this->owner)
+            ->postJson("http://{$this->appDomain}/inventories/stock-opnames/{$opnameId}/finalize", [
+                'expected_version' => $v1,
+            ])
+            ->assertStatus(422);
+
+        // Save count -> increments version
+        $saveRes = $this->actingAs($this->owner)
+            ->patchJson("http://{$this->appDomain}/inventories/stock-opnames/{$opnameId}/items", [
+                'expected_version' => $v1,
+                'items' => [
+                    ['inventory_item_id' => $this->inventoryItem->id, 'actual_qty' => 14],
+                ],
+            ]);
+        $saveRes->assertOk();
+        $v2 = $saveRes->json('data.version');
+        $this->assertGreaterThan($v1, $v2);
+
+        // Stale version fails with 422
+        $this->actingAs($this->owner)
+            ->patchJson("http://{$this->appDomain}/inventories/stock-opnames/{$opnameId}/items", [
+                'expected_version' => $v1,
+                'items' => [
+                    ['inventory_item_id' => $this->inventoryItem->id, 'actual_qty' => 10],
+                ],
+            ])
+            ->assertStatus(422);
+
+        // Finalize succeeds with fresh version
+        $this->actingAs($this->owner)
+            ->postJson("http://{$this->appDomain}/inventories/stock-opnames/{$opnameId}/finalize", [
+                'expected_version' => $v2,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', StockOpnameStatus::Approved->value);
+    }
+
+    public function test_user_cannot_access_other_outlet_stock_opname()
+    {
+        $otherOutlet = Outlet::create([
+            'business_id' => $this->business->id,
+            'name' => 'Other Outlet',
+            'is_active' => true,
+        ]);
+
+        $opname = StockOpname::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $otherOutlet->id,
+            'opname_number' => 'OP-OTHER-001',
+            'status' => StockOpnameStatus::InProgress,
+            'created_by' => $this->owner->id,
+        ]);
+
+        // Supervisor is only attached to $this->outlet, NOT $otherOutlet
+        $this->actingAs($this->supervisor)
+            ->getJson("http://{$this->appDomain}/inventories/stock-opnames/{$opname->id}")
+            ->assertForbidden();
+    }
+
+    public function test_owner_can_update_stock_opname_settings_and_dual_gate_hpp_works()
+    {
+        Permission::findOrCreate(PermissionEnum::BUSINESS_VIEW->value, 'web');
+        Permission::findOrCreate(PermissionEnum::INVENTORY_VIEW_COST->value, 'web');
+        $this->owner->givePermissionTo([
+            PermissionEnum::BUSINESS_VIEW->value,
+            PermissionEnum::INVENTORY_VIEW_COST->value,
+        ]);
+
+        $this->actingAs($this->owner)
+            ->put("http://{$this->appDomain}/settings/inventory/opname", [
+                'mode' => 'managed',
+                'default_blind_count' => true,
+                'default_auto_freeze' => true,
+                'show_hpp' => false,
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success');
+
+        $this->business->refresh();
+        $settings = $this->business->getInventoryOpnameSettings();
+        $this->assertSame('managed', $settings['mode']);
+        $this->assertTrue($settings['default_blind_count']);
+        $this->assertTrue($settings['default_auto_freeze']);
+        $this->assertFalse($settings['show_hpp']);
+        $this->assertFalse($this->business->canUserViewOpnameHpp($this->owner));
+    }
+
+    public function test_user_can_download_excel_template()
+    {
+        $opname = StockOpname::create([
+            'business_id' => $this->business->id,
+            'outlet_id' => $this->outlet->id,
+            'opname_number' => 'OP-TPL-001',
+            'status' => StockOpnameStatus::InProgress,
+            'is_blind_count' => true,
+            'created_by' => $this->owner->id,
+        ]);
+        $opname->items()->create([
+            'inventory_item_id' => $this->inventoryItem->id,
+            'system_qty' => 10,
+            'actual_qty' => null,
+            'difference_qty' => null,
+        ]);
+
+        $response = $this->actingAs($this->owner)
+            ->get("http://{$this->appDomain}/inventories/stock-opnames/{$opname->id}/export-template");
+
+        $response->assertOk();
+        $this->assertStringContainsString('spreadsheet', (string) $response->headers->get('content-type'));
     }
 }

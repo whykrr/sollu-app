@@ -47,6 +47,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
             }
 
             $docNumber = $this->resolveDocumentReferenceNumber($transaction);
+            $effectiveAt = $transaction->created_at;
             $balanceCache = $preloadedBalances ?? collect();
 
             foreach ($transaction->items as $item) {
@@ -81,6 +82,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                                     description: 'Bahan Resep: '.$item->product_name.' ('.$docNumber.')',
                                     user: $resolvedActor,
                                     preloadedBalance: $balanceCache->get($rawItem->id),
+                                    effectiveAt: $effectiveAt,
                                 );
                                 $this->cacheResolvedBalance($balanceCache, $outlet->id, $rawItem->id);
                                 $itemTotalCogs += $result['total_cogs'];
@@ -110,6 +112,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                                                 description: 'Topping Resep: '.$itemModifier->modifierOption->name.' ('.$docNumber.')',
                                                 user: $resolvedActor,
                                                 preloadedBalance: $balanceCache->get($rawModItem->id),
+                                                effectiveAt: $effectiveAt,
                                             );
                                             $this->cacheResolvedBalance($balanceCache, $outlet->id, $rawModItem->id);
                                             $itemTotalCogs += $result['total_cogs'];
@@ -139,6 +142,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
                                 description: 'Penjualan: '.$item->product_name.' ('.$docNumber.')',
                                 user: $resolvedActor,
                                 preloadedBalance: $balanceCache->get($inventoryItem->id),
+                                effectiveAt: $effectiveAt,
                             );
                             $this->cacheResolvedBalance($balanceCache, $outlet->id, $inventoryItem->id);
                             $itemTotalCogs += $result['total_cogs'];
@@ -181,6 +185,7 @@ class InventoryDeductionService implements InventoryDeductionServiceInterface
             }
 
             $docNumber = $this->resolveDocumentReferenceNumber($transaction);
+            $effectiveAt = $transaction->created_at;
             $balanceCache = $preloadedBalances ?? collect();
 
             foreach ($transaction->items as $item) {

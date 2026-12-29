@@ -1,7 +1,6 @@
 <template>
     <ActionBar>
         <template #filters>
-            <!-- Date Preset & Range -->
             <FilterPresetDate
                 v-model="filterForm.preset"
                 v-model:start-date="filterForm.date_from"
@@ -9,7 +8,6 @@
                 @change="updateQuery"
             />
 
-            <!-- Status Filter -->
             <FilterDropdown
                 v-model="filterForm.status"
                 label="Status"
@@ -18,7 +16,6 @@
                 @change="updateQuery"
             />
 
-            <!-- Outlet Filter -->
             <FilterDropdown
                 v-if="outletOptions.length > 1 && !selectedOutlet"
                 v-model="filterForm.outlet_id"
@@ -43,15 +40,28 @@
         </template>
 
         <template #create>
-            <button
-                v-if="can('inventory.opname.create')"
-                type="button"
-                class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
-                @click="$emit('create')"
-            >
-                <FontAwesomeIcon :icon="faPlus" />
-                <span>Mulai Opname Baru</span>
-            </button>
+            <div class="flex items-center gap-1.5">
+                <ModuleDraftsButton
+                    v-if="
+                        opnameMode === 'quick' &&
+                        can($enums.PermissionEnum.INVENTORY_OPNAME_CREATE)
+                    "
+                    document-type="stock_opname"
+                    label="Stok Opname"
+                    :on-resume="draft => $emit('resume-draft', draft)"
+                />
+                <button
+                    v-if="can($enums.PermissionEnum.INVENTORY_OPNAME_CREATE)"
+                    type="button"
+                    class="btn btn-main btn-sm h-[30px] inline-flex items-center gap-1.5 cursor-pointer"
+                    @click="$emit('create')"
+                >
+                    <FontAwesomeIcon :icon="faPlus" class="text-xs" />
+                    <span>{{
+                        opnameMode === 'managed' ? 'Mulai Sesi Opname' : 'Buat Opname Cepat'
+                    }}</span>
+                </button>
+            </div>
         </template>
     </ActionBar>
 </template>
@@ -69,14 +79,13 @@ import FilterPresetDate from '@/Components/UI/Filter/FilterPresetDate.vue'
 import FilterDropdown from '@/Components/UI/Filter/FilterDropdown.vue'
 import FilterSearch from '@/Components/UI/Filter/FilterSearch.vue'
 import ActionsDropdown from '@/Components/UI/ActionsDropdown.vue'
+import ModuleDraftsButton from '@/Components/UI/ModuleDraftsButton.vue'
 
-const emit = defineEmits(['create', 'freeze'])
+const emit = defineEmits(['create', 'freeze', 'resume-draft'])
 
 const props = defineProps({
-    filters: {
-        type: Object,
-        default: () => ({}),
-    },
+    filters: { type: Object, default: () => ({}) },
+    opnameMode: { type: String, default: 'quick' },
 })
 
 const { outlets: userOutlets, selectedOutlet, can } = useAuth()
@@ -93,12 +102,7 @@ const statusOptions = computed(() => getOptions('StockOpnameStatus'))
 
 const toolItems = computed(() => {
     const items = []
-    if (
-        can('inventory.opname.validate') ||
-        can('inventory.adjust.validate') ||
-        can('inventory.opname.freeze') ||
-        can('inventory.adjustment.freeze')
-    ) {
+    if (can('inventory.opname.validate') || can('inventory.adjust.validate')) {
         items.push({
             label: 'Kelola Pembekuan Stok',
             description: 'Kunci atau buka pergerakan stok per outlet',
@@ -118,12 +122,9 @@ const filterForm = reactive({
     date_to: props.filters?.date_to ?? '',
 })
 
-// Watch search with debounce
 watch(
     () => filterForm.search,
-    debounce(() => {
-        updateQuery()
-    }, 500)
+    debounce(() => updateQuery(), 450)
 )
 
 const updateQuery = () => {

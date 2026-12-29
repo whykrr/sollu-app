@@ -77,6 +77,7 @@ class StockAvailabilityService
         ?Collection $preloadedBalances = null,
         bool $respectNegativeSetting = true,
         float $epsilon = 0.0001,
+        bool $ignoreReserved = false,
     ): StockCheckResult {
         $aggregated = $this->aggregateDemands($demands);
         if ($aggregated === []) {
@@ -105,7 +106,7 @@ class StockAvailabilityService
             $balance = $balances->get($itemId) ?? $balances->get("{$outlet->id}:{$itemId}");
             $currentStock = (float) ($balance?->current_stock ?? 0.0);
             $reservedStock = max(0.0, (float) ($balance?->reserved_stock ?? 0.0));
-            $available = $currentStock - $reservedStock;
+            $available = $ignoreReserved ? $currentStock : ($currentStock - $reservedStock);
 
             if ($available < $demand['qty'] - $epsilon) {
                 $shortages[] = new StockShortage(
@@ -139,6 +140,7 @@ class StockAvailabilityService
         ?string $errorPrefix = null,
         string $errorKey = 'items',
         float $epsilon = 0.0001,
+        bool $ignoreReserved = false,
     ): Collection {
         $result = $this->check(
             outlet: $outlet,
@@ -147,6 +149,7 @@ class StockAvailabilityService
             preloadedBalances: $preloadedBalances,
             respectNegativeSetting: $respectNegativeSetting,
             epsilon: $epsilon,
+            ignoreReserved: $ignoreReserved,
         );
 
         if ($result->hasShortages()) {

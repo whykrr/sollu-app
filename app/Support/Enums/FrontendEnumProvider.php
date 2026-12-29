@@ -62,6 +62,8 @@ use App\Enums\StockConversionMode;
 use App\Enums\StockConversionStatus;
 use App\Enums\StockConversionType;
 use App\Enums\StockInitiationType;
+use App\Enums\StockOpnameMode;
+use App\Enums\StockOpnameScope;
 use App\Enums\StockOpnameStatus;
 use App\Enums\StockTransferMode;
 use App\Enums\StockTransferStatus;
@@ -145,6 +147,8 @@ class FrontendEnumProvider
         StockConversionStatus::class,
         StockConversionType::class,
         StockInitiationType::class,
+        StockOpnameMode::class,
+        StockOpnameScope::class,
         StockOpnameStatus::class,
         StockTransferMode::class,
         StockTransferStatus::class,

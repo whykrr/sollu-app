@@ -9,9 +9,9 @@ use PHPUnit\Framework\TestCase;
 
 class DraftDocumentTypeEnumTest extends TestCase
 {
-    public function test_enum_contains_all_14_web_types_and_3_pos_types(): void
+    public function test_enum_contains_all_15_web_types_and_3_pos_types(): void
     {
-        $this->assertCount(14, DraftDocumentTypeEnum::cases());
+        $this->assertCount(15, DraftDocumentTypeEnum::cases());
         $this->assertEqualsCanonicalizing([
             'stock_adjustment',
             'stock_conversion',
@@ -26,6 +26,7 @@ class DraftDocumentTypeEnumTest extends TestCase
         $this->assertFalse(DraftDocumentTypeEnum::Promotion->isOutletScoped());
         $this->assertTrue(DraftDocumentTypeEnum::PurchaseOrder->isOutletScoped());
         $this->assertTrue(DraftDocumentTypeEnum::StockTransfer->isOutletScoped());
+        $this->assertTrue(DraftDocumentTypeEnum::StockOpname->isOutletScoped());
     }
 
     public function test_binary_field_flags_match_product_service_and_cash_flow(): void

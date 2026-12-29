@@ -140,7 +140,18 @@ Route::prefix('inventories')->group(function () {
             // Stock Opnames
             Route::middleware('plan.feature:'.FeatureEnum::STOCK_OPNAME->value)->group(function () {
                 Route::get('stock-opnames', [StockOpnameController::class, 'index'])->name('opnames.index');
+                Route::get('stock-opnames/search-items', [StockOpnameController::class, 'searchItems'])->name('opnames.search-items');
+                Route::get('stock-opnames/categories', [StockOpnameController::class, 'categories'])->name('opnames.categories');
+                Route::post('stock-opnames/sessions', [StockOpnameController::class, 'initiateSession'])->name('opnames.sessions.store');
                 Route::post('stock-opnames', [StockOpnameController::class, 'store'])->name('opnames.store');
+                Route::get('stock-opnames/{id}/items', [StockOpnameController::class, 'items'])->name('opnames.items.index');
+                Route::patch('stock-opnames/{id}/items', [StockOpnameController::class, 'saveItems'])->name('opnames.items.save');
+                Route::post('stock-opnames/{id}/items', [StockOpnameController::class, 'addItems'])->name('opnames.items.add');
+                Route::delete('stock-opnames/{id}/items/{inventoryItemId}', [StockOpnameController::class, 'removeItem'])->name('opnames.items.destroy');
+                Route::get('stock-opnames/{id}/reconciliation-preview', [StockOpnameController::class, 'reconciliationPreview'])->name('opnames.reconciliation-preview');
+                Route::post('stock-opnames/{id}/finalize', [StockOpnameController::class, 'finalize'])->name('opnames.finalize');
+                Route::get('stock-opnames/{id}/export-template', [StockOpnameController::class, 'exportTemplate'])->name('opnames.export-template');
+                Route::post('stock-opnames/{id}/import-excel', [StockOpnameController::class, 'importExcel'])->name('opnames.import-excel');
                 Route::put('stock-opnames/{id}', [StockOpnameController::class, 'update'])->name('opnames.update');
                 Route::delete('stock-opnames/{id}', [StockOpnameController::class, 'destroy'])->name('opnames.destroy');
                 Route::post('stock-opnames/{id}/approve', [StockOpnameController::class, 'approve'])->name('opnames.approve');

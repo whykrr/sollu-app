@@ -11,6 +11,7 @@ use App\Enums\PermissionEnum;
 use App\Helpers\SummaryUser;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\Settings\UpdateInventoryConversionSettingRequest;
+use App\Http\Requests\App\Settings\UpdateInventoryOpnameSettingRequest;
 use App\Http\Requests\App\Settings\UpdateInventorySodSettingRequest;
 use App\Http\Requests\App\Settings\UpdateInventoryStockSettingRequest;
 use App\Http\Requests\App\Settings\UpdateInventoryTransferSettingRequest;
@@ -47,6 +48,7 @@ class InventorySettingController extends Controller
             'sodSettings' => $business->getInventorySodSettings(),
             'conversionSettings' => $business->getInventoryConversionSettings(),
             'transferSettings' => $business->getInventoryTransferSettings(),
+            'opnameSettings' => $business->getInventoryOpnameSettings(),
             'activeOutletsCount' => $activeOutletsCount,
             'outlets' => $outlets,
         ]);
@@ -248,6 +250,60 @@ class InventorySettingController extends Controller
             properties: [
                 'old' => $oldTransfer,
                 'new' => $settings['inventory_transfer'],
+            ]
+        );
+
+        SummaryUser::cacheDelete($request->user()->id);
+
+        return redirect()->back()->with(
+            FlashDataVariable::SUCCESS->value,
+            ResourceMessage::UPDATE_SUCCESS
+        );
+    }
+
+    public function updateOpname(UpdateInventoryOpnameSettingRequest $request): RedirectResponse
+    {
+        $validated = $request->validated();
+
+        /** @var Business */
+        $business = Auth::user()->business;
+
+        $hasOpnameFeature = $business->hasFeature(FeatureEnum::STOCK_OPNAME)
+            || in_array(FeatureEnum::STOCK_OPNAME, $business->getAvailablePlanFeatures(), true);
+
+        if (! $hasOpnameFeature) {
+            abort(403, 'Fitur Stok Opname tidak tersedia pada paket langganan Anda.');
+        }
+
+        $settings = $business->settings ?? [];
+        $oldOpname = $settings['inventory_opname'] ?? [];
+
+        $settings['inventory_opname'] = [
+            'mode' => $validated['mode'],
+            'default_blind_count' => array_key_exists('default_blind_count', $validated)
+                ? (bool) $validated['default_blind_count']
+                : (bool) ($oldOpname['default_blind_count'] ?? false),
+            'default_auto_freeze' => array_key_exists('default_auto_freeze', $validated)
+                ? (bool) $validated['default_auto_freeze']
+                : (bool) ($oldOpname['default_auto_freeze'] ?? false),
+            'show_hpp' => array_key_exists('show_hpp', $validated)
+                ? (bool) $validated['show_hpp']
+                : (bool) ($oldOpname['show_hpp'] ?? true),
+        ];
+
+        $business->settings = $settings;
+        $business->save();
+
+        $this->auditLogger->log(
+            module: AuditModuleEnum::SETTINGS->value,
+            action: 'inventory_settings.opname_updated',
+            description: 'Memperbarui konfigurasi alur & visibilitas HPP stok opname',
+            subject: $business,
+            causer: $request->user(),
+            businessId: $business->id,
+            properties: [
+                'old' => $oldOpname,
+                'new' => $settings['inventory_opname'],
             ]
         );
 

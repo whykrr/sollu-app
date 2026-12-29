@@ -112,6 +112,14 @@ class StockOpnameServiceTest extends TestCase
     {
         [$user, $business, $outlet, $inventoryItem] = $this->setupBaseData();
 
+        InventoryBalance::create([
+            'business_id' => $business->id,
+            'outlet_id' => $outlet->id,
+            'inventory_item_id' => $inventoryItem->id,
+            'current_stock' => 10,
+            'average_cost' => 5000,
+        ]);
+
         $data = [
             'outlet_id' => $outlet->id,
             'opname_date' => now()->format('Y-m-d'),
@@ -136,6 +144,14 @@ class StockOpnameServiceTest extends TestCase
     public function test_it_updates_opname_and_changes_status_to_pending()
     {
         [$user, $business, $outlet, $inventoryItem] = $this->setupBaseData();
+
+        InventoryBalance::create([
+            'business_id' => $business->id,
+            'outlet_id' => $outlet->id,
+            'inventory_item_id' => $inventoryItem->id,
+            'current_stock' => 10,
+            'average_cost' => 5000,
+        ]);
 
         $business->update([
             'settings' => [

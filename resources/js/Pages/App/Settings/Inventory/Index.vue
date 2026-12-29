@@ -63,6 +63,21 @@
                     <FontAwesomeIcon :icon="faTruckArrowRight" />
                     <span>Mutasi Stok</span>
                 </button>
+
+                <button
+                    v-feature="$enums.FeatureEnum.STOCK_OPNAME"
+                    type="button"
+                    class="px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                    :class="[
+                        activeTab === 'opname'
+                            ? 'border-main text-main font-bold'
+                            : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300',
+                    ]"
+                    @click="switchTab('opname')"
+                >
+                    <FontAwesomeIcon :icon="faClipboardCheck" />
+                    <span>Stok Opname</span>
+                </button>
             </div>
         </template>
 
@@ -1226,6 +1241,279 @@
                 </div>
             </div>
         </div>
+
+        <!-- Tab 4: Pengaturan Stok Opname -->
+        <div
+            v-show="activeTab === 'opname'"
+            v-feature.mask="$enums.FeatureEnum.STOCK_OPNAME"
+            class="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-12"
+        >
+            <div class="lg:col-span-8 flex flex-col gap-4">
+                <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-bold text-slate-800">Alur Stok Opname</h3>
+                            <p class="text-xs text-slate-500 mt-0.5">
+                                Pilih alur sederhana untuk hitung cepat harian (UMKM) atau alur
+                                bertahap standar audit ERP untuk tim &amp; SKU besar.
+                            </p>
+                        </div>
+                        <span
+                            class="badge text-xs font-semibold px-2.5 py-1"
+                            :class="formOpname.mode === 'managed' ? 'badge-purple' : 'badge-info'"
+                        >
+                            {{
+                                formOpname.mode === 'managed'
+                                    ? 'Mode: Terkelola (Bertahap)'
+                                    : 'Mode: Cepat (1-Langkah)'
+                            }}
+                        </span>
+                    </div>
+
+                    <div
+                        role="radiogroup"
+                        aria-label="Mode Alur Stok Opname"
+                        class="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                    >
+                        <button
+                            type="button"
+                            role="radio"
+                            :aria-checked="formOpname.mode === 'quick'"
+                            class="text-left rounded-xl border p-4 outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out cursor-pointer flex flex-col justify-between gap-2"
+                            :class="
+                                formOpname.mode === 'quick'
+                                    ? 'border-sky-600 bg-sky-50/60 ring-1 ring-sky-600'
+                                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/40'
+                            "
+                            @click="formOpname.mode = 'quick'"
+                        >
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <div class="text-sm font-bold text-slate-800">
+                                        Opsi 1: Opname Cepat (1-Langkah)
+                                    </div>
+                                    <span class="text-[11px] font-medium text-slate-500">
+                                        Cocok untuk tim kecil / UMKM
+                                    </span>
+                                </div>
+                                <FontAwesomeIcon
+                                    v-if="formOpname.mode === 'quick'"
+                                    :icon="faCircleCheck"
+                                    class="text-sky-600 text-base shrink-0 mt-0.5"
+                                />
+                                <span
+                                    v-else
+                                    class="h-4 w-4 rounded-full border border-slate-300 shrink-0 mt-0.5"
+                                />
+                            </div>
+                            <p class="text-xs text-slate-600 leading-relaxed">
+                                Pilih barang, catat fisik, langsung posting (atau ajukan ke
+                                supervisor jika SoD aktif). Mendukung simpan ke
+                                <strong>Pusat Draf</strong> sebelum diposting.
+                            </p>
+                        </button>
+
+                        <button
+                            type="button"
+                            role="radio"
+                            :aria-checked="formOpname.mode === 'managed'"
+                            class="text-left rounded-xl border p-4 outline-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-main/20 focus:border-main transition-colors duration-200 ease-in-out cursor-pointer flex flex-col justify-between gap-2"
+                            :class="
+                                formOpname.mode === 'managed'
+                                    ? 'border-purple-600 bg-purple-50/60 ring-1 ring-purple-600'
+                                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/40'
+                            "
+                            @click="formOpname.mode = 'managed'"
+                        >
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <div class="text-sm font-bold text-slate-800">
+                                        Opsi 2: Opname Terkelola (Bertahap)
+                                    </div>
+                                    <span class="text-[11px] font-medium text-slate-500">
+                                        Standar audit ERP / SKU banyak
+                                    </span>
+                                </div>
+                                <FontAwesomeIcon
+                                    v-if="formOpname.mode === 'managed'"
+                                    :icon="faCircleCheck"
+                                    class="text-purple-600 text-base shrink-0 mt-0.5"
+                                />
+                                <span
+                                    v-else
+                                    class="h-4 w-4 rounded-full border border-slate-300 shrink-0 mt-0.5"
+                                />
+                            </div>
+                            <p class="text-xs text-slate-600 leading-relaxed">
+                                Mulai sesi berdasarkan cakupan (Seluruh Outlet / Kategori / Bahan
+                                Baku / Manual), lembar hitung berpaginasi, Impor/Ekspor Excel, dan
+                                pratinjau rekonsiliasi <em>Live Opname</em>.
+                            </p>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Default Kontrol Sesi Opname -->
+                <div class="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+                    <div class="border-b border-slate-100 pb-3">
+                        <h4 class="text-sm font-bold text-slate-800">
+                            Pengaturan Bawaan Sesi Opname
+                        </h4>
+                        <p class="text-xs text-slate-500 mt-0.5">
+                            Menjadi nilai default saat membuat opname baru; tetap bisa diubah per
+                            sesi.
+                        </p>
+                    </div>
+
+                    <label
+                        for="opname_default_blind_count"
+                        class="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 cursor-pointer select-none hover:bg-slate-50/80 transition-colors"
+                    >
+                        <div class="space-y-1">
+                            <div class="text-xs font-bold text-slate-800">
+                                Default Mode Hitung Buta (Blind Count)
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                Sembunyikan angka stok sistem di formulir, API pencarian, dan
+                                template Excel selama penghitungan berlangsung agar petugas benar-benar
+                                menghitung fisik riil.
+                            </p>
+                        </div>
+                        <Switch
+                            id="opname_default_blind_count"
+                            v-model="formOpname.default_blind_count"
+                            size="md"
+                        />
+                    </label>
+
+                    <label
+                        v-if="formOpname.mode === 'managed'"
+                        for="opname_default_auto_freeze"
+                        class="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 cursor-pointer select-none hover:bg-slate-50/80 transition-colors"
+                    >
+                        <div class="space-y-1">
+                            <div class="text-xs font-bold text-slate-800">
+                                Default Bekukan Stok Otomatis (Auto-Freeze)
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                Saat dinonaktifkan, sesi berjalan sebagai
+                                <strong>Live Opname</strong> (toko tetap berjualan dan selisih
+                                direkonsiliasi otomatis berdasarkan waktu hitung tiap barang).
+                            </p>
+                        </div>
+                        <Switch
+                            id="opname_default_auto_freeze"
+                            v-model="formOpname.default_auto_freeze"
+                            size="md"
+                        />
+                    </label>
+
+                    <label
+                        for="opname_show_hpp"
+                        class="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 cursor-pointer select-none hover:bg-slate-50/80 transition-colors"
+                    >
+                        <div class="space-y-1">
+                            <div class="text-xs font-bold text-slate-800 flex items-center gap-2">
+                                <FontAwesomeIcon :icon="faEye" class="text-main" />
+                                <span>Tampilkan Nilai HPP &amp; Dampak Rupiah</span>
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                Menampilkan valuasi Rp selisih surplus/defisit pada daftar, detail,
+                                pratinjau rekonsiliasi, dan PDF khusus untuk Pemilik &amp; peran
+                                dengan izin <em>Akses Melihat HPP &amp; Nilai Stok</em>.
+                            </p>
+                        </div>
+                        <Switch id="opname_show_hpp" v-model="formOpname.show_hpp" size="md" />
+                    </label>
+                </div>
+
+                <!-- Sticky Bottom Action Bar (Tab Opname) -->
+                <div
+                    class="flex items-center justify-between sticky bottom-4 z-10 bg-white/95 backdrop-blur-xs p-4 rounded-xl border border-slate-200"
+                >
+                    <div class="text-xs text-slate-500">
+                        <span
+                            v-if="hasOpnameChanges"
+                            class="text-amber-600 font-medium flex items-center gap-1"
+                        >
+                            <FontAwesomeIcon :icon="faInfoCircle" />
+                            Ada perubahan pengaturan stok opname yang belum disimpan.
+                        </span>
+                        <span v-else class="text-slate-400">
+                            Pengaturan stok opname sudah sesuai dengan data tersimpan.
+                        </span>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="btn btn-main px-5 py-2 text-sm flex items-center gap-2 cursor-pointer"
+                        :disabled="formOpname.processing || !hasOpnameChanges"
+                        @click="saveOpnameSettings"
+                    >
+                        <FontAwesomeIcon
+                            v-if="formOpname.processing"
+                            :icon="faSpinner"
+                            class="animate-spin"
+                        />
+                        <FontAwesomeIcon v-else :icon="faSave" />
+                        <span>{{
+                            formOpname.processing ? 'Menyimpan...' : 'Simpan Perubahan'
+                        }}</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Right Column: Opname Guide -->
+            <div class="lg:col-span-4 flex flex-col gap-4">
+                <div class="bg-white sticky top-0 rounded-xl border border-slate-200 p-4 space-y-3">
+                    <h4
+                        class="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-2 flex items-center gap-2"
+                    >
+                        <FontAwesomeIcon :icon="faClipboardCheck" class="text-main" />
+                        <span>Panduan Stok Opname</span>
+                    </h4>
+
+                    <div class="space-y-2.5 text-xs text-slate-600 leading-relaxed">
+                        <div
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
+                        >
+                            <div class="font-semibold text-slate-700">
+                                Live Opname vs Auto-Freeze
+                            </div>
+                            <p class="text-[11px] text-slate-500">
+                                Gunakan <strong>Live Opname</strong> saat toko tetap buka. Sistem
+                                mencatat waktu hitung tiap barang &amp; memisahkan transaksi POS
+                                offline yang terlambat masuk.
+                            </p>
+                        </div>
+
+                        <div
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
+                        >
+                            <div class="font-semibold text-slate-700">
+                                1 Sesi Aktif per Outlet
+                            </div>
+                            <p class="text-[11px] text-slate-500">
+                                Demi mencegah hitung ganda, setiap outlet hanya boleh memiliki
+                                maksimal 1 sesi opname aktif dalam satu waktu.
+                            </p>
+                        </div>
+
+                        <div
+                            class="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 space-y-1"
+                        >
+                            <div class="font-semibold text-slate-700">
+                                Aman Saat Ganti Mode
+                            </div>
+                            <p class="text-[11px] text-slate-500">
+                                Mengganti mode tidak akan merusak sesi yang sedang berjalan maupun
+                                draf opname cepat di Pusat Draf.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
     </MainPage>
 </template>
 
@@ -1256,6 +1544,7 @@ import {
     faEye,
     faRotateLeft,
     faTruckArrowRight,
+    faClipboardCheck,
 } from '@fortawesome/free-solid-svg-icons'
 import { useToastStore } from '@/store/toast'
 
@@ -1295,6 +1584,15 @@ const props = defineProps({
             allow_partial_fulfillment: false,
         }),
     },
+    opnameSettings: {
+        type: Object,
+        default: () => ({
+            mode: 'quick',
+            default_blind_count: false,
+            default_auto_freeze: false,
+            show_hpp: true,
+        }),
+    },
     activeOutletsCount: {
         type: Number,
         default: 1,
@@ -1307,7 +1605,7 @@ const props = defineProps({
 
 const toastStore = useToastStore()
 
-const validTabs = ['stock', 'approval', 'conversion', 'transfer']
+const validTabs = ['stock', 'approval', 'conversion', 'transfer', 'opname']
 const urlTab =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null
 const activeTab = ref(validTabs.includes(urlTab) ? urlTab : 'stock')
@@ -1438,6 +1736,35 @@ const saveTransferSettings = () => {
         },
         onError: () => {
             toastStore.error('Gagal menyimpan pengaturan mutasi stok. Coba lagi ya.')
+        },
+    })
+}
+
+// Stock Opname Settings Form
+const formOpname = useForm({
+    mode: props.opnameSettings?.mode ?? 'quick',
+    default_blind_count: props.opnameSettings?.default_blind_count ?? false,
+    default_auto_freeze: props.opnameSettings?.default_auto_freeze ?? false,
+    show_hpp: props.opnameSettings?.show_hpp ?? true,
+})
+
+const hasOpnameChanges = computed(() => {
+    return (
+        formOpname.mode !== (props.opnameSettings?.mode ?? 'quick') ||
+        formOpname.default_blind_count !== (props.opnameSettings?.default_blind_count ?? false) ||
+        formOpname.default_auto_freeze !== (props.opnameSettings?.default_auto_freeze ?? false) ||
+        formOpname.show_hpp !== (props.opnameSettings?.show_hpp ?? true)
+    )
+})
+
+const saveOpnameSettings = () => {
+    formOpname.put(route('settings.inventory.opname.update'), {
+        preserveScroll: true,
+        onSuccess: () => {
+            toastStore.success('Pengaturan stok opname berhasil disimpan!')
+        },
+        onError: () => {
+            toastStore.error('Gagal menyimpan pengaturan stok opname. Coba lagi ya.')
         },
     })
 }

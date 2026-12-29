@@ -11,6 +11,7 @@ enum DraftDocumentTypeEnum: string
     case PurchaseReturn = 'purchase_return';
     case StockTransfer = 'stock_transfer';
     case StockAdjustment = 'stock_adjustment';
+    case StockOpname = 'stock_opname';
     case StockConversion = 'stock_conversion';
     case StockConsumption = 'stock_consumption';
     case LandedCost = 'landed_cost';
@@ -33,6 +34,7 @@ enum DraftDocumentTypeEnum: string
             self::PurchaseReturn => 'Retur Pembelian',
             self::StockTransfer => 'Transfer Stok',
             self::StockAdjustment => 'Penyesuaian Stok',
+            self::StockOpname => 'Stok Opname',
             self::StockConversion => 'Konversi Stok',
             self::StockConsumption => 'Pemakaian Stok',
             self::LandedCost => 'Biaya Tambahan (Landed Cost)',
@@ -53,6 +55,7 @@ enum DraftDocumentTypeEnum: string
             self::PurchaseReturn,
             self::StockTransfer,
             self::StockAdjustment,
+            self::StockOpname,
             self::StockConversion,
             self::StockConsumption,
             self::LandedCost,
@@ -86,6 +89,7 @@ enum DraftDocumentTypeEnum: string
             self::PurchaseOrder, self::PurchaseReturn => 'badge-primary',
             self::StockTransfer => 'badge-purple',
             self::StockAdjustment, self::StockConsumption => 'badge-warning',
+            self::StockOpname => 'badge-info',
             self::StockConversion => 'badge-info',
             self::LandedCost, self::OpeningBalance => 'badge-neutral',
             self::SalesInvoice => 'badge-success',
@@ -102,6 +106,7 @@ enum DraftDocumentTypeEnum: string
             self::PurchaseOrder, self::PurchaseReturn => 'inventory.purchases.index',
             self::StockTransfer => 'inventory.transfers.index',
             self::StockAdjustment => 'inventory.adjustments.index',
+            self::StockOpname => 'inventory.opnames.index',
             self::StockConversion => 'inventory.conversions.index',
             self::StockConsumption => 'inventory.consumptions.index',
             self::LandedCost => 'inventory.landed-costs.index',
@@ -133,6 +138,7 @@ enum DraftDocumentTypeEnum: string
             ],
             self::StockTransfer => [PermissionEnum::INVENTORY_TRANSFER_CREATE->value],
             self::StockAdjustment => [PermissionEnum::INVENTORY_ADJUST_CREATE->value],
+            self::StockOpname => [PermissionEnum::INVENTORY_OPNAME_CREATE->value],
             self::StockConversion => [PermissionEnum::INVENTORY_CONVERSION_CREATE->value],
             self::StockConsumption => [PermissionEnum::INVENTORY_CONSUMPTION_CREATE->value],
             self::LandedCost => [PermissionEnum::PURCHASE_LANDED_COST_CREATE->value],
@@ -152,6 +158,7 @@ enum DraftDocumentTypeEnum: string
             self::PurchaseOrder, self::PurchaseReturn => FeatureEnum::PURCHASE_ORDER,
             self::StockTransfer => FeatureEnum::STOCK_TRANSFERS,
             self::StockAdjustment => FeatureEnum::STOCK_ADJUSTMENTS,
+            self::StockOpname => FeatureEnum::STOCK_OPNAME,
             self::StockConversion => FeatureEnum::STOCK_CONVERSIONS,
             self::StockConsumption => FeatureEnum::INTERNAL_CONSUMPTION,
             self::LandedCost => FeatureEnum::LANDED_COST,

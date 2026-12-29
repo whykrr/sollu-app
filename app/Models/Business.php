@@ -6,6 +6,7 @@ use App\Enums\BusinessStatus;
 use App\Enums\FeatureEnum;
 use App\Enums\PermissionEnum;
 use App\Enums\StockConversionMode;
+use App\Enums\StockOpnameMode;
 use App\Enums\StockTransferMode;
 use App\Models\Master\Product;
 use App\Services\App\Inventory\InventorySodService;
@@ -671,6 +672,57 @@ class Business extends Model
     public function canUserViewTransferHpp(?User $user): bool
     {
         if (! $user || ! $this->isTransferHppVisible()) {
+            return false;
+        }
+
+        if ($user->is_root_user) {
+            return true;
+        }
+
+        return $user->can(PermissionEnum::INVENTORY_VIEW_COST->value);
+    }
+
+    /**
+     * Get the inventory stock opname configuration.
+     *
+     * @return array{mode: string, default_blind_count: bool, default_auto_freeze: bool, show_hpp: bool}
+     */
+    public function getInventoryOpnameSettings(): array
+    {
+        $raw = $this->settings['inventory_opname'] ?? [];
+        $mode = StockOpnameMode::tryFrom((string) ($raw['mode'] ?? '')) ?? StockOpnameMode::QUICK;
+
+        return [
+            'mode' => $mode->value,
+            'default_blind_count' => (bool) ($raw['default_blind_count'] ?? false),
+            'default_auto_freeze' => (bool) ($raw['default_auto_freeze'] ?? false),
+            'show_hpp' => array_key_exists('show_hpp', $raw) ? (bool) $raw['show_hpp'] : true,
+        ];
+    }
+
+    /**
+     * Get the active stock opname workflow mode for this business.
+     */
+    public function getStockOpnameMode(): StockOpnameMode
+    {
+        return StockOpnameMode::from($this->getInventoryOpnameSettings()['mode']);
+    }
+
+    /**
+     * Check if HPP / cost valuation visibility is globally enabled in Stock Opname settings.
+     */
+    public function isOpnameHppVisible(): bool
+    {
+        return $this->getInventoryOpnameSettings()['show_hpp'];
+    }
+
+    /**
+     * Dual-gate (AND) check: Opname HPP & Rp variance impact is visible only if global
+     * opname setting is enabled AND the user is Root User or holds inventory.view_cost.
+     */
+    public function canUserViewOpnameHpp(?User $user): bool
+    {
+        if (! $user || ! $this->isOpnameHppVisible()) {
             return false;
         }
 

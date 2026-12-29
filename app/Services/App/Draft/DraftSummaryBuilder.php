@@ -34,6 +34,7 @@ class DraftSummaryBuilder
             DraftDocumentTypeEnum::PurchaseReturn => $this->buildPurchaseReturn($payload, $meta, $itemCount),
             DraftDocumentTypeEnum::StockTransfer => $this->buildStockTransfer($payload, $meta, $itemCount),
             DraftDocumentTypeEnum::StockAdjustment => $this->buildStockAdjustment($payload, $meta, $itemCount),
+            DraftDocumentTypeEnum::StockOpname => $this->buildStockOpname($payload, $meta, $itemCount),
             DraftDocumentTypeEnum::StockConversion => $this->buildStockConversion($payload, $meta),
             DraftDocumentTypeEnum::StockConsumption => $this->buildStockConsumption($payload, $meta, $itemCount),
             DraftDocumentTypeEnum::LandedCost => $this->buildLandedCost($payload, $meta),
@@ -161,6 +162,32 @@ class DraftSummaryBuilder
             'title' => $title,
             'meta' => [
                 'reason' => $this->cleanString($payload['reason'] ?? null),
+                'item_count' => $itemCount,
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $meta
+     * @return array{title: string, meta: array<string, mixed>}
+     */
+    private function buildStockOpname(array $payload, array $meta, int $itemCount): array
+    {
+        $isBlind = (bool) ($payload['is_blind_count'] ?? $meta['is_blind_count'] ?? false);
+        $title = $isBlind
+            ? 'Opname Cepat (Blind Count)'
+            : 'Opname Cepat - Draf '.$this->timestampLabel();
+
+        if ($itemCount > 0) {
+            $title .= " ({$itemCount} barang)";
+        }
+
+        return [
+            'title' => $title,
+            'meta' => [
+                'opname_mode' => 'quick',
+                'is_blind_count' => $isBlind,
                 'item_count' => $itemCount,
             ],
         ];

@@ -60,4 +60,16 @@ class DraftSummaryBuilderTest extends TestCase
         $this->assertSame(1, $result['summary_meta']['input_count']);
         $this->assertSame(2, $result['summary_meta']['output_count']);
     }
+
+    public function test_builds_stock_opname_summary(): void
+    {
+        $result = $this->builder->build(DraftDocumentTypeEnum::StockOpname, [
+            'is_blind_count' => true,
+            'items' => [['inventory_item_id' => 'a'], ['inventory_item_id' => 'b']],
+        ]);
+
+        $this->assertSame('Opname Cepat (Blind Count) (2 barang)', $result['title']);
+        $this->assertTrue($result['summary_meta']['is_blind_count']);
+        $this->assertSame(2, $result['summary_meta']['item_count']);
+    }
 }

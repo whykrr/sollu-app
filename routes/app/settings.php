@@ -75,6 +75,7 @@ Route::prefix('settings')
                 Route::put('/sod', [InventorySettingController::class, 'updateSod'])->name('sod.update');
                 Route::put('/conversion', [InventorySettingController::class, 'updateConversion'])->name('conversion.update');
                 Route::put('/transfer', [InventorySettingController::class, 'updateTransfer'])->name('transfer.update');
+                Route::put('/opname', [InventorySettingController::class, 'updateOpname'])->name('opname.update');
             });
 
         Route::prefix('outlets')

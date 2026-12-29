@@ -10,7 +10,9 @@ use App\Helpers\SelectedOutlet;
 use App\Helpers\SummaryUser;
 use App\Models\Draft\DocumentDraft;
 use App\Models\Inventory\GoodsReceipt;
+use App\Models\Inventory\InventoryItem;
 use App\Models\Inventory\PurchaseOrder;
+use App\Models\Inventory\StockOpname;
 use App\Models\Outlet;
 use App\Models\OutletDevice;
 use App\Models\User;
@@ -435,6 +437,42 @@ class DocumentDraftService
                     ->exists();
                 if (! $receiptExists) {
                     $warnings[] = 'Surat Jalan referensi sudah tidak ditemukan. Silakan periksa kembali referensi penerimaan.';
+                }
+            }
+        }
+
+        if ($draft->document_type === DraftDocumentTypeEnum::StockOpname) {
+            if ($draft->outlet_id !== null) {
+                $activeOpname = StockOpname::query()
+                    ->where('business_id', $draft->business_id)
+                    ->where('outlet_id', $draft->outlet_id)
+                    ->whereIn('status', ['in_progress', 'pending_approval'])
+                    ->first(['opname_number']);
+
+                if ($activeOpname) {
+                    $warnings[] = "Outlet ini sedang memiliki sesi opname aktif ({$activeOpname->opname_number}). Selesaikan atau batalkan sesi tersebut terlebih dahulu sebelum memposting draf ini.";
+                }
+            }
+
+            $rawItems = is_array($payload['items'] ?? null) ? $payload['items'] : [];
+            $itemIds = collect($rawItems)
+                ->pluck('inventory_item_id')
+                ->filter(fn ($id): bool => is_string($id) && Str::isUuid($id))
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($itemIds !== []) {
+                $activeCount = InventoryItem::query()
+                    ->where('inventory_items.business_id', $draft->business_id)
+                    ->whereIn('inventory_items.id', $itemIds)
+                    ->joinProductItem()
+                    ->activeTrackedJoined()
+                    ->count();
+
+                $inactiveCount = count($itemIds) - $activeCount;
+                if ($inactiveCount > 0) {
+                    $warnings[] = "{$inactiveCount} barang dalam draf ini sudah tidak aktif atau tidak lagi dilacak stoknya. Periksa kembali sebelum memposting.";
                 }
             }
         }
