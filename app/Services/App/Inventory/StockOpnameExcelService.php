@@ -8,11 +8,15 @@ use App\Enums\StockOpnameScope;
 use App\Enums\StockOpnameStatus;
 use App\Models\Inventory\StockOpname;
 use App\Models\User;
+use DateInterval;
+use DateTimeInterface;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\FormulaCell;
 use OpenSpout\Reader\XLSX\Reader as OpenSpoutXlsxReader;
+use OpenSpout\Reader\XLSX\Sheet;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 /**
@@ -346,24 +350,7 @@ class StockOpnameExcelService
     private function readRows(string $fullPath, string $ext): array
     {
         if ($ext === 'xlsx' && class_exists(OpenSpoutXlsxReader::class)) {
-            $reader = new OpenSpoutXlsxReader;
-            $reader->open($fullPath);
-            $rows = [];
-
-            foreach ($reader->getSheetIterator() as $sheet) {
-                foreach ($sheet->getRowIterator() as $row) {
-                    $cells = [];
-                    foreach ($row->getCells() as $cell) {
-                        $cells[] = $cell instanceof FormulaCell ? $cell->getComputedValue() : $cell->getValue();
-                    }
-                    $rows[] = $cells;
-                }
-                break; // Read first sheet only
-            }
-
-            $reader->close();
-
-            return $rows;
+            return $this->readXlsxRows($fullPath);
         }
 
         if ($ext === 'csv') {
@@ -384,5 +371,88 @@ class StockOpnameExcelService
         $sheet = $spreadsheet->getActiveSheet();
 
         return $sheet->toArray(null, true, false, false);
+    }
+
+    /**
+     * @return array<int, array<int, mixed>>
+     */
+    private function readXlsxRows(string $fullPath): array
+    {
+        $reader = new OpenSpoutXlsxReader;
+        $reader->open($fullPath);
+
+        try {
+            $activeRows = null;
+            foreach ($reader->getSheetIterator() as $sheet) {
+                if (! $sheet->isActive()) {
+                    continue;
+                }
+
+                $activeRows = $this->consumeOpenSpoutSheet($sheet);
+                break;
+            }
+
+            if ($activeRows !== null) {
+                return $activeRows;
+            }
+
+            foreach ($reader->getSheetIterator() as $sheet) {
+                return $this->consumeOpenSpoutSheet($sheet);
+            }
+
+            return [];
+        } finally {
+            $reader->close();
+        }
+    }
+
+    /**
+     * @return array<int, array<int, mixed>>
+     */
+    private function consumeOpenSpoutSheet(Sheet $sheet): array
+    {
+        $rows = [];
+        foreach ($sheet->getRowIterator() as $row) {
+            $cells = [];
+            foreach ($row->cells as $colIndex => $cell) {
+                $cells[$colIndex] = $this->normalizeOpenSpoutCellValue($cell);
+            }
+            $rows[] = $cells;
+        }
+
+        return $rows;
+    }
+
+    private function normalizeOpenSpoutCellValue(Cell $cell): mixed
+    {
+        if ($cell instanceof FormulaCell) {
+            $computed = $cell->getComputedValue();
+            $value = ($computed === null || $computed === '') ? $cell->getValue() : $computed;
+        } else {
+            $value = $cell->getValue();
+        }
+
+        if ($value instanceof DateTimeInterface) {
+            return $value->format('Y-m-d H:i:s');
+        }
+
+        if ($value instanceof DateInterval) {
+            return $value->format('%H:%I:%S');
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'TRUE' : 'FALSE';
+        }
+
+        if (is_array($value)) {
+            return implode('', array_map(
+                static fn (mixed $part): string => is_object($part) && isset($part->text)
+                    ? (string) $part->text
+                    : (is_scalar($part) ? (string) $part : ''),
+                $value
+            ));
+        }
+
+        return $value;
     }
 }

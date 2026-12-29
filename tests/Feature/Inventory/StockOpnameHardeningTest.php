@@ -29,10 +29,16 @@ use App\Services\App\Inventory\StockOpnameExcelService;
 use App\Services\App\Inventory\StockOpnameService;
 use App\Services\App\Reports\ProfitLossReportService;
 use Database\Seeders\DatabaseSeeder;
+use DateTimeImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
+use ZipArchive;
 
 class StockOpnameHardeningTest extends TestCase
 {
@@ -514,6 +520,114 @@ class StockOpnameHardeningTest extends TestCase
         $this->assertSame(1, $customResult['updated_count']);
         $this->assertCount(0, $customResult['failed_rows']);
         $this->assertSame(1, $customSession->fresh()->total_items_count);
+    }
+
+    public function test_xlsx_import_reads_openspout_v5_cells_formulas_and_active_sheet(): void
+    {
+        $tehItem = $this->createTrackedProductItem('Teh Hijau', 'TEH-01', 10, 5000);
+        $this->createTrackedProductItem('Kopi Bubuk', 'KOPI-01', 5, 8000);
+        $this->createTrackedProductItem('Item Boolean', 'BOOL-01', 5, 2000);
+        $this->createTrackedProductItem('Item Tanggal', 'DATE-01', 5, 2000);
+        $formulaItem = $this->createTrackedProductItem('Item Formula', 'FORM-01', 5, 2000);
+
+        $session = $this->opnameService->initiateSession([
+            'outlet_id' => $this->outlet->id,
+            'scope_type' => StockOpnameScope::ALL_OUTLET->value,
+        ], $this->owner);
+
+        // 1. Multi-sheet workbook saved to a temp path without .xlsx extension (like PHP /tmp/phpXXXX)
+        $spreadsheet = new Spreadsheet;
+        $instructionsSheet = $spreadsheet->getActiveSheet();
+        $instructionsSheet->setTitle('Instruksi');
+        $instructionsSheet->fromArray([
+            ['Catatan'],
+            ['Jangan gunakan sheet ini sebagai data hitung'],
+        ]);
+
+        $countSheet = $spreadsheet->createSheet();
+        $countSheet->setTitle('Lembar Hitung');
+        $countSheet->fromArray([
+            ['SKU', 'Nama Barang', 'Stok Fisik'],
+            ['GULA-001', 'Gula Pasir', 12.5],
+            ['TEH-01', 'Teh Hijau', 0],
+            ['KOPI-01', 'Kopi Bubuk', ''],
+            ['GULA-001', 'Gula Pasir', 15],
+            ['BOOL-01', 'Item Boolean', true],
+            ['DATE-01', 'Item Tanggal', ExcelDate::PHPToExcel(new DateTimeImmutable('2026-12-29'))],
+            ['FORM-01', 'Item Formula', '=10+2'],
+        ], null, 'A1', true);
+        $countSheet->getStyle('C7')->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_DATE_YYYYMMDD);
+        $spreadsheet->setActiveSheetIndex(1);
+
+        $tmpFile = tmpfile();
+        $tmpPath = stream_get_meta_data($tmpFile)['uri'];
+        $writer = new Xlsx($spreadsheet);
+        $writer->setPreCalculateFormulas(false);
+        $writer->save($tmpPath);
+        $spreadsheet->disconnectWorksheets();
+
+        // PhpSpreadsheet writes a placeholder <v>0</v> when preCalculateFormulas=false;
+        // remove it so OpenSpout reads a truly uncomputed FormulaCell (computedValue = '').
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($tmpPath) === true);
+        $sheetXml = (string) $zip->getFromName('xl/worksheets/sheet2.xml');
+        $zip->addFromString(
+            'xl/worksheets/sheet2.xml',
+            (string) preg_replace('/(<f>10\+2<\/f>)<v>[^<]*<\/v>/', '$1', $sheetXml)
+        );
+        $zip->close();
+
+        $excelService = app(StockOpnameExcelService::class);
+        $result = $excelService->importFromPath($session, $tmpPath, $this->owner, 'xlsx');
+        fclose($tmpFile);
+
+        $this->assertSame(2, $result['updated_count']);
+        $this->assertSame(1, $result['skipped_count']);
+        $this->assertCount(4, $result['failed_rows']);
+
+        $failedByIdentifier = collect($result['failed_rows'])->keyBy('identifier');
+        $this->assertStringContainsString('Duplikat', $failedByIdentifier['GULA-001']['reason']);
+        $this->assertStringContainsString('TRUE', $failedByIdentifier['BOOL-01']['reason']);
+        $this->assertStringContainsString('2026-12-29', $failedByIdentifier['DATE-01']['reason']);
+        $this->assertStringContainsString('=10+2', $failedByIdentifier['FORM-01']['reason']);
+
+        $this->assertEqualsWithDelta(
+            12.5,
+            (float) $session->items()->where('inventory_item_id', $this->item->id)->value('actual_qty'),
+            0.0001
+        );
+        $this->assertEqualsWithDelta(
+            0.0,
+            (float) $session->items()->where('inventory_item_id', $tehItem->id)->value('actual_qty'),
+            0.0001
+        );
+
+        // 2. Formula cell with cached computed value is imported accurately
+        $formulaSpreadsheet = new Spreadsheet;
+        $formulaSheet = $formulaSpreadsheet->getActiveSheet();
+        $formulaSheet->fromArray([
+            ['SKU', 'Nama Barang', 'Stok Fisik'],
+            ['FORM-01', 'Item Formula', '=10+2'],
+        ]);
+
+        $tmpFormulaFile = tmpfile();
+        $tmpFormulaPath = stream_get_meta_data($tmpFormulaFile)['uri'];
+        $formulaWriter = new Xlsx($formulaSpreadsheet);
+        $formulaWriter->setPreCalculateFormulas(true);
+        $formulaWriter->save($tmpFormulaPath);
+        $formulaSpreadsheet->disconnectWorksheets();
+
+        $formulaResult = $excelService->importFromPath($session->fresh(), $tmpFormulaPath, $this->owner, 'xlsx');
+        fclose($tmpFormulaFile);
+
+        $this->assertSame(1, $formulaResult['updated_count']);
+        $this->assertSame(0, $formulaResult['skipped_count']);
+        $this->assertCount(0, $formulaResult['failed_rows']);
+        $this->assertEqualsWithDelta(
+            12.0,
+            (float) $session->items()->where('inventory_item_id', $formulaItem->id)->value('actual_qty'),
+            0.0001
+        );
     }
 
     public function test_bulk_create_and_save_query_count_stays_bounded_o1(): void
